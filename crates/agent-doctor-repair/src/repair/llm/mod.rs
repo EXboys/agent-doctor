@@ -264,7 +264,7 @@ pub fn computer_tool_definitions() -> Value {
             "type": "function",
             "function": {
                 "name": "screen_snapshot",
-                "description": "See one app's window as text: its controls numbered @e1, @e2 … with screen points. Call it again after anything changes — old refs go stale. `app` empty uses the front app.",
+                "description": "See one app's window: returns the screenshot image plus controls numbered @e1, @e2 … (buttons, fields, rows, text) with screen points. Call it again after anything changes — old refs go stale. `app` empty uses the front app.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -277,7 +277,7 @@ pub fn computer_tool_definitions() -> Value {
             "type": "function",
             "function": {
                 "name": "screen_click",
-                "description": "Click inside an app that is already open, by @eN ref from screen_snapshot (preferred), by label from screen_state, or by x,y points. To open or switch apps call screen_open instead — never click the Dock, Spotlight, or Launchpad.",
+                "description": "Click inside an app that is already open. Prefer @eN ref from screen_snapshot or label from screen_state; use x,y points from the screenshot only when the control is not listed. To open or switch apps call screen_open instead — never click the Dock, Spotlight, or Launchpad.",
                 "parameters": {
                     "type": "object",
                     "properties": {

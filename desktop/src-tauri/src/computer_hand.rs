@@ -239,7 +239,13 @@ extern "C" {
 }
 
 fn one_line(label: &str) -> String {
-    label.split_whitespace().collect::<Vec<_>>().join(" ")
+    let joined = label.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = joined.chars().take(120).collect();
+    if cut.chars().count() < joined.chars().count() {
+        format!("{cut}…")
+    } else {
+        cut
+    }
 }
 
 struct Look {
@@ -302,7 +308,7 @@ unsafe fn ax_look(want: &str) -> Result<Look> {
                 out.push_str(&format!("window: {title}\n"));
                 frame = attr_box(window);
                 let mut seen = 0;
-                append_controls(&mut out, window, 0, &mut seen);
+                append_controls(&mut out, window, frame, 0, &mut seen);
             }
         }
         CFRelease(windows);
@@ -317,13 +323,46 @@ unsafe fn ax_look(want: &str) -> Result<Look> {
 }
 
 #[cfg(target_os = "macos")]
+const MAX_CONTROL_DEPTH: u8 = 14;
+#[cfg(target_os = "macos")]
+const MAX_CONTROL_COUNT: i32 = 180;
+
+#[cfg(target_os = "macos")]
+fn ax_control_kind(role: &str) -> Option<&'static str> {
+    match role {
+        "AXButton" | "AXCheckBox" | "AXRadioButton" | "AXPopUpButton" | "AXMenuButton"
+        | "AXTab" | "AXTabButton" | "AXLink" | "AXMenuItem" => Some("button"),
+        "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox" => Some("text field"),
+        "AXRow" | "AXCell" => Some("row"),
+        "AXStaticText" => Some("text"),
+        _ => None,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn box_outside_window(
+    el_box: (f64, f64, f64, f64),
+    window_frame: Option<(f64, f64, f64, f64)>,
+) -> bool {
+    let Some((wx, wy, ww, wh)) = window_frame else {
+        return false;
+    };
+    if ww <= 1.0 || wh <= 1.0 {
+        return false;
+    }
+    let (x, y, w, h) = el_box;
+    x + w < wx - 2.0 || x > wx + ww + 2.0 || y + h < wy - 2.0 || y > wy + wh + 2.0
+}
+
+#[cfg(target_os = "macos")]
 unsafe fn append_controls(
     out: &mut String,
     el: *const std::ffi::c_void,
+    window_frame: Option<(f64, f64, f64, f64)>,
     depth: u8,
     seen: &mut i32,
 ) {
-    if depth > 6 || *seen >= 60 {
+    if depth > MAX_CONTROL_DEPTH || *seen >= MAX_CONTROL_COUNT || look_budget_spent() {
         return;
     }
     let Some(children) = copy_attr(el, "AXChildren") else {
@@ -331,7 +370,7 @@ unsafe fn append_controls(
     };
     let count = CFArrayGetCount(children);
     for i in 0..count {
-        if *seen >= 60 {
+        if *seen >= MAX_CONTROL_COUNT || look_budget_spent() {
             break;
         }
         let child = CFArrayGetValueAtIndex(children, i);
@@ -339,33 +378,47 @@ unsafe fn append_controls(
             continue;
         }
         let role = attr_string(child, "AXRole").unwrap_or_default();
-        if matches!(
-            role.as_str(),
-            "AXButton" | "AXTextField" | "AXTextArea" | "AXStaticText" | "AXCheckBox"
-        ) {
+        if role == "AXMenu" || role == "AXMenuBar" {
+            continue;
+        }
+        // Skip scrolled-out rows/cells completely so long chat lists do not
+        // exhaust the control budget before visible rows and inputs are seen.
+        let child_box = if matches!(role.as_str(), "AXRow" | "AXCell") {
+            let b = attr_box(child);
+            if let Some(b) = b {
+                if b.2 <= 1.0 || b.3 <= 1.0 || box_outside_window(b, window_frame) {
+                    continue;
+                }
+            }
+            b
+        } else {
+            None
+        };
+        if let Some(kind) = ax_control_kind(&role) {
             let label = attr_string(child, "AXTitle")
                 .filter(|label| !label.is_empty())
                 .or_else(|| attr_string(child, "AXDescription"))
                 .filter(|label| !label.is_empty())
                 .or_else(|| attr_string(child, "AXValue"))
+                .filter(|label| !label.is_empty())
+                .or_else(|| attr_string(child, "AXPlaceholderValue"))
                 .unwrap_or_default();
             if !label.is_empty() {
-                if let Some((x, y)) = attr_center(child) {
-                    let kind = match role.as_str() {
-                        "AXButton" | "AXCheckBox" => "button",
-                        "AXTextField" | "AXTextArea" => "text field",
-                        _ => "text",
-                    };
-                    let label = one_line(&label);
-                    *seen += 1;
-                    let (x, y) = shot_point(x, y);
-                    out.push_str(&format!("{kind}\t{label}\t{x}\t{y}\n"));
+                let bounds = child_box.or_else(|| attr_box(child));
+                if let Some((left, top, width, height)) = bounds {
+                    if width > 1.0
+                        && height > 1.0
+                        && !box_outside_window((left, top, width, height), window_frame)
+                    {
+                        let label = one_line(&label);
+                        *seen += 1;
+                        let (x, y) = shot_point(left + width / 2.0, top + height / 2.0);
+                        out.push_str(&format!("{kind}\t{label}\t{x}\t{y}\n"));
+                    }
                 }
             }
         }
-        if role != "AXMenu" && role != "AXMenuBar" {
-            append_controls(out, child, depth + 1, seen);
-        }
+        append_controls(out, child, window_frame, depth + 1, seen);
     }
     CFRelease(children);
 }

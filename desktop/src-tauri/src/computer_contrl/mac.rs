@@ -404,8 +404,11 @@ unsafe fn front_app() -> Option<El> {
     system.copy("AXFocusedApplication")
 }
 
+const MAX_CONTROL_DEPTH: u8 = 14;
+const MAX_CONTROL_COUNT: usize = 180;
+
 unsafe fn collect_controls(el: &El, depth: u8, out: &mut Vec<Control>) {
-    if depth > 6 || out.len() >= 60 || spent() {
+    if depth > MAX_CONTROL_DEPTH || out.len() >= MAX_CONTROL_COUNT || spent() {
         return;
     }
     let Some(children) = el.copy("AXChildren") else {
@@ -413,17 +416,21 @@ unsafe fn collect_controls(el: &El, depth: u8, out: &mut Vec<Control>) {
     };
     let count = CFArrayGetCount(children.ptr());
     for i in 0..count {
-        if out.len() >= 60 || spent() {
+        if out.len() >= MAX_CONTROL_COUNT || spent() {
             break;
         }
         let Some(child) = array_at(&children, i) else {
             continue;
         };
         let role = child.string("AXRole").unwrap_or_default();
+        if role == "AXMenu" || role == "AXMenuBar" {
+            continue;
+        }
         if let Some(kind) = control_kind(&role) {
             if let Some(label) = label_of(&child) {
                 if let Some((x, y)) = center(&child) {
-                    let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let joined = label.split_whitespace().collect::<Vec<_>>().join(" ");
+                    let label: String = joined.chars().take(120).collect();
                     out.push(Control {
                         role: kind,
                         label,
@@ -433,14 +440,12 @@ unsafe fn collect_controls(el: &El, depth: u8, out: &mut Vec<Control>) {
                 }
             }
         }
-        if role != "AXMenu" && role != "AXMenuBar" {
-            collect_controls(&child, depth + 1, out);
-        }
+        collect_controls(&child, depth + 1, out);
     }
 }
 
 unsafe fn find_labeled(el: &El, want: &str, depth: u8) -> Option<El> {
-    if depth > 6 || spent() {
+    if depth > MAX_CONTROL_DEPTH || spent() {
         return None;
     }
     let children = el.copy("AXChildren")?;
@@ -450,6 +455,9 @@ unsafe fn find_labeled(el: &El, want: &str, depth: u8) -> Option<El> {
             continue;
         };
         let role = child.string("AXRole").unwrap_or_default();
+        if role == "AXMenu" || role == "AXMenuBar" {
+            continue;
+        }
         if control_kind(&role).is_some() {
             if let Some(label) = label_of(&child) {
                 if same_name(&label, want) {
@@ -457,10 +465,8 @@ unsafe fn find_labeled(el: &El, want: &str, depth: u8) -> Option<El> {
                 }
             }
         }
-        if role != "AXMenu" && role != "AXMenuBar" {
-            if let Some(found) = find_labeled(&child, want, depth + 1) {
-                return Some(found);
-            }
+        if let Some(found) = find_labeled(&child, want, depth + 1) {
+            return Some(found);
         }
     }
     None
@@ -499,13 +505,17 @@ unsafe fn label_of(el: &El) -> Option<String> {
         .filter(|label| !label.is_empty())
         .or_else(|| el.string("AXValue"))
         .filter(|label| !label.is_empty())
+        .or_else(|| el.string("AXPlaceholderValue"))
+        .filter(|label| !label.is_empty())
 }
 
 fn control_kind(role: &str) -> Option<String> {
     Some(
         match role {
-            "AXButton" | "AXCheckBox" => "button",
-            "AXTextField" | "AXTextArea" => "text field",
+            "AXButton" | "AXCheckBox" | "AXRadioButton" | "AXPopUpButton" | "AXMenuButton"
+            | "AXTab" | "AXTabButton" | "AXLink" | "AXMenuItem" => "button",
+            "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox" => "text field",
+            "AXRow" | "AXCell" => "row",
             "AXStaticText" => "text",
             _ => return None,
         }
@@ -523,7 +533,7 @@ unsafe fn center(el: &El) -> Option<(f64, f64)> {
     };
     let ok_pos = AXValueGetValue(pos.ptr(), 1, &mut point as *mut CGPoint as *mut c_void);
     let ok_size = AXValueGetValue(size.ptr(), 2, &mut cg_size as *mut CGSize as *mut c_void);
-    if ok_pos == 0 || ok_size == 0 {
+    if ok_pos == 0 || ok_size == 0 || cg_size.width <= 1.0 || cg_size.height <= 1.0 {
         return None;
     }
     Some((

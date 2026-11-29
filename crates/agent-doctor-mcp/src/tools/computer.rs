@@ -11,9 +11,14 @@ use std::os::unix::net::UnixStream;
 use std::sync::Mutex;
 
 use anyhow::{bail, Context, Result};
+use base64::Engine;
 use serde_json::{json, Value};
 
 use crate::mcp::{HandleResult, McpRequest, McpResponse, ToolDefinition};
+
+/// Cap inline screenshot attachments so a giant uncompressed PNG cannot blow
+/// up MCP transport or model context.
+const MAX_INLINE_IMAGE_BYTES: u64 = 6 * 1024 * 1024;
 
 struct Target {
     x: f64,
@@ -121,7 +126,7 @@ fn handle(request: &McpRequest) -> Result<HandleResult> {
                 Ok(result) => ok_response(
                     id,
                     json!({
-                        "content": [{ "type": "text", "text": serde_json::to_string_pretty(&result)? }],
+                        "content": tool_result_blocks(&result)?,
                         "isError": false,
                     }),
                 ),
@@ -160,7 +165,7 @@ fn tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "screen_click".into(),
-            description: "Click inside the app that is already open. To open or switch to an app, call screen_open instead of clicking the Dock, Spotlight, or Launchpad.".into(),
+            description: "Click a control in the app that is already open. Prefer ref (@eN from screen_snapshot) or label (control name); use x,y points from the screenshot only when the control is not listed. To open or switch to an app, call screen_open instead of clicking the Dock, Spotlight, or Launchpad.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -319,13 +324,39 @@ fn screen_snapshot(app: &str) -> Result<Value> {
     Ok(result)
 }
 
+fn tool_result_blocks(result: &Value) -> Result<Vec<Value>> {
+    let mut blocks = vec![json!({
+        "type": "text",
+        "text": serde_json::to_string_pretty(result)?,
+    })];
+    if let Some(path) = result.get("image").and_then(Value::as_str) {
+        if let Some(b64) = read_image_base64(path) {
+            blocks.push(json!({
+                "type": "image",
+                "data": b64,
+                "mimeType": "image/png",
+            }));
+        }
+    }
+    Ok(blocks)
+}
+
+fn read_image_base64(path: &str) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() == 0 || meta.len() > MAX_INLINE_IMAGE_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    Some(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
 fn number_controls(text: &str) -> (String, Vec<Target>) {
     let mut targets = Vec::new();
     let mut lines = Vec::new();
     for line in text.lines() {
         let mut parts = line.split('\t');
         let role = parts.next().unwrap_or("").trim();
-        if !matches!(role, "button" | "text field" | "text") {
+        if !matches!(role, "button" | "text field" | "text" | "row") {
             lines.push(line.to_string());
             continue;
         }
@@ -676,11 +707,39 @@ fn write_response(response: &McpResponse, content_length: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_hand_reply;
+    use super::{number_controls, parse_hand_reply, tool_result_blocks};
+    use serde_json::json;
 
     #[test]
     fn reply_line_parses_with_newline() {
         let value = parse_hand_reply("{\"ok\":true,\"result\":{\"clicked\":\"point\"}}\n").unwrap();
         assert_eq!(value["clicked"], "point");
+    }
+
+    #[test]
+    fn number_controls_includes_rows_and_fields() {
+        let raw = "row\t张三\t120\t240\ntext field\t搜索\t80\t60\nbutton\t发送\t500\t400\n";
+        let (numbered, targets) = number_controls(raw);
+        assert_eq!(targets.len(), 3);
+        assert!(numbered.contains("@e1 row 张三 120 240"));
+        assert!(numbered.contains("@e2 text field 搜索 80 60"));
+        assert!(numbered.contains("@e3 button 发送 500 400"));
+    }
+
+    #[test]
+    fn tool_result_blocks_attaches_inline_png_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let img = dir.path().join("snap.png");
+        std::fs::write(&img, [0x89u8, b'P', b'N', b'G']).unwrap();
+        let blocks = tool_result_blocks(&json!({
+            "text": "ok",
+            "image": img.to_string_lossy(),
+        }))
+        .unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0]["type"], "text");
+        assert_eq!(blocks[1]["type"], "image");
+        assert_eq!(blocks[1]["mimeType"], "image/png");
+        assert_eq!(blocks[1]["data"], "iVBORw==");
     }
 }

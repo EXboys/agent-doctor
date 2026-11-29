@@ -80,8 +80,7 @@ fn build_request_body(config: &LlmConfig, messages: &[Value], tools: Option<&Val
                 }
             }
             "user" => {
-                let text = content.and_then(Value::as_str).unwrap_or("").to_string();
-                converted.push(json!({ "role": "user", "content": text }));
+                converted.push(convert_user_message(content));
             }
             "assistant" => {
                 converted.push(convert_assistant_message(message, content));
@@ -99,19 +98,24 @@ fn build_request_body(config: &LlmConfig, messages: &[Value], tools: Option<&Val
         }
     }
 
-    // Adjacent tool_result blocks must land in the same user turn per the
+    // Adjacent tool_result blocks (and any multimodal screenshot user turn
+    // attached right after them) must land in the same user turn per the
     // Anthropic wire format.
     let mut merged: Vec<Value> = Vec::new();
     for message in converted {
-        let is_tool_result = message
-            .get("content")
-            .and_then(Value::as_array)
-            .is_some_and(|blocks| {
-                blocks
-                    .first()
-                    .is_some_and(|b| b.get("type").and_then(Value::as_str) == Some("tool_result"))
-            });
-        if is_tool_result {
+        let is_mergeable_user = message.get("role").and_then(Value::as_str) == Some("user")
+            && message
+                .get("content")
+                .and_then(Value::as_array)
+                .is_some_and(|blocks| {
+                    blocks.iter().any(|b| {
+                        matches!(
+                            b.get("type").and_then(Value::as_str),
+                            Some("tool_result" | "image")
+                        )
+                    })
+                });
+        if is_mergeable_user {
             if let Some(last) = merged.last_mut() {
                 if last.get("role").and_then(Value::as_str) == Some("user")
                     && last.get("content").is_some_and(Value::is_array)
@@ -143,6 +147,56 @@ fn build_request_body(config: &LlmConfig, messages: &[Value], tools: Option<&Val
         body["tool_choice"] = json!({ "type": "auto" });
     }
     body
+}
+
+/// OpenAI user turn (string or multimodal content array) → Anthropic user turn.
+fn convert_user_message(content: Option<&Value>) -> Value {
+    if let Some(parts) = content.and_then(Value::as_array) {
+        let mut blocks = Vec::new();
+        for part in parts {
+            match part.get("type").and_then(Value::as_str) {
+                Some("text") => {
+                    if let Some(text) = part.get("text").and_then(Value::as_str) {
+                        if !text.is_empty() {
+                            blocks.push(json!({ "type": "text", "text": text }));
+                        }
+                    }
+                }
+                Some("image_url") => {
+                    let url = part
+                        .get("image_url")
+                        .and_then(|v| v.get("url"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if let Some((media_type, data)) = parse_data_uri(url) {
+                        blocks.push(json!({
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": media_type,
+                                "data": data,
+                            }
+                        }));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !blocks.is_empty() {
+            return json!({ "role": "user", "content": blocks });
+        }
+    }
+    let text = content.and_then(Value::as_str).unwrap_or("").to_string();
+    json!({ "role": "user", "content": text })
+}
+
+fn parse_data_uri(url: &str) -> Option<(&str, &str)> {
+    let rest = url.strip_prefix("data:")?;
+    let (meta, data) = rest.split_once(";base64,")?;
+    if meta.is_empty() || data.is_empty() {
+        return None;
+    }
+    Some((meta, data))
 }
 
 /// OpenAI assistant turn (optional text + tool_calls array) → content blocks.
@@ -338,6 +392,36 @@ mod tests {
             turn_messages[3],
             json!({"role": "user", "content": "go on"})
         );
+    }
+
+    #[test]
+    fn request_body_converts_and_merges_multimodal_screenshot_after_tool_result() {
+        let config = LlmConfig::from_anthropic_gateway("https://host/anthropic", "k", "m");
+        let messages = vec![
+            json!({"role": "user", "content": "看微信"}),
+            json!({"role": "assistant", "tool_calls": [
+                {"id": "t1", "function": {"name": "screen_snapshot", "arguments": "{}"}}
+            ]}),
+            json!({"role": "tool", "tool_call_id": "t1", "content": "{\"ok\":true}"}),
+            json!({"role": "user", "content": [
+                {"type": "text", "text": "screenshot"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw=="}}
+            ]}),
+        ];
+        let body = build_request_body(&config, &messages, None);
+        let turn_messages = body["messages"].as_array().unwrap();
+        assert_eq!(
+            turn_messages.len(),
+            3,
+            "screenshot merges into tool_result user turn"
+        );
+        let blocks = turn_messages[2]["content"].as_array().unwrap();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0]["type"], "tool_result");
+        assert_eq!(blocks[1]["type"], "text");
+        assert_eq!(blocks[2]["type"], "image");
+        assert_eq!(blocks[2]["source"]["media_type"], "image/png");
+        assert_eq!(blocks[2]["source"]["data"], "iVBORw==");
     }
 
     #[test]

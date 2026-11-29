@@ -26,8 +26,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use anyhow::{bail, Result};
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+const MAX_INLINE_SCREEN_IMAGE_BYTES: u64 = 6 * 1024 * 1024;
 
 use agent_doctor_core::mask::SecretVault;
 use agent_doctor_core::repair_types::{LlmConfig, RepairToolKind};
@@ -357,6 +360,11 @@ pub fn run_official_agent_turn(
     let mut loop_state = LoopState::default();
     let mut overflow_retries = 0usize;
     let mut confirmation_seq = 0usize;
+    let mut screen_task = ScreenTask {
+        open: false,
+        allowed: prompt.to_string(),
+    };
+    let mut vision_supported = true;
     let mut rounds_used = 0usize;
     let mut streamed_any = false;
     // Every model call in this turn, added up for the usage ledger.
@@ -392,10 +400,19 @@ pub fn run_official_agent_turn(
                 Ok(turn) => turn,
                 Err(error) => {
                     let message = format!("{error:#}");
+                    if vision_supported
+                        && has_screen_image(&messages)
+                        && is_image_rejected_error(&message)
+                    {
+                        vision_supported = false;
+                        strip_screen_images(&mut messages);
+                        continue;
+                    }
                     if is_context_overflow_error(&message)
                         && overflow_retries < MAX_OVERFLOW_RETRIES
                     {
                         overflow_retries += 1;
+                        strip_screen_images(&mut messages);
                         let budget = OVERFLOW_RECOVERY_BUDGET / (1 << (overflow_retries - 1));
                         truncate_tool_messages(&mut messages, budget);
                         continue;
@@ -436,6 +453,7 @@ pub fn run_official_agent_turn(
         }));
 
         let mut stopped_for_failures = false;
+        let mut latest_screen_image: Option<String> = None;
         for call in turn.tool_calls {
             ensure_not_cancelled(cancel)?;
             loop_state.tool_calls += 1;
@@ -565,13 +583,19 @@ pub fn run_official_agent_turn(
             // Permission gate for writes, allowlisted bash, and screen actions.
             // Runtime config files are refused outright: repairs only happen in
             // the repair flow where every write is backed up first. Screen
-            // read-only looks (snapshot/apps/windows/state) skip the card;
-            // screen actions drive the real desktop, so they ask first.
-            let requires_approval = if parsed.kind == RepairToolKind::Screen {
-                parsed
+            // read-only looks (snapshot/apps/windows/state) skip the card.
+            // One computer task asks once. A later step asks again only when
+            // it opens another app or types words the person did not say.
+            let screen_action = parsed.kind == RepairToolKind::Screen
+                && parsed
                     .computer
                     .as_ref()
-                    .map_or(true, |computer| screen_tool_needs_approval(&computer.tool))
+                    .map_or(true, |computer| screen_tool_needs_approval(&computer.tool));
+            let screen_outside = parsed.computer.as_ref().is_some_and(|computer| {
+                screen_action_outside(&screen_task.allowed, &computer.arguments)
+            });
+            let requires_approval = if parsed.kind == RepairToolKind::Screen {
+                screen_action && (!screen_task.open || screen_outside)
             } else {
                 needs_permission(parsed.kind)
             };
@@ -592,10 +616,13 @@ pub fn run_official_agent_turn(
                 confirmation_seq += 1;
                 let request_id = format!("oc-{confirmation_seq}");
                 let detail = match parsed.computer.as_ref() {
-                    Some(computer) => format!(
-                        "{} {}",
-                        computer.tool,
-                        serde_json::to_string(&computer.arguments).unwrap_or_default()
+                    Some(computer) => screen_confirm_detail(
+                        prompt,
+                        &screen_task.allowed,
+                        &computer.arguments,
+                        !screen_task.open,
+                        screen_outside,
+                        zh,
                     ),
                     None => permission_detail(
                         parsed.kind,
@@ -615,6 +642,12 @@ pub fn run_official_agent_turn(
                         "content": json!({ "declined": true, "message": "User declined this action." }).to_string()
                     }));
                     continue;
+                }
+                if screen_action {
+                    screen_task.open = true;
+                    if let Some(computer) = parsed.computer.as_ref() {
+                        remember_screen_args(&mut screen_task.allowed, &computer.arguments);
+                    }
                 }
             }
 
@@ -644,6 +677,11 @@ pub fn run_official_agent_turn(
             } else {
                 loop_state.record_success();
             }
+            if result.success && parsed.kind == RepairToolKind::Screen {
+                if let Some(image_path) = extract_screen_image_path(&result.masked_output) {
+                    latest_screen_image = Some(image_path);
+                }
+            }
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
@@ -653,6 +691,11 @@ pub fn run_official_agent_turn(
 
         if stopped_for_failures {
             break;
+        }
+        if vision_supported {
+            if let Some(image_path) = latest_screen_image {
+                attach_screen_image(&mut messages, &image_path, zh);
+            }
         }
     }
 
@@ -716,6 +759,281 @@ fn needs_permission(kind: RepairToolKind) -> bool {
             | RepairToolKind::PatchConfig
             | RepairToolKind::Bash
     )
+}
+
+/// One computer task. `allowed` starts as the person's sentence. Approved
+/// app names and typed text are added so the same step is not asked twice.
+struct ScreenTask {
+    open: bool,
+    allowed: String,
+}
+
+/// Longer names that contain a shorter app name. 企业微信 is not 微信.
+const LONGER_APP_NAMES: &[&str] = &["微信开发者工具", "企业微信"];
+
+/// Common Chinese/English names for the same desktop app so saying "打开微信"
+/// and calling `screen_open(app: "WeChat")` do not trigger a second card.
+const APP_ALIASES: &[&[&str]] = &[
+    &["微信", "wechat"],
+    &["企业微信", "wecom", "wxwork"],
+    &["钉钉", "dingtalk"],
+    &["飞书", "feishu", "lark"],
+    &["千牛", "qianniu", "aliworkbench"],
+    &["备忘录", "notes"],
+    &["访达", "finder"],
+    &["短信", "信息", "messages"],
+    &["邮件", "mail"],
+    &["日历", "calendar"],
+    &["计算器", "calculator"],
+];
+
+fn app_alias_names(app: &str) -> Vec<&str> {
+    let lower = app.to_lowercase();
+    for group in APP_ALIASES {
+        if group.iter().any(|name| name.eq_ignore_ascii_case(&lower)) {
+            return group.to_vec();
+        }
+    }
+    vec![app]
+}
+
+fn single_app_in_text(allowed: &str, candidate: &str) -> bool {
+    let mut haystack = allowed.to_lowercase();
+    let needle = candidate.to_lowercase();
+    for name in LONGER_APP_NAMES {
+        let name = name.to_lowercase();
+        if name != needle && name.contains(&needle) {
+            haystack = haystack.replace(&name, " ");
+        }
+    }
+    haystack.contains(&needle)
+}
+
+/// The app name (or its known bilingual alias) has to appear on its own.
+/// A longer name that merely contains those characters does not count.
+fn app_is_allowed(allowed: &str, app: &str) -> bool {
+    let app = app.trim();
+    if app.is_empty() {
+        return true;
+    }
+    app_alias_names(app)
+        .into_iter()
+        .any(|candidate| single_app_in_text(allowed, candidate))
+}
+
+/// Strip punctuation and spaces so a trailing `？` or `。` does not force a
+/// second confirmation card when the words themselves are the same.
+fn normalize_words(text: &str) -> String {
+    text.chars()
+        .filter(|ch| {
+            !ch.is_whitespace()
+                && !matches!(
+                    ch,
+                    '。' | '，'
+                        | '！'
+                        | '？'
+                        | '：'
+                        | '；'
+                        | '、'
+                        | '“'
+                        | '”'
+                        | '‘'
+                        | '’'
+                        | '（'
+                        | '）'
+                        | '「'
+                        | '」'
+                        | '.'
+                        | ','
+                        | '!'
+                        | '?'
+                        | ':'
+                        | ';'
+                        | '"'
+                        | '\''
+                        | '('
+                        | ')'
+                )
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn text_is_allowed(allowed: &str, text: &str) -> bool {
+    let needle = normalize_words(text);
+    if needle.is_empty() {
+        return true;
+    }
+    normalize_words(allowed).contains(&needle)
+}
+
+/// A later click asks again when it opens an app, or types words, that the
+/// person has not already allowed.
+fn screen_action_outside(allowed: &str, arguments: &serde_json::Value) -> bool {
+    for key in ["app", "text"] {
+        let Some(value) = arguments.get(key).and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let value = value.trim();
+        if value.is_empty() || value.starts_with("@e") {
+            continue;
+        }
+        let named = if key == "app" {
+            app_is_allowed(allowed, value)
+        } else {
+            text_is_allowed(allowed, value)
+        };
+        if !named {
+            return true;
+        }
+    }
+    false
+}
+
+fn remember_screen_args(allowed: &mut String, arguments: &serde_json::Value) {
+    for key in ["app", "text"] {
+        let Some(value) = arguments.get(key).and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        allowed.push(' ');
+        allowed.push_str(value);
+    }
+}
+
+/// The first card shows the person's sentence. A changed app or message
+/// shows only the new part.
+fn screen_confirm_detail(
+    prompt: &str,
+    allowed: &str,
+    arguments: &serde_json::Value,
+    first: bool,
+    outside: bool,
+    zh: bool,
+) -> String {
+    if first || !outside {
+        let text = prompt.trim();
+        let cut: String = text.chars().take(200).collect();
+        return if cut.chars().count() < text.chars().count() {
+            format!("{cut}…")
+        } else {
+            cut
+        };
+    }
+    let mut parts = Vec::new();
+    if let Some(app) = arguments
+        .get("app")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !app_is_allowed(allowed, value))
+    {
+        parts.push(if zh {
+            format!("打开{app}")
+        } else {
+            format!("Open {app}")
+        });
+    }
+    if let Some(text) = arguments
+        .get("text")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !text_is_allowed(allowed, value))
+    {
+        parts.push(if zh {
+            format!("输入「{text}」")
+        } else {
+            format!("Type \"{text}\"")
+        });
+    }
+    if parts.is_empty() {
+        return prompt.trim().to_string();
+    }
+    parts.join(if zh { "，" } else { ", " })
+}
+
+fn extract_screen_image_path(tool_output: &str) -> Option<String> {
+    let parsed: Value = serde_json::from_str(tool_output).ok()?;
+    let path = parsed.get("image").and_then(Value::as_str)?.trim();
+    if path.is_empty() {
+        None
+    } else {
+        Some(path.to_string())
+    }
+}
+
+fn is_screen_image_message(message: &Value) -> bool {
+    message.get("role").and_then(Value::as_str) == Some("user")
+        && message
+            .get("content")
+            .and_then(Value::as_array)
+            .is_some_and(|parts| {
+                parts
+                    .iter()
+                    .any(|p| p.get("type").and_then(Value::as_str) == Some("image_url"))
+            })
+}
+
+fn has_screen_image(messages: &[Value]) -> bool {
+    messages.iter().any(is_screen_image_message)
+}
+
+fn strip_screen_images(messages: &mut Vec<Value>) {
+    messages.retain(|msg| !is_screen_image_message(msg));
+}
+
+fn attach_screen_image(messages: &mut Vec<Value>, path: &str, zh: bool) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    if meta.len() == 0 || meta.len() > MAX_INLINE_SCREEN_IMAGE_BYTES {
+        return;
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return;
+    };
+    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
+    // Keep only the latest screenshot so multi-step desktop turns do not
+    // bloat the context window with stale images.
+    strip_screen_images(messages);
+    messages.push(json!({
+        "role": "user",
+        "content": [
+            {
+                "type": "text",
+                "text": if zh {
+                    "这是刚才看屏幕得到的当前窗口截图，请结合上面的控件编号和画面判断下一步。"
+                } else {
+                    "Current window screenshot from screen_snapshot. Use it together with the numbered controls above."
+                }
+            },
+            {
+                "type": "image_url",
+                "image_url": {
+                    "url": format!("data:image/png;base64,{b64}")
+                }
+            }
+        ]
+    }));
+}
+
+fn is_image_rejected_error(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    [
+        "image_url",
+        "vision",
+        "multimodal",
+        "image input",
+        "image is not supported",
+        "images are not supported",
+        "does not support image",
+        "does not support images",
+        "unsupported image",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
 }
 
 /// Screen read-only looks skip the approval card; everything that clicks,
@@ -805,11 +1123,11 @@ fn system_prompt(
     if computer_enabled {
         if zh {
             prompt.push_str(
-                "\n- 你可以操作这台电脑上已打开的应用（用户已打开「操作电脑」开关）：screen_open 按确切名字打开/切换应用（不要点 Dock、Spotlight、启动台），screen_snapshot 把窗口控件编号成 @e1、@e2…（点击前必须先调用，界面变化后要重新调用），screen_click / screen_type / screen_set / screen_press / screen_scroll 操作控件，screen_apps / screen_windows / screen_state 查看现状。每次实际点击前都会先征求用户同意。",
+                "\n- 你可以操作这台电脑上的软件（用户已打开「操作这台电脑」开关）。一件事只问一次：打开、点击、输入、发送都算同一件事。换了软件或换了要输入的内容，才再问。screen_open 用软件全名打开或切换（微信不是微信开发者工具；不要点 Dock、Spotlight、启动台）。screen_snapshot 会返回当前窗口截图和编号好的控件（@e1、@e2…，含按钮、输入框、列表行），点击和输入前必须先看，界面变化后再看。优先用 @eN 或控件名点击，只有清单里没列出的自绘控件才按截图坐标点。给某人发消息时，用这个软件的搜索对上对方名字，核对截图里已经切到对方聊天框后再输入并发送。只看窗口用 screen_snapshot / screen_state / screen_apps / screen_windows，不要为了看而点击。",
             );
         } else {
             prompt.push_str(
-                "\n- You can operate apps already open on this computer (the person turned the computer-use switch on): screen_open opens/switches apps by exact name (never the Dock, Spotlight, or Launchpad), screen_snapshot numbers a window's controls @e1, @e2… (always call it before clicking, and again after anything changes), screen_click / screen_type / screen_set / screen_press / screen_scroll act on controls, screen_apps / screen_windows / screen_state report the current state. Every real click asks the user first.",
+                "\n- You can operate apps on this computer (the person turned Use this computer on). One task asks once: opening, clicking, typing, and sending are the same task. Ask again only for a different app or different words. screen_open uses the app's exact name (WeChat is not WeChat DevTools; never the Dock, Spotlight, or Launchpad). screen_snapshot returns the window screenshot plus numbered controls (@e1, @e2…, including buttons, fields, and rows); look before clicking or typing, and look again after the window changes. Prefer @eN or control name; use screenshot x,y only for custom controls not listed. To message someone, search and match their name, confirm in the screenshot that their chat is active, then type and send. Looking uses screen_snapshot / screen_state / screen_apps / screen_windows and does not click.",
             );
         }
     }
@@ -875,6 +1193,105 @@ mod tests {
                 "forbidden phrasing: {prompt}"
             );
         }
+    }
+
+    #[test]
+    fn one_computer_task_asks_again_only_for_new_words() {
+        let allowed = "给张三发微信：在干嘛";
+        assert!(!screen_action_outside(allowed, &json!({"app": "微信"})));
+        assert!(!screen_action_outside(allowed, &json!({"app": "WeChat"})));
+        assert!(!screen_action_outside(allowed, &json!({"text": "在干嘛"})));
+        assert!(!screen_action_outside(
+            allowed,
+            &json!({"text": "在干嘛？"})
+        ));
+        assert!(screen_action_outside(allowed, &json!({"text": "你好吗"})));
+        assert!(screen_action_outside(
+            allowed,
+            &json!({"app": "微信开发者工具"})
+        ));
+        assert!(screen_action_outside(
+            "打开企业微信",
+            &json!({"app": "微信"})
+        ));
+        assert!(screen_action_outside(
+            "打开企业微信",
+            &json!({"app": "WeChat"})
+        ));
+        assert!(!screen_action_outside(
+            "打开企业微信",
+            &json!({"app": "WeCom"})
+        ));
+        assert!(!screen_action_outside(
+            "打开企业微信，再打开微信",
+            &json!({"app": "微信"})
+        ));
+        assert!(screen_action_outside(
+            "打开微信开发者工具",
+            &json!({"app": "微信"})
+        ));
+        let mut grown = allowed.to_string();
+        remember_screen_args(&mut grown, &json!({"text": "你好吗"}));
+        assert!(!screen_action_outside(&grown, &json!({"text": "你好吗"})));
+        let detail = screen_confirm_detail(
+            allowed,
+            allowed,
+            &json!({"text": "你好吗"}),
+            false,
+            true,
+            true,
+        );
+        assert_eq!(detail, "输入「你好吗」");
+        let switched = screen_confirm_detail(
+            "打开企业微信",
+            "打开企业微信",
+            &json!({"app": "微信"}),
+            false,
+            true,
+            true,
+        );
+        assert_eq!(switched, "打开微信");
+        let first =
+            screen_confirm_detail(allowed, allowed, &json!({"app": "微信"}), true, false, true);
+        assert_eq!(first, allowed);
+    }
+
+    #[test]
+    fn screen_image_attachment_keeps_only_latest_and_strips_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let img1 = dir.path().join("s1.png");
+        let img2 = dir.path().join("s2.png");
+        std::fs::write(&img1, [0x89u8, b'P', b'N', b'G']).unwrap();
+        std::fs::write(&img2, [0x89u8, b'P', b'N', b'G', 1]).unwrap();
+
+        let mut messages = vec![json!({"role": "user", "content": "看微信"})];
+        attach_screen_image(&mut messages, img1.to_str().unwrap(), true);
+        assert_eq!(messages.len(), 2);
+        assert!(has_screen_image(&messages));
+
+        attach_screen_image(&mut messages, img2.to_str().unwrap(), true);
+        assert_eq!(messages.len(), 2, "older screenshot must be replaced");
+        assert!(messages[1]["content"][1]["image_url"]["url"]
+            .as_str()
+            .unwrap()
+            .contains("iVBORwE="));
+
+        strip_screen_images(&mut messages);
+        assert_eq!(messages.len(), 1);
+        assert!(!has_screen_image(&messages));
+    }
+
+    #[test]
+    fn image_reject_error_is_not_any_http_400() {
+        assert!(is_image_rejected_error(
+            "this model does not support image input"
+        ));
+        assert!(is_image_rejected_error("images are not supported"));
+        assert!(!is_image_rejected_error("http 400 invalid api key"));
+        assert!(!is_image_rejected_error(
+            "HTTP 400: tool call arguments invalid"
+        ));
+        assert!(!is_image_rejected_error("invalid content"));
     }
 
     #[test]

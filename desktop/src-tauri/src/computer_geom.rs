@@ -61,7 +61,7 @@ pub(crate) fn window_has_control(text: &str) -> bool {
     text.lines().any(|line| {
         matches!(
             line.split('\t').next().unwrap_or("").trim(),
-            "button" | "text field" | "text"
+            "button" | "text field" | "text" | "row"
         )
     })
 }

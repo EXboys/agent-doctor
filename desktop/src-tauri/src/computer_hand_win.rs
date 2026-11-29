@@ -43,9 +43,11 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTreeWalker,
     IUIAutomationValuePattern, UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId,
-    UIA_DocumentControlTypeId, UIA_EditControlTypeId, UIA_MenuBarControlTypeId,
-    UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_RadioButtonControlTypeId,
-    UIA_TextControlTypeId, UIA_ValuePatternId,
+    UIA_ComboBoxControlTypeId, UIA_DataItemControlTypeId, UIA_DocumentControlTypeId,
+    UIA_EditControlTypeId, UIA_HyperlinkControlTypeId, UIA_ListItemControlTypeId,
+    UIA_MenuBarControlTypeId, UIA_MenuControlTypeId, UIA_MenuItemControlTypeId,
+    UIA_RadioButtonControlTypeId, UIA_TabItemControlTypeId, UIA_TextControlTypeId,
+    UIA_TreeItemControlTypeId, UIA_ValuePatternId,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -647,14 +649,14 @@ fn append_controls(
     deadline: Instant,
     out: &mut String,
 ) {
-    if depth > 4 || *seen >= 40 || Instant::now() >= deadline {
+    if depth > 10 || *seen >= 150 || Instant::now() >= deadline {
         return;
     }
     let Ok(mut child) = (unsafe { walker.GetFirstChildElement(element) }) else {
         return;
     };
     loop {
-        if *seen >= 40 || Instant::now() >= deadline {
+        if *seen >= 150 || Instant::now() >= deadline {
             return;
         }
         let kind = control_type(&child);
@@ -736,10 +738,21 @@ fn control_role(kind: i32) -> Option<&'static str> {
     if kind == UIA_ButtonControlTypeId.0
         || kind == UIA_CheckBoxControlTypeId.0
         || kind == UIA_RadioButtonControlTypeId.0
+        || kind == UIA_TabItemControlTypeId.0
+        || kind == UIA_HyperlinkControlTypeId.0
+        || kind == UIA_MenuItemControlTypeId.0
     {
         Some("button")
-    } else if kind == UIA_EditControlTypeId.0 || kind == UIA_DocumentControlTypeId.0 {
+    } else if kind == UIA_EditControlTypeId.0
+        || kind == UIA_DocumentControlTypeId.0
+        || kind == UIA_ComboBoxControlTypeId.0
+    {
         Some("text field")
+    } else if kind == UIA_ListItemControlTypeId.0
+        || kind == UIA_DataItemControlTypeId.0
+        || kind == UIA_TreeItemControlTypeId.0
+    {
+        Some("row")
     } else if kind == UIA_TextControlTypeId.0 {
         Some("text")
     } else {
@@ -1149,7 +1162,7 @@ fn window_controls(app: &str) -> Result<Value> {
     for line in body.lines() {
         let mut parts = line.split('\t');
         let role = parts.next().unwrap_or("").trim();
-        if !matches!(role, "button" | "text field" | "text") {
+        if !matches!(role, "button" | "text field" | "text" | "row") {
             continue;
         }
         let label = parts.next().unwrap_or("").trim();
@@ -1287,7 +1300,7 @@ fn find_named(
     depth: u8,
     deadline: Instant,
 ) -> Option<IUIAutomationElement> {
-    if depth > 6 || Instant::now() >= deadline {
+    if depth > 10 || Instant::now() >= deadline {
         return None;
     }
     let mut child = unsafe { walker.GetFirstChildElement(element) }.ok()?;
