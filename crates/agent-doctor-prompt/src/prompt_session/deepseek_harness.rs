@@ -571,6 +571,8 @@ mod tests {
         let images = vec![EncodedImage {
             media_type: "image/webp",
             base64: "QUJD".into(),
+            width: 1,
+            height: 1,
         }];
         let with = prompt_blocks("图", &images, true);
         assert_eq!(with[0], json!({"type": "text", "text": "图"}));

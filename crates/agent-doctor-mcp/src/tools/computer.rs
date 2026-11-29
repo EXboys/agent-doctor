@@ -11,14 +11,11 @@ use std::os::unix::net::UnixStream;
 use std::sync::Mutex;
 
 use anyhow::{bail, Context, Result};
-use base64::Engine;
 use serde_json::{json, Value};
 
-use crate::mcp::{HandleResult, McpRequest, McpResponse, ToolDefinition};
+use agent_doctor_core::send_image::{align_screen_shot_for_send, encode_image};
 
-/// Cap inline screenshot attachments so a giant uncompressed PNG cannot blow
-/// up MCP transport or model context.
-const MAX_INLINE_IMAGE_BYTES: u64 = 6 * 1024 * 1024;
+use crate::mcp::{HandleResult, McpRequest, McpResponse, ToolDefinition};
 
 struct Target {
     x: f64,
@@ -325,29 +322,27 @@ fn screen_snapshot(app: &str) -> Result<Value> {
 }
 
 fn tool_result_blocks(result: &Value) -> Result<Vec<Value>> {
+    let mut result = result.clone();
+    let image_block = result
+        .get("image")
+        .and_then(Value::as_str)
+        .and_then(|path| encode_image(std::path::Path::new(path)))
+        .map(|encoded| {
+            align_screen_shot_for_send(&mut result, encoded.width, encoded.height);
+            json!({
+                "type": "image",
+                "data": encoded.base64,
+                "mimeType": encoded.media_type,
+            })
+        });
     let mut blocks = vec![json!({
         "type": "text",
-        "text": serde_json::to_string_pretty(result)?,
+        "text": serde_json::to_string_pretty(&result)?,
     })];
-    if let Some(path) = result.get("image").and_then(Value::as_str) {
-        if let Some(b64) = read_image_base64(path) {
-            blocks.push(json!({
-                "type": "image",
-                "data": b64,
-                "mimeType": "image/png",
-            }));
-        }
+    if let Some(image) = image_block {
+        blocks.push(image);
     }
     Ok(blocks)
-}
-
-fn read_image_base64(path: &str) -> Option<String> {
-    let meta = std::fs::metadata(path).ok()?;
-    if meta.len() == 0 || meta.len() > MAX_INLINE_IMAGE_BYTES {
-        return None;
-    }
-    let bytes = std::fs::read(path).ok()?;
-    Some(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
 fn number_controls(text: &str) -> (String, Vec<Target>) {
@@ -741,5 +736,39 @@ mod tests {
         assert_eq!(blocks[1]["type"], "image");
         assert_eq!(blocks[1]["mimeType"], "image/png");
         assert_eq!(blocks[1]["data"], "iVBORw==");
+    }
+
+    #[test]
+    fn tool_result_blocks_rewrites_scale_to_match_sent_pixels() {
+        let dir = tempfile::tempdir().unwrap();
+        let img = dir.path().join("big.png");
+        let mut pixels = image::RgbImage::new(1800, 1200);
+        for (i, pixel) in pixels.pixels_mut().enumerate() {
+            let n = (i % 251) as u8;
+            *pixel = image::Rgb([n, n.wrapping_mul(3), 180]);
+        }
+        pixels.save(&img).unwrap();
+        let blocks = tool_result_blocks(&json!({
+            "text": "rows\n\nScreenshot file: x\nImage pixels: 1800x1200. Scale: 2.\nClick x,y are points (900x600), not image pixels. Divide a pixel position by the scale.",
+            "image": img.to_string_lossy(),
+            "pixel_width": 1800,
+            "pixel_height": 1200,
+            "scale": 2.0,
+            "point_width": 900,
+            "point_height": 600,
+        }))
+        .unwrap();
+        assert_eq!(blocks[1]["mimeType"], "image/jpeg");
+        let text = blocks[0]["text"].as_str().unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(text).unwrap();
+        let send_w = parsed["pixel_width"].as_u64().unwrap();
+        let scale = parsed["scale"].as_f64().unwrap();
+        assert_eq!(parsed["point_width"], 900);
+        assert!(send_w <= 1600);
+        assert!((send_w as f64 / scale - 900.0).abs() < 0.5);
+        assert!(parsed["text"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("Image pixels: {send_w}x")));
     }
 }

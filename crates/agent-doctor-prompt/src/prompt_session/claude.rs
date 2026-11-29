@@ -1810,6 +1810,8 @@ mod tests {
         let images = vec![crate::prompt_session::vision::EncodedImage {
             media_type: "image/png",
             base64: "AAAA".into(),
+            width: 1,
+            height: 1,
         }];
         let msg: serde_json::Value =
             serde_json::from_str(&claude_user_message("看看", &images)).unwrap();

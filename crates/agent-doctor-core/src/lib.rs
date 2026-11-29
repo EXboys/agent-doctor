@@ -27,6 +27,8 @@ pub mod remote;
 /// workspace, setup, and the repair crate.
 pub mod repair_types;
 pub mod runtime;
+/// Shrink a picture before it goes into a model request (chat or screen shot).
+pub mod send_image;
 /// Overlay env computation for spawning agent CLIs. Lives below
 /// `agent-doctor-prompt` because setup/merge and session_launch need it too.
 pub mod session_env;
@@ -169,6 +171,11 @@ pub use remote::{
     LinkWorkspaceRow, NearbyAsk, NearbyComputer, NearbyEndpoint, RemoteDoctorOptions,
     RemoteDoctorReport, RemoteHostEntry, RemoteHostProbeReport, RemoteHostsDocument,
     RemoteProjectEntry, RemoteRuntimeDoctorResult, SshBackend, SshTarget, LINK_DAEMON_PORT,
+};
+pub use send_image::{
+    align_screen_shot_for_send, click_scale_for_send, encode_image, is_sendable_image,
+    load_for_send, sniff_media_type, write_shrunk, EncodedImage, MAX_IMAGE_BYTES,
+    SENDABLE_IMAGE_EXTS,
 };
 // Repair vocabulary that lives in core; the playbooks and execution loop
 // moved to `agent-doctor-repair` (see its facade for those symbols).

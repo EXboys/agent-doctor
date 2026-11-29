@@ -26,14 +26,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use anyhow::{bail, Result};
-use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-const MAX_INLINE_SCREEN_IMAGE_BYTES: u64 = 6 * 1024 * 1024;
-
 use agent_doctor_core::mask::SecretVault;
 use agent_doctor_core::repair_types::{LlmConfig, RepairToolKind};
+use agent_doctor_core::send_image::{
+    align_screen_shot_for_send, click_scale_for_send, encode_image, EncodedImage,
+};
 use agent_doctor_core::usage::TokenUsage;
 use agent_doctor_mcp::{LazyBrowser, SharedBrowser, DEFAULT_BROWSER_MCP_PORT};
 
@@ -453,7 +453,7 @@ pub fn run_official_agent_turn(
         }));
 
         let mut stopped_for_failures = false;
-        let mut latest_screen_image: Option<String> = None;
+        let mut latest_screen_image: Option<PendingScreenImage> = None;
         for call in turn.tool_calls {
             ensure_not_cancelled(cancel)?;
             loop_state.tool_calls += 1;
@@ -651,12 +651,28 @@ pub fn run_official_agent_turn(
                 }
             }
 
-            let result = executor.execute(&parsed)?;
+            let mut result = executor.execute(&parsed)?;
             on_event(OfficialAgentEvent::ToolResult {
                 id: call_id,
                 tool: call.name.clone(),
                 success: result.success,
             });
+            // Shrink the screen shot once, then rewrite pixel/scale in the tool
+            // text so they match the picture we attach next — otherwise the
+            // model sees the original retina scale next to a smaller image.
+            if result.success && parsed.kind == RepairToolKind::Screen {
+                if let Some(shot) = prepare_screen_image(&result.masked_output) {
+                    if let Some(encoded) = shot.encoded.as_ref() {
+                        if let Ok(mut look) = serde_json::from_str::<Value>(&result.masked_output) {
+                            align_screen_shot_for_send(&mut look, encoded.width, encoded.height);
+                            if let Ok(aligned) = serde_json::to_string_pretty(&look) {
+                                result.masked_output = aligned;
+                            }
+                        }
+                    }
+                    latest_screen_image = Some(shot);
+                }
+            }
             let mut content = process_tool_result(&call.name, &serde_json::to_string(&result)?);
             if let Some(note) = &recovered_note {
                 content = format!("⚠️ {note}\n\n{content}");
@@ -677,11 +693,6 @@ pub fn run_official_agent_turn(
             } else {
                 loop_state.record_success();
             }
-            if result.success && parsed.kind == RepairToolKind::Screen {
-                if let Some(image_path) = extract_screen_image_path(&result.masked_output) {
-                    latest_screen_image = Some(image_path);
-                }
-            }
             messages.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
@@ -693,8 +704,8 @@ pub fn run_official_agent_turn(
             break;
         }
         if vision_supported {
-            if let Some(image_path) = latest_screen_image {
-                attach_screen_image(&mut messages, &image_path, zh);
+            if let Some(shot) = latest_screen_image {
+                attach_screen_image(&mut messages, &shot, zh);
             }
         }
     }
@@ -954,14 +965,36 @@ fn screen_confirm_detail(
     parts.join(if zh { "，" } else { ", " })
 }
 
-fn extract_screen_image_path(tool_output: &str) -> Option<String> {
+struct PendingScreenImage {
+    path: String,
+    point_width: Option<f64>,
+    point_height: Option<f64>,
+    /// Already shrunk for send; reused when attaching so scale text and bytes match.
+    encoded: Option<EncodedImage>,
+}
+
+fn json_number(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_i64().map(|n| n as f64))
+        .or_else(|| value.as_u64().map(|n| n as f64))
+        .filter(|n| *n > 0.0)
+}
+
+fn prepare_screen_image(tool_output: &str) -> Option<PendingScreenImage> {
     let parsed: Value = serde_json::from_str(tool_output).ok()?;
     let path = parsed.get("image").and_then(Value::as_str)?.trim();
     if path.is_empty() {
-        None
-    } else {
-        Some(path.to_string())
+        return None;
     }
+    let path = path.to_string();
+    let encoded = encode_image(std::path::Path::new(&path));
+    Some(PendingScreenImage {
+        path,
+        point_width: parsed.get("point_width").and_then(json_number),
+        point_height: parsed.get("point_height").and_then(json_number),
+        encoded,
+    })
 }
 
 fn is_screen_image_message(message: &Value) -> bool {
@@ -984,35 +1017,71 @@ fn strip_screen_images(messages: &mut Vec<Value>) {
     messages.retain(|msg| !is_screen_image_message(msg));
 }
 
-fn attach_screen_image(messages: &mut Vec<Value>, path: &str, zh: bool) {
-    let Ok(meta) = std::fs::metadata(path) else {
-        return;
-    };
-    if meta.len() == 0 || meta.len() > MAX_INLINE_SCREEN_IMAGE_BYTES {
-        return;
+fn screen_image_caption(
+    shot: &PendingScreenImage,
+    encoded_w: u32,
+    encoded_h: u32,
+    zh: bool,
+) -> String {
+    let scale = shot
+        .point_width
+        .and_then(|pw| click_scale_for_send(encoded_w, pw))
+        .map(|s| (s * 1000.0).round() / 1000.0);
+    match (zh, scale, encoded_w > 0 && encoded_h > 0) {
+        (true, Some(scale), true) => {
+            let point_w = shot.point_width.unwrap_or(0.0).round() as i64;
+            let point_h = shot
+                .point_height
+                .or(shot.point_width)
+                .unwrap_or(0.0)
+                .round() as i64;
+            format!(
+                "这是刚才看屏幕得到的当前窗口截图（发给你的图是 {encoded_w}×{encoded_h} 像素，scale={scale}）。从图上量到的像素 ÷ scale 就是点击用的点（点的范围约 {point_w}×{point_h}）。清单里的 @eN 已经是点击点，直接用，不要再换算。"
+            )
+        }
+        (false, Some(scale), true) => {
+            let point_w = shot.point_width.unwrap_or(0.0).round() as i64;
+            let point_h = shot
+                .point_height
+                .or(shot.point_width)
+                .unwrap_or(0.0)
+                .round() as i64;
+            format!(
+                "Current window screenshot ({encoded_w}×{encoded_h} px as sent, scale={scale}). Click points = image pixels ÷ scale (point size about {point_w}×{point_h}). @eN rows are already click points — use them as-is."
+            )
+        }
+        (true, _, _) => {
+            "这是刚才看屏幕得到的当前窗口截图，请结合上面的控件编号和画面判断下一步。优先用 @eN；只有清单没有的控件才按图估坐标。".into()
+        }
+        (false, _, _) => {
+            "Current window screenshot from screen_snapshot. Prefer @eN; estimate x,y from the image only when a control is not listed.".into()
+        }
     }
-    let Ok(bytes) = std::fs::read(path) else {
-        return;
+}
+
+fn attach_screen_image(messages: &mut Vec<Value>, shot: &PendingScreenImage, zh: bool) {
+    let encoded = match shot.encoded.as_ref() {
+        Some(encoded) => encoded.clone(),
+        None => match encode_image(std::path::Path::new(&shot.path)) {
+            Some(encoded) => encoded,
+            None => return,
+        },
     };
-    let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
     // Keep only the latest screenshot so multi-step desktop turns do not
     // bloat the context window with stale images.
     strip_screen_images(messages);
+    let caption = screen_image_caption(shot, encoded.width, encoded.height, zh);
     messages.push(json!({
         "role": "user",
         "content": [
             {
                 "type": "text",
-                "text": if zh {
-                    "这是刚才看屏幕得到的当前窗口截图，请结合上面的控件编号和画面判断下一步。"
-                } else {
-                    "Current window screenshot from screen_snapshot. Use it together with the numbered controls above."
-                }
+                "text": caption
             },
             {
                 "type": "image_url",
                 "image_url": {
-                    "url": format!("data:image/png;base64,{b64}")
+                    "url": format!("data:{};base64,{}", encoded.media_type, encoded.base64)
                 }
             }
         ]
@@ -1265,11 +1334,29 @@ mod tests {
         std::fs::write(&img2, [0x89u8, b'P', b'N', b'G', 1]).unwrap();
 
         let mut messages = vec![json!({"role": "user", "content": "看微信"})];
-        attach_screen_image(&mut messages, img1.to_str().unwrap(), true);
+        attach_screen_image(
+            &mut messages,
+            &PendingScreenImage {
+                path: img1.to_string_lossy().into(),
+                point_width: None,
+                point_height: None,
+                encoded: None,
+            },
+            true,
+        );
         assert_eq!(messages.len(), 2);
         assert!(has_screen_image(&messages));
 
-        attach_screen_image(&mut messages, img2.to_str().unwrap(), true);
+        attach_screen_image(
+            &mut messages,
+            &PendingScreenImage {
+                path: img2.to_string_lossy().into(),
+                point_width: None,
+                point_height: None,
+                encoded: None,
+            },
+            true,
+        );
         assert_eq!(messages.len(), 2, "older screenshot must be replaced");
         assert!(messages[1]["content"][1]["image_url"]["url"]
             .as_str()
@@ -1279,6 +1366,54 @@ mod tests {
         strip_screen_images(&mut messages);
         assert_eq!(messages.len(), 1);
         assert!(!has_screen_image(&messages));
+    }
+
+    #[test]
+    fn screen_image_attachment_uses_shared_encode_media_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.png");
+        // Minimal PNG signature: encode_image keeps bytes when decode/shrink fails.
+        std::fs::write(&path, [0x89u8, b'P', b'N', b'G']).unwrap();
+        let mut messages = Vec::new();
+        attach_screen_image(
+            &mut messages,
+            &PendingScreenImage {
+                path: path.to_string_lossy().into(),
+                point_width: None,
+                point_height: None,
+                encoded: None,
+            },
+            false,
+        );
+        assert_eq!(messages.len(), 1);
+        let url = messages[0]["content"][1]["image_url"]["url"]
+            .as_str()
+            .unwrap();
+        assert!(
+            url.starts_with("data:image/png;base64,"),
+            "screen shot must carry encode_image media type, got {url}"
+        );
+    }
+
+    #[test]
+    fn screen_image_caption_states_send_scale_for_click_points() {
+        let caption = screen_image_caption(
+            &PendingScreenImage {
+                path: "/tmp/x.png".into(),
+                point_width: Some(1440.0),
+                point_height: Some(900.0),
+                encoded: None,
+            },
+            1600,
+            1000,
+            true,
+        );
+        assert!(caption.contains("1600×1000"));
+        assert!(caption.contains("scale="));
+        assert!(caption.contains("1440×900"));
+        assert!(caption.contains("@eN"));
+        let scale = (click_scale_for_send(1600, 1440.0).unwrap() * 1000.0).round() / 1000.0;
+        assert!(caption.contains(&scale.to_string()));
     }
 
     #[test]
