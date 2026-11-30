@@ -287,6 +287,85 @@ struct InstallRunError {
     log_path: Option<PathBuf>,
 }
 
+/// Node CLIs get a range check before the installer runs. Other agents ship
+/// their own runtime, so this returns nothing for them.
+fn prepare_cli_node<F>(
+    runtime_id: &str,
+    on_progress: &mut F,
+) -> std::result::Result<Option<(String, bool)>, InstallRunError>
+where
+    F: FnMut(InstallProgressEvent),
+{
+    if !matches!(
+        runtime_id,
+        "openclaw" | "pi" | "deepseek-harness" | "claude-code" | "codex"
+    ) {
+        return Ok(None);
+    }
+    let pi_floor = format!(">={}", crate::adapters::PI_NODE_MIN);
+    let dsh_floor = format!(">={}", crate::adapters::DEEPSEEK_HARNESS_NODE_MIN);
+    on_progress(InstallProgressEvent {
+        runtime_id: runtime_id.to_string(),
+        phase: "installing".to_string(),
+        message: "正在准备安装环境".to_string(),
+        percent: 12,
+        input_kind: String::new(),
+    });
+    let mut report = |line: &str, node_pct: u8| {
+        let percent = (10 + u16::from(node_pct) * 40 / 100) as u8;
+        on_progress(InstallProgressEvent {
+            runtime_id: runtime_id.to_string(),
+            phase: "output".to_string(),
+            message: line.to_string(),
+            percent,
+            input_kind: String::new(),
+        });
+    };
+    // OpenClaw keeps its known range, and also the SQLite check, when the
+    // registry cannot be asked. Claude Code and Codex do not refuse the
+    // install just because that query failed.
+    let prepared = match runtime_id {
+        "openclaw" => crate::lifecycle::nodejs::ensure_openclaw_node_with_progress(&mut report)
+            .map(|ensured| (ensured.range, true)),
+        "pi" => crate::lifecycle::nodejs::ensure_package_node_with_progress(
+            crate::adapters::PI_NPM_PACKAGE,
+            Some(pi_floor.as_str()),
+            false,
+            &mut report,
+        )
+        .map(|ensured| (ensured.range, false)),
+        "deepseek-harness" => crate::lifecycle::nodejs::ensure_package_node_with_progress(
+            crate::adapters::DEEPSEEK_HARNESS_NPM_PACKAGE,
+            Some(dsh_floor.as_str()),
+            false,
+            &mut report,
+        )
+        .map(|ensured| (ensured.range, false)),
+        "claude-code" => crate::lifecycle::nodejs::ensure_package_node_with_progress(
+            crate::lifecycle::npm_cli::CLAUDE_NPM_PACKAGE,
+            None,
+            false,
+            &mut report,
+        )
+        .map(|ensured| (ensured.range, false)),
+        "codex" => crate::lifecycle::nodejs::ensure_package_node_with_progress(
+            crate::lifecycle::npm_cli::CODEX_NPM_PACKAGE,
+            None,
+            false,
+            &mut report,
+        )
+        .map(|ensured| (ensured.range, false)),
+        _ => return Ok(None),
+    };
+    match prepared {
+        Ok(pair) => Ok(Some(pair)),
+        Err(error) => Err(InstallRunError {
+            reason: format!("Node.js requirement was not met: {error:#}"),
+            log_path: None,
+        }),
+    }
+}
+
 fn run_rule_install<F>(
     runtime_id: &str,
     update: bool,
@@ -295,59 +374,21 @@ fn run_rule_install<F>(
 where
     F: FnMut(InstallProgressEvent),
 {
-    let command = lifecycle_shell_command(runtime_id, update).ok_or_else(|| InstallRunError {
-        reason: format!("no install command for runtime '{runtime_id}'"),
-        log_path: None,
-    })?;
+    let mut command =
+        lifecycle_shell_command(runtime_id, update).ok_or_else(|| InstallRunError {
+            reason: format!("no install command for runtime '{runtime_id}'"),
+            log_path: None,
+        })?;
 
-    // OpenClaw's official script also installs via npm; without Node it falls
-    // back to Homebrew/winget, which stall behind the GFW.
-    if matches!(
-        runtime_id,
-        "claude-code" | "codex" | "deepseek-harness" | "openclaw" | "pi"
-    ) {
-        on_progress(InstallProgressEvent {
-            runtime_id: runtime_id.to_string(),
-            phase: "installing".to_string(),
-            message: "Checking Node.js / npm…".to_string(),
-            percent: 12,
-            input_kind: String::new(),
-        });
-        if let Err(error) = crate::lifecycle::nodejs::ensure_npm_with_progress(|line, node_pct| {
-            let percent = (10 + u16::from(node_pct) * 40 / 100) as u8;
-            on_progress(InstallProgressEvent {
-                runtime_id: runtime_id.to_string(),
-                phase: "output".to_string(),
-                message: line.to_string(),
-                percent,
-                input_kind: String::new(),
-            });
-        }) {
-            return Err(InstallRunError {
-                reason: format!("Node.js / npm auto-install failed: {error:#}"),
-                log_path: None,
-            });
-        }
-        if runtime_id == "pi" {
-            if let Err(error) = crate::lifecycle::nodejs::ensure_node_at_least_with_progress(
-                crate::adapters::PI_NODE_MIN,
-                |line, node_pct| {
-                    let percent = (10 + u16::from(node_pct) * 40 / 100) as u8;
-                    on_progress(InstallProgressEvent {
-                        runtime_id: runtime_id.to_string(),
-                        phase: "output".to_string(),
-                        message: line.to_string(),
-                        percent,
-                        input_kind: String::new(),
-                    });
-                },
-            ) {
-                return Err(InstallRunError {
-                    reason: format!("Node.js / npm auto-install failed: {error:#}"),
-                    log_path: None,
-                });
-            }
-        }
+    // These CLIs run on Node. Read the package range first. When the Node
+    // already on PATH is outside it, install a private copy and pin it for
+    // this command. The user's nvm, Homebrew, and system Node stay put.
+    if let Some((range, require_sqlite)) = prepare_cli_node(runtime_id, on_progress)? {
+        command = crate::lifecycle::nodejs::command_with_prepared_node(
+            command,
+            Some(&range),
+            require_sqlite,
+        );
     }
 
     on_progress(InstallProgressEvent {

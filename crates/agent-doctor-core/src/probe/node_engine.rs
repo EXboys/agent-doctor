@@ -78,6 +78,136 @@ pub fn minimum_from_range(range: &str) -> Option<String> {
     })
 }
 
+/// Whether `version` is inside an `engines.node` range.
+///
+/// `minimum_from_range` only keeps the floor, so `>=24.16.0 <25 || >=26.1.0`
+/// looks like "24.16 or newer" and would accept Node 25, which this range
+/// rejects. Installers need the hole, the upper bound, and every `||` branch.
+pub fn version_satisfies_range(version: &str, range: &str) -> bool {
+    let version = version.trim().trim_start_matches(['v', 'V']);
+    if version.is_empty() {
+        return false;
+    }
+    range.split("||").any(|alternative| {
+        let tokens = comparator_tokens(alternative);
+        !tokens.is_empty()
+            && tokens
+                .iter()
+                .all(|token| comparator_matches(version, token))
+    })
+}
+
+fn comparator_tokens(alternative: &str) -> Vec<String> {
+    let parts: Vec<&str> = alternative.split_whitespace().collect();
+    let mut tokens = Vec::new();
+    let mut index = 0;
+    while index < parts.len() {
+        let part = parts[index].trim_matches(',');
+        if matches!(part, ">" | "<" | ">=" | "<=" | "=" | "==" | "^" | "~") {
+            if let Some(next) = parts.get(index + 1) {
+                tokens.push(format!("{part}{}", next.trim_matches(',')));
+                index += 2;
+                continue;
+            }
+        }
+        if !part.is_empty() {
+            tokens.push(part.to_string());
+        }
+        index += 1;
+    }
+    tokens
+}
+
+fn comparator_matches(version: &str, token: &str) -> bool {
+    let token = token.trim();
+    if token.is_empty() {
+        return false;
+    }
+    if token == "*" {
+        return true;
+    }
+    if let Some(bound) = token.strip_prefix(">=") {
+        return bound_is_version(bound) && !version_is_older(version, bound);
+    }
+    if let Some(bound) = token.strip_prefix("<=") {
+        return bound_is_version(bound) && !version_is_older(bound, version);
+    }
+    if let Some(bound) = token.strip_prefix('>') {
+        return bound_is_version(bound) && version_is_older(bound, version);
+    }
+    if let Some(bound) = token.strip_prefix('<') {
+        return bound_is_version(bound) && version_is_older(version, bound);
+    }
+    if let Some(bound) = token.strip_prefix('^') {
+        return caret_matches(version, bound);
+    }
+    if let Some(bound) = token.strip_prefix('~') {
+        return tilde_matches(version, bound);
+    }
+    if let Some(bound) = token.strip_prefix("==") {
+        return versions_equal(version, bound);
+    }
+    if let Some(bound) = token.strip_prefix('=') {
+        return versions_equal(version, bound);
+    }
+    bare_version_matches(version, token)
+}
+
+fn bound_is_version(raw: &str) -> bool {
+    parse_semver_floor(raw.trim().trim_start_matches(['v', 'V'])).is_some()
+}
+
+fn versions_equal(version: &str, bound: &str) -> bool {
+    bound_is_version(bound)
+        && !version_is_older(version, bound)
+        && !version_is_older(bound, version)
+}
+
+fn caret_matches(version: &str, bound: &str) -> bool {
+    let Some(parts) = parse_semver_floor(bound.trim().trim_start_matches(['v', 'V'])) else {
+        return false;
+    };
+    if version_is_older(version, bound) {
+        return false;
+    }
+    let ceiling = if parts[0] > 0 {
+        format!("{}.0.0", parts[0] + 1)
+    } else {
+        format!("0.{}.0", parts[1] + 1)
+    };
+    version_is_older(version, &ceiling)
+}
+
+fn tilde_matches(version: &str, bound: &str) -> bool {
+    let Some(parts) = parse_semver_floor(bound.trim().trim_start_matches(['v', 'V'])) else {
+        return false;
+    };
+    if version_is_older(version, bound) {
+        return false;
+    }
+    let ceiling = format!("{}.{}.0", parts[0], parts[1] + 1);
+    version_is_older(version, &ceiling)
+}
+
+/// A bare `18` is `18.x`, a bare `18.2` is `18.2.x`, and `18.2.1` is that exact release.
+fn bare_version_matches(version: &str, bound: &str) -> bool {
+    let bare = bound.trim().trim_start_matches(['v', 'V']);
+    let Some(parts) = parse_semver_floor(bare) else {
+        return false;
+    };
+    let written = bare.split(['-', '+']).next().unwrap_or(bare);
+    let components = written.split('.').filter(|part| !part.is_empty()).count();
+    if version_is_older(version, bound) {
+        return false;
+    }
+    let ceiling = match components {
+        1 => format!("{}.0.0", parts[0] + 1),
+        2 => format!("{}.{}.0", parts[0], parts[1] + 1),
+        _ => return versions_equal(version, bound),
+    };
+    version_is_older(version, &ceiling)
+}
+
 fn parse_semver_floor(raw: &str) -> Option<Vec<u64>> {
     let core = raw.split(['-', '+']).next()?.trim();
     if core.is_empty() || core.starts_with('*') || core.contains('x') || core.contains('X') {
@@ -179,30 +309,50 @@ pub fn probe_node_engine(
         actual.clone(),
         SensitivityLevel::Public,
     ));
+    facts.push(DiagnosticFact::new(
+        format!("{runtime_id}.node.range"),
+        range.clone(),
+        SensitivityLevel::Public,
+    ));
 
     let id = format!("{runtime_id}.node.engine");
-    if version_is_older(&actual, &minimum) {
-        checks.push(ProbeCheck::new(
-            id,
-            "Node.js version",
-            ProbeStatus::Fail,
-            ProbeSeverity::Error,
+    let (ok, message) = engine_verdict(&actual, &minimum, &range);
+    checks.push(ProbeCheck::new(
+        id,
+        "Node.js version",
+        if ok {
+            ProbeStatus::Pass
+        } else {
+            ProbeStatus::Fail
+        },
+        if ok {
+            ProbeSeverity::Info
+        } else {
+            ProbeSeverity::Error
+        },
+        message,
+        SensitivityLevel::Public,
+    ));
+}
+
+/// A floor-only check treats a hole (Node 25 for `>=24.16 <25 || >=26`) as fine.
+fn engine_verdict(actual: &str, minimum: &str, range: &str) -> (bool, String) {
+    if version_satisfies_range(actual, range) {
+        return (true, format!("Node.js {actual} satisfies {range}"));
+    }
+    if version_is_older(actual, minimum) {
+        return (
+            false,
             format!(
                 "Node.js {actual} is older than {minimum}, which this package requires \
                  ({range}); its CLI can exit without starting"
             ),
-            SensitivityLevel::Public,
-        ));
-    } else {
-        checks.push(ProbeCheck::new(
-            id,
-            "Node.js version",
-            ProbeStatus::Pass,
-            ProbeSeverity::Info,
-            format!("Node.js {actual} satisfies {range}"),
-            SensitivityLevel::Public,
-        ));
+        );
     }
+    (
+        false,
+        format!("Node.js {actual} is outside the range this package accepts ({range})"),
+    )
 }
 
 #[cfg(test)]
@@ -223,6 +373,13 @@ mod tests {
     #[test]
     fn bare_major_is_a_floor() {
         assert_eq!(minimum_from_range("18").as_deref(), Some("18.0.0"));
+    }
+
+    #[test]
+    fn a_hole_in_the_range_is_not_a_pass() {
+        let (ok, message) = engine_verdict("25.2.1", "24.16.0", ">=24.16.0 <25 || >=26.1.0");
+        assert!(!ok);
+        assert!(message.contains("outside the range"));
     }
 
     #[test]
@@ -254,5 +411,23 @@ mod tests {
             minimum_from_range(">=24.9.0-rc.1").as_deref(),
             Some("24.9.0")
         );
+    }
+
+    #[test]
+    fn openclaw_range_rejects_node_22_and_the_25_hole() {
+        let range = ">=24.16.0 <25 || >=26.1.0";
+        assert!(!version_satisfies_range("22.19.0", range));
+        assert!(!version_satisfies_range("v24.15.9", range));
+        assert!(version_satisfies_range("24.16.0", range));
+        assert!(version_satisfies_range("v24.22.1", range));
+        assert!(!version_satisfies_range("25.0.0", range));
+        assert!(!version_satisfies_range("25.2.1", range));
+        assert!(!version_satisfies_range("26.0.0", range));
+        assert!(version_satisfies_range("26.1.0", range));
+        assert!(version_satisfies_range("26.12.1", range));
+        assert!(version_satisfies_range(
+            "24.22.1",
+            ">= 24.16.0 < 25 || >= 26.1.0"
+        ));
     }
 }

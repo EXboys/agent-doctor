@@ -40,6 +40,12 @@ if (installFailureSentenceFor("antigravity", desktopOffline) !== t("runtime.inst
   throw new Error(`desktop plus a blocked download should say both, got ${installFailureSentenceFor("antigravity", desktopOffline)}`);
 }
 
+const nodeStopped =
+  "Installation stopped without changing Node.js; run the nvm commands above to continue";
+if (installFailureSentenceFor("openclaw", nodeStopped) !== t("runtime.installFailNode")) {
+  throw new Error(`old Node should say the install environment is not ready, got ${installFailureSentenceFor("openclaw", nodeStopped)}`);
+}
+
 const other = "install script finished but binary still not found on PATH";
 if (installFailureSentenceFor("antigravity", other) !== t("runtime.installFailedExperimental")) {
   throw new Error(`other experimental failures keep the short sentence, got ${installFailureSentenceFor("antigravity", other)}`);

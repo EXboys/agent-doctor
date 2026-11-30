@@ -44,6 +44,28 @@ pub fn openclaw_shell_command(action: OpenClawLifecycleAction) -> String {
     }
 }
 
+/// Keep the Node we just prepared in front of nvm and Homebrew for this one command.
+/// The user's login shell and default Node are not changed.
+pub fn pin_openclaw_node_path(command: String, range: &str) -> String {
+    super::nodejs::command_with_prepared_node(command, Some(range), true)
+}
+
+#[cfg(test)]
+fn prefix_command_with_bindir(bin: &std::path::Path, command: &str) -> String {
+    let raw = bin.display().to_string();
+    if raw.contains(['"', '$', '\n', '\r']) {
+        return command.to_string();
+    }
+    #[cfg(windows)]
+    {
+        format!("set \"PATH={raw};%PATH%\" && {command}")
+    }
+    #[cfg(not(windows))]
+    {
+        format!("export PATH=\"{raw}:$PATH\"; {command}")
+    }
+}
+
 pub fn openclaw_install_shell_command() -> String {
     #[cfg(target_os = "windows")]
     {
@@ -75,7 +97,11 @@ pub fn run_openclaw_doctor_fix() -> Result<()> {
 }
 
 pub fn run_openclaw_lifecycle(action: OpenClawLifecycleAction) -> Result<()> {
-    let command_line = openclaw_shell_command(action);
+    // The user's Node stays put. A private build is prepended only when theirs
+    // is outside the range the official installer accepts.
+    let ensured =
+        super::nodejs::ensure_openclaw_node().context("OpenClaw Node.js runtime was not ready")?;
+    let command_line = pin_openclaw_node_path(openclaw_shell_command(action), &ensured.range);
     run_shell_command(&command_line).with_context(|| {
         format!(
             "OpenClaw {} failed",
@@ -99,6 +125,15 @@ mod tests {
         assert!(cmd.contains("openclaw.ai/install.sh"));
         assert!(cmd.contains("--no-onboard"));
         assert!(cmd.contains("--no-prompt"));
+    }
+
+    #[test]
+    #[cfg(not(target_os = "windows"))]
+    fn node_bindir_is_prepended_without_rewriting_the_installer() {
+        let cmd =
+            prefix_command_with_bindir(std::path::Path::new("/opt/node/bin"), "bash -c 'true'");
+        assert!(cmd.starts_with("export PATH=\"/opt/node/bin:$PATH\"; "));
+        assert!(cmd.contains("bash -c 'true'"));
     }
 
     #[test]

@@ -30,9 +30,10 @@ use crate::repair::{SkippedRepairAction, SuggestedRepair};
 use agent_doctor_core::adapters::util::home_join;
 use agent_doctor_core::adapters::CodexAdapter;
 use agent_doctor_core::lifecycle::{
-    ensure_node_at_least, run_claude_code_lifecycle, run_codex_lifecycle, run_cursor_lifecycle,
-    run_qoder_lifecycle, run_workbuddy_lifecycle, run_zcode_lifecycle, CursorLifecycleAction,
-    NpmCliLifecycleAction, QoderLifecycleAction, WorkbuddyLifecycleAction, ZcodeLifecycleAction,
+    ensure_node_satisfying_range, run_claude_code_lifecycle, run_codex_lifecycle,
+    run_cursor_lifecycle, run_qoder_lifecycle, run_workbuddy_lifecycle, run_zcode_lifecycle,
+    CursorLifecycleAction, NpmCliLifecycleAction, QoderLifecycleAction, WorkbuddyLifecycleAction,
+    ZcodeLifecycleAction,
 };
 use agent_doctor_core::probe::{ProbeStatus, RuntimeProbeReport};
 use agent_doctor_core::setup::{
@@ -175,20 +176,31 @@ pub(crate) const CODEX_RULES: &[Rule] = &[
     },
 ];
 
-/// Install a Node new enough for `runtime_id`, using the floor the probe
-/// measured from the installed package's `engines.node`. Absent the fact the
-/// rule would not have fired, so there is nothing to do.
+/// Install a Node inside the range the probe measured. A floor alone would
+/// leave a version that sits in a hole (Node 25 for a range that skips 25).
 fn ensure_runtime_node(probe: &RuntimeProbeReport, runtime_id: &str) -> Result<Option<PathBuf>> {
-    let key = format!("{runtime_id}.node.required");
-    let Some(minimum) = probe
-        .facts
-        .iter()
-        .find(|f| f.key == key)
-        .map(|f| f.value.clone())
-    else {
+    let Some(range) = node_range_fact(probe, runtime_id) else {
         return Ok(None);
     };
-    ensure_node_at_least(&minimum).map(|_| None)
+    ensure_node_satisfying_range(&range).map(|_| None)
+}
+
+fn node_range_fact(probe: &RuntimeProbeReport, runtime_id: &str) -> Option<String> {
+    let range_key = format!("{runtime_id}.node.range");
+    if let Some(range) = probe
+        .facts
+        .iter()
+        .find(|fact| fact.key == range_key)
+        .map(|fact| fact.value.clone())
+    {
+        return Some(range);
+    }
+    let floor_key = format!("{runtime_id}.node.required");
+    probe
+        .facts
+        .iter()
+        .find(|fact| fact.key == floor_key)
+        .map(|fact| format!(">={}", fact.value))
 }
 
 /// Rule tables for a mode-wired CLI: (before the mode rewire, after it).

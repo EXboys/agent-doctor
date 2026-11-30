@@ -205,6 +205,7 @@ export const en = {
     "runtime.installOkClaude": "Installed. The first time you use it, you still need to sign in.",
     "runtime.installOkCodex": "Installed. The first time you use it, you still need to sign in.",
     "runtime.installFailNetwork": "Could not reach the install address. Check the network, then tap Install again.",
+    "runtime.installFailNode": "The install environment is not ready yet. Tap Install again.",
     "runtime.installWireNext": "Next: open Provider, save address and key, then come back to diagnose and repair.",
     "runtime.wireRuntime": "Rewrite service address only",
     "runtime.wireRuntimeHint": "Advanced: re-apply Personal/Team address without running full Repair.",

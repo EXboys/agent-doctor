@@ -69,8 +69,14 @@ fn release_core(version: &str) -> Vec<u64> {
 }
 
 pub fn run_deepseek_harness_lifecycle(action: DeepSeekHarnessLifecycleAction) -> Result<()> {
-    crate::lifecycle::nodejs::ensure_npm()
-        .context("Node.js / npm is required to install DeepSeek Harness")?;
+    let floor = format!(">={}", crate::adapters::DEEPSEEK_HARNESS_NODE_MIN);
+    crate::lifecycle::nodejs::ensure_package_node_with_progress(
+        DEEPSEEK_HARNESS_NPM_PACKAGE,
+        Some(&floor),
+        false,
+        |_, _| {},
+    )
+    .context("Node.js / npm is required to install DeepSeek Harness")?;
     let active = resolve_active_npm_prefix("dsh")?;
     let package = format!("{DEEPSEEK_HARNESS_NPM_PACKAGE}@{DEEPSEEK_HARNESS_VERSION}");
     let prefix = if active.prefix.as_os_str().is_empty() {

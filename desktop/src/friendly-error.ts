@@ -49,7 +49,22 @@ export function installFailureSentence(detail: string): string {
   if (installLooksLikeNetwork(detail)) {
     return t("runtime.installFailNetwork");
   }
+  if (installLooksLikeNodeRuntime(detail)) {
+    return t("runtime.installFailNode");
+  }
   return t("runtime.installFailed");
+}
+
+/** Official installers refuse the Node already on the computer. */
+function installLooksLikeNodeRuntime(detail: string): boolean {
+  const lower = detail.toLowerCase();
+  return (
+    /installation stopped without changing node/.test(lower) ||
+    /active node\.js must be/.test(lower) ||
+    /does not meet openclaw's node/.test(lower) ||
+    /node\.js requirement/.test(lower) ||
+    /node\.js .+ (must be|too old|older than)/.test(lower)
+  );
 }
 
 /** Experimental agents fail often. Mainland products are not a network problem. */

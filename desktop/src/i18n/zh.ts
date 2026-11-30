@@ -207,6 +207,7 @@ export const zh = {
     "runtime.installOkClaude": "已装好。第一次用还要登录。",
     "runtime.installOkCodex": "已装好。第一次用还要登录。",
     "runtime.installFailNetwork": "连不上安装地址。请检查网络后再点一次安装。",
+    "runtime.installFailNode": "安装环境还没备好。再点一次安装。",
     "runtime.installWireNext": "下一步：打开「服务商」填好地址和密钥，再回来诊断并修好。",
     "runtime.wireRuntime": "只重写服务地址",
     "runtime.wireRuntimeHint": "高级：只重写个人/团队服务地址，不跑完整修复。",

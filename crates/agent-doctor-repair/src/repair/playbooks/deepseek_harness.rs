@@ -3,7 +3,7 @@ use anyhow::Result;
 use crate::repair::SuggestedRepair;
 use agent_doctor_core::adapters::{DEEPSEEK_HARNESS_NODE_MIN, DEEPSEEK_HARNESS_VERSION};
 use agent_doctor_core::lifecycle::{
-    ensure_node_at_least, run_deepseek_harness_lifecycle, DeepSeekHarnessLifecycleAction,
+    ensure_node_satisfying_range, run_deepseek_harness_lifecycle, DeepSeekHarnessLifecycleAction,
 };
 use agent_doctor_core::probe::{ProbeStatus, RuntimeProbeReport};
 
@@ -43,9 +43,12 @@ pub(crate) const DEEPSEEK_HARNESS_RULES: &[Rule] = &[
         check: CheckMatch::Is("deepseek-harness.node.engine", ProbeStatus::Fail),
         versions: Versions::ANY,
         fix: Fix::Auto(|probe| {
-            let minimum = fact_value(probe, "deepseek-harness.node.required")
-                .unwrap_or_else(|| DEEPSEEK_HARNESS_NODE_MIN.to_string());
-            ensure_node_at_least(&minimum).map(|_| None)
+            let range = fact_value(probe, "deepseek-harness.node.range").unwrap_or_else(|| {
+                let minimum = fact_value(probe, "deepseek-harness.node.required")
+                    .unwrap_or_else(|| DEEPSEEK_HARNESS_NODE_MIN.to_string());
+                format!(">={minimum}")
+            });
+            ensure_node_satisfying_range(&range).map(|_| None)
         }),
     },
     Rule {
