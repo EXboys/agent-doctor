@@ -50,20 +50,13 @@ pub fn pin_openclaw_node_path(command: String, range: &str) -> String {
     super::nodejs::command_with_prepared_node(command, Some(range), true)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_os = "windows")))]
 fn prefix_command_with_bindir(bin: &std::path::Path, command: &str) -> String {
     let raw = bin.display().to_string();
     if raw.contains(['"', '$', '\n', '\r']) {
         return command.to_string();
     }
-    #[cfg(windows)]
-    {
-        format!("set \"PATH={raw};%PATH%\" && {command}")
-    }
-    #[cfg(not(windows))]
-    {
-        format!("export PATH=\"{raw}:$PATH\"; {command}")
-    }
+    format!("export PATH=\"{raw}:$PATH\"; {command}")
 }
 
 pub fn openclaw_install_shell_command() -> String {
