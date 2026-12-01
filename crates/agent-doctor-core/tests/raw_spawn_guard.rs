@@ -53,6 +53,71 @@ fn creation_flags_stay_in_their_sanctioned_files() {
     );
 }
 
+/// Windows console utilities (`cmdkey`, `taskkill`, `hostname`, `tar`, `where`,
+/// `reg`, `netstat`, `schtasks`) flash a black terminal window whenever a GUI
+/// process spawns them directly — even with `// raw-spawn-ok`. Route them
+/// through `exec::run_output` / `exec::kill_process_tree` instead.
+#[test]
+fn windows_console_utilities_never_bypass_exec_helper() {
+    const FORBIDDEN_RAW_TOOLS: &[&str] = &[
+        "Command::new(\"cmdkey\")",
+        "Command::new(\"taskkill\")",
+        "Command::new(\"hostname\")",
+        "Command::new(\"tar\")",
+        "Command::new(\"where\")",
+        "Command::new(\"reg\")",
+        "Command::new(\"netstat\")",
+        "Command::new(\"schtasks\")",
+    ];
+    let mut offenders = Vec::new();
+    for src in &guarded_sources() {
+        forbidden_tool_visit(src, FORBIDDEN_RAW_TOOLS, &mut offenders);
+    }
+    assert!(
+        offenders.is_empty(),
+        "Windows console utility spawned via raw Command::new (paints a black \
+         window even when marked raw-spawn-ok). Use exec::run_output or \
+         exec::kill_process_tree:\n{}",
+        offenders.join("\n")
+    );
+}
+
+fn forbidden_tool_visit(dir: &Path, patterns: &[&str], offenders: &mut Vec<String>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            forbidden_tool_visit(&path, patterns, offenders);
+            continue;
+        }
+        if path.extension().and_then(|ext| ext.to_str()) != Some("rs") {
+            continue;
+        }
+        if path.ends_with("exec/process.rs") {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let body = match text.find("#[cfg(test)]") {
+            Some(index) => &text[..index],
+            None => text.as_str(),
+        };
+        for (number, line) in body.lines().enumerate() {
+            if line.trim_start().starts_with("//") {
+                continue;
+            }
+            for pat in patterns {
+                if line.contains(pat) {
+                    offenders.push(format!("{}:{} spawns {pat}", path.display(), number + 1));
+                }
+            }
+        }
+    }
+}
+
 fn guarded_sources() -> Vec<PathBuf> {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     // core plus the prompt crate that was split out of it: prompt_session
@@ -69,10 +134,6 @@ fn guarded_sources() -> Vec<PathBuf> {
             .join("../agent-doctor-prompt/src")
             .canonicalize()
             .expect("agent-doctor-prompt/src next to agent-doctor-core"),
-        manifest
-            .join("../agent-doctor-proxy/src")
-            .canonicalize()
-            .expect("agent-doctor-proxy/src next to agent-doctor-core"),
         manifest
             .join("../agent-doctor-proxy/src")
             .canonicalize()

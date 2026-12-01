@@ -57,7 +57,7 @@ impl ShellScriptLifecycle {
         {
             let _ = bash_args;
             format!(
-                r#"powershell -NoProfile -ExecutionPolicy Bypass -Command "irm {} | iex""#,
+                r#"powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ProgressPreference = 'SilentlyContinue'; irm {} | iex""#,
                 (self.windows_irm_arg)()
             )
         }

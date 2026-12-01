@@ -8,7 +8,7 @@ use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread;
@@ -17,9 +17,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
-use agent_doctor_core::exec::command_for_path;
-#[cfg(unix)]
-use agent_doctor_core::exec::run_output;
+use agent_doctor_core::exec::{command_for_path, run_output, SHORT_PROBE_TIMEOUT};
 use agent_doctor_core::lifecycle::{use_china_mirrors, GITHUB_MIRROR_PREFIX};
 use agent_doctor_core::setup::upsert_local_cluster_provider;
 
@@ -563,18 +561,20 @@ where
 
 fn extract_archive(archive: &Path, dest: &Path) -> Result<()> {
     let name = archive.file_name().and_then(|s| s.to_str()).unwrap_or("");
-    let mut cmd = Command::new("tar"); // raw-spawn-ok
-    if name.ends_with(".zip") {
-        cmd.arg("-xf");
+    let flag = if name.ends_with(".zip") {
+        "-xf"
     } else {
-        cmd.arg("-xzf");
-    }
-    let output = cmd
-        .arg(archive)
-        .arg("-C")
-        .arg(dest)
-        .output()
-        .context("无法解压 llama.cpp。")?;
+        "-xzf"
+    };
+    let archive_str = archive.to_string_lossy();
+    let dest_str = dest.to_string_lossy();
+    let output = run_output(
+        "tar",
+        &[flag, &archive_str, "-C", &dest_str],
+        Duration::from_secs(120),
+    )
+    .map_err(|err| anyhow::anyhow!("{err}"))
+    .context("无法解压 llama.cpp。")?;
     if !output.status.success() {
         bail!("解压 llama.cpp 失败。");
     }
@@ -840,9 +840,7 @@ fn reap_pid_file(name: &str) {
         }
         #[cfg(windows)]
         {
-            let _ = Command::new("taskkill") // raw-spawn-ok
-                .args(["/PID", &pid.to_string(), "/T", "/F"])
-                .output();
+            agent_doctor_core::exec::kill_process_tree(pid);
         }
     }
     let _ = fs::remove_file(path);
@@ -906,9 +904,15 @@ fn peer_info_body() -> String {
 }
 
 fn machine_name() -> String {
-    let output = Command::new("hostname") // raw-spawn-ok
-        .stdin(Stdio::null())
-        .output();
+    if let Some(env_name) = ["COMPUTERNAME", "HOSTNAME"]
+        .into_iter()
+        .find_map(|key| std::env::var(key).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    {
+        return env_name.chars().take(64).collect();
+    }
+    let output = run_output("hostname", &[], SHORT_PROBE_TIMEOUT);
     let name = output
         .ok()
         .filter(|out| out.status.success())
@@ -921,7 +925,7 @@ fn machine_name() -> String {
 fn spawn_sleep_guard(pid: u32) -> Option<Child> {
     #[cfg(target_os = "macos")]
     {
-        Command::new("/usr/bin/caffeinate") // raw-spawn-ok
+        std::process::Command::new("/usr/bin/caffeinate") // raw-spawn-ok
             .args(["-i", "-w", &pid.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())

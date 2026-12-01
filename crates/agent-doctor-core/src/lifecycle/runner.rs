@@ -212,9 +212,20 @@ where
     let mut command = {
         use std::os::windows::process::CommandExt;
         let mut command = Command::new("cmd"); // raw-spawn-ok
-        command
-            .args(["/C", command_line])
-            .creation_flags(install_creation_flags());
+                                               // `Command::args` escapes inner quotes with `\"` (MSVCRT convention),
+                                               // which `cmd.exe` does not understand — breaking `set "PATH=…"` and
+                                               // `powershell -Command "…"`. `/D` skips registry AutoRun hooks and
+                                               // `/S /C "<raw>"` makes `cmd.exe` strip only the outer pair of quotes.
+        if !command_line.contains(['\r', '\n']) {
+            command
+                .arg("/D")
+                .arg("/S")
+                .arg("/C")
+                .raw_arg(format!("\"{command_line}\""));
+        } else {
+            command.args(["/D", "/C", command_line]);
+        }
+        command.creation_flags(install_creation_flags());
         command
     };
 
@@ -319,9 +330,11 @@ fn looks_like_npm_install(command_line: &str) -> bool {
     let lower = command_line.to_ascii_lowercase();
     lower.contains("npm install")
         || lower.contains("npm uninstall")
-        // OpenClaw's npm install hides inside the downloaded official script,
-        // so match the script URL to give it the heartbeat and fetch tuning.
+        // OpenClaw's npm install hides inside the downloaded official script
+        // (plain URL on Unix, `-EncodedCommand` payload on Windows), so match
+        // both to give it the heartbeat and fetch tuning.
         || lower.contains("openclaw.ai/install")
+        || command_line.contains(&super::openclaw::windows_install_shell_command())
 }
 
 /// Make long npm installs visible and ignore host-injected npm knobs (e.g. Cursor `devdir`).

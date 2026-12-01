@@ -1,7 +1,4 @@
 use std::fs;
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
-use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result as AnyhowResult};
@@ -289,14 +286,12 @@ pub(crate) fn restart_openclaw_gateway_for_key_sync() -> AnyhowResult<String> {
     #[cfg(not(target_os = "macos"))]
     {
         let openclaw = which_openclaw().context("openclaw binary not found on PATH")?;
-        let output = run_command_with_timeout(
-            crate::exec::command_for_path(&openclaw)
-                .args(["gateway", "restart"])
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped()),
-            Duration::from_secs(6),
-        )
-        .with_context(|| format!("failed to run `{} gateway restart`", openclaw.display()))?;
+        let output =
+            crate::exec::run_output(&openclaw, &["gateway", "restart"], Duration::from_secs(6))
+                .map_err(|err| anyhow::anyhow!("{err}"))
+                .with_context(|| {
+                    format!("failed to run `{} gateway restart`", openclaw.display())
+                })?;
         if output.status.success() {
             return Ok("restarted OpenClaw gateway (reload env key)".into());
         }
@@ -317,9 +312,7 @@ pub(crate) fn restart_openclaw_gateway_for_key_sync() -> AnyhowResult<String> {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn restart_openclaw_via_launchctl() -> AnyhowResult<String> {
-    let uid = Command::new("id") // raw-spawn-ok
-        .arg("-u")
-        .output()
+    let uid = crate::exec::run_output("id", &["-u"], crate::exec::SHORT_PROBE_TIMEOUT)
         .ok()
         .filter(|o| o.status.success())
         .and_then(|o| String::from_utf8(o.stdout).ok())
@@ -327,17 +320,16 @@ pub(crate) fn restart_openclaw_via_launchctl() -> AnyhowResult<String> {
         .filter(|s| !s.is_empty())
         .context("could not resolve user id for launchctl")?;
     let label = format!("gui/{uid}/ai.openclaw.gateway");
-    let output = run_command_with_timeout(
-        Command::new("launchctl") // raw-spawn-ok
-            .args(["kickstart", "-k", &label])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped()),
+    let output = crate::exec::run_output(
+        "launchctl",
+        &["kickstart", "-k", &label],
         Duration::from_secs(4),
     )
+    .map_err(|err| anyhow::anyhow!("{err}"))
     .with_context(|| format!("launchctl kickstart {label}"))?;
     if output.status.success() {
         // Brief settle so subsequent probe is less flaky.
-        thread::sleep(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(200));
         return Ok(format!(
             "restarted OpenClaw gateway via launchctl ({label})"
         ));
@@ -349,34 +341,6 @@ pub(crate) fn restart_openclaw_via_launchctl() -> AnyhowResult<String> {
     ))
 }
 
-pub(crate) fn run_command_with_timeout(
-    command: &mut Command,
-    timeout: Duration,
-) -> AnyhowResult<std::process::Output> {
-    let child = command.spawn().context("failed to spawn process")?;
-    let pid = child.id();
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
-    });
-    match rx.recv_timeout(timeout) {
-        Ok(Ok(output)) => Ok(output),
-        Ok(Err(err)) => Err(err).context("failed waiting for process"),
-        Err(_) => {
-            let _ = Command::new("kill") // raw-spawn-ok
-                .arg("-TERM")
-                .arg(pid.to_string())
-                .output();
-            thread::sleep(Duration::from_millis(200));
-            let _ = Command::new("kill") // raw-spawn-ok
-                .arg("-KILL")
-                .arg(pid.to_string())
-                .output();
-            anyhow::bail!("timed out after {}s", timeout.as_secs());
-        }
-    }
-}
-
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn which_openclaw() -> Option<std::path::PathBuf> {
     if let Ok(path) = std::env::var("OPENCLAW_BIN") {
@@ -385,21 +349,7 @@ pub(crate) fn which_openclaw() -> Option<std::path::PathBuf> {
             return Some(p);
         }
     }
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        let candidate = dir.join("openclaw");
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let brew = std::path::PathBuf::from("/opt/homebrew/bin/openclaw");
-        if brew.is_file() {
-            return Some(brew);
-        }
-    }
-    None
+    crate::adapters::util::find_binary("openclaw")
 }
 
 /// Ensure OpenClaw local gateway can accept `openclaw tui` clients.

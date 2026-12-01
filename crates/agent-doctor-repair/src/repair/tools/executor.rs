@@ -647,7 +647,7 @@ fn run_shell(command_line: &str) -> Result<std::process::Output> {
         .context("failed to start bash")?;
 
     #[cfg(windows)]
-    let output = agent_doctor_core::exec::run_output("cmd", &["/C", command_line], timeout)
+    let output = agent_doctor_core::exec::run_output("cmd", &["/D", "/C", command_line], timeout)
         .map_err(|err| anyhow::anyhow!("{err}"))
         .context("failed to start cmd")?;
 

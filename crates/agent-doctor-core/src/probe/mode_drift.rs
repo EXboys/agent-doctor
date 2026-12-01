@@ -5,6 +5,7 @@
 //! - `runtime.model_unroutable` — bare `default` / empty model under team mode
 
 use std::fs;
+#[cfg(unix)]
 use std::process::Command;
 
 use crate::adapter::RuntimeAdapter;
@@ -395,6 +396,7 @@ fn read_service_env_openai_key(path: &std::path::Path) -> Option<String> {
     None
 }
 
+#[cfg(unix)]
 fn read_openclaw_gateway_process_key() -> Option<String> {
     let output = Command::new("pgrep") // raw-spawn-ok
         .args(["-f", "openclaw/dist/index.js gateway"])
@@ -423,6 +425,11 @@ fn read_openclaw_gateway_process_key() -> Option<String> {
             }
         }
     }
+    None
+}
+
+#[cfg(not(unix))]
+fn read_openclaw_gateway_process_key() -> Option<String> {
     None
 }
 

@@ -187,7 +187,7 @@ fn build_command(program: &Path, args: &[&str]) -> Command {
             .to_ascii_lowercase();
         if ext == "cmd" || ext == "bat" {
             let mut cmd = Command::new("cmd");
-            cmd.arg("/C").arg(program).args(args);
+            cmd.args(["/D", "/C"]).arg(program).args(args);
             return cmd;
         }
     }
@@ -307,14 +307,14 @@ fn read_cmd_text(path: &Path) -> Option<String> {
     String::from_utf8(bytes.to_vec()).ok()
 }
 
-/// npm `cmd-shim`: the batch file's job is `node.exe` plus a `.js` entry.
+/// npm `cmd-shim` or CLI wrapper: the batch file's job is `node.exe` plus a `.js`
+/// entry (either `%~dp0`-relative or an absolute path as in OpenClaw's wrapper).
 /// The node is resolved absolutely by [`resolve_shim_node`], so a truncated
 /// PATH cannot break the launch.
 fn npm_shim_launch(cmd_path: &Path) -> Option<(PathBuf, PathBuf)> {
     let text = read_cmd_text(cmd_path)?;
     let dir = cmd_path.parent()?;
-    let rel = npm_shim_script_rel(&text)?;
-    let script = resolve_under(dir, &rel);
+    let script = npm_shim_script_path(&text, dir)?;
     let ext = script
         .extension()
         .and_then(|e| e.to_str())
@@ -385,6 +385,24 @@ fn well_known_node_dirs() -> Vec<PathBuf> {
     {
         Vec::new()
     }
+}
+
+fn npm_shim_script_path(text: &str, dir: &Path) -> Option<PathBuf> {
+    if let Some(rel) = npm_shim_script_rel(text) {
+        return Some(resolve_under(dir, &rel));
+    }
+    // Wrapper shims (e.g. OpenClaw's `~/.local/bin/openclaw.cmd`) invoke
+    // `node "C:\…\dist\entry.js" %*` with a direct path instead of `%~dp0`.
+    for line in text.lines().filter(|line| line.contains("%*")) {
+        for token in quoted_tokens(line) {
+            if !token.contains('%') && is_js_entry(token) {
+                if let Some(resolved) = resolve_shim_token(dir, token) {
+                    return Some(resolved);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn npm_shim_script_rel(text: &str) -> Option<String> {
@@ -916,6 +934,26 @@ mod tests {
         let (node, launched) = npm_shim_launch(&cmd).expect("shim");
         assert_eq!(node, temp.path().join("node.exe"));
         assert_eq!(launched, script);
+    }
+
+    #[test]
+    fn absolute_js_wrapper_shim_launches_node_directly() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let entry = temp.path().join("openclaw").join("dist").join("entry.js");
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        std::fs::write(&entry, "console.log('2026.11.13')\n").unwrap();
+        let bin_dir = temp.path().join(".local").join("bin");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        let cmd = bin_dir.join("openclaw.cmd");
+        std::fs::write(
+            &cmd,
+            format!("@echo off\r\nnode \"{}\" %*\r\n", entry.display()),
+        )
+        .unwrap();
+
+        let (_, launched) = npm_shim_launch(&cmd).expect("absolute wrapper shim");
+        assert_eq!(launched, entry);
+        assert!(!skips_version_probe(&cmd));
     }
 
     #[test]

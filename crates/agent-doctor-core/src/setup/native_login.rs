@@ -728,6 +728,7 @@ fn spawn_agy_login(binary: &Path) -> Result<()> {
     let started = Instant::now();
     loop {
         drain_macos_login_open_shim(open_shim.as_ref(), &opened);
+        clear_macos_keychain_cache();
         if agy_logged_in() {
             wait_for_login_exit(&mut child);
             return Ok(());
@@ -1821,7 +1822,7 @@ fn logged_in(runtime_id: &str) -> bool {
     }
 }
 
-#[cfg(all(target_os = "macos", not(test)))]
+#[cfg(all(any(target_os = "macos", target_os = "windows"), not(test)))]
 fn keychain_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, (Instant, bool)>>
 {
     use std::collections::HashMap;
@@ -1830,14 +1831,14 @@ fn keychain_cache() -> &'static std::sync::Mutex<std::collections::HashMap<Strin
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-#[cfg(all(target_os = "macos", not(test)))]
+#[cfg(all(any(target_os = "macos", target_os = "windows"), not(test)))]
 fn clear_macos_keychain_cache() {
     if let Ok(mut guard) = keychain_cache().lock() {
         guard.clear();
     }
 }
 
-#[cfg(not(all(target_os = "macos", not(test))))]
+#[cfg(not(all(any(target_os = "macos", target_os = "windows"), not(test))))]
 fn clear_macos_keychain_cache() {}
 
 #[cfg(all(target_os = "macos", not(test)))]
@@ -1922,20 +1923,45 @@ fn agy_keyring_present() -> bool {
     }
     #[cfg(target_os = "windows")]
     {
-        let Ok(output) = std::process::Command::new("cmdkey") // raw-spawn-ok
-            .arg("/list")
-            .output()
-        else {
-            return false;
-        };
-        let text = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
-        text.contains(AGY_KEYRING_SERVICE) && text.contains(AGY_KEYRING_ACCOUNT)
+        #[cfg(not(test))]
+        {
+            let key = format!("{AGY_KEYRING_SERVICE}:{AGY_KEYRING_ACCOUNT}");
+            let cache = keychain_cache();
+            if let Ok(guard) = cache.lock() {
+                if let Some((at, present)) = guard.get(&key) {
+                    if at.elapsed() < Duration::from_secs(5) {
+                        return *present;
+                    }
+                }
+            }
+            let present = windows_cmdkey_has_agy();
+            if let Ok(mut guard) = cache.lock() {
+                guard.insert(key, (Instant::now(), present));
+            }
+            present
+        }
+        #[cfg(test)]
+        {
+            windows_cmdkey_has_agy()
+        }
     }
     #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     false
 }
 
+#[cfg(target_os = "windows")]
+fn windows_cmdkey_has_agy() -> bool {
+    let Ok(output) =
+        crate::exec::run_output("cmdkey", &["/list"], crate::exec::SHORT_PROBE_TIMEOUT)
+    else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
+    text.contains(AGY_KEYRING_SERVICE) && text.contains(AGY_KEYRING_ACCOUNT)
+}
+
 fn forget_agy_keyring() {
+    clear_macos_keychain_cache();
     #[cfg(target_os = "macos")]
     {
         let _ = std::process::Command::new("security") // raw-spawn-ok
@@ -1968,12 +1994,11 @@ fn forget_agy_keyring() {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = std::process::Command::new("cmdkey") // raw-spawn-ok
-            .arg("/delete:gemini:antigravity")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = crate::exec::run_output(
+            "cmdkey",
+            &["/delete:gemini:antigravity"],
+            crate::exec::SHORT_PROBE_TIMEOUT,
+        );
     }
 }
 
