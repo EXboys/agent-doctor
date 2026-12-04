@@ -515,7 +515,7 @@ export const zh = {
     "chat.settingsChannelClosed": "已关闭",
     "chat.settingsChannelSignedOut": "还没登录，不会连接",
     "chat.settingsTranscript": "同步会话到手机",
-    "chat.settingsTranscriptHint": "把这台电脑的会话内容上传到官网，手机登录同一账号即可看到全部对话。默认关闭；关闭会停止上传并清除云端副本。",
+    "chat.settingsTranscriptHint": "把这台电脑的会话内容上传到官网，手机登录同一账号即可看到全部对话。默认开启；关闭会停止上传并清除云端副本。",
     "chat.settingsTranscriptSwitch": "同步会话到手机",
     "chat.settingsTranscriptOn": "上传中",
     "chat.settingsTranscriptOff": "未开启",

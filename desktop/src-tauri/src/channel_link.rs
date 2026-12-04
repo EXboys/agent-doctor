@@ -623,7 +623,12 @@ pub fn teamups_channel_chats_command(
                 .unwrap_or_else(|| serde_json::Value::Array(Vec::new())),
         )
     };
-    let frame = json!({ "type": "chats", "chats": list, "projects": projects }).to_string();
+    // 手机据此区分「电脑没开同步」和「电脑太旧」：开关状态跟着快照走，
+    // 开关切换时会重发快照，手机上的提示能即时跟上。
+    let transcript = teamups_transcript_sync_enabled().unwrap_or(false);
+    let frame =
+        json!({ "type": "chats", "chats": list, "projects": projects, "transcript": transcript })
+            .to_string();
     let Some(outbound) = app.try_state::<Outbound>() else {
         return Ok(());
     };

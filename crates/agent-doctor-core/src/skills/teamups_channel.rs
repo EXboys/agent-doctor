@@ -99,11 +99,12 @@ const TRANSCRIPT_ENABLED_KEY: &str = "teamups_transcript_sync_enabled";
 const TRANSCRIPT_CLEAR_PENDING_KEY: &str = "teamups_transcript_clear_pending";
 
 /// Whether this computer may upload its own (desktop-local) chat transcripts
-/// so the phone can read them. Default is off: uploading conversation content
-/// is the user's explicit choice, separate from keeping the line open.
+/// so the phone can read them. Default is on: the task panel on the phone is
+/// a product surface, and the panel stays blind to this computer without the
+/// uploads. Turning it off stops uploads and wipes the cloud copy.
 pub fn teamups_transcript_sync_enabled() -> Result<bool> {
     let store = open_settings_store()?;
-    Ok(store.meta_get(TRANSCRIPT_ENABLED_KEY)?.as_deref() == Some("1"))
+    Ok(store.meta_get(TRANSCRIPT_ENABLED_KEY)?.as_deref() != Some("0"))
 }
 
 pub fn set_teamups_transcript_sync_enabled(on: bool) -> Result<()> {

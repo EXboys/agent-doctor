@@ -515,7 +515,7 @@ export const en = {
     "chat.settingsChannelClosed": "Off",
     "chat.settingsChannelSignedOut": "Not signed in",
     "chat.settingsTranscript": "Sync chats to phone",
-    "chat.settingsTranscriptHint": "Upload this computer's chat content to the site so your phone, signed into the same account, can read every conversation. Off by default; turning it off stops uploads and wipes the cloud copy.",
+    "chat.settingsTranscriptHint": "Upload this computer's chat content to the site so your phone, signed into the same account, can read every conversation. On by default; turning it off stops uploads and wipes the cloud copy.",
     "chat.settingsTranscriptSwitch": "Sync chats to phone",
     "chat.settingsTranscriptOn": "Uploading",
     "chat.settingsTranscriptOff": "Off",

@@ -709,7 +709,8 @@ function bootChatTail(): void {
     transcriptEnabled = on;
     setDeskTranscriptEnabled(on);
     paintTranscript();
-    if (on) publishPhoneChats();
+    // 开与关都重发快照：开关状态随 chats 帧上报，手机上的提示要即时跟上。
+    publishPhoneChats();
     void teamupsChannelSetTranscriptEnabled(on).catch(() => {
       transcriptEnabled = !on;
       setDeskTranscriptEnabled(transcriptEnabled);
