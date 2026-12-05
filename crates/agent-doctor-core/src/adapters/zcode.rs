@@ -557,10 +557,14 @@ mod tests {
                 })
                 .collect();
             assert!(envs.contains(&("ELECTRON_RUN_AS_NODE".to_string(), Some("1".to_string()))));
-            assert!(envs.contains(&(
-                "ZCODE_BUILTIN_PROVIDER_CONFIG_FILE".to_string(),
-                Some(builtin.to_string_lossy().into_owned())
-            )));
+            // Windows `Path::join` keeps `/` from a single relative string, but
+            // rebuilds this file with `\`. Compare components so both forms match.
+            let configured = envs
+                .iter()
+                .find(|(key, _)| key == "ZCODE_BUILTIN_PROVIDER_CONFIG_FILE")
+                .and_then(|(_, value)| value.as_deref())
+                .map(Path::new);
+            assert_eq!(configured, Some(builtin.as_path()));
         });
     }
 
