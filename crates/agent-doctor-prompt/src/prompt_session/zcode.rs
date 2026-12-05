@@ -27,7 +27,7 @@ use super::{
     next_session_id, PromptSessionCancel, PromptSessionEvent, PromptSessionOptions,
     PromptSessionReport, PromptSessionStatus, MAX_TIMEOUT_SEC, MIN_TIMEOUT_SEC,
 };
-use agent_doctor_core::adapters::{locate_zcode_headless, zcode_bundled_provider_config};
+use agent_doctor_core::adapters::{locate_zcode_headless, zcode_headless_command};
 use agent_doctor_core::session_env::{
     format_command_display, overlay_uses_native_account, scrub_subscription_gateway_env,
 };
@@ -231,10 +231,6 @@ fn is_zcode_refresh_note(line: &str) -> bool {
     trimmed.starts_with("ZCode Built-in ") && !trimmed.contains("刷新失败")
 }
 
-fn bundled_provider_config(script: &Path) -> Option<std::path::PathBuf> {
-    zcode_bundled_provider_config(script)
-}
-
 /// ZCode session ids are `sess_…`. A bare UUID belongs to Claude.
 fn zcode_resume_id(raw: Option<&str>) -> Option<&str> {
     raw.map(str::trim)
@@ -255,18 +251,8 @@ fn build_zcode_command(
     } else {
         locate_zcode_headless().ok_or_else(|| anyhow::Error::msg(ZCODE_MISSING))?
     };
-    let mut cmd = agent_doctor_core::exec::command_for_path(&launch.program);
+    let mut cmd = zcode_headless_command(&launch);
     scrub_subscription_gateway_env(&mut cmd);
-    cmd.env("NO_COLOR", "1").env("FORCE_COLOR", "0");
-    if let Some(script) = &launch.script {
-        cmd.env("ELECTRON_RUN_AS_NODE", "1");
-        cmd.arg(script);
-        // The bundled script looks next to itself, then five folders up. A desktop
-        // install keeps this file at Contents/Resources/config/provider instead.
-        if let Some(builtin) = bundled_provider_config(script) {
-            cmd.env("ZCODE_BUILTIN_PROVIDER_CONFIG_FILE", builtin);
-        }
-    }
     let selection = agent_doctor_core::resolve_zcode_account_launch(requested_model);
     let cfg_path = write_zcode_ask_provider_config(
         selection
@@ -773,7 +759,8 @@ mod tests {
         std::fs::create_dir_all(builtin.parent().unwrap()).unwrap();
         std::fs::write(&script, b"").unwrap();
         std::fs::write(&builtin, b"{}").unwrap();
-        let found = bundled_provider_config(&script).expect("builtin");
+        let found =
+            agent_doctor_core::adapters::zcode_bundled_provider_config(&script).expect("builtin");
         assert_eq!(
             found.canonicalize().unwrap(),
             builtin.canonicalize().unwrap()

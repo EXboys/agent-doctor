@@ -52,12 +52,13 @@ pub struct ZcodeHeadless {
 }
 
 pub fn locate_zcode_headless() -> Option<ZcodeHeadless> {
-    if let Some(path) = cli_path() {
-        if let Some(headless) = headless_from_cli_candidate(&path) {
-            return Some(headless);
-        }
+    // Prefer the bundled desktop runtime (ZCode Helper / ZCode.exe + ELECTRON_RUN_AS_NODE=1)
+    // when installed: a PATH symlink to `glm/zcode.cjs` runs under system Node, which cannot
+    // load `@napi-rs/keyring` from `app.asar` and misses `zcode-builtin.json`.
+    if let Some(bundled) = desktop_app_path().and_then(|app| headless_inside_app(&app)) {
+        return Some(bundled);
     }
-    desktop_app_path().and_then(|app| headless_inside_app(&app))
+    cli_path().and_then(|path| headless_from_cli_candidate(&path))
 }
 
 fn headless_from_cli_candidate(path: &Path) -> Option<ZcodeHeadless> {
@@ -71,6 +72,12 @@ fn headless_from_cli_candidate(path: &Path) -> Option<ZcodeHeadless> {
     if let Some(bundled) = headless_inside_app(path) {
         return Some(bundled);
     }
+    // A symlink created by ZCode's "Install CLI to PATH" points directly at
+    // `.../glm/zcode.cjs` inside the desktop bundle; resolve it back to the
+    // Electron runtime so `app.asar` modules and `zcode-builtin.json` work.
+    if let Some(bundled) = headless_from_script_path(path) {
+        return Some(bundled);
+    }
     if crate::exec::skips_version_probe(path) {
         return None;
     }
@@ -80,16 +87,176 @@ fn headless_from_cli_candidate(path: &Path) -> Option<ZcodeHeadless> {
     })
 }
 
+fn headless_from_script_path(path: &Path) -> Option<ZcodeHeadless> {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if resolved.file_name().and_then(|n| n.to_str()) != Some("zcode.cjs") {
+        return None;
+    }
+    let glm_dir = resolved.parent()?;
+    if glm_dir.file_name().and_then(|n| n.to_str()) != Some("glm") {
+        return None;
+    }
+    let resources_dir = glm_dir.parent()?;
+    let contents_or_app_dir = resources_dir.parent()?;
+    // macOS: <ZCode.app>/Contents/Resources/glm/zcode.cjs
+    if contents_or_app_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.eq_ignore_ascii_case("Contents"))
+    {
+        if let Some(app_dir) = contents_or_app_dir.parent() {
+            if let Some(bundled) = headless_inside_app(app_dir) {
+                return Some(bundled);
+            }
+        }
+    }
+    // Windows / Linux: <app_dir>/resources/glm/zcode.cjs
+    for exe_name in ["ZCode.exe", "zcode"] {
+        let candidate = contents_or_app_dir.join(exe_name);
+        if candidate.is_file() {
+            return Some(ZcodeHeadless {
+                program: candidate,
+                script: Some(resolved),
+            });
+        }
+    }
+    None
+}
+
 /// Locate the bundled `zcode-builtin.json` next to `zcode.cjs` inside a desktop install.
 pub fn zcode_bundled_provider_config(script: &Path) -> Option<PathBuf> {
     let dir = script.parent()?;
-    [
-        dir.join("provider").join("zcode-builtin.json"),
-        dir.join("../config/provider/zcode-builtin.json"),
-        dir.join("../../../../../config/provider/zcode-builtin.json"),
-    ]
-    .into_iter()
-    .find(|path| path.is_file())
+    let mut candidates = vec![dir.join("provider").join("zcode-builtin.json")];
+    if let Some(resources_dir) = dir.parent() {
+        candidates.push(
+            resources_dir
+                .join("config")
+                .join("provider")
+                .join("zcode-builtin.json"),
+        );
+    }
+    candidates.push(dir.join("../../../../../config/provider/zcode-builtin.json"));
+    candidates.into_iter().find(|path| path.is_file())
+}
+
+/// Fallback lookup for `zcode-builtin.json` from the installed desktop bundle or
+/// Agent Doctor's application support directory.
+pub fn zcode_fallback_builtin_provider_config() -> Option<PathBuf> {
+    if let Some(path) = desktop_app_path()
+        .and_then(|app| headless_inside_app(&app))
+        .and_then(|launch| launch.script)
+        .and_then(|script| zcode_bundled_provider_config(&script))
+    {
+        return Some(path);
+    }
+    if let Some(base) = crate::adapters::util::config_dir() {
+        let candidate = base
+            .join("agent-doctor")
+            .join("config")
+            .join("provider")
+            .join("zcode-builtin.json");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Path to `@napi-rs/keyring/index.js` inside the desktop bundle's `app.asar`.
+/// ZCode 3.18+ loads `@napi-rs/keyring` from `glm/zcode.cjs`, but only bundles
+/// that native module inside `app.asar/node_modules/@napi-rs/keyring`.
+fn zcode_asar_keyring_path(script: &Path) -> Option<PathBuf> {
+    let resources_dir = script.parent()?.parent()?;
+    let asar = resources_dir.join("app.asar");
+    asar.is_file().then(|| {
+        asar.join("node_modules")
+            .join("@napi-rs")
+            .join("keyring")
+            .join("index.js")
+    })
+}
+
+fn zcode_keyring_hook_script(asar_keyring_path: &Path) -> String {
+    let escaped_path = serde_json::to_string(&asar_keyring_path.to_string_lossy())
+        .unwrap_or_else(|_| "\"\"".into());
+    format!(
+        r#"import module from "node:module";
+import {{ pathToFileURL }} from "node:url";
+
+const ASAR_KEYRING_PATH = {escaped_path};
+const ASAR_KEYRING_URL = pathToFileURL(ASAR_KEYRING_PATH).href;
+
+if (typeof module.registerHooks === "function") {{
+  module.registerHooks({{
+    resolve(specifier, context, nextResolve) {{
+      if (specifier === "@napi-rs/keyring") {{
+        try {{
+          return nextResolve(specifier, context);
+        }} catch {{
+          return {{
+            url: ASAR_KEYRING_URL,
+            shortCircuit: true,
+          }};
+        }}
+      }}
+      return nextResolve(specifier, context);
+    }},
+  }});
+}} else if (typeof module.createRequire === "function") {{
+  const req = module.createRequire(import.meta.url);
+  const CjsModule = req("node:module");
+  const origResolve = CjsModule._resolveFilename;
+  if (typeof origResolve === "function") {{
+    CjsModule._resolveFilename = function (request, parent, isMain, options) {{
+      if (request === "@napi-rs/keyring") {{
+        try {{
+          return origResolve.call(this, request, parent, isMain, options);
+        }} catch {{
+          return ASAR_KEYRING_PATH;
+        }}
+      }}
+      return origResolve.call(this, request, parent, isMain, options);
+    }};
+  }}
+}}
+"#
+    )
+}
+
+/// Write (or reuse) the non-invasive `@napi-rs/keyring` resolver hook under
+/// `~/.agent-doctor/zcode-keyring-hook.mjs` so `ZCode Helper` / `ZCode.exe`
+/// running `glm/zcode.cjs` with `ELECTRON_RUN_AS_NODE=1` can load the keyring
+/// module from `app.asar` without touching `ZCode.app`.
+pub fn ensure_zcode_keyring_hook(script: &Path) -> Option<PathBuf> {
+    let asar_keyring = zcode_asar_keyring_path(script)?;
+    let hook_path = home_join(".agent-doctor/zcode-keyring-hook.mjs");
+    let content = zcode_keyring_hook_script(&asar_keyring);
+    if std::fs::read_to_string(&hook_path).ok().as_deref() != Some(content.as_str()) {
+        if let Some(parent) = hook_path.parent() {
+            std::fs::create_dir_all(parent).ok()?;
+        }
+        std::fs::write(&hook_path, &content).ok()?;
+    }
+    Some(hook_path)
+}
+
+fn path_to_file_url(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let mut encoded = String::with_capacity(raw.len() + 16);
+    for ch in raw.chars() {
+        match ch {
+            '%' => encoded.push_str("%25"),
+            ' ' => encoded.push_str("%20"),
+            '#' => encoded.push_str("%23"),
+            '?' => encoded.push_str("%3F"),
+            _ => encoded.push(ch),
+        }
+    }
+    if encoded.starts_with('/') {
+        format!("file://{encoded}")
+    } else {
+        format!("file:///{encoded}")
+    }
 }
 
 /// Build a ready-to-add-args `Command` for either standalone `zcode` or bundled `zcode.cjs`.
@@ -100,8 +267,17 @@ pub fn zcode_headless_command(launch: &ZcodeHeadless) -> std::process::Command {
         .env_remove("ZCODE_PERSONAL_PROVIDER_CONFIG_FILE");
     if let Some(script) = &launch.script {
         cmd.env("ELECTRON_RUN_AS_NODE", "1");
+        if let Some(hook_path) = ensure_zcode_keyring_hook(script) {
+            cmd.arg("--import").arg(path_to_file_url(&hook_path));
+        }
         cmd.arg(script);
-        if let Some(builtin) = zcode_bundled_provider_config(script) {
+        if let Some(builtin) =
+            zcode_bundled_provider_config(script).or_else(zcode_fallback_builtin_provider_config)
+        {
+            cmd.env("ZCODE_BUILTIN_PROVIDER_CONFIG_FILE", builtin);
+        }
+    } else if std::env::var_os("ZCODE_BUILTIN_PROVIDER_CONFIG_FILE").is_none() {
+        if let Some(builtin) = zcode_fallback_builtin_provider_config() {
             cmd.env("ZCODE_BUILTIN_PROVIDER_CONFIG_FILE", builtin);
         }
     }
@@ -335,5 +511,94 @@ mod tests {
         fs::write(&exe, pe).unwrap();
 
         assert_eq!(headless_from_cli_candidate(&exe), None);
+    }
+
+    #[test]
+    fn keyring_hook_is_written_and_imported_when_app_asar_exists() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let app = temp.path().join("Applications/ZCode.app");
+        let helper = app.join("Contents/Frameworks/ZCode Helper.app/Contents/MacOS/ZCode Helper");
+        let script = app.join("Contents/Resources/glm/zcode.cjs");
+        let asar = app.join("Contents/Resources/app.asar");
+        let builtin = app.join("Contents/Resources/config/provider/zcode-builtin.json");
+        for path in [&helper, &script, &asar, &builtin] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"{}").unwrap();
+        }
+        with_test_home(temp.path(), || {
+            let launch = ZcodeHeadless {
+                program: helper.clone(),
+                script: Some(script.clone()),
+            };
+            let cmd = zcode_headless_command(&launch);
+            let args: Vec<String> = cmd
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(args.len(), 3);
+            assert_eq!(args[0], "--import");
+            assert!(args[1].starts_with("file://"));
+            assert!(args[1].ends_with("/.agent-doctor/zcode-keyring-hook.mjs"));
+            assert_eq!(args[2], script.to_string_lossy());
+
+            let hook_path = temp.path().join(".agent-doctor/zcode-keyring-hook.mjs");
+            let hook_body = fs::read_to_string(&hook_path).expect("hook file");
+            assert!(hook_body.contains("@napi-rs/keyring"));
+            assert!(hook_body.contains("app.asar"));
+            assert!(hook_body.contains("registerHooks"));
+
+            let envs: Vec<(String, Option<String>)> = cmd
+                .get_envs()
+                .map(|(k, v)| {
+                    (
+                        k.to_string_lossy().into_owned(),
+                        v.map(|val| val.to_string_lossy().into_owned()),
+                    )
+                })
+                .collect();
+            assert!(envs.contains(&("ELECTRON_RUN_AS_NODE".to_string(), Some("1".to_string()))));
+            assert!(envs.contains(&(
+                "ZCODE_BUILTIN_PROVIDER_CONFIG_FILE".to_string(),
+                Some(builtin.to_string_lossy().into_owned())
+            )));
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_cli_to_bundled_script_resolves_to_electron_helper() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let app = temp.path().join("Applications/ZCode.app");
+        let helper = app.join("Contents/Frameworks/ZCode Helper.app/Contents/MacOS/ZCode Helper");
+        let script = app.join("Contents/Resources/glm/zcode.cjs");
+        for path in [&helper, &script] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"").unwrap();
+        }
+        let link = temp.path().join(".local/bin/zcode");
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&script, &link).unwrap();
+
+        let found = headless_from_cli_candidate(&link).expect("bundled from symlink");
+        assert_eq!(
+            fs::canonicalize(&found.program).unwrap(),
+            fs::canonicalize(&helper).unwrap()
+        );
+        assert_eq!(
+            fs::canonicalize(found.script.as_ref().unwrap()).unwrap(),
+            fs::canonicalize(&script).unwrap()
+        );
+    }
+
+    #[test]
+    fn path_to_file_url_handles_unix_spaces_and_windows_drive() {
+        assert_eq!(
+            path_to_file_url(Path::new("/Users/me/My App/hook.mjs")),
+            "file:///Users/me/My%20App/hook.mjs"
+        );
+        assert_eq!(
+            path_to_file_url(Path::new(r"C:\Users\me\App Data\hook.mjs")),
+            "file:///C:/Users/me/App%20Data/hook.mjs"
+        );
     }
 }

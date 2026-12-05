@@ -387,8 +387,17 @@ fn runtime_has_cli_or_headless(runtime_id: &str) -> bool {
 }
 
 fn row(runtime_id: &str, reachable: bool, provider_name: &str) -> NativeAccountRow {
-    let using = is_native_subscription(runtime_id);
     let is_logged_in = logged_in(runtime_id);
+    let mut using = is_native_subscription(runtime_id);
+    // ZCode only runs on its own subscription account (never a third-party API key).
+    // If the user signed in via CLI outside Agent Doctor, adopt subscription mode
+    // automatically so scanning immediately surfaces the account and its models.
+    if runtime_id == ZCODE_ID && is_logged_in && !using {
+        if !using_test_home() {
+            let _ = write_mode(ZCODE_ID, MODE_SUBSCRIPTION);
+        }
+        using = true;
+    }
     let (desktop_logged_in, desktop_needs_sync) = desktop_login_state(runtime_id);
     let installed = if matches!(
         runtime_id,
@@ -458,6 +467,8 @@ fn account_menu(runtime_id: &str, logged_in: bool) -> (Vec<String>, Vec<String>,
         codex_catalog_list()
     } else if runtime_id == WORKBUDDY_ID {
         workbuddy_catalog_list()
+    } else if runtime_id == ZCODE_ID {
+        zcode_catalog_list()
     } else {
         crate::setup::load_account_models(runtime_id)
     };
@@ -500,6 +511,33 @@ fn workbuddy_catalog_list() -> Option<crate::setup::AccountModelList> {
         return saved;
     }
     match crate::setup::refresh_account_models(WORKBUDDY_ID) {
+        Ok(list) if !list.models.is_empty() => Some(list),
+        _ => Some(live),
+    }
+}
+
+/// Keep the cached ZCode model list in sync with `~/.zcode/v2/credentials.json`
+/// and `zcode-builtin.json` so external CLI sign-ins and ZCode upgrades populate
+/// the picker on scan without requiring manual `settings.db` edits.
+fn zcode_catalog_list() -> Option<crate::setup::AccountModelList> {
+    let live = crate::setup::zcode_account_catalog();
+    let saved = crate::setup::load_account_models(ZCODE_ID);
+    let Some(live) = live else {
+        return saved;
+    };
+    let same = saved.as_ref().is_some_and(|list| {
+        list.models == live.models
+            && list.default_model == live.default_model
+            && list.labels == live.labels
+            && list.sections == live.sections
+    });
+    if same {
+        return saved;
+    }
+    if using_test_home() {
+        return Some(live);
+    }
+    match crate::setup::refresh_account_models(ZCODE_ID) {
         Ok(list) if !list.models.is_empty() => Some(list),
         _ => Some(live),
     }
@@ -1273,9 +1311,10 @@ fn zcode_preferred_family() -> &'static str {
         }
     }
     if let Some(creds) = read_json(&home_join(".zcode/v2/credentials.json")) {
-        if nonempty_str(creds.get("oauth:zai:access_token"))
-            && !nonempty_str(creds.get("oauth:bigmodel:access_token"))
-        {
+        let has_cn = nonempty_str(creds.get("oauth:bigmodel:access_token"))
+            || nonempty_str(creds.get("oauth:zaicn:access_token"))
+            || nonempty_str(creds.get("oauth:zaicn:accesstoken"));
+        if nonempty_str(creds.get("oauth:zai:access_token")) && !has_cn {
             return "zai";
         }
     }
@@ -1331,14 +1370,15 @@ pub(crate) fn zcode_credentials_are_signed_in(value: &Value) -> bool {
     let Some(map) = value.as_object() else {
         return false;
     };
-    for key in [
-        "oauth:zai:access_token",
-        "oauth:bigmodel:access_token",
-        "zcodejwttoken",
-    ] {
-        if nonempty_str(map.get(key)) {
-            return true;
-        }
+    if nonempty_str(map.get("zcodejwttoken")) {
+        return true;
+    }
+    if map.iter().any(|(key, val)| {
+        key.starts_with("oauth:")
+            && (key.ends_with(":access_token") || key.ends_with(":accesstoken"))
+            && nonempty_str(Some(val))
+    }) {
+        return true;
     }
     zcode_cli_credentials_are_signed_in(value)
 }
@@ -3204,6 +3244,37 @@ mod tests {
             assert!(after
                 .get("account-provider:account:bigmodel-individual-coding-plan:identity")
                 .is_none());
+        });
+    }
+
+    #[test]
+    fn zcode_detects_zaicn_desktop_tokens_and_auto_populates_models_on_scan() {
+        use crate::adapters::util::with_test_home;
+
+        let dir = tempfile::tempdir().unwrap();
+        with_test_home(dir.path(), || {
+            let zcode_v2 = dir.path().join(".zcode/v2");
+            fs::create_dir_all(&zcode_v2).unwrap();
+            let creds_path = zcode_v2.join("credentials.json");
+
+            // Newer ZCode desktop stores `oauth:zaicn:accesstoken` (or `access_token`).
+            fs::write(&creds_path, r#"{"oauth:zaicn:accesstoken":"tok"}"#).unwrap();
+            assert!(zcode_desktop_logged_in());
+            assert!(!is_runtime_logged_in("zcode"));
+            assert_eq!(desktop_login_state("zcode"), (true, true));
+            assert_eq!(zcode_preferred_family(), "bigmodel");
+
+            // Once CLI login records `account-provider:*:identity`, scanning surfaces
+            // subscription mode and models even without pre-seeded settings.db meta.
+            fs::write(
+                &creds_path,
+                r#"{"oauth:zaicn:access_token":"tok","account-provider:account:bigmodel-individual-coding-plan:identity":"cli-id"}"#,
+            )
+            .unwrap();
+            let r = row(ZCODE_ID, true, "");
+            assert!(r.logged_in);
+            assert!(r.using_subscription);
+            assert!(!r.models.is_empty());
         });
     }
 }

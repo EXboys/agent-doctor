@@ -1016,6 +1016,17 @@ fn fetch_zcode_models() -> Result<AccountModelList> {
     Ok(zcode_account_models_from_dir(&zcode_v2, builtin.as_ref()))
 }
 
+/// Live local ZCode account model list derived from `~/.zcode/v2/credentials.json`
+/// and `zcode-builtin.json` (no network or child process).
+pub fn zcode_account_catalog() -> Option<AccountModelList> {
+    let list = fetch_zcode_models().ok()?;
+    if list.models.is_empty() {
+        None
+    } else {
+        Some(list)
+    }
+}
+
 /// Resolve `(providerId, modelId)` in ZCode's account registry for a user-chosen model id.
 pub fn resolve_zcode_account_selection(model: Option<&str>) -> Option<(String, String)> {
     let zcode_v2 = home_join(".zcode/v2");
@@ -1740,7 +1751,8 @@ fn load_zcode_builtin_json(zcode_v2: &Path) -> Option<Value> {
     }
     let bundled = crate::adapters::locate_zcode_headless()
         .and_then(|launch| launch.script)
-        .and_then(|script| crate::adapters::zcode_bundled_provider_config(&script))?;
+        .and_then(|script| crate::adapters::zcode_bundled_provider_config(&script))
+        .or_else(crate::adapters::zcode_fallback_builtin_provider_config)?;
     read_json_file(&bundled)
 }
 

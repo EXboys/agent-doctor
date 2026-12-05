@@ -725,7 +725,12 @@ fn zcode_plan_key() -> Option<(String, String)> {
     for family in zcode_families() {
         let Some(token) = plain
             .iter()
-            .find(|(name, _)| name == &format!("oauth:{family}:access_token"))
+            .find(|(name, _)| {
+                name == &format!("oauth:{family}:access_token")
+                    || (family == "bigmodel"
+                        && (name == "oauth:zaicn:access_token"
+                            || name == "oauth:zaicn:accesstoken"))
+            })
             .map(|(_, text)| text.clone())
         else {
             continue;

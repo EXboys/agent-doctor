@@ -42,6 +42,7 @@ pub use workbuddy::{
 };
 pub use zcode::ZcodeAdapter;
 pub use zcode::{
-    locate_zcode, locate_zcode_headless, zcode_bundled_provider_config, zcode_desktop_path,
-    zcode_headless_command, ZcodeHeadless, ZcodeInstall,
+    ensure_zcode_keyring_hook, locate_zcode, locate_zcode_headless, zcode_bundled_provider_config,
+    zcode_desktop_path, zcode_fallback_builtin_provider_config, zcode_headless_command,
+    ZcodeHeadless, ZcodeInstall,
 };
