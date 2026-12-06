@@ -938,7 +938,9 @@ pub struct InstalledAgent {
 
 /// Agents whose program is on this computer.
 /// Looks the file up and does not start it, so the picker does not wait on
-/// a version check. Ask-support filtering lives in `agent-doctor-prompt`,
+/// a version check. Qoder, WorkBuddy, and ZCode are not always on `PATH`.
+/// ZCode's desktop app ships the chat program inside the bundle.
+/// Ask-support filtering lives in `agent-doctor-prompt`,
 /// which knows the per-runtime `AskBackend` set.
 pub fn installed_agents_with_binary() -> Vec<InstalledAgent> {
     crate::adapters::util::ensure_managed_runtime_path();
@@ -947,6 +949,9 @@ pub fn installed_agents_with_binary() -> Vec<InstalledAgent> {
         .filter(|entry| match entry.id {
             "qoder" => crate::adapters::qoder_cli_path().is_some(),
             "workbuddy" => crate::adapters::workbuddy_cli_path().is_some(),
+            // `~/Applications/ZCode.app` has no `zcode` on PATH. Chat starts
+            // from `Contents/Resources/glm/zcode.cjs` inside that app.
+            "zcode" => crate::adapters::locate_zcode_headless().is_some(),
             _ => crate::adapters::util::find_binary(entry.probe.binary_name).is_some(),
         })
         .map(|entry| InstalledAgent {
@@ -1107,6 +1112,50 @@ mod tests {
             assert!(!agent.id.is_empty(), "agent id");
             assert!(!agent.label.is_empty(), "{}", agent.id);
         }
+    }
+
+    #[test]
+    fn desktop_zcode_bundle_is_an_installed_agent_without_a_path_cli() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let app = temp.path().join("Applications/ZCode.app");
+        let program = app.join("Contents/MacOS/ZCode");
+        let script = app.join("Contents/Resources/glm/zcode.cjs");
+        for path in [&program, &script] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+        crate::adapters::util::with_test_home(temp.path(), || {
+            if crate::adapters::util::find_binary("zcode").is_some() {
+                return;
+            }
+            let ids: Vec<_> = installed_agents_with_binary()
+                .into_iter()
+                .map(|agent| agent.id)
+                .collect();
+            assert!(
+                ids.iter().any(|id| id == "zcode"),
+                "desktop ZCode should be offered for a new chat, got {ids:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn zcode_app_without_bundled_script_is_not_an_installed_agent() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        std::fs::create_dir_all(temp.path().join("Applications/ZCode.app")).unwrap();
+        crate::adapters::util::with_test_home(temp.path(), || {
+            if crate::adapters::util::find_binary("zcode").is_some() {
+                return;
+            }
+            let ids: Vec<_> = installed_agents_with_binary()
+                .into_iter()
+                .map(|agent| agent.id)
+                .collect();
+            assert!(
+                ids.iter().all(|id| id != "zcode"),
+                "an app folder with no chat program cannot start a session, got {ids:?}"
+            );
+        });
     }
 
     #[test]
