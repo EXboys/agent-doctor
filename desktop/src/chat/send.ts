@@ -9,6 +9,7 @@ import {
   type AskRuntime,
 } from "../ask-resources";
 import { getLocale, t } from "../i18n";
+import { buildDoctorPrompt } from "./context";
 import { appendKnowledgeToPrompt } from "./knowledge-page";
 import { appState } from "../app-state";
 import {
@@ -523,12 +524,10 @@ export function createSendController(deps: SendDeps) {
     const startRound = (turn: PictureTurn | undefined) =>
       startPromptSession({
         runtime: runtimeForTurn,
-        prompt: deps.buildPromptWithHistory(
-          promptWithKnowledge,
-          attachments,
-          chatSessionId,
-          turn,
-        ),
+        prompt:
+          runtimeForTurn === "doctor"
+            ? buildDoctorPrompt(promptWithKnowledge, attachments, sendSession, turn)
+            : deps.buildPromptWithHistory(promptWithKnowledge, attachments, chatSessionId, turn),
         cwd: sessionCwd?.trim() || null,
         workspaceName: sessionWorkspace?.trim() || null,
         timeoutSec: 86_400,

@@ -179,6 +179,10 @@ pub struct OfficialAgentReport {
     /// Every model call in the turn added up, so the chat can bill the turn.
     #[serde(default)]
     pub usage: TokenUsage,
+    /// Messages after the system prompt. The desktop chat parks this so the
+    /// next sentence continues the tool transcript instead of pasting it again.
+    #[serde(default)]
+    pub transcript: Vec<Value>,
 }
 
 /// Split inline `<think>…</think>` blocks out of model content. Handles
@@ -426,6 +430,7 @@ pub fn run_official_agent_turn(
 
         if turn.tool_calls.is_empty() {
             let (answer, reasoning) = strip_think_blocks(turn.content.as_deref().unwrap_or(""));
+            let transcript = parked_transcript(&mut messages, &answer);
             return Ok(OfficialAgentReport {
                 answer,
                 reasoning,
@@ -434,6 +439,7 @@ pub fn run_official_agent_turn(
                 tool_calls: loop_state.tool_calls,
                 rounds: rounds_used,
                 usage: used,
+                transcript,
             });
         }
 
@@ -737,6 +743,7 @@ pub fn run_official_agent_turn(
     };
     let (answer, reasoning) = strip_think_blocks(turn.content.as_deref().unwrap_or(""));
     used.add(&turn.usage);
+    let transcript = parked_transcript(&mut messages, &answer);
     Ok(OfficialAgentReport {
         answer,
         reasoning,
@@ -745,7 +752,27 @@ pub fn run_official_agent_turn(
         tool_calls: loop_state.tool_calls,
         rounds: rounds_used,
         usage: used,
+        transcript,
     })
+}
+
+/// Copy the turn, without the system prompt, for the next message.
+/// Tool text is shortened. An oversized or image-heavy transcript is dropped
+/// so the next message falls back to the chat's own history instead of
+/// sending a broken tool sequence.
+fn parked_transcript(messages: &mut Vec<Value>, answer: &str) -> Vec<Value> {
+    if !answer.is_empty() {
+        messages.push(json!({ "role": "assistant", "content": answer }));
+    }
+    let mut parked: Vec<Value> = messages.iter().skip(1).cloned().collect();
+    strip_screen_images(&mut parked);
+    truncate_tool_messages(&mut parked, 4_000);
+    let bytes: usize = parked.iter().map(|message| message.to_string().len()).sum();
+    if bytes > 80_000 {
+        Vec::new()
+    } else {
+        parked
+    }
 }
 
 fn ensure_not_cancelled(cancel: &AtomicBool) -> Result<()> {

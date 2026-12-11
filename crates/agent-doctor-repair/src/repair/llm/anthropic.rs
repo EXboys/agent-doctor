@@ -30,10 +30,7 @@ pub fn messages_url(gateway_base: &str) -> String {
 
 /// POST one turn to the Anthropic Messages API and normalize the reply.
 pub fn chat(config: &LlmConfig, messages: &[Value], tools: Option<&Value>) -> Result<LlmTurn> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(super::REQUEST_TIMEOUT)
-        .build()
-        .context("failed to build LLM HTTP client")?;
+    let client = super::http_client()?;
 
     let body = build_request_body(config, messages, tools);
     let url = messages_url(&config.api_url);

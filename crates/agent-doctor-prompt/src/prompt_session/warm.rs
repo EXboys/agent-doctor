@@ -1,5 +1,5 @@
-//! Keep a finished Claude / Codex process for the conversation's next message,
-//! the way their own windows stay open between messages.
+//! Keep a finished Claude, Codex, DeepSeek, or WorkBuddy process for the
+//! conversation's next message, the way their own windows stay open.
 //!
 //! Off unless the host calls [`enable_warm_sessions`]. A parked process is only
 //! reused for the same runtime thread, launched the same way. Stopped, timed-out,

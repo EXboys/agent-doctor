@@ -13,7 +13,7 @@ use super::backend::AskBackend;
 use super::control::PromptSessionControl;
 use super::util::{command_from_cli, summarize, turn_error};
 use super::vision::{encode_image, turn_images, EncodedImage};
-use super::warm::LivePipes;
+use super::warm::{self, LivePipes};
 use super::{
     next_session_id, PromptSessionCancel, PromptSessionEvent, PromptSessionOptions,
     PromptSessionReport, PromptSessionStatus, MAX_TIMEOUT_SEC, MIN_TIMEOUT_SEC,
@@ -117,6 +117,8 @@ fn run_workbuddy(
     apply_overlay_env(&mut cmd, &overlay);
     apply_workbuddy_env(&mut cmd, &overlay);
     let command_display = format_command_display(&cmd);
+    // Same launch (program, model, env, folder) can stay open for the next sentence.
+    let fingerprint = warm::enabled().then(|| warm::fingerprint(&cmd, &[]));
     on_event(PromptSessionEvent::Started {
         session_id: session_id.clone(),
         runtime: RUNTIME_ID.to_string(),
@@ -127,21 +129,45 @@ fn run_workbuddy(
 
     let started = Instant::now();
     let writer = control.unwrap_or_default();
-    let mut child = cmd
-        .spawn()
-        .map_err(|_| anyhow::Error::msg(WORKBUDDY_CLI_MISSING))?;
-    let mut pipes = match LivePipes::attach(&mut child) {
-        Ok(pipes) => pipes,
-        Err(err) => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(err);
+    let mut reused = None;
+    // A parked process already finished `initialize`, so a picture turn starts fresh.
+    if let (Some(fp), Some(sid), true) =
+        (fingerprint, resume_session_id.as_deref(), images.is_empty())
+    {
+        if let Some(parked) = warm::take(RUNTIME_ID, sid, fp) {
+            let warm::WarmProcess {
+                child,
+                stdin,
+                pipes,
+                ..
+            } = parked;
+            writer.close();
+            writer.attach_stdin(stdin);
+            reused = Some((child, pipes, sid.to_string()));
+        }
+    }
+
+    let (mut child, mut pipes, already_open) = match reused {
+        Some((child, pipes, sid)) => (child, pipes, Some(sid)),
+        None => {
+            let mut child = cmd
+                .spawn()
+                .map_err(|_| anyhow::Error::msg(WORKBUDDY_CLI_MISSING))?;
+            let pipes = match LivePipes::attach(&mut child) {
+                Ok(pipes) => pipes,
+                Err(err) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(err);
+                }
+            };
+            if let Some(stdin) = child.stdin.take() {
+                writer.close();
+                writer.attach_stdin(stdin);
+            }
+            (child, pipes, None)
         }
     };
-    if let Some(stdin) = child.stdin.take() {
-        writer.close();
-        writer.attach_stdin(stdin);
-    }
 
     let mut display = String::new();
     let result = {
@@ -161,13 +187,21 @@ fn run_workbuddy(
             &writer,
             prompt,
             images,
-            None,
+            already_open,
             resume_session_id.as_deref(),
             auto_allow,
             workbuddy_profile(),
             &mut emit,
         )
     };
+    let park_as = match (&result, fingerprint) {
+        (Ok(turn), Some(fp)) if turn.status == PromptSessionStatus::Succeeded => {
+            turn.acp_session.clone().map(|sid| (sid, fp))
+        }
+        _ => None,
+    };
+    warm::keep_or_close(RUNTIME_ID, park_as, child, pipes, &writer);
+
     let duration_ms = started.elapsed().as_millis() as u64;
     let runtime = RUNTIME_ID.to_string();
     match result {
@@ -190,8 +224,6 @@ fn run_workbuddy(
                 summary: summary.clone(),
                 timeout: turn.timeout,
             });
-            let _ = child.kill();
-            let _ = child.wait();
             Ok(PromptSessionReport {
                 usage: None,
                 session_id,
@@ -206,8 +238,6 @@ fn run_workbuddy(
             })
         }
         Err(error) => {
-            let _ = child.kill();
-            let _ = child.wait();
             let summary = summarize(&error.to_string(), &PromptSessionStatus::Failed, &runtime);
             on_event(turn_error(&session_id, &error.to_string()));
             on_event(PromptSessionEvent::Completed {
@@ -274,6 +304,7 @@ for raw in sys.stdin:
         let _guard = TEST_ENV_LOCK
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+        warm::disable_for_test();
         let dir = tempdir().unwrap();
         let log_path = dir.path().join("wb.log");
         let bin = dir.path().join("fake-codebuddy");
@@ -367,6 +398,7 @@ for raw in sys.stdin:
         let _guard = TEST_ENV_LOCK
             .lock()
             .unwrap_or_else(|error| error.into_inner());
+        warm::disable_for_test();
         let dir = tempdir().unwrap();
         let log_path = dir.path().join("wb-auth.log");
         let bin = dir.path().join("fake-codebuddy-auth");
@@ -414,5 +446,113 @@ for raw in sys.stdin:
             calls.contains("session/new\nauthenticate\nsession/new\nsession/prompt"),
             "{calls}"
         );
+    }
+
+    const FAKE_CODEBUDDY_WARM: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+log_path = os.environ["AD_WB_LOG"]
+with open(log_path, "a") as handle:
+    handle.write(f"pid={os.getpid()}\n")
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    method = msg.get("method", "")
+    mid = msg.get("id")
+    with open(log_path, "a") as handle:
+        handle.write(method + "\n")
+    if method == "initialize":
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}}) + "\n")
+        sys.stdout.flush()
+    elif method == "session/new":
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "wb-warm"}}) + "\n")
+        sys.stdout.flush()
+    elif method == "session/prompt":
+        sid = msg.get("params", {}).get("sessionId", "")
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {
+            "sessionId": sid,
+            "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "wb-ok"}}
+        }}) + "\n")
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}}) + "\n")
+        sys.stdout.flush()
+"#;
+
+    #[test]
+    fn warm_process_accepts_the_next_prompt_without_restarting() {
+        let _guard = TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let dir = tempdir().unwrap();
+        let log_path = dir.path().join("wb-warm.log");
+        let bin = dir.path().join("fake-codebuddy-warm");
+        fs::write(&bin, FAKE_CODEBUDDY_WARM).unwrap();
+        let mut perms = fs::metadata(&bin).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&bin, perms).unwrap();
+
+        std::env::set_var("AGENT_DOCTOR_WORKBUDDY_BIN", &bin);
+        std::env::set_var("AD_WB_LOG", &log_path);
+        warm::enable_warm_sessions();
+
+        let opts = |prompt: &str, resume: Option<&str>| PromptSessionOptions {
+            runtime: "workbuddy".into(),
+            prompt: prompt.into(),
+            cwd: Some(dir.path().to_path_buf()),
+            timeout_sec: 30,
+            dangerously_skip_permissions: false,
+            full_auto: false,
+            resume_thread_id: resume.map(str::to_string),
+            selected_mcps: Vec::new(),
+            image_paths: Vec::new(),
+            workspace_name: None,
+            provider_id: None,
+            model: None,
+            browser_tools_enabled: None,
+            computer_use_enabled: None,
+        };
+        let first = WorkbuddyAskBackend
+            .run(
+                &opts("hi", None),
+                PromptSessionCancel::new(),
+                None,
+                &mut |_| {},
+            )
+            .unwrap();
+        let second = WorkbuddyAskBackend
+            .run(
+                &opts("again", first.runtime_thread_id.as_deref()),
+                PromptSessionCancel::new(),
+                None,
+                &mut |_| {},
+            )
+            .unwrap();
+
+        warm::shutdown_warm_sessions();
+        warm::disable_for_test();
+        std::env::remove_var("AGENT_DOCTOR_WORKBUDDY_BIN");
+        std::env::remove_var("AD_WB_LOG");
+
+        assert_eq!(
+            first.status,
+            PromptSessionStatus::Succeeded,
+            "{}",
+            first.summary
+        );
+        assert_eq!(
+            second.status,
+            PromptSessionStatus::Succeeded,
+            "{}",
+            second.summary
+        );
+        let calls = fs::read_to_string(log_path).unwrap();
+        let pids: Vec<_> = calls
+            .lines()
+            .filter_map(|line| line.strip_prefix("pid="))
+            .collect();
+        assert_eq!(pids.len(), 1, "{calls}");
+        assert_eq!(calls.matches("initialize").count(), 1, "{calls}");
+        assert_eq!(calls.matches("session/prompt").count(), 2, "{calls}");
+        assert_eq!(calls.matches("session/new").count(), 1, "{calls}");
     }
 }

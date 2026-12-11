@@ -1,3 +1,4 @@
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -15,6 +16,20 @@ const MAX_AGENT_TURNS: usize = 8;
 /// Reasoning models (MiniMax-M3, o-series, DeepSeek-R1) can think for
 /// several minutes before the first token; 3 minutes was not enough.
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// One process-wide client so tool rounds and the next message reuse the TLS
+/// connection. A fresh client per call paid a handshake before every token.
+pub(crate) fn http_client() -> Result<reqwest::blocking::Client> {
+    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let built = reqwest::blocking::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .context("failed to build LLM HTTP client")?;
+    Ok(CLIENT.get_or_init(|| built).clone())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LlmToolCall {
@@ -437,10 +452,7 @@ pub fn chat_with_tool_set(
 }
 
 fn chat_openai(config: &LlmConfig, messages: &[Value], tools: Option<&Value>) -> Result<LlmTurn> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .context("failed to build LLM HTTP client")?;
+    let client = http_client()?;
     let mut body = json!({
         "model": config.model,
         "messages": messages,

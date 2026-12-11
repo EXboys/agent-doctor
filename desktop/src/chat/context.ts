@@ -132,6 +132,7 @@ export function buildPromptWithHistory(
   attachments: ChatAttachment[],
   session: ChatSession,
   pictures?: PictureTurn,
+  history: "auto" | "full" | "turn" = "auto",
 ): string {
   const useChinese = getLocale() === "zh" || /[\u3400-\u9fff]/.test(userText);
   const responseStyle =
@@ -143,7 +144,10 @@ export function buildPromptWithHistory(
       ? " Reply in Simplified Chinese. If this runtime exposes visible thinking or reasoning text, that visible text must also be in Simplified Chinese; do not output English thinking."
       : "");
   // Native resume already carries thread history — only send this turn.
-  if (session.runtimeThreadId?.trim()) {
+  // "full" always includes the transcript. "turn" is this sentence alone.
+  const nativeResume =
+    history === "turn" || (history === "auto" && Boolean(session.runtimeThreadId?.trim()));
+  if (nativeResume) {
     const parts: string[] = [responseStyle];
     // A killed turn may not have saved its last words in the native thread.
     const stopped = stoppedTurnNote(session, true);
@@ -181,6 +185,23 @@ export function buildPromptWithHistory(
 
   parts.push(`User: ${userText}\n\nAssistant:`);
   return parts.join("\n\n");
+}
+
+/**
+ * Built-in agent prompt: the full transcript, then this sentence alone.
+ * The lengths are UTF-8 bytes. The model sees only one side — the parked
+ * tool transcript when this chat is still in memory, otherwise the full text.
+ */
+export function buildDoctorPrompt(
+  userText: string,
+  attachments: ChatAttachment[],
+  session: ChatSession,
+  pictures?: PictureTurn,
+): string {
+  const full = buildPromptWithHistory(userText, attachments, session, pictures, "full");
+  const current = buildPromptWithHistory(userText, attachments, session, pictures, "turn");
+  const bytes = new TextEncoder();
+  return `${full}\n[[ad-current:${bytes.encode(current).length}:${bytes.encode(full).length}]]\n${current}`;
 }
 
 /** Rough token estimate — CJK denser than ASCII. */

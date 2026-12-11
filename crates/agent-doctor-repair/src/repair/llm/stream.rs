@@ -8,7 +8,6 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
-use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
@@ -19,9 +18,6 @@ use agent_doctor_core::usage::{usage_from_value, TokenUsage};
 use super::anthropic;
 use super::{chat_with_tool_set, LlmToolCall, LlmTurn};
 
-/// Streaming reads can outlast the one-shot request budget (reasoning models
-/// think for a long time between deltas).
-const STREAM_TIMEOUT: Duration = Duration::from_secs(600);
 const THINK_OPEN: &str = "<think>";
 const THINK_CLOSE: &str = "</think>";
 
@@ -153,13 +149,6 @@ pub fn chat_with_tool_set_stream(
     }
 }
 
-fn stream_client() -> Result<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
-        .timeout(STREAM_TIMEOUT)
-        .build()
-        .context("failed to build LLM HTTP client")
-}
-
 /// Turn-scoped billing header: the official gateway debits the monthly gift
 /// once per `x-ad-turn`, so the follow-up rounds of one doctor turn ride free.
 fn turn_header(config: &LlmConfig) -> Vec<(&'static str, String)> {
@@ -278,7 +267,7 @@ fn openai_chat_stream(
     tools: Option<&Value>,
     on_delta: &mut dyn FnMut(LlmStreamDelta),
 ) -> Result<Option<LlmTurn>> {
-    let client = stream_client()?;
+    let client = super::http_client()?;
     let mut body = json!({
         "model": config.model,
         "messages": messages,
@@ -441,7 +430,7 @@ pub(crate) fn anthropic_chat_stream(
     tools: Option<&Value>,
     on_delta: &mut dyn FnMut(LlmStreamDelta),
 ) -> Result<Option<LlmTurn>> {
-    let client = stream_client()?;
+    let client = super::http_client()?;
     let body = anthropic::build_stream_request_body(config, messages, tools);
     let url = anthropic::messages_url(&config.api_url);
     let mut headers = vec![

@@ -3,6 +3,8 @@
 //! agent runtime is installed — and stays available next to them for
 //! diagnosing and repairing the ones that broke.
 
+use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
@@ -83,6 +85,106 @@ fn locale_is_zh(prompt: &str) -> bool {
     prompt.contains("Reply in Simplified Chinese")
 }
 
+/// Desktop marker between the full transcript and this sentence alone.
+/// Lengths are UTF-8 bytes so a forged marker in the user's text is ignored.
+const DOCTOR_MARK_PREFIX: &str = "\n[[ad-current:";
+
+/// How many built-in chats keep their tool transcript in memory.
+const MAX_PARKED_DOCTOR: usize = 4;
+const DOCTOR_PARK_IDLE: Duration = Duration::from_secs(30 * 60);
+
+struct ParkedDoctor {
+    fingerprint: String,
+    messages: Vec<serde_json::Value>,
+    touched: Instant,
+}
+
+static DOCTOR_PARK: Mutex<Vec<(String, ParkedDoctor)>> = Mutex::new(Vec::new());
+
+fn doctor_thread_id(resume: Option<&str>) -> String {
+    let existing = resume.unwrap_or("").trim();
+    if existing.starts_with("ad-doc-") {
+        return existing.to_string();
+    }
+    format!("ad-doc-{}", next_session_id())
+}
+
+fn doctor_fingerprint(options: &PromptSessionOptions, cwd: &Path) -> String {
+    format!(
+        "{}\n{}\n{}\n{:?}\n{:?}",
+        options.provider_id.as_deref().unwrap_or(""),
+        options.model.as_deref().unwrap_or(""),
+        cwd.display(),
+        options.browser_tools_enabled,
+        options.computer_use_enabled,
+    )
+}
+
+/// `(full history prompt, this sentence only)`.
+/// `None` for the sentence means the desktop did not split the prompt.
+fn split_doctor_prompt(prompt: &str) -> (String, Option<String>) {
+    let Some(start) = prompt.rfind(DOCTOR_MARK_PREFIX) else {
+        return (prompt.to_string(), None);
+    };
+    let header_and_rest = &prompt[start + DOCTOR_MARK_PREFIX.len()..];
+    let Some(end) = header_and_rest.find("]]\n") else {
+        return (prompt.to_string(), None);
+    };
+    let mut parts = header_and_rest[..end].split(':');
+    let Some(current_len) = parts.next().and_then(|value| value.parse::<usize>().ok()) else {
+        return (prompt.to_string(), None);
+    };
+    let Some(full_len) = parts.next().and_then(|value| value.parse::<usize>().ok()) else {
+        return (prompt.to_string(), None);
+    };
+    if parts.next().is_some() {
+        return (prompt.to_string(), None);
+    }
+    let full = &prompt[..start];
+    let current = &header_and_rest[end + 3..];
+    if full.len() != full_len || current.len() != current_len {
+        return (prompt.to_string(), None);
+    }
+    (full.to_string(), Some(current.to_string()))
+}
+
+fn load_parked(id: &str, fingerprint: &str) -> Option<Vec<serde_json::Value>> {
+    let mut pool = DOCTOR_PARK.lock().unwrap_or_else(|err| err.into_inner());
+    pool.retain(|(_, parked)| parked.touched.elapsed() < DOCTOR_PARK_IDLE);
+    pool.iter()
+        .find(|(key, parked)| key == id && parked.fingerprint == fingerprint)
+        .map(|(_, parked)| parked.messages.clone())
+}
+
+fn save_parked(id: &str, fingerprint: String, messages: Vec<serde_json::Value>) {
+    let mut pool = DOCTOR_PARK.lock().unwrap_or_else(|err| err.into_inner());
+    pool.retain(|(_, parked)| parked.touched.elapsed() < DOCTOR_PARK_IDLE);
+    let parked = ParkedDoctor {
+        fingerprint,
+        messages,
+        touched: Instant::now(),
+    };
+    if let Some(slot) = pool.iter_mut().find(|(key, _)| key == id) {
+        slot.1 = parked;
+    } else {
+        pool.push((id.to_string(), parked));
+    }
+    while pool.len() > MAX_PARKED_DOCTOR {
+        let oldest = pool
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, (_, item))| item.touched)
+            .map(|(index, _)| index)
+            .unwrap_or(0);
+        pool.remove(oldest);
+    }
+}
+
+fn forget_parked(id: &str) {
+    let mut pool = DOCTOR_PARK.lock().unwrap_or_else(|err| err.into_inner());
+    pool.retain(|(key, _)| key != id);
+}
+
 fn run_doctor(
     options: &PromptSessionOptions,
     cancel: PromptSessionCancel,
@@ -108,6 +210,17 @@ fn run_doctor(
         client_run_id: String::new(),
     });
 
+    let thread_id = doctor_thread_id(options.resume_thread_id.as_deref());
+    let (full_prompt, current_turn) = split_doctor_prompt(&prompt);
+    let fingerprint = doctor_fingerprint(options, &cwd);
+    let parked = load_parked(&thread_id, &fingerprint);
+    // A parked transcript already holds the earlier sentences and tool results.
+    // The desktop still sends both, so a restart with an empty park uses the full text.
+    let (user_prompt, prelude) = match (parked, current_turn) {
+        (Some(previous), Some(current)) if !current.trim().is_empty() => (current, previous),
+        _ => (full_prompt, Vec::new()),
+    };
+
     let started = Instant::now();
     let Some(control) = control else {
         return Ok(fail_run(
@@ -117,15 +230,17 @@ fn run_doctor(
             started,
             "doctor agent has no permission control",
             on_event,
+            Some(&thread_id),
         ));
     };
 
-    let locale = if locale_is_zh(&prompt) {
+    let locale = if locale_is_zh(&user_prompt) || locale_is_zh(&prompt) {
         None
     } else {
         Some("en".to_string())
     };
-    let mut agent_options = OfficialAgentOptions::for_chat(prompt, locale, Some(cwd.clone()));
+    let mut agent_options = OfficialAgentOptions::for_chat(user_prompt, locale, Some(cwd.clone()));
+    agent_options.prelude_messages = prelude;
     // Same switches as 设置 → 对话: browser tools ride unless the switch is
     // off; computer use only when the person explicitly turned it on.
     agent_options.browser_tools = options.browser_tools_enabled != Some(false);
@@ -160,6 +275,7 @@ fn run_doctor(
                     started,
                     &format!("{code}: {text}"),
                     on_event,
+                    Some(&thread_id),
                 ));
             }
         };
@@ -255,6 +371,11 @@ fn run_doctor(
     let duration_ms = started.elapsed().as_millis() as u64;
     match result {
         Ok(report) => {
+            if report.transcript.is_empty() {
+                forget_parked(&thread_id);
+            } else {
+                save_parked(&thread_id, fingerprint, report.transcript);
+            }
             let answer = report.answer;
             if !answer.is_empty() && !report.streamed {
                 _streamed_text = true;
@@ -294,7 +415,7 @@ fn run_doctor(
                 summary,
                 log_excerpt: String::new(),
                 duration_ms,
-                runtime_thread_id: None,
+                runtime_thread_id: Some(thread_id),
             })
         }
         Err(error) => {
@@ -304,7 +425,15 @@ fn run_doctor(
             } else {
                 message.clone()
             };
-            fail_run(&session_id, &runtime, &cwd, started, &friendly, on_event);
+            fail_run(
+                &session_id,
+                &runtime,
+                &cwd,
+                started,
+                &friendly,
+                on_event,
+                Some(&thread_id),
+            );
             Ok(PromptSessionReport {
                 usage: None,
                 session_id,
@@ -319,7 +448,7 @@ fn run_doctor(
                 summary: friendly,
                 log_excerpt: message,
                 duration_ms,
-                runtime_thread_id: None,
+                runtime_thread_id: Some(thread_id),
             })
         }
     }
@@ -401,6 +530,7 @@ fn fail_run(
     started: Instant,
     message: &str,
     on_event: &mut dyn FnMut(PromptSessionEvent),
+    thread_id: Option<&str>,
 ) -> PromptSessionReport {
     on_event(PromptSessionEvent::TurnError {
         session_id: session_id.to_string(),
@@ -425,7 +555,7 @@ fn fail_run(
         summary: message.to_string(),
         log_excerpt: String::new(),
         duration_ms: started.elapsed().as_millis() as u64,
-        runtime_thread_id: None,
+        runtime_thread_id: thread_id.map(str::to_string),
     }
 }
 
@@ -464,6 +594,7 @@ mod tests {
             Instant::now(),
             r#"LLM HTTP 401 Unauthorized: {"error":{"message":"Authentication Fails, Your api key: ****e2e8 is invalid"}}"#,
             &mut |event| events.push(event),
+            None,
         );
         assert!(matches!(
             &events[0],
@@ -481,6 +612,7 @@ mod tests {
             Instant::now(),
             "doctor_needs_login: official account is not signed in",
             &mut |event| events.push(event),
+            None,
         );
         assert!(matches!(
             &events[0],
@@ -545,5 +677,39 @@ mod tests {
         );
         assert_eq!(browser.kind, "other");
         assert_eq!(browser.command, "https://x");
+    }
+
+    #[test]
+    fn split_keeps_this_sentence_when_the_byte_lengths_match() {
+        let full = "对话到这里";
+        let current = "继续";
+        let prompt = format!(
+            "{full}\n[[ad-current:{}:{}]]\n{current}",
+            current.len(),
+            full.len()
+        );
+        let (history, turn) = split_doctor_prompt(&prompt);
+        assert_eq!(history, full);
+        assert_eq!(turn.as_deref(), Some(current));
+    }
+
+    #[test]
+    fn split_ignores_a_marker_whose_lengths_do_not_match() {
+        let prompt = "用户写了 [[ad-current:1:1]]\n后面";
+        let (history, turn) = split_doctor_prompt(prompt);
+        assert_eq!(history, prompt);
+        assert!(turn.is_none());
+    }
+
+    #[test]
+    fn parked_transcript_is_reused_only_for_the_same_chat_and_model() {
+        let id = "ad-doc-test-park";
+        forget_parked(id);
+        let messages = vec![serde_json::json!({"role": "user", "content": "hi"})];
+        save_parked(id, "model-a".into(), messages.clone());
+        assert_eq!(load_parked(id, "model-a"), Some(messages));
+        assert!(load_parked(id, "model-b").is_none());
+        forget_parked(id);
+        assert!(load_parked(id, "model-a").is_none());
     }
 }
