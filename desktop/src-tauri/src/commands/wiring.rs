@@ -19,7 +19,7 @@ use crate::update_tray_tooltip;
 use tauri::{Emitter, Manager};
 
 pub(crate) fn notify_provider_changed(app: &tauri::AppHandle) {
-    agent_doctor_prompt::retire_warm_sessions();
+    agent_doctor_prompt::retire_app_provider_sessions();
     let _ = app.emit("personal-provider-changed", ());
 }
 
@@ -350,13 +350,14 @@ pub async fn resign_native_subscription_command(
     caller: tauri::WebviewWindow,
     runtime_id: String,
 ) -> Result<NativeAccountSwitch, String> {
+    let runtime_for_warm = runtime_id.clone();
     let switched = tauri::async_runtime::spawn_blocking(move || {
         resign_native_subscription(&runtime_id).map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())??;
-    // The parked chat still holds the expired account. The next send starts clean.
-    agent_doctor_prompt::retire_warm_sessions();
+    // This assistant's parked chats still hold the expired account.
+    agent_doctor_prompt::retire_warm_runtime(&runtime_for_warm);
     if switched.outcome == "using" {
         notify_provider_changed(&app);
         let target = app
@@ -376,12 +377,13 @@ pub async fn sign_out_native_subscription_command(
     app: tauri::AppHandle,
     runtime_id: String,
 ) -> Result<NativeAccountSwitch, String> {
+    let runtime_for_warm = runtime_id.clone();
     let switched = tauri::async_runtime::spawn_blocking(move || {
         sign_out_native_subscription(&runtime_id).map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())??;
-    agent_doctor_prompt::retire_warm_sessions();
+    agent_doctor_prompt::retire_warm_runtime(&runtime_for_warm);
     notify_provider_changed(&app);
     Ok(switched)
 }

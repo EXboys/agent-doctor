@@ -1,15 +1,22 @@
-//! Keep a finished Claude, Codex, DeepSeek, or WorkBuddy process for the
-//! conversation's next message, the way their own windows stay open.
+//! Keep a finished Claude, Codex, DeepSeek, or WorkBuddy process for that
+//! conversation, the way Paseo keeps one runtime per agent.
 //!
 //! Off unless the host calls [`enable_warm_sessions`]. A parked process is only
-//! reused for the same runtime thread, launched the same way. Stopped, timed-out,
-//! and failed turns are never parked.
+//! reused for the same conversation, launched the same way. It stays while it
+//! still owes background work. Once it is quiet, it stays one hour and is then
+//! released; the saved session is resumed on the next sentence. Quit closes
+//! every process. Changing the app's key closes only processes that were
+//! started with that key. Signing out of one assistant closes only that
+//! assistant. Qoder and the other per-turn agents are not parked: each of
+//! their tasks keeps its own process.
+//! Stopped, timed-out, and failed turns are never parked. A process that has
+//! already exited is collected.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -19,10 +26,9 @@ use anyhow::{Context, Result};
 use super::control::PromptSessionControl;
 use super::util::{force_stop_child, join_reader, push_capped, read_lossy_lines};
 
-/// More than this and the oldest parked process is closed.
-const MAX_WARM: usize = 3;
-/// A parked process nobody used for this long is closed.
-const IDLE_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// Quiet time after which a process with nothing owed is released.
+/// Paseo uses the same hour, then resumes the saved session on the next prompt.
+const IDLE_LIMIT: Duration = Duration::from_secs(60 * 60);
 const REAP_EVERY: Duration = Duration::from_secs(30);
 /// Time to leave on its own after stdin closes before it is stopped.
 const EXIT_GRACE: Duration = Duration::from_secs(2);
@@ -38,6 +44,8 @@ pub(crate) struct LivePipes {
     stdout_acc: Arc<Mutex<String>>,
     stderr_acc: Arc<Mutex<String>>,
     handles: Vec<thread::JoinHandle<()>>,
+    /// How much of `queue` a parked work probe has already seen.
+    scanned: Arc<AtomicUsize>,
 }
 
 impl LivePipes {
@@ -56,6 +64,7 @@ impl LivePipes {
             stdout_acc,
             stderr_acc,
             handles,
+            scanned: Arc::new(AtomicUsize::new(0)),
         })
     }
 
@@ -92,8 +101,34 @@ impl LivePipes {
 
     /// Drop what the previous turn left behind before a new turn reads.
     fn reset(&self) {
+        self.scanned.store(0, Ordering::Relaxed);
         let _ = self.drain();
         let _ = self.take_output();
+    }
+
+    /// The work probe starts from lines that arrive after the turn that parked.
+    fn mark_scanned(&self) {
+        let len = self
+            .queue
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .len();
+        self.scanned.store(len, Ordering::Relaxed);
+    }
+
+    /// Stdout lines the work probe has not seen yet. Leaves them in the queue
+    /// so the next turn can still read them.
+    fn scan_new_stdout(&self) -> Vec<String> {
+        let guard = self.queue.lock().unwrap_or_else(|err| err.into_inner());
+        let start = self.scanned.load(Ordering::Relaxed).min(guard.len());
+        let lines = guard
+            .iter()
+            .skip(start)
+            .filter(|(is_stdout, _)| *is_stdout)
+            .map(|(_, line)| line.clone())
+            .collect();
+        self.scanned.store(guard.len(), Ordering::Relaxed);
+        lines
     }
 }
 
@@ -117,6 +152,9 @@ fn spawn_reader<R: std::io::Read + Send + 'static>(
     })
 }
 
+/// `true` while background work is still owed after one new stdout line.
+type WorkProbe = Box<dyn FnMut(&str) -> bool + Send>;
+
 pub(crate) struct WarmProcess {
     pub(crate) child: Child,
     pub(crate) stdin: ChildStdin,
@@ -125,9 +163,21 @@ pub(crate) struct WarmProcess {
     thread_id: String,
     fingerprint: u64,
     parked_at: Instant,
+    /// Started with the app's key, not the assistant's own login.
+    bound_to_app_provider: bool,
+    /// Background work still owes a completion. Idle release waits.
+    holds_work: bool,
+    work_probe: Option<WorkProbe>,
 }
 
-/// Let finished Claude / Codex processes wait for the conversation's next message.
+/// What to remember when a turn parks its process.
+#[derive(Default)]
+pub(crate) struct ParkPolicy {
+    pub bound_to_app_provider: bool,
+    pub work_probe: Option<WorkProbe>,
+}
+
+/// Let finished processes stay up for the conversation's next message.
 pub fn enable_warm_sessions() {
     ENABLED.store(true, Ordering::SeqCst);
     REAPER.get_or_init(|| {
@@ -137,9 +187,16 @@ pub fn enable_warm_sessions() {
                 thread::sleep(REAP_EVERY);
                 let expired = {
                     let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
-                    let (old, keep): (Vec<_>, Vec<_>) = pool
-                        .drain(..)
-                        .partition(|p| p.parked_at.elapsed() >= IDLE_LIMIT);
+                    let mut keep = Vec::new();
+                    let mut old = Vec::new();
+                    for mut process in pool.drain(..) {
+                        refresh_owed_work(&mut process);
+                        if daemon_expired(&mut process) {
+                            old.push(process);
+                        } else {
+                            keep.push(process);
+                        }
+                    }
                     *pool = keep;
                     old
                 };
@@ -150,8 +207,39 @@ pub fn enable_warm_sessions() {
     });
 }
 
-/// Close every parked process but keep parking on. Call when the provider changes:
-/// a parked process still holds the old key and model in its environment.
+/// A dead process is always collected. A live one is released after an hour
+/// only when it no longer owes background work.
+fn daemon_expired(process: &mut WarmProcess) -> bool {
+    if process.pipes.stdout_closed() || !matches!(process.child.try_wait(), Ok(None)) {
+        return true;
+    }
+    release_for_idle(process.holds_work, process.parked_at.elapsed())
+}
+
+fn refresh_owed_work(process: &mut WarmProcess) {
+    if !process.holds_work {
+        return;
+    }
+    let Some(probe) = process.work_probe.as_mut() else {
+        return;
+    };
+    let mut still = true;
+    for line in process.pipes.scan_new_stdout() {
+        still = probe(&line);
+    }
+    if !still {
+        process.holds_work = false;
+        process.work_probe = None;
+        process.parked_at = Instant::now();
+    }
+}
+
+/// `true` once the quiet hour has passed and nothing is owed.
+fn release_for_idle(holds_work: bool, parked_for: Duration) -> bool {
+    !holds_work && parked_for >= IDLE_LIMIT
+}
+
+/// Close every parked process but keep parking on.
 pub fn retire_warm_sessions() {
     let all = {
         let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
@@ -160,6 +248,63 @@ pub fn retire_warm_sessions() {
     for process in all {
         retire(process.child, process.stdin, process.pipes);
     }
+}
+
+/// Close parked processes of one assistant. Its own login changed.
+pub fn retire_warm_runtime(runtime: &str) {
+    let runtime = runtime.to_string();
+    retire_many(take_matching(move |process| process.runtime == runtime));
+}
+
+/// Close one conversation. A failover or a fresh start of this chat only.
+pub fn retire_warm_thread(runtime: &str, thread_id: &str) {
+    let runtime = runtime.to_string();
+    let thread_id = thread_id.to_string();
+    retire_many(take_matching(move |process| {
+        process.runtime == runtime && process.thread_id == thread_id
+    }));
+}
+
+/// Close processes that were started with the app's key.
+pub(crate) fn retire_app_bound() {
+    retire_many(take_matching(|process| process.bound_to_app_provider));
+}
+
+fn take_matching(mut pred: impl FnMut(&WarmProcess) -> bool) -> Vec<WarmProcess> {
+    let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
+    let mut keep = Vec::new();
+    let mut matched = Vec::new();
+    for process in pool.drain(..) {
+        if pred(&process) {
+            matched.push(process);
+        } else {
+            keep.push(process);
+        }
+    }
+    *pool = keep;
+    matched
+}
+
+fn retire_many(matched: Vec<WarmProcess>) {
+    for process in matched {
+        retire(process.child, process.stdin, process.pipes);
+    }
+}
+
+/// The launched command carries the app's key, so a later key change must
+/// close this process. An assistant's own login does not set these.
+pub(crate) fn command_uses_app_provider(cmd: &Command) -> bool {
+    const KEYS: &[&str] = &[
+        "ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY",
+        "CODEBUDDY_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "EVOTOWN_API_KEY",
+        "AGENT_DOCTOR_COMPANY_API_KEY",
+    ];
+    cmd.get_envs().any(|(key, value)| {
+        value.is_some() && KEYS.iter().any(|name| key == std::ffi::OsStr::new(name))
+    })
 }
 
 /// Close every parked process. Call when the app quits.
@@ -234,20 +379,18 @@ pub(crate) fn park(
     child: Child,
     stdin: ChildStdin,
     pipes: LivePipes,
+    policy: ParkPolicy,
 ) {
     if !enabled() {
         retire(child, stdin, pipes);
         return;
     }
-    let evicted = {
+    let replaced = {
         let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
-        let mut evicted = Vec::new();
-        if let Some(index) = pool
+        let replaced = pool
             .iter()
             .position(|p| p.runtime == runtime && p.thread_id == thread_id)
-        {
-            evicted.push(pool.remove(index));
-        }
+            .map(|index| pool.remove(index));
         pool.push(WarmProcess {
             child,
             stdin,
@@ -256,19 +399,13 @@ pub(crate) fn park(
             thread_id,
             fingerprint,
             parked_at: Instant::now(),
+            bound_to_app_provider: policy.bound_to_app_provider,
+            holds_work: policy.work_probe.is_some(),
+            work_probe: policy.work_probe,
         });
-        while pool.len() > MAX_WARM {
-            let oldest = pool
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, p)| p.parked_at)
-                .map(|(i, _)| i)
-                .unwrap_or(0);
-            evicted.push(pool.remove(oldest));
-        }
-        evicted
+        replaced
     };
-    for process in evicted {
+    if let Some(process) = replaced {
         retire(process.child, process.stdin, process.pipes);
     }
 }
@@ -281,6 +418,7 @@ pub(crate) fn keep_or_close(
     mut child: Child,
     pipes: LivePipes,
     control: &PromptSessionControl,
+    policy: ParkPolicy,
 ) {
     let alive = matches!(child.try_wait(), Ok(None));
     let stdin = park_as
@@ -288,7 +426,10 @@ pub(crate) fn keep_or_close(
         .filter(|_| alive)
         .and_then(|_| control.detach_stdin());
     match (park_as, stdin) {
-        (Some((thread_id, fp)), Some(stdin)) => park(runtime, thread_id, fp, child, stdin, pipes),
+        (Some((thread_id, fp)), Some(stdin)) => {
+            pipes.mark_scanned();
+            park(runtime, thread_id, fp, child, stdin, pipes, policy);
+        }
         _ => {
             control.close();
             retire_without_stdin(child, pipes);
@@ -344,6 +485,15 @@ pub(crate) fn disable_for_test() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quiet_hour_releases_only_when_nothing_is_owed() {
+        let hour = IDLE_LIMIT;
+        assert!(!release_for_idle(true, hour + Duration::from_secs(1)));
+        assert!(!release_for_idle(false, hour - Duration::from_secs(1)));
+        assert!(release_for_idle(false, hour));
+    }
+
     #[cfg(unix)]
     use crate::prompt_session::backend::AskBackend;
     #[cfg(unix)]

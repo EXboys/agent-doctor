@@ -243,23 +243,27 @@ fn run_claude(
         Err(err) => (Err(err), BackgroundTasks::default()),
     };
 
+    let pending = background.pending();
     let park_as = match (&pump, fingerprint) {
         (Ok((PromptSessionStatus::Succeeded, _, stdout, _, _)), Some(fp)) => {
-            extract_claude_session_id(stdout)
+            let sid = extract_claude_session_id(stdout)
                 .or_else(|| resume_session_id.map(str::to_string))
-                .map(|sid| (sid, fp))
+                .or_else(|| pending.then(|| format!("ad-bg-{}", child.id())));
+            sid.map(|sid| (sid, fp))
         }
         _ => None,
     };
-    // Background work outlives the turn it was launched in. A parkable
-    // process simply parks (the pool keeps it); a process with nothing to
-    // park as gets a bounded background watch instead of closing on the
-    // tasks it still carries.
+    // Pending tasks veto idle release. A turn with no session id still parks
+    // under a private key so the process is not closed on the work it owes.
     let answered = matches!(&pump, Ok((PromptSessionStatus::Succeeded, ..)));
-    if park_as.is_none() && background.pending() && answered {
+    if park_as.is_none() && pending && answered {
         watch_background_work(child, &writer, pipes, background);
     } else {
-        warm::keep_or_close("claude-code", park_as, child, pipes, &writer);
+        let policy = warm::ParkPolicy {
+            bound_to_app_provider: warm::command_uses_app_provider(&cmd),
+            work_probe: pending.then(|| background_work_probe(background)),
+        };
+        warm::keep_or_close("claude-code", park_as, child, pipes, &writer, policy);
     }
 
     let duration_ms = started.elapsed().as_millis() as u64;
@@ -1192,15 +1196,10 @@ fn background_notice(session_id: &str, background: &BackgroundTasks) -> PromptSe
     }
 }
 
-/// More than this and a turn-end background watch stops keeping the process
-/// alive; the tasks inside it die with the process.
-const BACKGROUND_WATCH_LIMIT: Duration = Duration::from_secs(30 * 60);
-
-/// A turn that answered while background work is still out leaves the process
-/// running, the way Paseo only releases a runtime once nothing is owed: keep
-/// draining its stream until every awaited notice lands (or the bound hits),
-/// then close stdin so it can exit. The frames a wake turn produces are not
-/// surfaced yet — they stay parked with the process.
+/// A turn that answered while background work is still out, and that has no
+/// session to resume, leaves the process running until every awaited notice
+/// lands or the process itself exits. No clock overrides that. The frames a
+/// wake turn produces are not surfaced yet.
 fn watch_background_work(
     child: Child,
     control: &PromptSessionControl,
@@ -1218,17 +1217,13 @@ fn watch_background_work(
         .spawn(move || {
             let mut child = child;
             let mut background = background;
-            let started = Instant::now();
             loop {
                 for (is_stdout, line) in pipes.drain() {
                     if let (true, Ok(value)) = (is_stdout, serde_json::from_str(&line)) {
                         note_background(&mut background, &value);
                     }
                 }
-                if !background.pending()
-                    || !matches!(child.try_wait(), Ok(None))
-                    || started.elapsed() >= BACKGROUND_WATCH_LIMIT
-                {
+                if !background.pending() || !matches!(child.try_wait(), Ok(None)) {
                     break;
                 }
                 thread::sleep(Duration::from_millis(250));
@@ -1264,6 +1259,15 @@ fn from_subagent(value: &serde_json::Value) -> bool {
         .get("parent_tool_use_id")
         .and_then(|v| v.as_str())
         .is_some_and(|id| !id.is_empty())
+}
+
+fn background_work_probe(mut background: BackgroundTasks) -> Box<dyn FnMut(&str) -> bool + Send> {
+    Box::new(move |line| {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(line) {
+            note_background(&mut background, &value);
+        }
+        background.pending()
+    })
 }
 
 fn note_background(background: &mut BackgroundTasks, value: &serde_json::Value) {

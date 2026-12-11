@@ -200,7 +200,17 @@ fn run_workbuddy(
         }
         _ => None,
     };
-    warm::keep_or_close(RUNTIME_ID, park_as, child, pipes, &writer);
+    warm::keep_or_close(
+        RUNTIME_ID,
+        park_as,
+        child,
+        pipes,
+        &writer,
+        warm::ParkPolicy {
+            bound_to_app_provider: warm::command_uses_app_provider(&cmd),
+            ..warm::ParkPolicy::default()
+        },
+    );
 
     let duration_ms = started.elapsed().as_millis() as u64;
     let runtime = RUNTIME_ID.to_string();

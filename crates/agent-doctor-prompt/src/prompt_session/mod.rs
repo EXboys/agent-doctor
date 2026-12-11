@@ -43,7 +43,17 @@ pub use tool_step::ToolStep;
 pub use vision::{
     ask_image_support, ask_image_support_for_session, AskImageSupport, SENDABLE_IMAGE_EXTS,
 };
-pub use warm::{enable_warm_sessions, retire_warm_sessions, shutdown_warm_sessions};
+pub use warm::{
+    enable_warm_sessions, retire_warm_runtime, retire_warm_sessions, shutdown_warm_sessions,
+};
+
+/// The app's key or model changed. Close processes started with that key, and
+/// drop built-in transcripts so the next sentence uses the new service.
+/// An assistant signed in on its own account stays up.
+pub fn retire_app_provider_sessions() {
+    warm::retire_app_bound();
+    doctor::release_all_parked();
+}
 
 pub(crate) use claude::ClaudeAskBackend;
 pub(crate) use codex_app_server::CodexAskBackend;
@@ -439,7 +449,7 @@ where
         if let Some(choice) =
             agent_doctor_core::setup::failover_while_cooling(origin, required_protocol)
         {
-            prepare_failover(&mut options_slot, &choice);
+            prepare_failover(&runtime, &mut options_slot, &choice);
             pending_switch = Some(choice);
         }
     }
@@ -478,7 +488,7 @@ where
             agent_doctor_core::setup::failover_after_outage(origin, required_protocol, &blob)
         {
             record_turn_usage(&runtime, &options_slot, &driven);
-            prepare_failover(&mut options_slot, &choice);
+            prepare_failover(&runtime, &mut options_slot, &choice);
             let second = drive_prompt(
                 backend,
                 &options_slot,
@@ -505,8 +515,8 @@ where
         {
             // Single-provider setups (e.g. 官方 alone) have no second provider to
             // fail over to. Pause briefly so a burst 429 window can clear, then
-            // try once more before surfacing a failure.
-            retire_warm_sessions();
+            // try once more before surfacing a failure. This chat's process was
+            // not parked (the turn did not succeed); other conversations stay.
             on_event(PromptSessionEvent::Status {
                 session_id: driven.report.session_id.clone(),
                 phase: "requesting".into(),
@@ -712,10 +722,16 @@ fn apply_failover(
 /// Scope the failover to this chat's options without rewriting the global default
 /// provider or other chats' configurations.
 fn prepare_failover(
+    runtime: &str,
     options: &mut PromptSessionOptions,
     choice: &agent_doctor_core::setup::FailoverSwitch,
 ) {
-    retire_warm_sessions();
+    if let Some(thread_id) = options.resume_thread_id.as_deref() {
+        warm::retire_warm_thread(runtime, thread_id);
+        if runtime == agent_doctor_repair::OFFICIAL_AGENT_RUNTIME_ID {
+            doctor::forget_parked(thread_id);
+        }
+    }
     apply_failover(options, choice);
 }
 
@@ -1010,7 +1026,7 @@ time.sleep(30)
             model: "deepseek-chat".into(),
             notice: "刚才那家连不上，这次改用 DeepSeek。".into(),
         };
-        prepare_failover(&mut options, &choice);
+        prepare_failover("claude-code", &mut options, &choice);
 
         let mut events = Vec::new();
         let driven = drive_prompt(

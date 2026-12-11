@@ -651,11 +651,6 @@ async fn start_prompt_session_command(
                     ),
                     _ => {}
                 }
-                if let PromptSessionEvent::ProviderSwitched { .. } = &event {
-                    // Failover is scoped to this chat session; do not broadcast
-                    // `personal-provider-changed`, which releases pins on other chats.
-                    agent_doctor_prompt::retire_warm_sessions();
-                }
                 if let Some(sessions) = app_for_emit.try_state::<PromptSessionState>() {
                     if let Some(backend_id) = event_session_id(&event) {
                         sessions.note_backend(backend_id, &client_for_events);

@@ -569,7 +569,17 @@ fn run_codex_app_server(
         }
         _ => None,
     };
-    warm::keep_or_close("codex", park_as, child, pipes, &control);
+    warm::keep_or_close(
+        "codex",
+        park_as,
+        child,
+        pipes,
+        &control,
+        warm::ParkPolicy {
+            bound_to_app_provider: !on_codex_account,
+            ..warm::ParkPolicy::default()
+        },
+    );
 
     let report = match result {
         Ok(((status, exit_code, stdout, stderr, timeout), runtime_thread_id)) => {

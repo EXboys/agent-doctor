@@ -89,9 +89,10 @@ fn locale_is_zh(prompt: &str) -> bool {
 /// Lengths are UTF-8 bytes so a forged marker in the user's text is ignored.
 const DOCTOR_MARK_PREFIX: &str = "\n[[ad-current:";
 
-/// How many built-in chats keep their tool transcript in memory.
-const MAX_PARKED_DOCTOR: usize = 4;
-const DOCTOR_PARK_IDLE: Duration = Duration::from_secs(30 * 60);
+/// A built-in chat keeps its tool transcript for one quiet hour, then the
+/// next sentence sends the full history again. Same hour Paseo waits before
+/// releasing a runtime that owes nothing.
+const DOCTOR_PARK_IDLE: Duration = Duration::from_secs(60 * 60);
 
 struct ParkedDoctor {
     fingerprint: String,
@@ -150,7 +151,8 @@ fn split_doctor_prompt(prompt: &str) -> (String, Option<String>) {
 
 fn load_parked(id: &str, fingerprint: &str) -> Option<Vec<serde_json::Value>> {
     let mut pool = DOCTOR_PARK.lock().unwrap_or_else(|err| err.into_inner());
-    pool.retain(|(_, parked)| parked.touched.elapsed() < DOCTOR_PARK_IDLE);
+    let now = Instant::now();
+    pool.retain(|(_, parked)| now.saturating_duration_since(parked.touched) < DOCTOR_PARK_IDLE);
     pool.iter()
         .find(|(key, parked)| key == id && parked.fingerprint == fingerprint)
         .map(|(_, parked)| parked.messages.clone())
@@ -158,29 +160,26 @@ fn load_parked(id: &str, fingerprint: &str) -> Option<Vec<serde_json::Value>> {
 
 fn save_parked(id: &str, fingerprint: String, messages: Vec<serde_json::Value>) {
     let mut pool = DOCTOR_PARK.lock().unwrap_or_else(|err| err.into_inner());
-    pool.retain(|(_, parked)| parked.touched.elapsed() < DOCTOR_PARK_IDLE);
     let parked = ParkedDoctor {
         fingerprint,
         messages,
         touched: Instant::now(),
     };
+    let now = Instant::now();
+    pool.retain(|(_, item)| now.saturating_duration_since(item.touched) < DOCTOR_PARK_IDLE);
     if let Some(slot) = pool.iter_mut().find(|(key, _)| key == id) {
         slot.1 = parked;
     } else {
         pool.push((id.to_string(), parked));
     }
-    while pool.len() > MAX_PARKED_DOCTOR {
-        let oldest = pool
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, (_, item))| item.touched)
-            .map(|(index, _)| index)
-            .unwrap_or(0);
-        pool.remove(oldest);
-    }
 }
 
-fn forget_parked(id: &str) {
+pub(crate) fn release_all_parked() {
+    let mut pool = DOCTOR_PARK.lock().unwrap_or_else(|err| err.into_inner());
+    pool.clear();
+}
+
+pub(crate) fn forget_parked(id: &str) {
     let mut pool = DOCTOR_PARK.lock().unwrap_or_else(|err| err.into_inner());
     pool.retain(|(key, _)| key != id);
 }
