@@ -1,8 +1,9 @@
 /** Chinese titles for skill cards. Package files stay in their original language. */
 
 import { INSTALLED_SKILL_ZH } from "./skill-title-zh-installed";
+import { SKILL_ASK } from "./skill-ask-zh";
 
-export type SkillZhCopy = { title: string; desc: string; name: string };
+export type SkillZhCopy = { title: string; desc: string; name: string; ask?: string };
 
 const CATALOG_SKILL_ZH: Record<string, SkillZhCopy> = {
   "find-skills": { title: "找技能", desc: "按你当前的需求自动找合适的技能，装完等于随身带了位技能导购", name: "Find Skills" },
@@ -76,6 +77,18 @@ function known(id: string, name: string): SkillZhCopy | undefined {
   return SKILL_ZH_BY_ID[id] || BY_NAME[name.trim()];
 }
 
+function askFor(id: string, name: string): string {
+  return SKILL_ASK[id] || SKILL_ASK[name.trim()] || known(id, name)?.ask || "";
+}
+
+/** Keep the one-line blurb, and add a sentence the user can paste into chat. */
+function withAsk(id: string, name: string, text: string): string {
+  const ask = askFor(id, name);
+  if (!ask || text.includes("可以这样说")) return text;
+  if (!text) return `可以这样说：${ask}`;
+  return `${text.replace(/。$/, "")}。可以这样说：${ask}`;
+}
+
 /** Card title. A Chinese catalog name wins; otherwise the bundled title. */
 export function skillDisplayName(id: string, name: string, catalogName?: string | null): string {
   const catalog = catalogName?.trim() ?? "";
@@ -93,8 +106,8 @@ export function skillDisplayDesc(
   catalogDesc?: string | null,
 ): string {
   const catalog = catalogDesc?.trim() ?? "";
-  if (catalog && isChineseCopy(catalog)) return catalog;
+  if (catalog && isChineseCopy(catalog)) return withAsk(id, name, catalog);
   const text = current?.trim() ?? "";
-  if (text && isChineseCopy(text)) return text;
-  return known(id, name)?.desc || text;
+  if (text && isChineseCopy(text)) return withAsk(id, name, text);
+  return withAsk(id, name, known(id, name)?.desc || text);
 }

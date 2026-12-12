@@ -16,8 +16,8 @@ assert(
   "leaves skills that are already Chinese",
 );
 assert(
-  skillDisplayDesc("find-skills", "Find Skills", "Find a skill for the current task.").includes("技能"),
-  "replaces an English blurb",
+  skillDisplayDesc("find-skills", "Find Skills", "Find a skill for the current task.").includes("可以这样说"),
+  "adds a sentence the user can paste",
 );
 assert(
   skillDisplayDesc("paid-skill", "标题润色", "把标题改得更清楚") === "把标题改得更清楚",
@@ -32,16 +32,23 @@ assert(
   "teams title",
 );
 assert(
-  skillDisplayDesc("email-inbox-triage", "email-inbox-triage", "Triage an inbox: prioritize threads, draft replies safely.").includes("回复"),
-  "inbox blurb",
+  skillDisplayDesc(
+    "email-inbox-triage",
+    "email-inbox-triage",
+    "Triage an inbox: prioritize threads, draft replies safely.",
+  ).includes("可以这样说：看看今天哪些邮件要先回"),
+  "inbox blurb includes the first sentence",
 );
 assert(
   skillDisplayDesc("yuanbao", "yuanbao", "Yuanbao (元宝) groups: @mention users, query info/members.").includes("元宝群"),
   "a few Chinese characters do not keep an English blurb",
 );
 assert(
-  skillDisplayDesc("post-deploy-verification", "post-deploy-verification", "改完量化交易代码后的强制验证清单，不做完不能收工") ===
+  skillDisplayDesc(
+    "post-deploy-verification",
+    "post-deploy-verification",
     "改完量化交易代码后的强制验证清单，不做完不能收工",
+  ).startsWith("改完量化交易代码后的强制验证清单，不做完不能收工"),
   "keeps a Chinese description that is already a sentence",
 );
 
