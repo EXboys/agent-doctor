@@ -1,5 +1,6 @@
 
 import { t } from "./i18n";
+import { skillDisplayDesc, skillDisplayName } from "./skill-title-zh";
 import type { MessageKey } from "./i18n";
 import { withErrorDetail } from "./friendly-error";
 import { classifySkillCategory, skillCategoryLabelKey, SKILL_CATEGORY_ORDER } from "./skill-categories";
@@ -63,13 +64,16 @@ export function entryFromLocalSkill(skill: NonNullable<SkillsInventoryReport["sk
   const mallItem = resourcesState.lastMallCatalog?.items.find(
     (item) => item.kind === "skill" && item.id === skill.skill_id,
   );
+  const catalogName = mallItem?.name?.trim();
+  const catalogDesc = mallItem?.description?.trim();
+  const displayName = skillDisplayName(skill.skill_id, skill.name, catalogName);
   return {
     key: skill.skill_id,
-    name: skill.name || skill.skill_id,
-    description: skill.description?.trim() || "",
+    name: displayName,
+    description: skillDisplayDesc(skill.skill_id, skill.name, skill.description, catalogDesc),
     category,
     badgeLabel: t(skillCategoryLabelKey(category) as MessageKey),
-    sub: "",
+    sub: skill.name && skill.name !== displayName ? skill.name : "",
     meta: "",
     tone: needsMount ? "warn" : anyUnmounted ? "warn" : "ok",
     issue: needsMount,
@@ -127,8 +131,8 @@ export function entryFromMallItem(item: TeamupsCatalogItem): UnifiedSkillEntry |
   const issue = storeIssue(item);
   return {
     key: `store:${item.kind}:${item.id}`,
-    name: item.name || item.id,
-    description: item.description.trim() || item.id,
+    name: skillDisplayName(item.id, item.name),
+    description: skillDisplayDesc(item.id, item.name, item.description) || item.id,
     category,
     badgeLabel,
     sub: badgeLabel,
@@ -172,8 +176,8 @@ export function buildUnifiedSkillEntries(): UnifiedSkillEntry[] {
 export function entryMatchesQuery(entry: UnifiedSkillEntry): boolean {
   if (!resourcesState.resourceQuery) return true;
   const blob = `${entry.name} ${entry.description} ${entry.sub} ${entry.meta} ${entry.skillId ?? ""} ${
-    entry.mallItem?.id ?? ""
-  }`.toLowerCase();
+    entry.mallItem?.name ?? ""
+  } ${entry.mallItem?.id ?? ""}`.toLowerCase();
   return blob.includes(resourcesState.resourceQuery);
 }
 

@@ -11,6 +11,7 @@ import {
   SKILL_CATEGORY_ORDER,
   type SkillCategoryId,
 } from "./skill-categories";
+import { skillDisplayDesc, skillDisplayName } from "./skill-title-zh";
 import {
   loadSkillCategoryOverrides,
   type SkillCategoryOverrides,
@@ -175,6 +176,16 @@ export function mcpChipLabel(server: McpInventoryItem): string {
   }
   if (server.is_browser) return `${server.name} · browser`;
   return server.name;
+}
+
+function skillCard(skill: SkillInventoryItem): { title: string; description: string; hay: string } {
+  const title = skillDisplayName(skill.skill_id, skill.name);
+  const description = skillDisplayDesc(skill.skill_id, skill.name, skill.description);
+  return {
+    title,
+    description,
+    hay: `${title} ${skill.name} ${skill.skill_id} ${description} ${skill.description ?? ""}`.toLowerCase(),
+  };
 }
 
 function skillUsageLine(skill: SkillInventoryItem): string {
@@ -626,8 +637,7 @@ export class AskResourcesController {
       .filter((skill) => skillMatchesScopeTab(skill, tab, projectName, runtime))
       .filter((skill) => {
         if (!q) return true;
-        const hay = `${skill.name} ${skill.skill_id} ${skill.description ?? ""}`.toLowerCase();
-        return hay.includes(q);
+        return skillCard(skill).hay.includes(q);
       }),
       loadSkillOrder(),
     );
@@ -753,7 +763,8 @@ export class AskResourcesController {
       groupList.setAttribute("role", "list");
       targets.skillsListEl.appendChild(groupList);
       group.forEach((skill) => {
-      const title = skill.name || skill.skill_id;
+      const card = skillCard(skill);
+      const title = card.title;
       const meta = skillUsageLine(skill);
       const removing = targets.pendingDeleteId === skill.skill_id;
       const canSort =
@@ -764,7 +775,7 @@ export class AskResourcesController {
         kind: "skill",
         id: skill.skill_id,
         title,
-        description: skill.description?.trim() || skill.skill_id,
+        description: card.description || skill.skill_id,
         badge: "Skill",
         meta,
         tone: "skill",
@@ -838,8 +849,7 @@ export class AskResourcesController {
     const skills = orderBySaved(
       this.mountedSkills.filter((skill) => {
         if (!q) return true;
-        const hay = `${skill.name} ${skill.skill_id} ${skill.description ?? ""}`.toLowerCase();
-        return hay.includes(q);
+        return skillCard(skill).hay.includes(q);
       }),
       loadSkillOrder(),
     );
@@ -879,14 +889,15 @@ export class AskResourcesController {
     }
 
     for (const skill of skills) {
-      const title = skill.name || skill.skill_id;
+      const card = skillCard(skill);
+      const title = card.title;
       const meta = skillUsageLine(skill);
       this.dom.skillsListEl.appendChild(
         this.buildResourceRow({
           kind: "skill",
           id: skill.skill_id,
           title,
-          description: skill.description?.trim() || skill.skill_id,
+          description: card.description || skill.skill_id,
           badge: "Skill",
           meta,
           tone: "skill",
