@@ -82,6 +82,7 @@ pub struct TeamupsMallCatalog {
 impl TeamupsClient {
     pub fn new(base_url: &str, license: Option<String>) -> Result<Self> {
         let http = reqwest::blocking::Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(60))
             .build()
             .context("failed to build TeamUps HTTP client")?;
@@ -265,15 +266,17 @@ impl TeamupsClient {
         let packs_json = self.list_packs().context("TeamUps packs list failed")?;
         let mut items = parse_catalog_entries(&packs_json, "pack", &self.base_url);
 
-        if let Ok(skills_json) = self.list_skills_index() {
-            let skills = parse_catalog_entries(&skills_json, "skill", &self.base_url);
-            for skill in skills {
-                if !items
-                    .iter()
-                    .any(|item| item.id == skill.id && item.kind == skill.kind)
-                {
-                    items.push(skill);
-                }
+        // The live store puts every skill inside `packs` (kind=skill) and repeats
+        // them under `skills`. A second GET /api/v1/skills only downloads that
+        // list again. Fetch it when an older server returned packs alone.
+        if !catalog_contains_skills(&items) {
+            if let Some(embedded) = packs_json.get("skills") {
+                merge_skill_catalog(&mut items, &json!({ "skills": embedded }), &self.base_url);
+            }
+        }
+        if !catalog_contains_skills(&items) {
+            if let Ok(skills_json) = self.list_skills_index() {
+                merge_skill_catalog(&mut items, &skills_json, &self.base_url);
             }
         }
 
@@ -589,6 +592,25 @@ fn price_label(entry: &Value, free: bool) -> Option<String> {
     Some("Paid".to_string())
 }
 
+fn catalog_contains_skills(items: &[TeamupsCatalogItem]) -> bool {
+    items.iter().any(|item| item.kind == "skill")
+}
+
+fn merge_skill_catalog(items: &mut Vec<TeamupsCatalogItem>, skills_json: &Value, base_url: &str) {
+    for skill in parse_catalog_entries(skills_json, "skill", base_url) {
+        if skill.kind != "skill" {
+            continue;
+        }
+        if items
+            .iter()
+            .any(|item| item.id == skill.id && item.kind == "skill")
+        {
+            continue;
+        }
+        items.push(skill);
+    }
+}
+
 fn default_purchase_url(base_url: &str, kind: &str, id: &str) -> String {
     if kind == "skill" {
         format!("{base_url}/skills/{id}")
@@ -765,6 +787,53 @@ mod tests {
             Some("https://teamups.vip/packs/ecommerce-cs")
         );
         assert_eq!(items[1].price_label.as_deref(), Some("¥99"));
+    }
+
+    #[test]
+    fn packs_that_already_list_skills_do_not_need_a_second_index() {
+        let raw = json!({
+            "packs": [
+                {"slug": "combo", "title": "Combo", "kind": "pack", "priceCents": 100},
+                {"slug": "title-polish", "title": "Title", "kind": "skill", "tagline": "t", "priceCents": 0}
+            ],
+            "skills": [
+                {"slug": "title-polish", "title": "Title", "kind": "skill", "priceCents": 0},
+                {"slug": "extra", "title": "Extra", "kind": "skill", "priceCents": 0}
+            ]
+        });
+        let items = parse_catalog_entries(&raw, "pack", "https://agentdoctor.cn");
+        assert!(catalog_contains_skills(&items));
+        assert_eq!(items.iter().filter(|item| item.kind == "skill").count(), 1);
+        assert!(items.iter().any(|item| item.id == "title-polish"));
+    }
+
+    #[test]
+    fn skills_listed_beside_packs_fill_a_pack_only_catalog() {
+        let raw = json!({
+            "packs": [
+                {"slug": "combo", "title": "Combo", "kind": "pack", "priceCents": 100}
+            ],
+            "skills": [
+                {"slug": "title-polish", "title": "Title", "kind": "skill", "priceCents": 0}
+            ]
+        });
+        let mut items = parse_catalog_entries(&raw, "pack", "https://agentdoctor.cn");
+        assert!(!catalog_contains_skills(&items));
+        merge_skill_catalog(
+            &mut items,
+            &json!({ "skills": raw["skills"] }),
+            "https://agentdoctor.cn",
+        );
+        assert!(items
+            .iter()
+            .any(|item| item.id == "title-polish" && item.kind == "skill"));
+        let before = items.len();
+        merge_skill_catalog(
+            &mut items,
+            &json!({ "skills": raw["skills"] }),
+            "https://agentdoctor.cn",
+        );
+        assert_eq!(items.len(), before);
     }
 
     #[test]

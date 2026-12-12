@@ -86,6 +86,13 @@ export function filteredMallItems(): TeamupsCatalogItem[] {
 
 export function renderToolsList(): void {
   if (isStoreScope()) {
+    if (resourcesState.mallCatalogLoading && !resourcesState.lastMallCatalog) {
+      toolsListEl.replaceChildren();
+      toolsEmptyEl.hidden = false;
+      toolsEmptyEl.textContent = t("resources.mallLoading");
+      toolsFootnoteEl.textContent = t("resources.mallLoading");
+      return;
+    }
     if (resourcesState.mallFilter === "pack" || resourcesState.mallFilter === "skill") resourcesState.mallFilter = "all";
     toolFiltersEl.replaceChildren();
     const mallChips: Array<{ id: MallFilter; label: string }> = [
@@ -188,24 +195,50 @@ export async function refreshMallAccount(): Promise<void> {
   else if (skillsPanelActive()) renderResourcesList();
 }
 
-export async function loadMall(): Promise<void> {
+let mallLoadInFlight: Promise<void> | null = null;
+
+function paintMallPlaceholder(): void {
+  if (skillsPanelActive() && isStoreScope()) renderSkillsList();
+  else if (resourcesState.activeSection === "tools" && isStoreScope()) renderToolsList();
+}
+
+async function loadMallNow(): Promise<void> {
   // The account is a local read; paint the login banner as soon as it lands
   // instead of holding it behind the catalog's network fetch — a signed-in
   // banner must not wait on, or flash signed-out behind, a slow catalog.
+  const firstLoad = !resourcesState.lastMallCatalog;
+  if (firstLoad) resourcesState.mallCatalogLoading = true;
   void refreshMallAccount();
   try {
     resourcesState.lastMallCatalog = await listTeamupsMallCatalog();
   } catch (error) {
-    resourcesState.lastMallCatalog = null;
-    setSkillsFootnote(withErrorDetail(t("resources.mallLoadFailed"), error));
-    renderMallAccount();
-    renderSkillsList();
+    resourcesState.mallCatalogLoading = false;
+    if (!resourcesState.lastMallCatalog && isStoreScope()) {
+      setSkillsFootnote(withErrorDetail(t("resources.mallLoadFailed"), error));
+      renderMallAccount();
+      paintMallPlaceholder();
+    }
     return;
   }
+  resourcesState.mallCatalogLoading = false;
+  if (firstLoad && isStoreScope()) setSkillsFootnote(null);
   applyAccountOwnership();
-  if (skillsPanelActive()) {
-    renderResourcesList();
+  if (skillsPanelActive()) renderResourcesList();
+  else if (resourcesState.activeSection === "tools" && isStoreScope()) renderToolsList();
+}
+
+export function loadMall(opts?: { force?: boolean }): Promise<void> {
+  if (!resourcesState.lastMallCatalog && isStoreScope()) {
+    resourcesState.mallCatalogLoading = true;
+    setSkillsFootnote(t("resources.mallLoading"));
+    paintMallPlaceholder();
   }
+  if (!opts?.force && mallLoadInFlight) return mallLoadInFlight;
+  const run = loadMallNow().finally(() => {
+    if (mallLoadInFlight === run) mallLoadInFlight = null;
+  });
+  mallLoadInFlight = run;
+  return run;
 }
 
 export function noteMallLoginFinished(status: string, message?: string): void {
@@ -213,7 +246,7 @@ export function noteMallLoginFinished(status: string, message?: string): void {
   resourcesState.mallLoginInFlight = false;
   if (status === "approved") {
     setSkillsFootnote(t("resources.mallLoginOk"));
-    void loadMall();
+    void loadMall({ force: true });
     return;
   }
   setSkillsFootnote(
@@ -244,7 +277,7 @@ export async function signOutMallAccount(): Promise<void> {
   try {
     resourcesState.lastTeamupsAccount = await signOutTeamups();
     setSkillsFootnote(t("resources.mallLogoutOk"));
-    await loadMall();
+    await loadMall({ force: true });
   } catch (error) {
     setSkillsFootnote(withErrorDetail(t("resources.mallLoginFailed"), error));
   }

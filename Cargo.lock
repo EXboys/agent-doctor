@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor"
-version = "0.1.101-beta.7"
+version = "0.1.101-beta.8"
 dependencies = [
  "agent-doctor-core",
  "agent-doctor-mcp",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-cluster"
-version = "0.1.101-beta.7"
+version = "0.1.101-beta.8"
 dependencies = [
  "agent-doctor-core",
  "anyhow",
@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-core"
-version = "0.1.101-beta.7"
+version = "0.1.101-beta.8"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-desktop"
-version = "0.1.101-beta.7"
+version = "0.1.101-beta.8"
 dependencies = [
  "agent-doctor-cluster",
  "agent-doctor-core",
@@ -155,7 +155,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-mcp"
-version = "0.1.101-beta.7"
+version = "0.1.101-beta.8"
 dependencies = [
  "agent-doctor-core",
  "anyhow",
@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-ocr"
-version = "0.1.101-beta.7"
+version = "0.1.101-beta.8"
 dependencies = [
  "objc2",
  "objc2-foundation",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-prompt"
-version = "0.1.101-beta.7"
+version = "0.1.101-beta.8"
 dependencies = [
  "agent-doctor-core",
  "agent-doctor-mcp",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-proxy"
-version = "0.1.101-beta.7"
+version = "0.1.101-beta.8"
 dependencies = [
  "libc",
  "tempfile",
@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-repair"
-version = "0.1.101-beta.7"
+version = "0.1.101-beta.8"
 dependencies = [
  "agent-doctor-core",
  "agent-doctor-mcp",
@@ -226,7 +226,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-voice"
-version = "0.1.101-beta.7"
+version = "0.1.101-beta.8"
 dependencies = [
  "block2",
  "objc2",
@@ -347,6 +347,18 @@ dependencies = [
  "event-listener-strategy",
  "futures-core",
  "pin-project-lite",
+]
+
+[[package]]
+name = "async-compression"
+version = "0.4.41"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0f9ee0f6e02ffd7ad5816e9464499fba7b3effd01123b515c41d1697c43dad1"
+dependencies = [
+ "compression-codecs",
+ "compression-core",
+ "pin-project-lite",
+ "tokio",
 ]
 
 [[package]]
@@ -935,6 +947,23 @@ dependencies = [
  "bytes",
  "memchr",
 ]
+
+[[package]]
+name = "compression-codecs"
+version = "0.4.37"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb7b51a7d9c967fc26773061ba86150f19c50c0d65c887cb1fbe295fd16619b7"
+dependencies = [
+ "compression-core",
+ "flate2",
+ "memchr",
+]
+
+[[package]]
+name = "compression-core"
+version = "0.4.31"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75984efb6ed102a0d42db99afb6c1948f0380d1d91808d5529916e6c08b49d8d"
 
 [[package]]
 name = "concurrent-queue"
@@ -5584,12 +5613,17 @@ version = "0.6.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4cfcf7e2740e6fc6d4d688b4ef00650406bb94adf4731e43c096c3a19fe40840"
 dependencies = [
+ "async-compression",
  "bitflags 2.13.2",
  "bytes",
+ "futures-core",
  "futures-util",
  "http",
  "http-body",
+ "http-body-util",
  "pin-project-lite",
+ "tokio",
+ "tokio-util",
  "tower",
  "tower-layer",
  "tower-service",

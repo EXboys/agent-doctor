@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::fs;
 
-use super::resolve::{load_local_skills_layout_from_store, resolve_cached_skill_dir};
+use super::resolve::{collect_cached_skill_ids, load_local_skills_layout_from_store};
 use super::resources::fetch_free_resources;
 use super::sync_router::{execute_skills_sync_with_store, SkillsSyncOptions};
 use super::teamups::{TeamupsCatalogItem, TeamupsClient, TeamupsMallCatalog};
@@ -28,20 +28,11 @@ pub fn list_teamups_mall_catalog() -> Result<TeamupsMallCatalog> {
         merge_free_resource_rows(&mut items, rows);
     }
 
-    let installed = local_installed_skill_ids(&store)?;
-    for item in &mut items {
-        item.installed = match item.kind.as_str() {
-            "skill" => {
-                installed.contains(&item.id)
-                    || resolve_cached_skill_dir(
-                        &load_local_skills_layout_from_store(&store)?.skills_dir,
-                        &item.id,
-                    )
-                    .is_some()
-            }
-            _ => pack_looks_installed(&store, &item.id, &installed),
-        };
-    }
+    let layout = load_local_skills_layout_from_store(&store)?;
+    let installed = local_installed_skill_ids(&layout)?;
+    let cached = collect_cached_skill_ids(&layout.skills_dir);
+    let lock_pack = lock_bundle_id(&layout);
+    mark_catalog_installed(&mut items, &installed, &cached, lock_pack.as_deref());
 
     Ok(TeamupsMallCatalog {
         base_url,
@@ -134,8 +125,9 @@ pub(crate) fn teamups_mall_base_url(store: &crate::store::SettingsStore) -> Resu
     Ok(default_teamups_base_url())
 }
 
-fn local_installed_skill_ids(store: &crate::store::SettingsStore) -> Result<HashSet<String>> {
-    let layout = load_local_skills_layout_from_store(store)?;
+fn local_installed_skill_ids(
+    layout: &super::resolve::LocalSkillsLayout,
+) -> Result<HashSet<String>> {
     let mut ids = HashSet::new();
     if layout.skills_dir.is_dir() {
         if let Ok(entries) = fs::read_dir(&layout.skills_dir) {
@@ -162,28 +154,34 @@ fn local_installed_skill_ids(store: &crate::store::SettingsStore) -> Result<Hash
     Ok(ids)
 }
 
-fn pack_looks_installed(
-    store: &crate::store::SettingsStore,
-    pack_id: &str,
-    installed: &HashSet<String>,
-) -> bool {
-    let Ok(layout) = load_local_skills_layout_from_store(store) else {
-        return false;
-    };
+fn lock_bundle_id(layout: &super::resolve::LocalSkillsLayout) -> Option<String> {
     if !layout.skills_lock_path.is_file() {
-        return false;
+        return None;
     }
-    let Ok(raw) = fs::read_to_string(&layout.skills_lock_path) else {
-        return false;
-    };
-    let Ok(value) = serde_json::from_str::<Value>(&raw) else {
-        return false;
-    };
-    let lock_pack = value
+    let raw = fs::read_to_string(&layout.skills_lock_path).ok()?;
+    let value: Value = serde_json::from_str(&raw).ok()?;
+    value
         .get("bundle_id")
         .and_then(Value::as_str)
-        .unwrap_or_default();
-    lock_pack == pack_id && !installed.is_empty()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
+/// One pass over the local skill folders. Do not call `resolve_cached_skill_dir`
+/// per catalog row — that walks the skills directory again for every skill.
+fn mark_catalog_installed(
+    items: &mut [TeamupsCatalogItem],
+    installed: &HashSet<String>,
+    cached: &HashSet<String>,
+    lock_pack: Option<&str>,
+) {
+    for item in items {
+        item.installed = match item.kind.as_str() {
+            "skill" => installed.contains(&item.id) || cached.contains(&item.id),
+            _ => lock_pack == Some(item.id.as_str()) && !installed.is_empty(),
+        };
+    }
 }
 
 #[cfg(test)]
@@ -214,6 +212,45 @@ mod tests {
             downloads: None,
             author: None,
         }
+    }
+
+    #[test]
+    fn one_cached_set_marks_installed_skills_and_the_lock_pack() {
+        let mut items = vec![
+            resource_row("installed-top"),
+            resource_row("nested-skill"),
+            resource_row("missing"),
+        ];
+        items.push(TeamupsCatalogItem {
+            kind: "pack".to_string(),
+            ..resource_row("my-pack")
+        });
+        let installed = std::collections::HashSet::from(["installed-top".to_string()]);
+        let cached = std::collections::HashSet::from(["nested-skill".to_string()]);
+        super::mark_catalog_installed(&mut items, &installed, &cached, Some("my-pack"));
+        assert!(items[0].installed);
+        assert!(items[1].installed);
+        assert!(!items[2].installed);
+        assert!(items[3].installed);
+    }
+
+    #[test]
+    fn cached_skill_ids_come_from_a_single_directory_walk() {
+        let root = std::env::temp_dir().join(format!("ad-mall-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("pack-a").join("nested-skill")).unwrap();
+        std::fs::write(
+            root.join("pack-a").join("nested-skill").join("SKILL.md"),
+            "# nested",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("direct")).unwrap();
+        std::fs::write(root.join("direct").join("SKILL.md"), "# direct").unwrap();
+        let ids = super::super::resolve::collect_cached_skill_ids(&root);
+        assert!(ids.contains("nested-skill"));
+        assert!(ids.contains("direct"));
+        assert!(!ids.contains("pack-a"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

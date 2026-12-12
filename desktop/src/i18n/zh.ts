@@ -1816,6 +1816,8 @@ export const zh = {
     "resources.mallFilterPack": "组合",
     "resources.mallFilterSkill": "技能",
     "resources.emptyMall": "TeamUps 商城暂时没有内容",
+    "resources.mallLoading": "正在读取云市场…",
+    "resources.mallShowMore": "还有 {count} 个",
     "resources.mallFootnote": "来自 TeamUps。免费可直接安装；付费需先在网站开通，登录后可安装已购方案。",
     "resources.mallCount": "显示 {count} / 共 {total} 项",
     "resources.mallPackBadge": "组合",

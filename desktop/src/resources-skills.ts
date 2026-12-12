@@ -790,8 +790,32 @@ export function bindCollapsibleRow(li: HTMLElement, desc: HTMLElement): void {
   requestAnimationFrame(syncMore);
 }
 
+const MALL_PAGE_SIZE = 40;
+
+function syncMallWindow(): void {
+  const key = `${resourcesState.skillFilter}|${resourcesState.mallFilter}|${resourcesState.resourceQuery}|${resourcesState.agentFilter}`;
+  if (resourcesState.mallWindowKey !== key) {
+    resourcesState.mallWindowKey = key;
+    resourcesState.mallVisibleCount = MALL_PAGE_SIZE;
+  }
+}
+
 export function renderSkillsList(): void {
   renderSkillFilters();
+  syncMallWindow();
+
+  if (
+    resourcesState.skillFilter === "store" &&
+    personalEdition &&
+    resourcesState.mallCatalogLoading &&
+    !resourcesState.lastMallCatalog
+  ) {
+    listEl.replaceChildren();
+    emptyEl.hidden = false;
+    emptyEl.textContent = t("resources.mallLoading");
+    syncSkillsFootnote();
+    return;
+  }
 
   let entries = buildUnifiedSkillEntries().filter((entry) => entryMatchesQuery(entry));
 
@@ -804,6 +828,11 @@ export function renderSkillsList(): void {
     entries = entries.filter((entry) => entryMountedOn(entry, resourcesState.agentFilter));
   }
 
+  const visible =
+    resourcesState.skillFilter === "store"
+      ? entries.slice(0, resourcesState.mallVisibleCount)
+      : entries;
+
   listEl.replaceChildren();
   const emptyCopy =
     resourcesState.skillFilter === "store"
@@ -815,11 +844,11 @@ export function renderSkillsList(): void {
         : resourcesState.agentFilter !== "all"
           ? t("resources.emptyAgentSkills", { agent: agentChipLabel(resourcesState.agentFilter) })
           : t("resources.emptySkills");
-  emptyEl.hidden = entries.length > 0;
+  emptyEl.hidden = visible.length > 0;
   emptyEl.textContent = emptyCopy;
 
   if (resourcesState.skillFilter === "all" && !resourcesState.resourceQuery) {
-    const localEntries = entries.filter((entry) => !entry.storeOnly);
+    const localEntries = visible.filter((entry) => !entry.storeOnly);
     for (const category of SKILL_CATEGORY_ORDER) {
       const group = localEntries.filter((entry) => entry.category === category);
       if (group.length === 0) continue;
@@ -839,10 +868,33 @@ export function renderSkillsList(): void {
   } else {
     const ul = document.createElement("ul");
     ul.className = "res-catalog-list";
-    for (const entry of entries) {
+    for (const entry of visible) {
       appendUnifiedSkillRow(ul, entry);
     }
     listEl.appendChild(ul);
+    if (resourcesState.skillFilter === "store" && entries.length > visible.length) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "res-mall-more";
+      const rest = () => entries.length - resourcesState.mallVisibleCount;
+      more.textContent = t("resources.mallShowMore", { count: String(rest()) });
+      more.addEventListener("click", () => {
+        const from = resourcesState.mallVisibleCount;
+        resourcesState.mallVisibleCount += MALL_PAGE_SIZE;
+        const ul = listEl.querySelector<HTMLUListElement>(".res-catalog-list");
+        if (!ul) {
+          renderSkillsList();
+          return;
+        }
+        for (const entry of entries.slice(from, resourcesState.mallVisibleCount)) {
+          appendUnifiedSkillRow(ul, entry);
+        }
+        const left = rest();
+        if (left <= 0) more.remove();
+        else more.textContent = t("resources.mallShowMore", { count: String(left) });
+      });
+      listEl.appendChild(more);
+    }
   }
 
   if (resourcesState.highlightSkillKey) {

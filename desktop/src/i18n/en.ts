@@ -1818,6 +1818,8 @@ export const en = {
     "resources.mallFilterPack": "Packs",
     "resources.mallFilterSkill": "Skills",
     "resources.emptyMall": "Nothing in the TeamUps store yet",
+    "resources.mallLoading": "Loading the cloud store…",
+    "resources.mallShowMore": "{count} more",
     "resources.mallFootnote": "From TeamUps. Free items install now. Paid ones need access first — sign in to install what you own.",
     "resources.mallCount": "Showing {count} of {total}",
     "resources.mallPackBadge": "Pack",

@@ -95,6 +95,15 @@ fn lock_skill_count(path: &Path) -> usize {
         .unwrap_or(0)
 }
 
+/// Skill ids that have a `SKILL.md` under `skills_dir`, from one directory walk.
+/// Mall catalog checks use this instead of calling [`resolve_cached_skill_dir`]
+/// once per store row.
+pub(crate) fn collect_cached_skill_ids(skills_dir: &Path) -> std::collections::HashSet<String> {
+    let mut found = std::collections::BTreeMap::new();
+    collect_skill_dirs(skills_dir, &mut found);
+    found.into_keys().collect()
+}
+
 /// TeamUps zips often unpack to `{skill_id}/{skill_id}/SKILL.md` under the cache root.
 pub fn resolve_cached_skill_dir(skills_dir: &Path, skill_id: &str) -> Option<PathBuf> {
     let direct = skills_dir.join(skill_id);
