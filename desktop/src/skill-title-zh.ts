@@ -1,8 +1,10 @@
-/** Chinese titles for the free skill catalog. Package files stay in their original language. */
+/** Chinese titles for skill cards. Package files stay in their original language. */
+
+import { INSTALLED_SKILL_ZH } from "./skill-title-zh-installed";
 
 export type SkillZhCopy = { title: string; desc: string; name: string };
 
-export const SKILL_ZH_BY_ID: Record<string, SkillZhCopy> = {
+const CATALOG_SKILL_ZH: Record<string, SkillZhCopy> = {
   "find-skills": { title: "找技能", desc: "按你当前的需求自动找合适的技能，装完等于随身带了位技能导购", name: "Find Skills" },
   "agent-browser": { title: "浏览器代办", desc: "让 AI 打开浏览器替你查资料、点按钮、完成任务", name: "Agent Browser" },
   "skill-vetter": { title: "技能安全检查", desc: "安装技能前先做一次安全与质量体检", name: "Skill Vetter" },
@@ -42,10 +44,33 @@ export const SKILL_ZH_BY_ID: Record<string, SkillZhCopy> = {
   "seo-writer": { title: "搜索引擎写作", desc: "面向搜索引擎的写作优化（关键段落、图片、结构化数据）", name: "SEO Writer" },
 };
 
+/** Catalog copy wins when an id exists in both lists. */
+export const SKILL_ZH_BY_ID: Record<string, SkillZhCopy> = { ...INSTALLED_SKILL_ZH };
+for (const [id, copy] of Object.entries(CATALOG_SKILL_ZH)) {
+  SKILL_ZH_BY_ID[id] = copy;
+  const alias = copy.name.trim();
+  if (alias && alias !== id && !SKILL_ZH_BY_ID[alias]) SKILL_ZH_BY_ID[alias] = copy;
+}
+for (const [id, copy] of Object.entries(INSTALLED_SKILL_ZH)) {
+  const alias = copy.name.trim();
+  if (alias && alias !== id && !SKILL_ZH_BY_ID[alias]) SKILL_ZH_BY_ID[alias] = copy;
+}
+
 const BY_NAME: Record<string, SkillZhCopy> = {};
 for (const copy of Object.values(SKILL_ZH_BY_ID)) BY_NAME[copy.name] = copy;
 
 const HAN = /\p{Script=Han}/u;
+const HAN_ALL = /\p{Script=Han}/gu;
+
+function hasHan(text: string): boolean {
+  return HAN.test(text);
+}
+
+/** A parenthetical word like 元宝 does not count as a Chinese description. */
+function isChineseCopy(text: string): boolean {
+  const han = text.match(HAN_ALL)?.length ?? 0;
+  return han >= 8;
+}
 
 function known(id: string, name: string): SkillZhCopy | undefined {
   return SKILL_ZH_BY_ID[id] || BY_NAME[name.trim()];
@@ -54,9 +79,9 @@ function known(id: string, name: string): SkillZhCopy | undefined {
 /** Card title. A Chinese catalog name wins; otherwise the bundled title. */
 export function skillDisplayName(id: string, name: string, catalogName?: string | null): string {
   const catalog = catalogName?.trim() ?? "";
-  if (catalog && HAN.test(catalog)) return catalog;
+  if (catalog && hasHan(catalog)) return catalog;
   const titled = name.trim();
-  if (titled && HAN.test(titled)) return titled;
+  if (titled && hasHan(titled)) return titled;
   return known(id, titled || catalog)?.title || titled || catalog || id;
 }
 
@@ -68,8 +93,8 @@ export function skillDisplayDesc(
   catalogDesc?: string | null,
 ): string {
   const catalog = catalogDesc?.trim() ?? "";
-  if (catalog && HAN.test(catalog)) return catalog;
+  if (catalog && isChineseCopy(catalog)) return catalog;
   const text = current?.trim() ?? "";
-  if (text && HAN.test(text)) return text;
+  if (text && isChineseCopy(text)) return text;
   return known(id, name)?.desc || text;
 }
