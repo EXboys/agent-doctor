@@ -23,5 +23,26 @@ assert(
   skillDisplayDesc("paid-skill", "标题润色", "把标题改得更清楚") === "把标题改得更清楚",
   "keeps an existing Chinese blurb",
 );
+assert(skillDisplayName("email-inbox-triage", "email-inbox-triage") === "收件箱分拣", "inbox title");
+assert(skillDisplayName("himalaya", "himalaya") === "终端收发邮件", "himalaya title");
+assert(skillDisplayName("linear", "linear") === "管理 Linear", "linear title");
+assert(skillDisplayName("popular-web-designs", "popular-web-designs") === "大厂网页样式", "designs title");
+assert(
+  skillDisplayName("teams-meeting-pipeline", "teams-meeting-pipeline") === "Teams 会议纪要",
+  "teams title",
+);
+assert(
+  skillDisplayDesc("email-inbox-triage", "email-inbox-triage", "Triage an inbox: prioritize threads, draft replies safely.").includes("回复"),
+  "inbox blurb",
+);
+assert(
+  skillDisplayDesc("yuanbao", "yuanbao", "Yuanbao (元宝) groups: @mention users, query info/members.").includes("元宝群"),
+  "a few Chinese characters do not keep an English blurb",
+);
+assert(
+  skillDisplayDesc("post-deploy-verification", "post-deploy-verification", "改完量化交易代码后的强制验证清单，不做完不能收工") ===
+    "改完量化交易代码后的强制验证清单，不做完不能收工",
+  "keeps a Chinese description that is already a sentence",
+);
 
 console.log("skill-title-zh ok");
