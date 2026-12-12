@@ -56,7 +56,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor"
-version = "0.1.101-beta.4"
+version = "0.1.101-beta.5"
 dependencies = [
  "agent-doctor-core",
  "agent-doctor-mcp",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-cluster"
-version = "0.1.101-beta.4"
+version = "0.1.101-beta.5"
 dependencies = [
  "agent-doctor-core",
  "anyhow",
@@ -85,7 +85,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-core"
-version = "0.1.101-beta.4"
+version = "0.1.101-beta.5"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-desktop"
-version = "0.1.101-beta.4"
+version = "0.1.101-beta.5"
 dependencies = [
  "agent-doctor-cluster",
  "agent-doctor-core",
@@ -155,7 +155,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-mcp"
-version = "0.1.101-beta.4"
+version = "0.1.101-beta.5"
 dependencies = [
  "agent-doctor-core",
  "anyhow",
@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-ocr"
-version = "0.1.101-beta.4"
+version = "0.1.101-beta.5"
 dependencies = [
  "objc2",
  "objc2-foundation",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-prompt"
-version = "0.1.101-beta.4"
+version = "0.1.101-beta.5"
 dependencies = [
  "agent-doctor-core",
  "agent-doctor-mcp",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-proxy"
-version = "0.1.101-beta.4"
+version = "0.1.101-beta.5"
 dependencies = [
  "libc",
  "tempfile",
@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-repair"
-version = "0.1.101-beta.4"
+version = "0.1.101-beta.5"
 dependencies = [
  "agent-doctor-core",
  "agent-doctor-mcp",
@@ -226,7 +226,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-voice"
-version = "0.1.101-beta.4"
+version = "0.1.101-beta.5"
 dependencies = [
  "block2",
  "objc2",
