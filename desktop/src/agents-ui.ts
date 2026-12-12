@@ -424,6 +424,12 @@ function agentHomeBlurb(runtimeId: string): string {
   return tRuntimeBlurb(runtimeId);
 }
 
+/** Full duty line on the detail card. The tile only has room for the start of it. */
+function dutyHtml(runtimeId: string): string {
+  const duty = tRuntimeBlurb(runtimeId);
+  return duty ? `<p class="footnote">${escapeHtml(duty)}</p>` : "";
+}
+
 function renderSoloHero(runtime: RuntimeDoctorResult): string {
   const blurb = agentHomeBlurb(runtime.id);
   return `
@@ -485,6 +491,7 @@ export function renderHermesCard(
         <h2 class="runtime-tab-title">${escapeHtml(runtime.display_name)}</h2>
         <span class="badge ${badgeClass}">${badgeText}</span>
       </div>
+      ${hero ? "" : dutyHtml(runtime.id)}
       ${summaryMeta ? `<div class="meta-grid">${summaryMeta}</div>` : ""}
       ${actionsHtml ? `<div class="card-actions">${actionsHtml}</div>` : ""}
       ${relatedResourcesHtml}
@@ -539,6 +546,7 @@ export function renderRuntimeCard(
           <span class="badge ${badgeClass}">${state}</span>
         </span>
       </div>
+      ${hero ? "" : dutyHtml(runtime.id)}
       ${summaryMeta ? `<div class="meta-grid">${summaryMeta}</div>` : ""}
       ${actionsHtml ? `<div class="card-actions">${actionsHtml}</div>` : ""}
       ${relatedResourcesHtml}
@@ -605,6 +613,7 @@ export function renderRuntimeTabs(
       const active = runtime.id === selectedId;
       const preview = lookupPreview(previews, runtime.id);
       const shortName = runtimeListName(runtime);
+      const duty = tRuntimeBlurb(runtime.id);
       const versionStatus = appState.runtimeVersions.get(runtime.id);
       const stateLabel = !runtime.installed
         ? t("runtime.notInstalled")
@@ -615,9 +624,12 @@ export function renderRuntimeTabs(
             : t("runtime.installed");
       const versionMeta = versionStatus?.installed || runtime.version;
       const tabMeta = [stateLabel, versionMeta].filter(Boolean).join(" · ");
-      const displayMeta = isExperimentalRuntime(runtime.id)
-        ? [t("runtime.experimentalShort"), tabMeta].filter(Boolean).join(" · ")
-        : tabMeta;
+      const displayMeta = duty
+        ? duty
+        : isExperimentalRuntime(runtime.id)
+          ? [t("runtime.experimentalShort"), tabMeta].filter(Boolean).join(" · ")
+          : tabMeta;
+      const tip = duty ? `${duty}（${stateLabel}）` : displayMeta;
       return `
         <button
           type="button"
@@ -625,6 +637,7 @@ export function renderRuntimeTabs(
           role="tab"
           aria-selected="${active}"
           data-runtime-tab="${runtime.id}"
+          title="${escapeHtml(tip)}"
         >
           <span class="runtime-tab-dot ${runtimeTabDotClass(runtime, preview)}" aria-hidden="true"></span>
           <span class="runtime-tab-logo" aria-hidden="true">${agentBrandIconHtml(runtime.id)}</span>

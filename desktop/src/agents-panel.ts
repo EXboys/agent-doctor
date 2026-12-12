@@ -1,6 +1,6 @@
 
 import { emit, listen } from "@tauri-apps/api/event";
-import { t } from "./i18n";
+import { t, tRuntimeBlurb } from "./i18n";
 import { agentBrandIconHtml } from "./agent-brand";
 import { isPersonalEdition } from "./edition";
 import { listPersonalProviders, nativeAccountStatus, teamupsAccountStatus } from "./ipc";
@@ -320,12 +320,13 @@ function doctorTabTile(active: boolean): HTMLElement {
   tile.dataset.doctorTab = DOCTOR_RUNTIME_ID;
   tile.setAttribute("role", "tab");
   tile.setAttribute("aria-selected", active ? "true" : "false");
-  tile.title = t("chat.emptyDoctorHint");
+  const duty = tRuntimeBlurb(DOCTOR_RUNTIME_ID) || t("runtime.doctorTileMeta");
+  tile.title = duty;
   tile.innerHTML = `
     <span class="runtime-tab-dot is-ok" aria-hidden="true"></span>
     <span class="runtime-tab-logo" aria-hidden="true">${agentBrandIconHtml("doctor")}</span>
     <span class="runtime-tab-label">Agent Doctor</span>
-    <span class="runtime-tab-meta">${t("runtime.doctorTileMeta")}</span>`;
+    <span class="runtime-tab-meta">${duty}</span>`;
   return tile;
 }
 
@@ -359,7 +360,7 @@ function doctorCardHtml(solo = false): string {
         <div class="runtime-solo-copy">
           <p class="runtime-solo-kicker">${t("runtimes.soloKicker")}</p>
           <h2 class="runtime-tab-title">Agent Doctor</h2>
-          <p class="runtime-solo-blurb">${t("runtime.doctorTileMeta")}</p>
+          <p class="runtime-solo-blurb">${tRuntimeBlurb(DOCTOR_RUNTIME_ID) || t("runtime.doctorTileMeta")}</p>
         </div>
       </div>`;
   return `
@@ -371,6 +372,11 @@ function doctorCardHtml(solo = false): string {
         </span>
       </div>
       ${hero}
+      ${
+        solo
+          ? ""
+          : `<p class="footnote">${tRuntimeBlurb(DOCTOR_RUNTIME_ID) || t("runtime.doctorTileMeta")}</p>`
+      }
       <div class="meta-grid">
         ${serviceHtml}
         <div class="meta-row">
