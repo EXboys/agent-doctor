@@ -137,15 +137,9 @@ jobs:
             "$OSSUTIL" cp ./download.json "oss://${OSS_BUCKET}/${dest}/download.json" -f --config-file .ossutilconfig
             "$OSSUTIL" set-acl "oss://${OSS_BUCKET}/${dest}/download.json" public-read -f --config-file .ossutilconfig || true
             echo "Uploaded ${dest}/download.json"
-            # Windows 先传。清单已经写上 Windows 按钮；按文件名先传 .dmg 时，按钮会继续 404。
-            uploaded=""
-            for f in "$dir"/*-setup.exe "$dir"/*; do
+            for f in "$dir"/*; do
               [ -f "$f" ] || continue
               base="$(basename "$f" | tr ' ' '.')"
-              case " $uploaded " in
-                *" $base "*) continue ;;
-              esac
-              uploaded="$uploaded $base"
               "$OSSUTIL" cp "$f" "oss://${OSS_BUCKET}/${dest}/${base}" -f --config-file .ossutilconfig
               "$OSSUTIL" set-acl "oss://${OSS_BUCKET}/${dest}/${base}" public-read -f --config-file .ossutilconfig || true
               echo "Uploaded oss://${OSS_BUCKET}/${dest}/${base}"
