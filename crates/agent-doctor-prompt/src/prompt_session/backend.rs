@@ -13,4 +13,10 @@ pub trait AskBackend {
         control: Option<PromptSessionControl>,
         on_event: &mut dyn FnMut(super::PromptSessionEvent),
     ) -> Result<PromptSessionReport>;
+
+    /// Start this chat's process while the person is still typing.
+    /// The first send attaches to it. Runtimes that are not kept ignore this.
+    fn prewarm(&self, _options: &super::PromptSessionOptions) -> Result<()> {
+        Ok(())
+    }
 }

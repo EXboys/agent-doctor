@@ -192,7 +192,7 @@ const CLAUDE_SESSION_ID =
  * Claude's `--resume` only accepts a UUID. ZCode's id is `sess_…`.
  * A mismatch starts a new thread, and the prompt keeps the earlier turns.
  */
-function resumeThreadForRuntime(
+export function resumeThreadForRuntime(
   runtime: string,
   threadId: string | null | undefined,
 ): string | null {

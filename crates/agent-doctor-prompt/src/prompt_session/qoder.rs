@@ -20,7 +20,7 @@ use super::backend::AskBackend;
 use super::claude::{
     ask_private_dir, extract_claude_result_text, extract_claude_session_id, is_claude_session_id,
     project_mcp_launch, pump_claude, stream_json_result_failed, without_stream_json,
-    CLAUDE_ASK_INSTRUCTIONS,
+    CLAUDE_ASK_INSTRUCTIONS, CLAUDE_STAY_ON_REQUEST,
 };
 use super::control::PromptSessionControl;
 use super::mcp_ensure::wire_hands;
@@ -422,6 +422,7 @@ fn build_qoder_command(
         cmd.arg("-m").arg(account_model);
     }
 
+    let mut guidance = String::from(CLAUDE_STAY_ON_REQUEST);
     if launch.skip_permissions {
         cmd.arg("--dangerously-skip-permissions");
         cmd.stdin(Stdio::null());
@@ -440,16 +441,16 @@ fn build_qoder_command(
             ]
         });
         ask_settings.insert("permissions".into(), permissions);
-        cmd.arg("--permission-prompt-tool")
-            .arg("stdio")
-            .arg("--append-system-prompt")
-            .arg(CLAUDE_ASK_INSTRUCTIONS)
-            .stdin(Stdio::piped());
+        cmd.arg("--permission-prompt-tool").arg("stdio");
+        guidance.push(' ');
+        guidance.push_str(CLAUDE_ASK_INSTRUCTIONS);
+        cmd.stdin(Stdio::piped());
     } else {
         // Without `--permission-prompt-tool stdio`, `qodercli -p` reads non-TTY
         // stdin until EOF before starting the turn; `Stdio::null()` avoids blocking.
         cmd.stdin(Stdio::null());
     }
+    cmd.arg("--append-system-prompt").arg(guidance);
 
     if !ask_settings.is_empty() {
         cmd.arg("--settings")

@@ -291,6 +291,7 @@ export function applyBrowserTools(on: boolean): void {
 
 export function applyComputerUse(on: boolean): void {
   writeComputerUseEnabled(on);
+  void import("../chat").then(({ prewarmOpenChat }) => prewarmOpenChat());
   if (!on) {
     offeredScreenGrant = false;
     void syncComputerSwitch();

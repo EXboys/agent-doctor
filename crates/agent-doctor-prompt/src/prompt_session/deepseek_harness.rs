@@ -47,6 +47,76 @@ impl AskBackend for DeepSeekHarnessAskBackend {
     ) -> Result<PromptSessionReport> {
         run_deepseek_harness(options, cancel, control, on_event)
     }
+
+    fn prewarm(&self, options: &PromptSessionOptions) -> Result<()> {
+        prewarm_deepseek(options)
+    }
+}
+
+fn prewarm_deepseek(options: &PromptSessionOptions) -> Result<()> {
+    if !warm::enabled() || warm::standby_key().is_none() {
+        return Ok(());
+    }
+    let cwd = resolve_session_cwd(options.cwd.as_deref(), options.workspace_name.as_deref());
+    if !cwd.exists() {
+        return Ok(());
+    }
+    #[cfg(windows)]
+    if reject_windows_drive_root(&cwd).is_err() {
+        return Ok(());
+    }
+    let resume_session_id = options
+        .resume_thread_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    if let Some(sid) = resume_session_id {
+        if warm::has_live_thread(RUNTIME_KEY, sid) {
+            return Ok(());
+        }
+    }
+    let overlay = super::collect_overlay_env_for_options(options);
+    let _hands = super::mcp_ensure::wire_hands(
+        "deepseek-harness",
+        options,
+        &cwd,
+        &overlay,
+        |_phase, _message| {},
+    );
+    let mut cmd = build_command(&cwd, &overlay);
+    let fp = warm::fingerprint(
+        &cmd,
+        &[agent_doctor_core::DeepSeekHarnessAdapter::cordis_patch_path()],
+    );
+    if warm::standby_matches(RUNTIME_KEY, fp) {
+        return Ok(());
+    }
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(_) => return Ok(()),
+    };
+    let pipes = match LivePipes::attach(&mut child) {
+        Ok(pipes) => pipes,
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(());
+        }
+    };
+    let Some(stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(());
+    };
+    warm::park_standby(
+        RUNTIME_KEY,
+        fp,
+        child,
+        stdin,
+        pipes,
+        warm::command_uses_app_provider(&cmd),
+    );
+    Ok(())
 }
 
 fn run_deepseek_harness(
@@ -137,20 +207,26 @@ fn run_deepseek_harness(
     let (mut child, mut pipes, already_open) = match reused {
         Some((child, pipes, sid)) => (child, pipes, Some(sid)),
         None => {
-            let mut child = cmd.spawn().context("failed to spawn dsh")?;
-            let pipes = match LivePipes::attach(&mut child) {
-                Ok(pipes) => pipes,
-                Err(err) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(err);
-                }
-            };
-            if let Some(stdin) = child.stdin.take() {
+            if let Some(ready) = fingerprint.and_then(|fp| warm::take_standby(RUNTIME_KEY, fp)) {
                 writer.close();
-                writer.attach_stdin(stdin);
+                writer.attach_stdin(ready.stdin);
+                (ready.child, ready.pipes, None)
+            } else {
+                let mut child = cmd.spawn().context("failed to spawn dsh")?;
+                let pipes = match LivePipes::attach(&mut child) {
+                    Ok(pipes) => pipes,
+                    Err(err) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(err);
+                    }
+                };
+                if let Some(stdin) = child.stdin.take() {
+                    writer.close();
+                    writer.attach_stdin(stdin);
+                }
+                (child, pipes, None)
             }
-            (child, pipes, None)
         }
     };
 

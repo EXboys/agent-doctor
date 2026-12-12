@@ -43,6 +43,117 @@ impl AskBackend for ClaudeAskBackend {
     ) -> Result<PromptSessionReport> {
         run_claude(options, cancel, control, on_event)
     }
+
+    fn prewarm(&self, options: &PromptSessionOptions) -> Result<()> {
+        prewarm_claude(options)
+    }
+}
+
+fn prewarm_claude(options: &PromptSessionOptions) -> Result<()> {
+    if !warm::enabled() || warm::standby_key().is_none() {
+        return Ok(());
+    }
+    let cwd = resolve_session_cwd(options.cwd.as_deref(), options.workspace_name.as_deref());
+    if !cwd.exists() {
+        return Ok(());
+    }
+    let mut overlay = super::collect_overlay_env_for_options(options);
+    let saved_service =
+        chat_uses_saved_service(options.model.as_deref(), options.provider_id.as_deref());
+    if (agent_doctor_core::session_env::overlay_uses_native_account(&overlay)
+        || agent_doctor_core::setup::is_native_subscription("claude-code"))
+        && !saved_service
+    {
+        let account_list = agent_doctor_core::setup::ensure_account_models("claude-code").ok();
+        let allowed = account_list
+            .as_ref()
+            .map(|list| list.models.as_slice())
+            .unwrap_or(&[]);
+        let chosen = account_list.as_ref().and_then(|list| {
+            list.choose(
+                overlay
+                    .get(agent_doctor_core::setup::MODEL_ENV)
+                    .map(String::as_str),
+            )
+        });
+        if agent_doctor_core::setup::merge::repair_claude_subscription_configs(
+            &cwd,
+            chosen.as_deref(),
+            allowed,
+        )
+        .is_ok()
+        {
+            if let Some(id) = chosen {
+                overlay.insert(agent_doctor_core::setup::MODEL_ENV.to_string(), id);
+            } else if !allowed.is_empty() {
+                overlay.remove(agent_doctor_core::setup::MODEL_ENV);
+            }
+        }
+    }
+    let hands = wire_hands(
+        "claude-code",
+        options,
+        &cwd,
+        &overlay,
+        |_phase, _message| {},
+    );
+    let _ = agent_doctor_core::forget_project_computer_mcp(&cwd);
+    // The desktop send always has a control channel when permissions are on,
+    // so the launch matches that call.
+    let interactive = !options.dangerously_skip_permissions;
+    let stream_input = interactive || warm::enabled();
+    let launch = ClaudeLaunch {
+        cwd: &cwd,
+        skip_permissions: options.dangerously_skip_permissions,
+        interactive,
+        stream_input,
+        computer_mcp: hands.computer,
+        overlay: &overlay,
+    };
+    let resume_session_id = options
+        .resume_thread_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(sid) = resume_session_id {
+        if warm::has_live_thread("claude-code", sid) {
+            return Ok(());
+        }
+    }
+    let mut cmd = build_claude_command("", &launch, resume_session_id)?;
+    let Some(base) = build_claude_command("", &launch, None).ok() else {
+        return Ok(());
+    };
+    let fp = warm::fingerprint(&base, &claude_config_files(&cwd));
+    if warm::standby_matches("claude-code", fp) {
+        return Ok(());
+    }
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(_) => return Ok(()),
+    };
+    let pipes = match LivePipes::attach(&mut child) {
+        Ok(pipes) => pipes,
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(());
+        }
+    };
+    let Some(stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(());
+    };
+    warm::park_standby(
+        "claude-code",
+        fp,
+        child,
+        stdin,
+        pipes,
+        warm::command_uses_app_provider(&cmd),
+    );
+    Ok(())
 }
 
 fn run_claude(
@@ -182,27 +293,40 @@ fn run_claude(
     let (mut child, mut pipes) = match reused {
         Some(live) => live,
         None => {
-            let mut child = cmd.spawn().context("failed to spawn claude-code")?;
-            let pipes = match LivePipes::attach(&mut child) {
-                Ok(pipes) => pipes,
-                Err(err) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(err);
-                }
-            };
-            if stream_input {
-                if let Some(stdin) = child.stdin.take() {
-                    writer.close();
-                    writer.attach_stdin(stdin);
+            if let Some(ready) = fingerprint.and_then(|fp| warm::take_standby("claude-code", fp)) {
+                writer.close();
+                writer.attach_stdin(ready.stdin);
+                if stream_input {
                     if let Err(err) = writer.write_line(&user_msg) {
                         writer.close();
-                        warm::retire_without_stdin(child, pipes);
+                        warm::retire_without_stdin(ready.child, ready.pipes);
                         return Err(err).context("failed to send Claude ask prompt on stdin");
                     }
                 }
+                (ready.child, ready.pipes)
+            } else {
+                let mut child = cmd.spawn().context("failed to spawn claude-code")?;
+                let pipes = match LivePipes::attach(&mut child) {
+                    Ok(pipes) => pipes,
+                    Err(err) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(err);
+                    }
+                };
+                if stream_input {
+                    if let Some(stdin) = child.stdin.take() {
+                        writer.close();
+                        writer.attach_stdin(stdin);
+                        if let Err(err) = writer.write_line(&user_msg) {
+                            writer.close();
+                            warm::retire_without_stdin(child, pipes);
+                            return Err(err).context("failed to send Claude ask prompt on stdin");
+                        }
+                    }
+                }
+                (child, pipes)
             }
-            (child, pipes)
         }
     };
 
@@ -485,6 +609,9 @@ fn build_claude_command(
             .collect();
         ask_settings.insert("env".into(), serde_json::Value::Object(env));
     }
+    // Claude's own prompt looks around the folder before answering. This stays
+    // on every launch, including auto-approve, so a greeting is not a tour.
+    let mut guidance = String::from(CLAUDE_STAY_ON_REQUEST);
     if skip_permissions {
         cmd.arg("--dangerously-skip-permissions");
     } else if interactive_permissions {
@@ -507,11 +634,11 @@ fn build_claude_command(
         if let Some(rules) = permissions.get("permissions") {
             ask_settings.insert("permissions".into(), rules.clone());
         }
-        cmd.arg("--permission-prompt-tool")
-            .arg("stdio")
-            .arg("--append-system-prompt")
-            .arg(CLAUDE_ASK_INSTRUCTIONS);
+        cmd.arg("--permission-prompt-tool").arg("stdio");
+        guidance.push(' ');
+        guidance.push_str(CLAUDE_ASK_INSTRUCTIONS);
     }
+    cmd.arg("--append-system-prompt").arg(guidance);
     if !ask_settings.is_empty() {
         cmd.arg("--settings")
             .arg(write_ask_settings(&serde_json::Value::Object(
@@ -997,6 +1124,9 @@ fn claude_question_detail(input: &serde_json::Value) -> String {
 /// two options never reach the user: Claude rejects them before the prompt.
 /// Tell the model to use an open question for a secret or free-text reply.
 pub(crate) const CLAUDE_ASK_INSTRUCTIONS: &str = "When you need a secret, token, password, or any value only the user knows, call AskUserQuestion with one question, \"kind\": \"text\", and no options. A choice question with fewer than 2 options is rejected before the user can answer. Do not add a filler option. Do not ask the user to paste the secret into the chat, export an environment variable, or write it to a file. Wait for the tool result.";
+
+/// A greeting or a fixed short reply is not a request to inspect the folder.
+pub(crate) const CLAUDE_STAY_ON_REQUEST: &str = "Answer the user's message first. Do not list the directory, read files, search memory, run commands, or create files unless that message asks about the project, a file, or a change. A greeting or a request for a fixed short reply is that reply alone, with no tool call.";
 
 fn question_is_open(question: &serde_json::Value) -> bool {
     question
@@ -2511,6 +2641,12 @@ mod tests {
         assert!(args[..dash]
             .iter()
             .any(|arg| arg == "--dangerously-skip-permissions"));
+        assert!(
+            args[..dash]
+                .iter()
+                .any(|arg| arg.contains("Do not list the directory")),
+            "a short reply must not start with a directory tour: {args:?}"
+        );
     }
 
     #[cfg(target_os = "macos")]

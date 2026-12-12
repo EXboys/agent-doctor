@@ -129,6 +129,7 @@ import {
   sendAsk,
   askResources,
   mentionMenu,
+  prewarmOpenChat,
 } from "./chat";
 
 import { agentFailedLine } from "./chat/format";
@@ -276,6 +277,7 @@ export function wireChatControllers(): void {
       session.providerTag = nextTag;
       touchSession(session);
       saveStore();
+      prewarmOpenChat(session);
     },
     pinSubscriptionModel: (model) => {
       const session = activeSession();
@@ -287,6 +289,7 @@ export function wireChatControllers(): void {
       if (changed) {
         touchSession(session);
         saveStore();
+        prewarmOpenChat(session);
       }
     },
     getModelMenuOpen: () => chatState.modelMenuOpen,
@@ -548,6 +551,7 @@ export function wireChatControllers(): void {
   });
 
   chatState.sessions = createSessionsController({
+    noteChatShown: (session) => prewarmOpenChat(session),
     sessionListEl,
     renderImportEntry: () =>
       transcriptImportEntry({

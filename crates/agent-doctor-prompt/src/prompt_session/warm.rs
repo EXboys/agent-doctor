@@ -1,6 +1,7 @@
 //! Keep a finished Claude, Codex, DeepSeek, or WorkBuddy process for that
 //! conversation, the way Paseo keeps one runtime per agent.
 //!
+//! Opening one of those chats starts its process before the first sentence.
 //! Off unless the host calls [`enable_warm_sessions`]. A parked process is only
 //! reused for the same conversation, launched the same way. It stays while it
 //! still owes background work. Once it is quiet, it stays one hour and is then
@@ -12,6 +13,7 @@
 //! Stopped, timed-out, and failed turns are never parked. A process that has
 //! already exited is collected.
 
+use std::cell::RefCell;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
@@ -35,7 +37,11 @@ const EXIT_GRACE: Duration = Duration::from_secs(2);
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
 static POOL: Mutex<Vec<WarmProcess>> = Mutex::new(Vec::new());
+static STANDBY: Mutex<Vec<StandbyProcess>> = Mutex::new(Vec::new());
 static REAPER: OnceLock<()> = OnceLock::new();
+thread_local! {
+    static STANDBY_KEY: RefCell<Option<String>> = const { RefCell::new(None) };
+}
 
 /// Reader threads for one child's stdout and stderr. They live as long as the
 /// child, across every turn it serves.
@@ -177,6 +183,93 @@ pub(crate) struct ParkPolicy {
     pub work_probe: Option<WorkProbe>,
 }
 
+/// A process opened when the chat was shown, before any sentence was sent.
+struct StandbyProcess {
+    child: Child,
+    stdin: ChildStdin,
+    pipes: LivePipes,
+    runtime: &'static str,
+    key: String,
+    fingerprint: u64,
+    parked_at: Instant,
+    bound_to_app_provider: bool,
+}
+
+/// Bind the open chat for this thread. Dropping the guard clears it.
+pub(crate) struct StandbyScope;
+
+impl StandbyScope {
+    pub(crate) fn enter(key: impl Into<String>) -> Self {
+        let key = key.into();
+        STANDBY_KEY.with(|slot| {
+            *slot.borrow_mut() = if key.trim().is_empty() {
+                None
+            } else {
+                Some(key)
+            };
+        });
+        Self
+    }
+}
+
+impl Drop for StandbyScope {
+    fn drop(&mut self) {
+        STANDBY_KEY.with(|slot| *slot.borrow_mut() = None);
+    }
+}
+
+/// Keeps the open chat id on this thread so a send can find the process
+/// that was started when the chat was shown.
+pub struct StandbyChat {
+    _scope: StandbyScope,
+}
+
+pub fn enter_standby_chat(chat_id: &str) -> StandbyChat {
+    StandbyChat {
+        _scope: StandbyScope::enter(chat_id),
+    }
+}
+
+pub(crate) fn standby_key() -> Option<String> {
+    STANDBY_KEY.with(|slot| slot.borrow().clone())
+}
+
+/// Close unused processes for chats that are no longer on screen.
+pub(crate) fn focus_standby() {
+    let Some(key) = standby_key() else {
+        return;
+    };
+    retire_standbys(|process| process.key != key);
+}
+
+/// This chat already has a matching process waiting for the first sentence.
+pub(crate) fn standby_matches(runtime: &str, fingerprint: u64) -> bool {
+    let Some(key) = standby_key() else {
+        return false;
+    };
+    let mut pool = STANDBY.lock().unwrap_or_else(|err| err.into_inner());
+    pool.iter_mut().any(|process| {
+        process.runtime == runtime
+            && process.key == key
+            && process.fingerprint == fingerprint
+            && matches!(process.child.try_wait(), Ok(None))
+            && !process.pipes.stdout_closed()
+    })
+}
+
+/// The open chat already has a live process for this conversation.
+pub(crate) fn has_live_thread(runtime: &str, thread_id: &str) -> bool {
+    if !enabled() || thread_id.is_empty() {
+        return false;
+    }
+    let mut pool = POOL.lock().unwrap_or_else(|err| err.into_inner());
+    pool.iter_mut()
+        .find(|process| process.runtime == runtime && process.thread_id == thread_id)
+        .is_some_and(|process| {
+            matches!(process.child.try_wait(), Ok(None)) && !process.pipes.stdout_closed()
+        })
+}
+
 /// Let finished processes stay up for the conversation's next message.
 pub fn enable_warm_sessions() {
     ENABLED.store(true, Ordering::SeqCst);
@@ -203,6 +296,7 @@ pub fn enable_warm_sessions() {
                 for process in expired {
                     retire(process.child, process.stdin, process.pipes);
                 }
+                reap_standbys();
             });
     });
 }
@@ -248,12 +342,15 @@ pub fn retire_warm_sessions() {
     for process in all {
         retire(process.child, process.stdin, process.pipes);
     }
+    retire_standbys(|_process| true);
 }
 
 /// Close parked processes of one assistant. Its own login changed.
 pub fn retire_warm_runtime(runtime: &str) {
     let runtime = runtime.to_string();
+    let for_standby = runtime.clone();
     retire_many(take_matching(move |process| process.runtime == runtime));
+    retire_standbys(move |process| process.runtime == for_standby);
 }
 
 /// Close one conversation. A failover or a fresh start of this chat only.
@@ -268,6 +365,7 @@ pub fn retire_warm_thread(runtime: &str, thread_id: &str) {
 /// Close processes that were started with the app's key.
 pub(crate) fn retire_app_bound() {
     retire_many(take_matching(|process| process.bound_to_app_provider));
+    retire_standbys(|process| process.bound_to_app_provider);
 }
 
 fn take_matching(mut pred: impl FnMut(&WarmProcess) -> bool) -> Vec<WarmProcess> {
@@ -307,9 +405,132 @@ pub(crate) fn command_uses_app_provider(cmd: &Command) -> bool {
     })
 }
 
+/// Keep a just-started process for the chat that is on screen.
+/// Any other chat's unused process is closed. A conversation that already
+/// answered stays in the warm pool.
+pub(crate) fn park_standby(
+    runtime: &'static str,
+    fingerprint: u64,
+    child: Child,
+    stdin: ChildStdin,
+    pipes: LivePipes,
+    bound_to_app_provider: bool,
+) {
+    let Some(key) = standby_key() else {
+        retire(child, stdin, pipes);
+        return;
+    };
+    if !enabled() {
+        retire(child, stdin, pipes);
+        return;
+    }
+    let dropped = {
+        let mut pool = STANDBY.lock().unwrap_or_else(|err| err.into_inner());
+        let dropped = std::mem::take(&mut *pool);
+        pool.push(StandbyProcess {
+            child,
+            stdin,
+            pipes,
+            runtime,
+            key,
+            fingerprint,
+            parked_at: Instant::now(),
+            bound_to_app_provider,
+        });
+        dropped
+    };
+    for process in dropped {
+        retire(process.child, process.stdin, process.pipes);
+    }
+}
+
+/// The process opened for this chat, if it was launched the same way.
+pub(crate) fn take_standby(runtime: &'static str, fingerprint: u64) -> Option<WarmProcess> {
+    let key = standby_key()?;
+    if !enabled() {
+        return None;
+    }
+    let found = {
+        let mut pool = STANDBY.lock().unwrap_or_else(|err| err.into_inner());
+        let index = pool
+            .iter()
+            .position(|process| process.runtime == runtime && process.key == key)?;
+        pool.remove(index)
+    };
+    let mut found = found;
+    let alive = matches!(found.child.try_wait(), Ok(None)) && !found.pipes.stdout_closed();
+    if !alive || found.fingerprint != fingerprint {
+        retire(found.child, found.stdin, found.pipes);
+        return None;
+    }
+    Some(WarmProcess {
+        child: found.child,
+        stdin: found.stdin,
+        pipes: found.pipes,
+        runtime: found.runtime,
+        thread_id: found.key,
+        fingerprint: found.fingerprint,
+        parked_at: found.parked_at,
+        bound_to_app_provider: found.bound_to_app_provider,
+        holds_work: false,
+        work_probe: None,
+    })
+}
+
+fn reap_standbys() {
+    let expired = {
+        let mut pool = STANDBY.lock().unwrap_or_else(|err| err.into_inner());
+        let mut keep = Vec::new();
+        let mut old = Vec::new();
+        for mut process in pool.drain(..) {
+            let dead =
+                process.pipes.stdout_closed() || !matches!(process.child.try_wait(), Ok(None));
+            if dead || process.parked_at.elapsed() >= IDLE_LIMIT {
+                old.push(process);
+            } else {
+                keep.push(process);
+            }
+        }
+        *pool = keep;
+        old
+    };
+    for process in expired {
+        retire(process.child, process.stdin, process.pipes);
+    }
+}
+
+fn retire_standbys(mut pred: impl FnMut(&StandbyProcess) -> bool) {
+    let matched = {
+        let mut pool = STANDBY.lock().unwrap_or_else(|err| err.into_inner());
+        let mut keep = Vec::new();
+        let mut matched = Vec::new();
+        for process in pool.drain(..) {
+            if pred(&process) {
+                matched.push(process);
+            } else {
+                keep.push(process);
+            }
+        }
+        *pool = keep;
+        matched
+    };
+    for process in matched {
+        retire(process.child, process.stdin, process.pipes);
+    }
+}
+
 /// Close every parked process. Call when the app quits.
 pub fn shutdown_warm_sessions() {
     ENABLED.store(false, Ordering::SeqCst);
+    let standbys = {
+        let mut pool = STANDBY.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *pool)
+    };
+    for process in standbys {
+        let _ = thread::Builder::new()
+            .name("ad-warm-retire".into())
+            .spawn(move || stop_now(process.child, process.stdin, process.pipes));
+    }
     let all = {
         let mut pool = POOL.lock().unwrap_or_else(|e| e.into_inner());
         std::mem::take(&mut *pool)
@@ -574,6 +795,24 @@ for line in sys.stdin:
 "##;
 
     #[cfg(unix)]
+    const FAKE_CLAUDE_PID: &str = r##"#!/usr/bin/env python3
+import json, os, sys
+path = os.environ.get("AD_PID_FILE", "")
+if path:
+    with open(path, "w") as handle:
+        handle.write(str(os.getpid()))
+turns = 0
+for line in sys.stdin:
+    msg = json.loads(line)
+    if msg.get("type") != "user":
+        continue
+    turns += 1
+    text = "pid=%d turn=%d" % (os.getpid(), turns)
+    print(json.dumps({"type": "stream_event", "session_id": "sid_warm", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}}}), flush=True)
+    print(json.dumps({"type": "result", "session_id": "sid_warm", "is_error": False, "result": text}), flush=True)
+"##;
+
+    #[cfg(unix)]
     const FAKE_CLAUDE: &str = r##"#!/usr/bin/env python3
 import json, os, sys
 turns = 0
@@ -731,6 +970,88 @@ for line in sys.stdin:
         shutdown_warm_sessions();
         disable_for_test();
         std::env::remove_var("AGENT_DOCTOR_CLAUDE_BIN");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn opening_the_chat_starts_claude_before_the_first_sentence() {
+        let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let bin = write_fake_bin(dir.path(), "fake-claude-prewarm", FAKE_CLAUDE_PID);
+        let pid_file = dir.path().join("pid");
+        std::env::set_var("AGENT_DOCTOR_CLAUDE_BIN", &bin);
+        std::env::set_var("AD_PID_FILE", &pid_file);
+        enable_warm_sessions();
+        let _scope = StandbyScope::enter("chat-1");
+        ClaudeAskBackend
+            .prewarm(&PromptSessionOptions {
+                runtime: "claude-code".into(),
+                prompt: String::new(),
+                cwd: Some(dir.path().to_path_buf()),
+                timeout_sec: 20,
+                dangerously_skip_permissions: true,
+                full_auto: true,
+                resume_thread_id: None,
+                selected_mcps: Vec::new(),
+                image_paths: Vec::new(),
+                workspace_name: None,
+                provider_id: None,
+                model: None,
+                browser_tools_enabled: None,
+                computer_use_enabled: None,
+            })
+            .expect("prewarm");
+        let started = Instant::now();
+        let early = loop {
+            if let Ok(text) = std::fs::read_to_string(&pid_file) {
+                let text = text.trim().to_string();
+                if !text.is_empty() {
+                    break text;
+                }
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(3),
+                "process did not start before the message"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+
+        let (first, first_reply) = ask(
+            &ClaudeAskBackend,
+            "claude-code",
+            dir.path(),
+            None,
+            PromptSessionCancel::new(),
+        );
+        assert_eq!(
+            first.status,
+            PromptSessionStatus::Succeeded,
+            "{}",
+            first.summary
+        );
+        assert_eq!(pid_of(&first_reply), early);
+        assert!(first_reply.contains("turn=1"), "{first_reply}");
+
+        let (second, second_reply) = ask(
+            &ClaudeAskBackend,
+            "claude-code",
+            dir.path(),
+            first.runtime_thread_id.clone(),
+            PromptSessionCancel::new(),
+        );
+        assert_eq!(
+            second.status,
+            PromptSessionStatus::Succeeded,
+            "{}",
+            second.summary
+        );
+        assert!(second_reply.contains("turn=2"), "{second_reply}");
+        assert_eq!(pid_of(&second_reply), early);
+
+        shutdown_warm_sessions();
+        disable_for_test();
+        std::env::remove_var("AGENT_DOCTOR_CLAUDE_BIN");
+        std::env::remove_var("AD_PID_FILE");
     }
 
     #[test]

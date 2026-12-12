@@ -3,7 +3,8 @@
 //! The desktop app stays where it is. This path only starts the official
 //! `codebuddy` command line, which speaks ACP on stdin/stdout.
 
-use std::process::Stdio;
+use std::path::Path;
+use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use anyhow::{bail, Result};
@@ -42,6 +43,10 @@ impl AskBackend for WorkbuddyAskBackend {
     ) -> Result<PromptSessionReport> {
         run_workbuddy(options, cancel, control, on_event)
     }
+
+    fn prewarm(&self, options: &PromptSessionOptions) -> Result<()> {
+        prewarm_workbuddy(options)
+    }
 }
 
 fn workbuddy_profile() -> AcpProfile {
@@ -58,6 +63,95 @@ fn workbuddy_profile() -> AcpProfile {
         auth_on_demand: Some("internal"),
         resume_method: "session/resume",
     }
+}
+
+fn workbuddy_launch_cmd(
+    binary: &str,
+    cwd: &Path,
+    overlay: &std::collections::HashMap<String, String>,
+) -> Command {
+    let mut cmd = command_from_cli(binary);
+    let using_native = overlay_uses_native_account(overlay)
+        || (agent_doctor_core::is_native_subscription(RUNTIME_ID)
+            && resolve_hermes_overlay(overlay).is_none());
+    if using_native {
+        if let Some(account_model) = overlay
+            .get(MODEL_ENV)
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("auto"))
+        {
+            cmd.arg("--model").arg(account_model);
+        }
+    }
+    cmd.arg("--acp")
+        .current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    apply_overlay_env(&mut cmd, overlay);
+    apply_workbuddy_env(&mut cmd, overlay);
+    cmd
+}
+
+fn prewarm_workbuddy(options: &PromptSessionOptions) -> Result<()> {
+    if !warm::enabled() || warm::standby_key().is_none() {
+        return Ok(());
+    }
+    let cwd = resolve_session_cwd(options.cwd.as_deref(), options.workspace_name.as_deref());
+    if !cwd.exists() {
+        return Ok(());
+    }
+    let Some(binary) = std::env::var("AGENT_DOCTOR_WORKBUDDY_BIN")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .or_else(|| workbuddy_cli_path().map(|path| path.display().to_string()))
+    else {
+        return Ok(());
+    };
+    let resume_session_id = options
+        .resume_thread_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    if let Some(sid) = resume_session_id {
+        if warm::has_live_thread(RUNTIME_ID, sid) {
+            return Ok(());
+        }
+    }
+    let overlay = super::collect_overlay_env_for_options(options);
+    let mut cmd = workbuddy_launch_cmd(&binary, &cwd, &overlay);
+    let fp = warm::fingerprint(&cmd, &[]);
+    if warm::standby_matches(RUNTIME_ID, fp) {
+        return Ok(());
+    }
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(_) => return Ok(()),
+    };
+    let pipes = match LivePipes::attach(&mut child) {
+        Ok(pipes) => pipes,
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(());
+        }
+    };
+    let Some(stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(());
+    };
+    warm::park_standby(
+        RUNTIME_ID,
+        fp,
+        child,
+        stdin,
+        pipes,
+        warm::command_uses_app_provider(&cmd),
+    );
+    Ok(())
 }
 
 fn run_workbuddy(
@@ -95,27 +189,7 @@ fn run_workbuddy(
         .filter_map(|path| encode_image(path))
         .collect();
 
-    let mut cmd = command_from_cli(&binary);
-    let using_native = overlay_uses_native_account(&overlay)
-        || (agent_doctor_core::is_native_subscription(RUNTIME_ID)
-            && resolve_hermes_overlay(&overlay).is_none());
-    if using_native {
-        if let Some(account_model) = overlay
-            .get(MODEL_ENV)
-            .map(String::as_str)
-            .map(str::trim)
-            .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("auto"))
-        {
-            cmd.arg("--model").arg(account_model);
-        }
-    }
-    cmd.arg("--acp")
-        .current_dir(&cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    apply_overlay_env(&mut cmd, &overlay);
-    apply_workbuddy_env(&mut cmd, &overlay);
+    let mut cmd = workbuddy_launch_cmd(&binary, &cwd, &overlay);
     let command_display = format_command_display(&cmd);
     // Same launch (program, model, env, folder) can stay open for the next sentence.
     let fingerprint = warm::enabled().then(|| warm::fingerprint(&cmd, &[]));
@@ -150,22 +224,28 @@ fn run_workbuddy(
     let (mut child, mut pipes, already_open) = match reused {
         Some((child, pipes, sid)) => (child, pipes, Some(sid)),
         None => {
-            let mut child = cmd
-                .spawn()
-                .map_err(|_| anyhow::Error::msg(WORKBUDDY_CLI_MISSING))?;
-            let pipes = match LivePipes::attach(&mut child) {
-                Ok(pipes) => pipes,
-                Err(err) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(err);
-                }
-            };
-            if let Some(stdin) = child.stdin.take() {
+            if let Some(ready) = fingerprint.and_then(|fp| warm::take_standby(RUNTIME_ID, fp)) {
                 writer.close();
-                writer.attach_stdin(stdin);
+                writer.attach_stdin(ready.stdin);
+                (ready.child, ready.pipes, None)
+            } else {
+                let mut child = cmd
+                    .spawn()
+                    .map_err(|_| anyhow::Error::msg(WORKBUDDY_CLI_MISSING))?;
+                let pipes = match LivePipes::attach(&mut child) {
+                    Ok(pipes) => pipes,
+                    Err(err) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(err);
+                    }
+                };
+                if let Some(stdin) = child.stdin.take() {
+                    writer.close();
+                    writer.attach_stdin(stdin);
+                }
+                (child, pipes, None)
             }
-            (child, pipes, None)
         }
     };
 

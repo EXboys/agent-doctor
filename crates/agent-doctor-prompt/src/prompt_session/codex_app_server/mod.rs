@@ -48,6 +48,10 @@ impl AskBackend for CodexAskBackend {
     ) -> Result<PromptSessionReport> {
         run_codex_app_server(options, cancel, control, on_event)
     }
+
+    fn prewarm(&self, options: &PromptSessionOptions) -> Result<()> {
+        prewarm_codex(options)
+    }
 }
 
 fn next_rpc_id() -> u64 {
@@ -211,6 +215,66 @@ fn codex_ask_developer_instructions(hands: &Hands) -> String {
         text.push_str(&hand_text);
     }
     text
+}
+
+fn prewarm_codex(options: &PromptSessionOptions) -> Result<()> {
+    if !warm::enabled() || warm::standby_key().is_none() {
+        return Ok(());
+    }
+    let cwd = super::acp::strip_windows_verbatim(&resolve_session_cwd(
+        options.cwd.as_deref(),
+        options.workspace_name.as_deref(),
+    ));
+    if !cwd.exists() {
+        return Ok(());
+    }
+    let resume_thread_id = options
+        .resume_thread_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    if let Some(sid) = resume_thread_id {
+        if warm::has_live_thread("codex", sid) {
+            return Ok(());
+        }
+    }
+    let mut overlay = super::collect_overlay_env_for_options(options);
+    let _ = prepare_codex_home(&mut overlay, &cwd);
+    let _ = agent_doctor_core::setup::merge::drop_unreachable_codex_mcp_servers(
+        &cwd.join(".codex").join("config.toml"),
+    );
+    let _hands = wire_hands("codex", options, &cwd, &overlay, |_phase, _message| {});
+    let mut cmd = match build_app_server_command(&cwd, &overlay) {
+        Ok(cmd) => cmd,
+        Err(_) => return Ok(()),
+    };
+    let fp = warm::fingerprint(&cmd, &codex_config_files(&cwd, &overlay));
+    if warm::standby_matches("codex", fp) {
+        return Ok(());
+    }
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(_) => return Ok(()),
+    };
+    let pipes = match LivePipes::attach(&mut child) {
+        Ok(pipes) => pipes,
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(());
+        }
+    };
+    let Some(stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(());
+    };
+    let saved_service = codex_turn_keeps_saved_service(&overlay);
+    let on_codex_account = (agent_doctor_core::session_env::overlay_uses_native_account(&overlay)
+        || agent_doctor_core::setup::is_native_subscription("codex"))
+        && !saved_service;
+    warm::park_standby("codex", fp, child, stdin, pipes, !on_codex_account);
+    Ok(())
 }
 
 fn run_codex_app_server(
@@ -448,28 +512,35 @@ fn run_codex_app_server(
         None => {
             let mut resume_attempt = resume_thread_id.clone();
             let mut allow_fresh_start = resume_thread_id.is_some();
+            let mut held = fingerprint.and_then(|fp| warm::take_standby("codex", fp));
             loop {
                 control.close();
-                let mut attempt_cmd = build_app_server_command(&cwd, &overlay)?;
-                let mut child = attempt_cmd
-                    .spawn()
-                    .context("failed to spawn codex app-server")?;
-                let pid = child.id();
-                if let Some(stdin) = child.stdin.take() {
-                    control.attach_stdin(stdin);
+                let (mut child, mut pipes) = if let Some(ready) = held.take() {
+                    control.attach_stdin(ready.stdin);
+                    (ready.child, ready.pipes)
                 } else {
-                    force_stop_child(&mut child, pid);
-                    bail!("codex app-server missing stdin pipe");
-                }
-                // Read stdout before any request. On Windows a full pipe blocks
-                // the server, and a blocked server never reads the next line.
-                let mut pipes = match LivePipes::attach(&mut child) {
-                    Ok(pipes) => pipes,
-                    Err(err) => {
-                        control.close();
+                    let mut attempt_cmd = build_app_server_command(&cwd, &overlay)?;
+                    let mut child = attempt_cmd
+                        .spawn()
+                        .context("failed to spawn codex app-server")?;
+                    let pid = child.id();
+                    if let Some(stdin) = child.stdin.take() {
+                        control.attach_stdin(stdin);
+                    } else {
                         force_stop_child(&mut child, pid);
-                        return Err(err);
+                        bail!("codex app-server missing stdin pipe");
                     }
+                    // Read stdout before any request. On Windows a full pipe blocks
+                    // the server, and a blocked server never reads the next line.
+                    let pipes = match LivePipes::attach(&mut child) {
+                        Ok(pipes) => pipes,
+                        Err(err) => {
+                            control.close();
+                            force_stop_child(&mut child, pid);
+                            return Err(err);
+                        }
+                    };
+                    (child, pipes)
                 };
 
                 let resume_for_attempt = resume_attempt.clone();

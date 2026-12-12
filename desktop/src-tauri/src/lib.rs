@@ -8,8 +8,9 @@ use agent_doctor_core::{
     SkillsSyncOptions, SyncReport, UseProfileReport,
 };
 use agent_doctor_prompt::{
-    run_prompt_session_with_cancel, PromptSessionCancel, PromptSessionControl, PromptSessionEvent,
-    PromptSessionOptions, PromptSessionReport,
+    enter_standby_chat, prewarm_prompt_session, run_prompt_session_with_cancel,
+    PromptSessionCancel, PromptSessionControl, PromptSessionEvent, PromptSessionOptions,
+    PromptSessionReport,
 };
 
 use std::path::PathBuf;
@@ -418,6 +419,61 @@ fn stamp_client_run(event: PromptSessionEvent, client_run_id: &str) -> PromptSes
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
+async fn prewarm_prompt_session_command(
+    runtime: String,
+    cwd: Option<String>,
+    workspace_name: Option<String>,
+    dangerously_skip_permissions: Option<bool>,
+    full_auto: Option<bool>,
+    resume_thread_id: Option<String>,
+    client_run_id: Option<String>,
+    provider_id: Option<String>,
+    model: Option<String>,
+    browser_tools_enabled: Option<bool>,
+    computer_use_enabled: Option<bool>,
+) -> Result<(), String> {
+    if split_linked_workspace(workspace_name.as_deref()).is_some() {
+        return Ok(());
+    }
+    let chat_id = client_run_id
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .unwrap_or_default();
+    if chat_id.is_empty() {
+        return Ok(());
+    }
+    let options = PromptSessionOptions {
+        runtime,
+        prompt: String::new(),
+        cwd: cwd.map(PathBuf::from),
+        timeout_sec: 600,
+        dangerously_skip_permissions: dangerously_skip_permissions.unwrap_or(false),
+        full_auto: full_auto.unwrap_or(false),
+        resume_thread_id: resume_thread_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        selected_mcps: Vec::new(),
+        image_paths: Vec::new(),
+        workspace_name: workspace_name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        provider_id: provider_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        model: model
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        browser_tools_enabled,
+        computer_use_enabled,
+    };
+    tauri::async_runtime::spawn_blocking(move || prewarm_prompt_session(&chat_id, &options))
+        .await
+        .map_err(|err| err.to_string())?
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
 async fn start_prompt_session_command(
     app: AppHandle,
     window: tauri::Window,
@@ -618,6 +674,7 @@ async fn start_prompt_session_command(
     let client_for_events = client_key.clone();
     let runtime_label = options.runtime.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let _standby = enter_standby_chat(&client_for_events);
         run_prompt_session_with_cancel(
             &options,
             cancel,
@@ -1219,6 +1276,7 @@ pub fn run() {
             open_llama_board_window_command,
             focus_main_tab_command,
             resize_main_window_command,
+            prewarm_prompt_session_command,
             start_prompt_session_command,
             cancel_prompt_session_command,
             list_prompt_runs_command,

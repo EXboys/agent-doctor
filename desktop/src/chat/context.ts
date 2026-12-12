@@ -137,6 +137,7 @@ export function buildPromptWithHistory(
   const useChinese = getLocale() === "zh" || /[\u3400-\u9fff]/.test(userText);
   const responseStyle =
     "Response style: answer the user directly and concisely. For direct questions, lead with the result. " +
+    "Answer the user's message first. Do not list the directory, read files, search memory, or run commands unless that message asks about the project, a file, or a change. " +
     "For multi-step investigations or edits, write a brief 1–2 sentence stage summary at the start of each phase " +
     "or when sharing a key intermediate finding before running the next batch of tools, so the user can follow the phases. " +
     "Do not narrate individual tool calls one by one, hidden reasoning, retries, or permission prompts. Do not repeat the request." +

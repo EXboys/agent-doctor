@@ -148,7 +148,8 @@ import {
   withTimeoutChat,
 } from "./chat/verify";
 import { refreshIslandFeed } from "./island/publish";
-import { cancelPromptSession, loadChatStore, openSession, removeWorkspace, saveChatStore, setWorkspaceTitle } from "./ipc";
+import { cancelPromptSession, loadChatStore, openSession, prewarmPromptSession, removeWorkspace, saveChatStore, setWorkspaceTitle } from "./ipc";
+import { resumeThreadForRuntime } from "./chat/send";
 
 export function applyChatTheme(theme: ChatTheme, persist = true): void {
   applyChatThemeBase(theme, themeEl, persist);
@@ -297,6 +298,7 @@ export async function hydrateDurableChatStore(): Promise<void> {
   // The island published once from the browser copy, before this merge.
   // That copy stops updating once the database is the record.
   refreshIslandFeed();
+  prewarmOpenChat();
   reportMissingTranscript(
     "对话记录没有显示出来。记录还在本地数据库里，点「重新加载」再试一次。",
   );
@@ -429,7 +431,36 @@ export function assignActiveSessionWorkspace(name: string): boolean {
   if (path) {
     void import("./chat/knowledge-sync").then(({ syncKnowledgeFolder }) => syncKnowledgeFolder(path));
   }
+  prewarmOpenChat(session);
   return true;
+}
+
+const PREPARED_RUNTIMES = new Set(["claude-code", "codex", "deepseek-harness", "workbuddy"]);
+
+/** Start this chat's assistant while the folder is already known, before Send. */
+export function prewarmOpenChat(session?: ChatSession): void {
+  const current = session ?? activeSession();
+  if (!PREPARED_RUNTIMES.has(current.runtime)) return;
+  if (isChatRunning(current.id)) return;
+  const place = resolveSendWorkspace(current);
+  if (!place.cwd?.trim()) return;
+  if (place.workspaceName?.includes("::")) return;
+  const elevated = current.autoApprove === true;
+  const runtime = current.runtime;
+  void prewarmPromptSession({
+    runtime,
+    prompt: "",
+    cwd: place.cwd,
+    workspaceName: place.workspaceName,
+    dangerouslySkipPermissions:
+      (runtime === "claude-code" || runtime === "deepseek-harness" || runtime === "workbuddy") &&
+      elevated,
+    fullAuto: false,
+    resumeThreadId: resumeThreadForRuntime(runtime, current.runtimeThreadId),
+    clientRunId: current.id,
+    providerId: current.providerId?.trim() || null,
+    model: current.model?.trim() || null,
+  }).catch(() => {});
 }
 export function clearActiveSession(): void {
   chatState.sessions.clearActiveSession();
@@ -581,6 +612,7 @@ export function setCurrentRuntime(runtime: AskRuntime, opts?: { syncSession?: bo
     if (session.messages.length === 0) {
       session.runtime = runtime;
       saveStore();
+      prewarmOpenChat(session);
     }
   }
   if (changed) {

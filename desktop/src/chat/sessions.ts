@@ -56,6 +56,8 @@ export type SessionsDeps = {
   activeSession: () => ChatSession;
   saveStore: () => void;
   setCurrentRuntime: (runtime: AskRuntime, opts?: { syncSession?: boolean }) => void;
+  /** The chat on screen changed. Start its assistant if the folder is known. */
+  noteChatShown?: (session: ChatSession) => void;
   setStatus: (text: string, tone?: "ok" | "warn" | "error" | "muted") => void;
   syncComposerUi: () => void;
   updateContextMeter: () => void;
@@ -917,6 +919,7 @@ export function createSessionsController(deps: SessionsDeps) {
     deps.titleEl.textContent = deps.sessionTitle(session);
     deps.updateContextMeter();
     if (focus) deps.promptEl.focus();
+    deps.noteChatShown?.(session);
   }
 
   function deleteSession(id: string): void {
@@ -964,6 +967,7 @@ export function createSessionsController(deps: SessionsDeps) {
     deps.titleEl.textContent = deps.sessionTitle(active);
     deps.setStatus("");
     deps.promptEl.focus();
+    deps.noteChatShown?.(active);
   }
 
   function ensureRuntimeSession(runtime: AskRuntime): void {
@@ -1143,6 +1147,7 @@ export function createSessionsController(deps: SessionsDeps) {
     }
     deps.updateContextMeter();
     deps.promptEl.focus();
+    deps.noteChatShown?.(session);
   }
 
   function clearActiveSession(): void {

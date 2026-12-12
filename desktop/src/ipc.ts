@@ -1350,6 +1350,15 @@ export function resizeMainWindow(args: {
   return invoke("resize_main_window_command", args);
 }
 
+/** Open this chat's assistant before the first sentence. Sending attaches to it. */
+export function prewarmPromptSession(args: StartPromptSessionArgs): Promise<void> {
+  return invoke("prewarm_prompt_session_command", {
+    ...args,
+    browserToolsEnabled: args.browserToolsEnabled ?? readBrowserToolsEnabled(),
+    computerUseEnabled: args.computerUseEnabled ?? readComputerUseEnabled(),
+  });
+}
+
 export function startPromptSession(args: StartPromptSessionArgs): Promise<PromptSessionReport> {
   return invoke("start_prompt_session_command", {
     ...args,

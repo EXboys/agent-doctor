@@ -44,7 +44,8 @@ pub use vision::{
     ask_image_support, ask_image_support_for_session, AskImageSupport, SENDABLE_IMAGE_EXTS,
 };
 pub use warm::{
-    enable_warm_sessions, retire_warm_runtime, retire_warm_sessions, shutdown_warm_sessions,
+    enable_warm_sessions, enter_standby_chat, retire_warm_runtime, retire_warm_sessions,
+    shutdown_warm_sessions, StandbyChat,
 };
 
 /// The app's key or model changed. Close processes started with that key, and
@@ -403,6 +404,27 @@ impl PromptSessionCancel {
 pub fn next_session_id() -> String {
     let n = SESSION_SEQ.fetch_add(1, Ordering::Relaxed);
     format!("ps-{n}")
+}
+
+/// Open this chat's process before the first sentence, the way a kept runtime
+/// starts when its conversation is shown. Sending attaches to that process.
+pub fn prewarm_prompt_session(chat_id: &str, options: &PromptSessionOptions) -> Result<()> {
+    if !warm::enabled() {
+        return Ok(());
+    }
+    let _scope = warm::StandbyScope::enter(chat_id);
+    if warm::standby_key().is_none() {
+        return Ok(());
+    }
+    warm::focus_standby();
+    match options.runtime.as_str() {
+        "claude-code" | "codex" | "deepseek-harness" | "workbuddy" => {}
+        _ => return Ok(()),
+    }
+    let Some(backend) = ask_backend(&options.runtime) else {
+        return Ok(());
+    };
+    backend.prewarm(options)
 }
 
 /// Run a one-shot prompt session, streaming lines via `on_event`.
