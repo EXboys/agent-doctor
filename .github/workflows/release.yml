@@ -723,14 +723,27 @@ jobs:
           else
             DEST="${PREFIX}/beta"
           fi
-          # TeamUps /download 用人装包（.dmg / setup.exe）；updater 仍用 .app.tar.gz
+          # TeamUps /download 用人装包（.dmg / setup.exe）；updater 仍用 .app.tar.gz。
+          # NSIS 用产品名里的空格（Agent Doctor_…-setup.exe）。GitHub Release 之后会把空格改成点，
+          # 这里扫的是构建产物原名，两种都要收，否则测试版清单里只有 Mac。
           EDITION="${{ matrix.edition }}"
           mkdir -p ./download-manifest-src
-          if [ "$EDITION" = team ]; then
-            find desktop-artifacts -type f \( -name 'Agent.Doctor.Team_*.dmg' -o -name 'Agent.Doctor.Team_*-setup.exe' \) -exec cp {} ./download-manifest-src/ \;
-          else
-            find desktop-artifacts -type f \( -name 'Agent.Doctor_*.dmg' -o -name 'Agent.Doctor_*-setup.exe' \) ! -name 'Agent.Doctor.Team_*' -exec cp {} ./download-manifest-src/ \;
-          fi
+          while IFS= read -r -d '' f; do
+            base="$(basename "$f")"
+            case "$EDITION" in
+              team)
+                case "$base" in
+                  "Agent Doctor Team_"*|Agent.Doctor.Team_*) cp "$f" ./download-manifest-src/ ;;
+                esac
+                ;;
+              *)
+                case "$base" in
+                  "Agent Doctor Team_"*|Agent.Doctor.Team_*) ;;
+                  "Agent Doctor_"*|Agent.Doctor_*) cp "$f" ./download-manifest-src/ ;;
+                esac
+                ;;
+            esac
+          done < <(find desktop-artifacts -type f \( -name '*.dmg' -o -name '*-setup.exe' \) -print0)
           # 先写下载清单，再传大包；正式版 <prefix>/download.json，测试版 <prefix>/beta/download.json
           if [ "$(find ./download-manifest-src -type f | wc -l)" -gt 0 ]; then
             CDN_BASE="https://agent-doctor.oss-cn-shenzhen.aliyuncs.com/${DEST}"
