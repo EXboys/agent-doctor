@@ -1,5 +1,6 @@
 
 import { runtimeLabel, skillMountRuntimeIds } from "./runtime-catalog";
+import { skillDisplayDesc, skillDisplayName } from "./skill-title-zh";
 import { t } from "./i18n";
 import { withErrorDetail } from "./friendly-error";
 import { formatCount, formatRate } from "./format";
@@ -53,7 +54,7 @@ function renderSkillsInventory(report: SkillsInventoryReport) {
     top.className = "skills-item-top";
     const name = document.createElement("div");
     name.className = "skills-name";
-    name.textContent = skill.name || skill.skill_id;
+    name.textContent = skillDisplayName(skill.skill_id, skill.name);
     const ver = document.createElement("div");
     ver.className = "skills-ver";
     ver.textContent =
@@ -62,10 +63,11 @@ function renderSkillsInventory(report: SkillsInventoryReport) {
         : `v${skill.version}`;
     top.append(name, ver);
 
-    if (skill.description) {
+    const blurb = skillDisplayDesc(skill.skill_id, skill.name, skill.description);
+    if (blurb) {
       const desc = document.createElement("p");
       desc.className = "skills-desc";
-      desc.textContent = skill.description;
+      desc.textContent = blurb;
       li.append(top, desc);
     } else {
       li.append(top);
