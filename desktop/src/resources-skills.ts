@@ -63,13 +63,15 @@ export function entryFromLocalSkill(skill: NonNullable<SkillsInventoryReport["sk
   const mallItem = resourcesState.lastMallCatalog?.items.find(
     (item) => item.kind === "skill" && item.id === skill.skill_id,
   );
+  const catalogName = mallItem?.name?.trim();
+  const catalogDesc = mallItem?.description?.trim();
   return {
     key: skill.skill_id,
-    name: skill.name || skill.skill_id,
-    description: skill.description?.trim() || "",
+    name: catalogName || skill.name || skill.skill_id,
+    description: catalogDesc || skill.description?.trim() || "",
     category,
     badgeLabel: t(skillCategoryLabelKey(category) as MessageKey),
-    sub: "",
+    sub: skill.name && skill.name !== catalogName ? skill.name : "",
     meta: "",
     tone: needsMount ? "warn" : anyUnmounted ? "warn" : "ok",
     issue: needsMount,
