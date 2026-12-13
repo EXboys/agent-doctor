@@ -325,6 +325,8 @@ export type TeamupsSchedule = {
   tz: string;
   client_id: string;
   client_name: string;
+  project_name?: string;
+  runtime?: string;
   next_run_at: number;
   enabled: boolean;
   last_status: string;
@@ -346,6 +348,8 @@ export type TeamupsScheduleInput = {
   tz: string;
   client_id: string;
   client_name?: string;
+  project_name?: string;
+  runtime?: string;
 };
 
 export function teamupsSchedules(): Promise<TeamupsSchedule[]> {

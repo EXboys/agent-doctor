@@ -101,6 +101,12 @@ pub struct TeamupsSchedule {
     pub client_id: String,
     /// 绑定电脑的名字（离线也能展示具体哪台）。
     pub client_name: String,
+    /// 绑定的项目名称（跨端同步；空 = 跟随默认项目）。
+    #[serde(default)]
+    pub project_name: String,
+    /// 绑定的执行助手（跨端同步；空 = 跟随默认助手）。
+    #[serde(default)]
+    pub runtime: String,
     pub next_run_at: u64,
     pub enabled: bool,
     pub last_status: String,
@@ -141,6 +147,10 @@ pub struct TeamupsScheduleInput {
     pub client_id: String,
     #[serde(default)]
     pub client_name: String,
+    #[serde(default)]
+    pub project_name: String,
+    #[serde(default)]
+    pub runtime: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -221,6 +231,17 @@ fn parse_schedule(value: &Value) -> Option<TeamupsSchedule> {
                 .and_then(Value::as_str)
                 .unwrap_or(""),
             80,
+        ),
+        project_name: clip(
+            value
+                .get("projectName")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+            120,
+        ),
+        runtime: clip(
+            value.get("runtime").and_then(Value::as_str).unwrap_or(""),
+            64,
         ),
         next_run_at: value.get("nextRunAt").and_then(Value::as_u64).unwrap_or(0),
         enabled: value
@@ -305,6 +326,8 @@ pub fn teamups_create_schedule(input: &TeamupsScheduleInput) -> Result<TeamupsSc
             "tz": clip(&input.tz, 64),
             "clientId": client_id,
             "clientName": client_name,
+            "projectName": clip(&input.project_name, 120),
+            "runtime": clip(&input.runtime, 64),
         })),
     )?;
     parse_schedule(body.get("schedule").unwrap_or(&Value::Null))

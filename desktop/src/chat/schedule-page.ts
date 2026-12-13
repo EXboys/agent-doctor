@@ -811,6 +811,17 @@ async function loadSchedules(opts: { silent?: boolean } = {}): Promise<void> {
     }
     if (schedResult.status === "fulfilled") {
       schedulesCache = schedResult.value;
+      for (const item of schedulesCache) {
+        const cloudProject = (item.project_name || "").trim();
+        const cloudRuntime = (item.runtime || "").trim();
+        if (cloudProject || cloudRuntime) {
+          saveScheduleBinding(
+            item.id,
+            { projectName: cloudProject, runtime: cloudRuntime },
+            item.chat,
+          );
+        }
+      }
       schedulesLoaded = true;
       const offset = await teamupsClockOffsetMs().catch(() => null);
       if (typeof offset === "number" && Number.isFinite(offset)) {
@@ -1641,6 +1652,8 @@ async function submitForm(event: Event): Promise<void> {
         tz,
         clientId,
         ...(clientId && clientName ? { clientName } : {}),
+        projectName: boundProject,
+        runtime: boundRuntime,
       });
       saveScheduleBinding(
         updated.id,
@@ -1659,6 +1672,8 @@ async function submitForm(event: Event): Promise<void> {
         tz,
         client_id: clientId,
         ...(clientId && clientName ? { client_name: clientName } : {}),
+        project_name: boundProject,
+        runtime: boundRuntime,
       });
       saveScheduleBinding(
         created.id,
