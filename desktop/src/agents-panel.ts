@@ -1,6 +1,6 @@
 
 import { emit, listen } from "@tauri-apps/api/event";
-import { t, tRuntimeBlurb } from "./i18n";
+import { t, tRuntimeBlurb, tRuntimeTile } from "./i18n";
 import { agentBrandIconHtml } from "./agent-brand";
 import { isPersonalEdition } from "./edition";
 import { listPersonalProviders, nativeAccountStatus, teamupsAccountStatus } from "./ipc";
@@ -321,12 +321,13 @@ function doctorTabTile(active: boolean): HTMLElement {
   tile.setAttribute("role", "tab");
   tile.setAttribute("aria-selected", active ? "true" : "false");
   const duty = tRuntimeBlurb(DOCTOR_RUNTIME_ID) || t("runtime.doctorTileMeta");
+  const tileLine = tRuntimeTile(DOCTOR_RUNTIME_ID) || duty;
   tile.title = duty;
   tile.innerHTML = `
     <span class="runtime-tab-dot is-ok" aria-hidden="true"></span>
     <span class="runtime-tab-logo" aria-hidden="true">${agentBrandIconHtml("doctor")}</span>
     <span class="runtime-tab-label">Agent Doctor</span>
-    <span class="runtime-tab-meta">${duty}</span>`;
+    <span class="runtime-tab-meta">${tileLine}</span>`;
   return tile;
 }
 

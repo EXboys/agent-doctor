@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  appendAutonomyCheck,
   buildAutonomyPrinciplesPrompt,
   decideAutoTrigger,
   defaultAutonomyConfig,
   defaultAutonomyState,
+  formatAutonomyCheckSentence,
   localDateStamp,
 } from "../src/chat/proactive/autonomy";
 import { buildProactivePrompt } from "../src/chat/proactive/runner";
@@ -128,6 +130,27 @@ test("decideAutoTrigger fires daily_first_active once per day and workspace_chan
     workspaceChanged: true,
   });
   assert.equal(cooling.shouldRun, false);
+  assert.equal(cooling.reason, "workspace_cooldown");
+});
+
+test("appendAutonomyCheck keeps one line for a repeated look and formats a plain sentence", () => {
+  const first = { atMs: Date.parse("2026-12-13T18:24:00"), kind: "look" as const, reason: "unchanged" };
+  const again = { atMs: Date.parse("2026-12-13T18:25:00"), kind: "look" as const, reason: "unchanged" };
+  const scan = { atMs: Date.parse("2026-12-13T18:26:00"), kind: "scan" as const, reason: "scan_ok" };
+  const once = appendAutonomyCheck([], first);
+  const refreshed = appendAutonomyCheck(once, again);
+  assert.equal(refreshed.length, 1);
+  assert.equal(refreshed[0]?.atMs, again.atMs);
+  const withScan = appendAutonomyCheck(refreshed, scan);
+  assert.deepEqual(
+    withScan.map((entry) => entry.reason),
+    ["scan_ok", "unchanged"],
+  );
+  assert.equal(formatAutonomyCheckSentence(again, true), "18:25 看过，项目没有新改动。");
+  assert.equal(
+    formatAutonomyCheckSentence({ ...scan, reason: "scan_failed", detail: "网络中断。" }, true),
+    "18:26 巡检没做成。网络中断。",
+  );
 });
 
 test("buildProactivePrompt injects operating principles when provided", () => {

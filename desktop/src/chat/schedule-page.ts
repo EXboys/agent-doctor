@@ -55,13 +55,18 @@ import {
   summarizeSchedulePrompt,
 } from "./schedule-flow";
 import {
+  appendAutonomyCheck,
   decideAutoTrigger,
   defaultCharterForLocale,
+  formatAutonomyCheckSentence,
   loadAutonomyConfig,
+  loadAutonomyLog,
   loadAutonomyState,
   localDateStamp,
   saveAutonomyConfig,
+  saveAutonomyLog,
   saveAutonomyState,
+  type AutonomyCheckEntry,
 } from "./proactive/autonomy";
 import {
   deleteScheduleBinding,
@@ -3135,8 +3140,15 @@ function paintAutonomyCard(): void {
   }
   const summary = document.querySelector<HTMLElement>("#chat-autonomy-summary");
   if (summary) {
-    summary.textContent = cfg.enabled ? t("chat.autonomyOnSummary") : t("chat.autonomyOffSummary");
+    const latest = loadAutonomyLog().find((entry) => entry.reason !== "disabled");
+    summary.textContent =
+      cfg.enabled && latest
+        ? formatAutonomyCheckSentence(latest, locale === "zh")
+        : cfg.enabled
+          ? t("chat.autonomyOnSummary")
+          : t("chat.autonomyOffSummary");
   }
+  paintAutonomyLog(locale === "zh");
   const toggle = document.querySelector<HTMLButtonElement>("#chat-autonomy-toggle");
   if (toggle) {
     toggle.setAttribute("aria-checked", cfg.enabled ? "true" : "false");
@@ -3165,6 +3177,26 @@ function paintAutonomyCard(): void {
     noteEl.value = cfg.customNote;
   }
   fitAutonomyTextareas();
+}
+
+function paintAutonomyLog(zh: boolean): void {
+  const list = document.querySelector<HTMLElement>("#chat-autonomy-log-list");
+  const empty = document.querySelector<HTMLElement>("#chat-autonomy-log-empty");
+  if (!list) return;
+  const entries = loadAutonomyLog();
+  list.replaceChildren();
+  list.hidden = entries.length === 0;
+  if (empty) empty.hidden = entries.length > 0;
+  for (const entry of entries) {
+    const item = document.createElement("li");
+    item.textContent = formatAutonomyCheckSentence(entry, zh);
+    list.append(item);
+  }
+}
+
+function noteAutonomyCheck(entry: AutonomyCheckEntry): void {
+  saveAutonomyLog(appendAutonomyCheck(loadAutonomyLog(), entry));
+  paintAutonomyCard();
 }
 
 function bindAutonomyControls(): void {
@@ -3266,12 +3298,18 @@ async function evaluateAutonomyTriggers(): Promise<void> {
   if (autonomyEvaluating || planAskBusy) return;
   const locale = getLocale() === "en" ? "en" : "zh";
   const cfg = loadAutonomyConfig(locale);
-  if (!cfg.enabled) return;
-  if (channelSignedIn === false) return;
+  const now = new Date();
+  if (!cfg.enabled) {
+    noteAutonomyCheck({ atMs: now.getTime(), kind: "look", reason: "disabled" });
+    return;
+  }
+  if (channelSignedIn === false) {
+    noteAutonomyCheck({ atMs: now.getTime(), kind: "look", reason: "not_signed_in" });
+    return;
+  }
 
   autonomyEvaluating = true;
   try {
-    const now = new Date();
     const state = loadAutonomyState();
     const hasPendingPlan = listPendingPlans().length > 0;
 
@@ -3286,27 +3324,50 @@ async function evaluateAutonomyTriggers(): Promise<void> {
 
     if (!decision.shouldRun && decision.reason === "idle" && cfg.triggers.workspaceChanges) {
       const wsPath = activeWorkspacePath();
-      if (wsPath) {
-        const signal = await proactiveGateCheck({
-          taskId: "autonomy-workspace-watch",
-          kind: "git_diff",
-          workspacePath: wsPath,
-        }).catch(() => null);
-        if (signal?.changed) {
-          decision = decideAutoTrigger({
-            config: cfg,
-            state,
-            now,
-            hasPendingPlan,
-            busy: planAskBusy,
-            workspaceChanged: true,
-          });
-        }
+      if (!wsPath) {
+        noteAutonomyCheck({ atMs: now.getTime(), kind: "look", reason: "no_project" });
+        return;
+      }
+      const signal = await proactiveGateCheck({
+        taskId: "autonomy-workspace-watch",
+        kind: "git_diff",
+        workspacePath: wsPath,
+      }).catch(() => null);
+      if (signal?.changed) {
+        decision = decideAutoTrigger({
+          config: cfg,
+          state,
+          now,
+          hasPendingPlan,
+          busy: planAskBusy,
+          workspaceChanged: true,
+        });
+      } else {
+        noteAutonomyCheck({ atMs: now.getTime(), kind: "look", reason: "unchanged" });
+        return;
       }
     }
 
-    if (!decision.shouldRun) return;
+    if (!decision.shouldRun) {
+      const reason =
+        decision.reason === "quiet_hours"
+          ? "quiet_hours"
+          : decision.reason === "pending_plan_exists"
+            ? "pending_plan"
+            : decision.reason === "workspace_cooldown"
+              ? "workspace_cooldown"
+              : decision.reason === "busy"
+                ? "busy"
+                : "already_today";
+      noteAutonomyCheck({ atMs: now.getTime(), kind: "look", reason });
+      return;
+    }
 
+    noteAutonomyCheck({
+      atMs: now.getTime(),
+      kind: "scan",
+      reason: decision.trigger === "daily_first_active" ? "scan_daily" : "scan_workspace",
+    });
     const nextState = {
       ...state,
       lastTriggerKind: decision.trigger,
@@ -3317,6 +3378,23 @@ async function evaluateAutonomyTriggers(): Promise<void> {
     };
     saveAutonomyState(nextState);
     await askTodayPlan();
+    const finishedAt = Date.now();
+    if (listPendingPlans().length > 0) {
+      noteAutonomyCheck({ atMs: finishedAt, kind: "scan", reason: "scan_ok" });
+    } else if (planAskNote === t("chat.proactivePlanAskEmpty")) {
+      noteAutonomyCheck({ atMs: finishedAt, kind: "scan", reason: "scan_empty" });
+    } else if (planAskNote === t("chat.proactivePlanAskWaitingChoice")) {
+      noteAutonomyCheck({ atMs: finishedAt, kind: "look", reason: "pending_plan" });
+    } else if (planAskNote) {
+      noteAutonomyCheck({
+        atMs: finishedAt,
+        kind: "scan",
+        reason: "scan_failed",
+        detail: planAskNote,
+      });
+    } else {
+      noteAutonomyCheck({ atMs: finishedAt, kind: "scan", reason: "scan_empty" });
+    }
   } finally {
     autonomyEvaluating = false;
   }

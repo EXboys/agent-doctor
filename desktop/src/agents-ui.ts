@@ -1,6 +1,6 @@
 import { installsDesktopAndCli, isExperimentalRuntime } from "./agent-catalog-groups";
 import { agentBrandIconHtml } from "./agent-brand";
-import { t, tRuntimeBlurb, type MessageKey } from "./i18n";
+import { t, tRuntimeBlurb, tRuntimeTile, type MessageKey } from "./i18n";
 import { escapeHtml } from "./format";
 import { appState } from "./app-state";
 import { PROVIDER_PRESETS } from "./provider-presets";
@@ -614,6 +614,7 @@ export function renderRuntimeTabs(
       const preview = lookupPreview(previews, runtime.id);
       const shortName = runtimeListName(runtime);
       const duty = tRuntimeBlurb(runtime.id);
+      const tileLine = tRuntimeTile(runtime.id);
       const versionStatus = appState.runtimeVersions.get(runtime.id);
       const stateLabel = !runtime.installed
         ? t("runtime.notInstalled")
@@ -624,8 +625,8 @@ export function renderRuntimeTabs(
             : t("runtime.installed");
       const versionMeta = versionStatus?.installed || runtime.version;
       const tabMeta = [stateLabel, versionMeta].filter(Boolean).join(" · ");
-      const displayMeta = duty
-        ? duty
+      const displayMeta = tileLine
+        ? tileLine
         : isExperimentalRuntime(runtime.id)
           ? [t("runtime.experimentalShort"), tabMeta].filter(Boolean).join(" · ")
           : tabMeta;

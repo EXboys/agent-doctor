@@ -78,7 +78,16 @@ export function tNamed(key: MessageKey, name: string, params?: Record<string, st
 
 /** Blurb keyed by runtime id (`resources.agentBlurb.<id>` in en.ts / zh.ts). */
 export function tRuntimeBlurb(runtimeId: string): string {
-  const key = `resources.agentBlurb.${runtimeId}`;
+  return lookupRuntimeCopy("resources.agentBlurb", runtimeId);
+}
+
+/** One short line for the home agent tile. Falls back to the full blurb. */
+export function tRuntimeTile(runtimeId: string): string {
+  return lookupRuntimeCopy("resources.agentTile", runtimeId) || tRuntimeBlurb(runtimeId);
+}
+
+function lookupRuntimeCopy(prefix: string, runtimeId: string): string {
+  const key = `${prefix}.${runtimeId}`;
   const localized = loaded[locale] as Record<string, string> | undefined;
   const boot = loaded[bootLocale] as Record<string, string>;
   return localized?.[key] ?? boot[key] ?? "";

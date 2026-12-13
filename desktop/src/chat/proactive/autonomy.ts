@@ -51,7 +51,17 @@ export type AutonomyRuntimeState = {
 
 export const AUTONOMY_CONFIG_KEY = "agent-doctor.proactive.autonomy.v1";
 export const AUTONOMY_STATE_KEY = "agent-doctor.proactive.autonomy-state.v1";
+export const AUTONOMY_LOG_KEY = "agent-doctor.proactive.autonomy-log.v1";
+export const AUTONOMY_LOG_LIMIT = 8;
 export const WORKSPACE_TRIGGER_COOLDOWN_MS = 90 * 60_000;
+
+export type AutonomyCheckEntry = {
+  atMs: number;
+  /** `look` is the free local check. `scan` calls the assistant. */
+  kind: "look" | "scan";
+  reason: string;
+  detail?: string;
+};
 
 export const DEFAULT_AUTONOMY_CHARTER_ZH: Readonly<AutonomyCharter> = {
   worldview: [
@@ -227,6 +237,126 @@ export function saveAutonomyState(state: AutonomyRuntimeState): void {
   }
 }
 
+export function loadAutonomyLog(): AutonomyCheckEntry[] {
+  const store = safeStorage();
+  if (!store) return [];
+  try {
+    const raw = store.getItem(AUTONOMY_LOG_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((item) => {
+      if (!item || typeof item !== "object") return [];
+      const row = item as Partial<AutonomyCheckEntry>;
+      if (typeof row.atMs !== "number" || typeof row.reason !== "string") return [];
+      if (row.kind !== "look" && row.kind !== "scan") return [];
+      const entry: AutonomyCheckEntry = { atMs: row.atMs, kind: row.kind, reason: row.reason };
+      if (typeof row.detail === "string" && row.detail.trim()) entry.detail = row.detail.trim();
+      return [entry];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function saveAutonomyLog(entries: AutonomyCheckEntry[]): void {
+  const store = safeStorage();
+  if (!store) return;
+  try {
+    store.setItem(AUTONOMY_LOG_KEY, JSON.stringify(entries.slice(0, AUTONOMY_LOG_LIMIT)));
+  } catch {
+    /* ignore storage quota failures */
+  }
+}
+
+/** Newest first. Repeating the same look refreshes its time instead of adding another line. */
+export function appendAutonomyCheck(
+  prev: AutonomyCheckEntry[],
+  entry: AutonomyCheckEntry,
+  limit = AUTONOMY_LOG_LIMIT,
+): AutonomyCheckEntry[] {
+  const last = prev[0];
+  if (last && last.kind === entry.kind && last.reason === entry.reason && last.detail === entry.detail) {
+    return [{ ...entry }, ...prev.slice(1)].slice(0, limit);
+  }
+  return [entry, ...prev].slice(0, limit);
+}
+
+function formatCheckClock(atMs: number): string {
+  const date = new Date(atMs);
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+/** One plain sentence for the autonomy card and the collapsed check log. */
+export function formatAutonomyCheckSentence(entry: AutonomyCheckEntry, zh: boolean): string {
+  const time = formatCheckClock(entry.atMs);
+  const detail = (entry.detail || "").trim();
+  if (zh) {
+    switch (entry.reason) {
+      case "disabled":
+        return `${time} 未开启，只按排期运行。`;
+      case "not_signed_in":
+        return `${time} 还没登录，先登录才能帮你看。`;
+      case "quiet_hours":
+        return "晚上不打扰，明早 8 点后再看。";
+      case "pending_plan":
+        return "还有建议等你确认，先不再扫。";
+      case "busy":
+      case "scan_daily":
+      case "scan_workspace":
+        return `${time} 正在看今天该做什么。`;
+      case "unchanged":
+        return `${time} 看过，项目没有新改动。`;
+      case "no_project":
+        return `${time} 看过，还没有打开的项目。`;
+      case "workspace_cooldown":
+        return `${time} 看过，项目有改动，90 分钟后再仔细看。`;
+      case "already_today":
+        return `${time} 今天已经巡检过。`;
+      case "scan_ok":
+        return `${time} 巡检完成，建议已放进「待你确认」。`;
+      case "scan_empty":
+        return `${time} 看过，今天没有值得打扰你的事。`;
+      case "scan_failed":
+        return detail ? `${time} 巡检没做成。${detail}` : `${time} 巡检没做成。`;
+      default:
+        return `${time} 看过。`;
+    }
+  }
+  switch (entry.reason) {
+    case "disabled":
+      return `${time} Off. It only runs your schedules.`;
+    case "not_signed_in":
+      return `${time} Sign in first, then it can look.`;
+    case "quiet_hours":
+      return "Quiet until 8:00. It will look again in the morning.";
+    case "pending_plan":
+      return "Suggestions are waiting for you, so it will not look again yet.";
+    case "busy":
+    case "scan_daily":
+    case "scan_workspace":
+      return `${time} Looking at what is worth doing today.`;
+    case "unchanged":
+      return `${time} Looked. This project has no new changes.`;
+    case "no_project":
+      return `${time} Looked. No project is open.`;
+    case "workspace_cooldown":
+      return `${time} Looked. The project changed; it will look closely again in 90 minutes.`;
+    case "already_today":
+      return `${time} Already checked today.`;
+    case "scan_ok":
+      return `${time} Check finished. Suggestions are in Waiting for you.`;
+    case "scan_empty":
+      return `${time} Looked. Nothing worth interrupting you about today.`;
+    case "scan_failed":
+      return detail ? `${time} The check did not finish. ${detail}` : `${time} The check did not finish.`;
+    default:
+      return `${time} Looked.`;
+  }
+}
+
 export function localDateStamp(now: Date): string {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, "0");
@@ -305,16 +435,15 @@ export function decideAutoTrigger(opts: {
   }
 
   const cooldown = opts.cooldownMs ?? WORKSPACE_TRIGGER_COOLDOWN_MS;
-  if (
-    config.triggers.workspaceChanges &&
-    workspaceChanged &&
-    now.getTime() - state.lastWorkspaceTriggerMs >= cooldown
-  ) {
-    return {
-      shouldRun: true,
-      trigger: "workspace_changes",
-      reason: "workspace_changed",
-    };
+  if (config.triggers.workspaceChanges && workspaceChanged) {
+    if (now.getTime() - state.lastWorkspaceTriggerMs >= cooldown) {
+      return {
+        shouldRun: true,
+        trigger: "workspace_changes",
+        reason: "workspace_changed",
+      };
+    }
+    return { shouldRun: false, reason: "workspace_cooldown" };
   }
 
   return { shouldRun: false, reason: "idle" };

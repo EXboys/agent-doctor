@@ -1553,6 +1553,34 @@ html[data-theme="dark"] .chat-proactive-plan-check:checked::after {
   flex-wrap: wrap;
 }
 
+/* Title row and the autonomy bar stay pinned while the board scrolls. */
+.chat-schedule-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: -24px -28px 0;
+  padding: 24px 28px 12px;
+  background: var(--main-bg);
+}
+
+.chat-schedule-sticky .chat-autonomy-card {
+  margin-bottom: 0;
+}
+
+.chat-autonomy-panel-wrap:has(#chat-autonomy-panel[hidden]) {
+  display: none;
+}
+
+.chat-autonomy-panel-wrap:not(:has(#chat-autonomy-panel[hidden])) {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+}
+
 .chat-schedule-view-toggle {
   display: inline-grid;
   grid-template-columns: 1fr 1fr;
@@ -2452,6 +2480,30 @@ html[data-theme="dark"] .chat-schedule-view-btn.is-on {
   font-size: 0.77rem;
   line-height: 1.45;
   color: var(--muted);
+}
+
+.chat-autonomy-log {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.chat-autonomy-log-empty,
+.chat-autonomy-log-list {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.chat-autonomy-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
 }
 
 .chat-autonomy-actions {
