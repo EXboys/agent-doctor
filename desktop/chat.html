@@ -838,6 +838,8 @@
                       </div>
                     </div>
                   </div>
+                  <div id="chat-schedules-once-quick" class="chat-schedules-once-quick" hidden></div>
+                  <p id="chat-schedules-time-hint" class="chat-schedules-time-hint" hidden></p>
                 </div>
                 <label id="chat-schedules-client-field" class="chat-schedules-field chat-schedules-bind-wrap">
                   <span class="chat-schedules-label chat-schedules-bind" id="chat-schedules-bind" data-i18n="chat.schedulesRunOn">执行电脑</span>
@@ -932,21 +934,21 @@
               </div>
             </section>
             <div id="chat-schedule-filters" class="chat-schedule-filters" hidden></div>
+            <section id="chat-schedule-stage-pending" class="chat-schedule-pending-bar">
+              <div class="chat-schedule-col-head">
+                <span class="chat-schedule-flow-dot is-pending" aria-hidden="true"></span>
+                <h3 class="chat-schedules-mine" data-i18n="chat.scheduleFlowPending">待你确认</h3>
+                <span id="chat-schedules-pending-col-count" class="chat-schedules-count" hidden>0</span>
+              </div>
+              <div id="chat-proactive-plans" class="chat-proactive-plans"></div>
+              <div id="chat-schedules-waiting" class="chat-schedules-waiting" hidden></div>
+            </section>
             <div class="chat-schedule-workspace">
               <div id="chat-schedule-board" class="chat-schedule-board">
-                <section id="chat-schedule-stage-pending" class="chat-schedule-col chat-schedule-stage">
+                <section id="chat-schedule-stage-scheduled" class="chat-schedule-col chat-schedules-manage">
                   <div class="chat-schedule-col-head">
-                    <span class="chat-schedule-flow-dot is-pending" aria-hidden="true"></span>
-                    <h3 class="chat-schedules-mine" data-i18n="chat.scheduleFlowPending">待你确认</h3>
-                    <span id="chat-schedules-pending-col-count" class="chat-schedules-count" hidden>0</span>
-                  </div>
-                  <div id="chat-proactive-plans" class="chat-proactive-plans"></div>
-                  <div id="chat-schedules-waiting" class="chat-schedules-waiting" hidden></div>
-                </section>
-                <section id="chat-schedule-stage-active" class="chat-schedule-col chat-schedules-manage">
-                  <div class="chat-schedule-col-head">
-                    <span class="chat-schedule-flow-dot is-active" aria-hidden="true"></span>
-                    <h3 class="chat-schedules-mine" data-i18n="chat.scheduleFlowActive">进行中与已排期</h3>
+                    <span class="chat-schedule-flow-dot is-scheduled" aria-hidden="true"></span>
+                    <h3 class="chat-schedules-mine" data-i18n="chat.scheduleFlowScheduled">已排期</h3>
                     <span id="chat-schedules-count" class="chat-schedules-count" hidden>0</span>
                     <button type="button" id="chat-schedules-col-add" class="chat-schedule-col-add" aria-label="新建排期" title="新建排期">+</button>
                   </div>
@@ -956,10 +958,19 @@
                     <button type="button" id="chat-schedules-empty-new" class="chat-schedules-empty-cta" data-i18n="chat.schedulesNew">＋ 新建排期</button>
                   </div>
                 </section>
+                <section id="chat-schedule-stage-running" class="chat-schedule-col chat-schedules-running">
+                  <div class="chat-schedule-col-head">
+                    <span class="chat-schedule-flow-dot is-active" aria-hidden="true"></span>
+                    <h3 class="chat-schedules-mine" data-i18n="chat.scheduleFlowRunning">进行中</h3>
+                    <span id="chat-schedules-running-count" class="chat-schedules-count" hidden>0</span>
+                  </div>
+                  <div id="chat-schedules-running-list" class="chat-schedules-list" hidden></div>
+                  <p id="chat-schedules-running-empty" class="chat-schedules-done-empty" data-i18n="chat.schedulesRunningEmpty" hidden>当前没有正在执行的任务。</p>
+                </section>
                 <section id="chat-schedule-stage-done" class="chat-schedule-col chat-schedules-done">
                   <div class="chat-schedule-col-head">
                     <span class="chat-schedule-flow-dot is-done" aria-hidden="true"></span>
-                    <h3 class="chat-schedules-mine" data-i18n="chat.schedulesDoneTitle">最近完成</h3>
+                    <h3 class="chat-schedules-mine" data-i18n="chat.schedulesDoneTitle">已完成</h3>
                     <span id="chat-schedules-done-count" class="chat-schedules-count" hidden>0</span>
                   </div>
                   <div id="chat-schedules-done-list" class="chat-schedules-done-list"></div>

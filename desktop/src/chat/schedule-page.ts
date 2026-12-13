@@ -12,6 +12,7 @@ import {
   teamupsChannelClientId,
   teamupsChannelPref,
   teamupsChannelSetEnabled,
+  teamupsClockOffsetMs,
   teamupsComputers,
   teamupsCreateSchedule,
   teamupsDeleteSchedule,
@@ -21,6 +22,12 @@ import {
   type TeamupsComputer,
   type TeamupsSchedule,
 } from "../ipc";
+import {
+  alignOnceHhmmToServer,
+  CLOCK_SKEW_THRESHOLD_MS,
+  displayTimeFromServerMs,
+  formatRelativeCountdown,
+} from "./schedule-clock";
 import {
   closeKnowledgePage,
   closeResourcesMainPage,
@@ -126,6 +133,10 @@ const clientEl = () => document.querySelector<HTMLSelectElement>("#chat-schedule
 const saveEl = () => document.querySelector<HTMLButtonElement>("#chat-schedules-save");
 const refreshEl = () => document.querySelector<HTMLButtonElement>("#chat-schedules-refresh");
 const countEl = () => document.querySelector<HTMLElement>("#chat-schedules-count");
+const runningStageEl = () => document.querySelector<HTMLElement>("#chat-schedule-stage-running");
+const runningCountEl = () => document.querySelector<HTMLElement>("#chat-schedules-running-count");
+const runningListEl = () => document.querySelector<HTMLElement>("#chat-schedules-running-list");
+const runningEmptyEl = () => document.querySelector<HTMLElement>("#chat-schedules-running-empty");
 const waitingListEl = () => document.querySelector<HTMLElement>("#chat-schedules-waiting");
 const pendingColCountEl = () =>
   document.querySelector<HTMLElement>("#chat-schedules-pending-col-count");
@@ -305,6 +316,58 @@ function paintGuard(): void {
   delete action.dataset.mode;
 }
 
+function isSettledOnceSchedule(schedule: TeamupsSchedule): boolean {
+  return (
+    schedule.freq === "once" &&
+    !schedule.enabled &&
+    ["done", "failed", "missed"].includes(schedule.last_status)
+  );
+}
+
+function runningStartMs(session: ChatSession | undefined, fallbackMs = 0): number {
+  if (session) {
+    for (let i = session.messages.length - 1; i >= 0; i -= 1) {
+      if (session.messages[i].role === "user" && session.messages[i].at) {
+        return session.messages[i].at;
+      }
+    }
+    if (session.updatedAt) return session.updatedAt;
+  }
+  return fallbackMs;
+}
+
+function formatRunningElapsed(startedAt: number): string {
+  if (!startedAt) return "";
+  const sec = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
+  const zh = getLocale() !== "en";
+  if (sec < 60) return zh ? `已运行 ${sec} 秒` : `${sec}s`;
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  if (mins < 60) {
+    return zh ? `已运行 ${mins} 分 ${rem} 秒` : `${mins}m ${rem}s`;
+  }
+  const hours = Math.floor(mins / 60);
+  return zh ? `已运行 ${hours} 小时 ${mins % 60} 分` : `${hours}h ${mins % 60}m`;
+}
+
+let runningElapsedTimer: number | null = null;
+function syncRunningElapsedTimer(active: boolean): void {
+  if (active && isSchedulePageOpen()) {
+    if (runningElapsedTimer === null) {
+      runningElapsedTimer = window.setInterval(() => {
+        if (!isSchedulePageOpen()) {
+          syncRunningElapsedTimer(false);
+          return;
+        }
+        paintSchedules();
+      }, 5000);
+    }
+  } else if (runningElapsedTimer !== null) {
+    window.clearInterval(runningElapsedTimer);
+    runningElapsedTimer = null;
+  }
+}
+
 function paintSchedules(): void {
   paintGuard();
   const list = listEl();
@@ -313,8 +376,13 @@ function paintSchedules(): void {
   const emptyCta = emptyNewEl();
   const createBtn = newEl();
   const form = formEl();
+  const runningStage = runningStageEl();
+  const runningList = runningListEl();
+  const runningCount = runningCountEl();
+  const runningEmpty = runningEmptyEl();
   if (!list || !empty) return;
   list.replaceChildren();
+  runningList?.replaceChildren();
 
   if (channelSignedIn === false) {
     list.hidden = true;
@@ -323,6 +391,7 @@ function paintSchedules(): void {
     if (form) form.hidden = true;
     const count = countEl();
     if (count) count.hidden = true;
+    if (runningStage) runningStage.hidden = true;
     paintFlowSections();
     return;
   }
@@ -344,14 +413,83 @@ function paintSchedules(): void {
     );
   });
 
-  const activeTotal = filteredSchedules.length + activeOneShots.length;
-  const count = countEl();
-  if (count) {
-    count.textContent = String(activeTotal);
-    count.hidden = activeTotal === 0;
+  const runningSchedules: TeamupsSchedule[] = [];
+  const scheduledOnly: TeamupsSchedule[] = [];
+  for (const s of filteredSchedules) {
+    const matched = findScheduleSession(s);
+    if (matched && isChatRunning(matched.id)) runningSchedules.push(s);
+    else if (!isSettledOnceSchedule(s)) scheduledOnly.push(s);
   }
 
-  if (schedulesLoading && !schedulesLoaded && activeOneShots.length === 0) {
+  const runningTotal = activeOneShots.length + runningSchedules.length;
+  syncRunningElapsedTimer(runningTotal > 0);
+  if (runningStage && runningList) {
+    runningStage.classList.toggle("has-running", runningTotal > 0);
+    runningStage.hidden = scheduleView === "list" && runningTotal === 0;
+    runningList.hidden = runningTotal === 0;
+    if (runningEmpty) {
+      runningEmpty.hidden = !(scheduleView === "board" && runningTotal === 0);
+    }
+    if (runningCount) {
+      runningCount.textContent = String(runningTotal);
+      runningCount.hidden = runningTotal === 0;
+    }
+    for (const session of activeOneShots) {
+      const row = document.createElement("div");
+      row.className = "chat-schedules-row is-running";
+      if (drawerSelection?.kind === "session" && drawerSelection.sessionId === session.id) {
+        row.classList.add("is-selected");
+      }
+      row.addEventListener("click", (event) => {
+        if ((event.target as HTMLElement).closest("button")) return;
+        selectSessionCard(session.id);
+      });
+      const copy = document.createElement("div");
+      copy.className = "chat-schedules-copy";
+      const metaTop = document.createElement("div");
+      metaTop.className = "chat-schedules-card-meta-top";
+      const tag = document.createElement("span");
+      tag.className = "chat-schedules-card-tag";
+      tag.textContent = session.workspaceName?.trim() || t("chat.scheduleModeOnce");
+      const status = document.createElement("span");
+      status.className = "chat-schedules-status is-running";
+      status.textContent = t("chat.schedulesRunningNow");
+      metaTop.append(tag, status);
+      const title = document.createElement("strong");
+      title.textContent = session.title || t("chat.scheduleModeOnce");
+      const foot = document.createElement("div");
+      foot.className = "chat-schedules-card-foot";
+      const owner = document.createElement("span");
+      owner.className = "chat-schedules-card-owner";
+      if (session.runtime) {
+        owner.append(makeAgentBadge(session.runtime, runtimeDisplayLabel(session.runtime)));
+      }
+      const elapsed = document.createElement("span");
+      elapsed.className = "chat-schedules-card-when";
+      elapsed.textContent = formatRunningElapsed(runningStartMs(session));
+      const viewBtn = document.createElement("button");
+      viewBtn.type = "button";
+      viewBtn.className = "chat-schedules-mini";
+      viewBtn.textContent = t("chat.schedulesViewProgress");
+      viewBtn.addEventListener("click", () => openScheduleSession(session));
+      foot.append(owner, elapsed, viewBtn);
+      copy.append(metaTop, title, foot);
+      row.append(copy);
+      runningList.append(row);
+    }
+    for (const schedule of runningSchedules) {
+      runningList.append(scheduleRow(schedule));
+    }
+  }
+
+  const scheduledTotal = scheduledOnly.length;
+  const count = countEl();
+  if (count) {
+    count.textContent = String(scheduledTotal);
+    count.hidden = scheduledTotal === 0;
+  }
+
+  if (schedulesLoading && !schedulesLoaded && runningTotal === 0) {
     list.hidden = true;
     empty.hidden = formOpen;
     if (emptyText) emptyText.textContent = t("chat.schedulesLoading");
@@ -361,12 +499,12 @@ function paintSchedules(): void {
     return;
   }
 
-  if (activeTotal === 0) {
+  if (scheduledTotal === 0) {
     list.hidden = true;
     empty.hidden = formOpen;
     if (emptyText) emptyText.textContent = t("chat.schedulesEmpty");
     if (emptyCta) emptyCta.hidden = formOpen;
-    if (createBtn) createBtn.hidden = true;
+    if (createBtn) createBtn.hidden = runningTotal === 0 ? true : formOpen;
     paintFlowSections();
     return;
   }
@@ -374,42 +512,7 @@ function paintSchedules(): void {
   empty.hidden = true;
   if (createBtn) createBtn.hidden = formOpen;
   list.hidden = false;
-  for (const session of activeOneShots) {
-    const row = document.createElement("div");
-    row.className = "chat-schedules-row is-running";
-    if (drawerSelection?.kind === "session" && drawerSelection.sessionId === session.id) {
-      row.classList.add("is-selected");
-    }
-    row.addEventListener("click", () => selectSessionCard(session.id));
-    const copy = document.createElement("div");
-    copy.className = "chat-schedules-copy";
-    const metaTop = document.createElement("div");
-    metaTop.className = "chat-schedules-card-meta-top";
-    const tag = document.createElement("span");
-    tag.className = "chat-schedules-card-tag";
-    tag.textContent = session.workspaceName?.trim() || t("chat.scheduleModeOnce");
-    const status = document.createElement("span");
-    status.className = "chat-schedules-status is-running";
-    status.textContent = t("chat.schedulesRunningNow");
-    metaTop.append(tag, status);
-    const title = document.createElement("strong");
-    title.textContent = session.title || t("chat.scheduleModeOnce");
-    const foot = document.createElement("div");
-    foot.className = "chat-schedules-card-foot";
-    const owner = document.createElement("span");
-    owner.className = "chat-schedules-card-owner";
-    if (session.runtime) {
-      owner.append(makeAgentBadge(session.runtime, runtimeDisplayLabel(session.runtime)));
-    }
-    foot.append(owner);
-    copy.append(metaTop, title, foot);
-    row.append(copy);
-    list.append(row);
-  }
-  const ordered = sortSchedulesForFlow(filteredSchedules, (schedule) => {
-    const matched = findScheduleSession(schedule);
-    return Boolean(matched && isChatRunning(matched.id));
-  });
+  const ordered = sortSchedulesForFlow(scheduledOnly, () => false);
   for (const schedule of ordered) list.append(scheduleRow(schedule));
   paintFlowSections();
   syncScenesSection();
@@ -454,7 +557,7 @@ function scheduleRow(schedule: TeamupsSchedule): HTMLElement {
     : `chat-schedules-status is-${schedule.last_status || "quiet"}`;
   status.textContent = running
     ? t("chat.schedulesRunningNow")
-    : statusLabel(schedule.last_status, schedule.enabled);
+    : statusLabel(schedule.last_status, schedule.enabled, schedule.freq);
   metaTop.append(tag, status);
   copy.append(metaTop);
 
@@ -491,8 +594,18 @@ function scheduleRow(schedule: TeamupsSchedule): HTMLElement {
   }
   const when = document.createElement("span");
   when.className = "chat-schedules-card-when";
-  when.textContent = nextRunText(schedule.next_run_at);
+  when.textContent = running
+    ? formatRunningElapsed(runningStartMs(matchedSession, schedule.last_run_at))
+    : scheduleTimeShort(schedule);
   cardFoot.append(owner, when);
+  if (running && matchedSession) {
+    const viewBtn = document.createElement("button");
+    viewBtn.type = "button";
+    viewBtn.className = "chat-schedules-mini";
+    viewBtn.textContent = t("chat.schedulesViewProgress");
+    viewBtn.addEventListener("click", () => openScheduleSession(matchedSession));
+    cardFoot.append(viewBtn);
+  }
   copy.append(cardFoot);
 
   const summary = document.createElement("span");
@@ -501,7 +614,7 @@ function scheduleRow(schedule: TeamupsSchedule): HTMLElement {
     workspaceTag,
     runtimeTag,
     freqSummary(schedule),
-    `${t("chat.schedulesNext")} ${nextRunText(schedule.next_run_at)}`,
+    scheduleTimeLabel(schedule),
     computerName(schedule.client_id, schedule.client_name),
   ]
     .filter(Boolean)
@@ -577,10 +690,18 @@ function weekdayLabel(isoDay: number): string {
   }
 }
 
-function nextRunText(at: number): string {
+let serverClockOffsetMs = 0;
+
+function nextRunText(at: number, allowRelative = false): string {
   if (!at) return "—";
-  const date = new Date(at);
-  const now = new Date();
+  const nowMs = Date.now();
+  if (allowRelative) {
+    const rel = formatRelativeCountdown(at, nowMs, serverClockOffsetMs, getLocale() !== "en");
+    if (rel) return rel;
+  }
+  const adjustedAt = displayTimeFromServerMs(at, serverClockOffsetMs);
+  const date = new Date(adjustedAt);
+  const now = new Date(nowMs);
   const clock = date.toLocaleTimeString(getLocale() === "en" ? "en-US" : "zh-CN", {
     hour: "2-digit",
     minute: "2-digit",
@@ -604,8 +725,24 @@ function computerName(clientId: string, savedName = ""): string {
   return t("chat.schedulesGoneComputer");
 }
 
-function statusLabel(lastStatus: string, enabled: boolean): string {
-  if (!enabled) return t("chat.schedulesDisabled");
+function scheduleTimeShort(schedule: TeamupsSchedule): string {
+  if (schedule.enabled) return nextRunText(schedule.next_run_at, true);
+  if (schedule.last_run_at) return nextRunText(schedule.last_run_at, false);
+  return "";
+}
+
+function scheduleTimeLabel(schedule: TeamupsSchedule): string {
+  if (schedule.enabled) return `${t("chat.schedulesNext")} ${nextRunText(schedule.next_run_at, true)}`;
+  if (schedule.last_run_at) return `${t("chat.schedulesLast")} ${nextRunText(schedule.last_run_at, false)}`;
+  return "";
+}
+
+function statusLabel(lastStatus: string, enabled: boolean, freq = ""): string {
+  const settledOnce =
+    !enabled &&
+    freq === "once" &&
+    ["done", "failed", "missed", "sent", "queued"].includes(lastStatus);
+  if (!enabled && !settledOnce) return t("chat.schedulesDisabled");
   switch (lastStatus) {
     case "sent":
       return t("chat.schedulesStSent");
@@ -670,6 +807,10 @@ async function loadSchedules(opts: { silent?: boolean } = {}): Promise<void> {
     if (schedResult.status === "fulfilled") {
       schedulesCache = schedResult.value;
       schedulesLoaded = true;
+      const offset = await teamupsClockOffsetMs().catch(() => null);
+      if (typeof offset === "number" && Number.isFinite(offset)) {
+        serverClockOffsetMs = offset;
+      }
     } else if (!opts.silent) {
       deps.setStatus(
         friendlyScheduleError(schedResult.reason, "chat.schedulesLoadFailed"),
@@ -916,6 +1057,67 @@ function currentHhmm(): string {
   return normalizeScheduleHhmm(timeEl()?.value || "") || "08:00";
 }
 
+function syncOnceQuickPills(show: boolean): void {
+  const host = document.querySelector<HTMLElement>("#chat-schedules-once-quick");
+  if (!host) return;
+  if (!show) {
+    host.hidden = true;
+    host.replaceChildren();
+    return;
+  }
+  const zh = getLocale() !== "en";
+  host.hidden = false;
+  host.replaceChildren();
+  const options = [
+    { mins: 5, label: zh ? "5 分钟后" : "In 5m" },
+    { mins: 30, label: zh ? "30 分钟后" : "In 30m" },
+    { mins: 60, label: zh ? "1 小时后" : "In 1h" },
+  ];
+  for (const opt of options) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chat-schedules-once-pill";
+    btn.textContent = opt.label;
+    btn.addEventListener("click", () => {
+      const target = new Date(Date.now() + opt.mins * 60_000);
+      const hh = String(target.getHours()).padStart(2, "0");
+      const mm = String(target.getMinutes()).padStart(2, "0");
+      setScheduleTime(`${hh}:${mm}`);
+    });
+    host.append(btn);
+  }
+}
+
+function syncOnceTimeHint(): void {
+  const hint = document.querySelector<HTMLElement>("#chat-schedules-time-hint");
+  const freq = freqEl()?.value || "daily";
+  const showOnce = freq === "once" && formMode === "schedule";
+  syncOnceQuickPills(showOnce);
+  if (!hint) return;
+  if (!showOnce) {
+    hint.hidden = true;
+    hint.textContent = "";
+    return;
+  }
+  if (Math.abs(serverClockOffsetMs) >= CLOCK_SKEW_THRESHOLD_MS) {
+    const mins = Math.max(1, Math.round(Math.abs(serverClockOffsetMs) / 60_000));
+    hint.hidden = false;
+    hint.textContent = t("chat.schedulesClockSkewHint", { mins: String(mins) });
+    return;
+  }
+  const [h, m] = currentHhmm().split(":").map(Number);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) {
+    hint.hidden = true;
+    return;
+  }
+  const now = new Date();
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m, 0, 0);
+  const diffMin = (target.getTime() - now.getTime()) / 60_000;
+  const soon = diffMin >= -5 && diffMin <= 5;
+  hint.hidden = !soon;
+  hint.textContent = soon ? t("chat.schedulesOnceSoonHint") : "";
+}
+
 function setScheduleTime(raw: string): void {
   const hhmm = normalizeScheduleHhmm(raw) || "08:00";
   const input = timeEl();
@@ -925,6 +1127,7 @@ function setScheduleTime(raw: string): void {
   const custom = timeCustomEl();
   if (custom && document.activeElement !== custom) custom.value = hhmm;
   syncTimePopoverSelection(hhmm);
+  syncOnceTimeHint();
 }
 
 function syncTimePopoverSelection(hhmm: string): void {
@@ -1421,12 +1624,14 @@ async function submitForm(event: Event): Promise<void> {
 
     const boundProject = (projectSelectEl()?.value || "").trim();
     const boundRuntime = (runtimeInputEl()?.value || "").trim();
+    const effectiveHhmm =
+      freq === "once" ? alignOnceHhmmToServer(hhmm, Date.now(), serverClockOffsetMs) : hhmm;
 
     if (editingSchedule) {
       const updated = await teamupsUpdateSchedule(editingSchedule.id, {
         prompt,
         freq,
-        hhmm,
+        hhmm: effectiveHhmm,
         weekdays,
         tz,
         clientId,
@@ -1444,7 +1649,7 @@ async function submitForm(event: Event): Promise<void> {
       const created = await teamupsCreateSchedule({
         prompt,
         freq,
-        hhmm,
+        hhmm: effectiveHhmm,
         weekdays,
         tz,
         client_id: clientId,
@@ -1803,13 +2008,23 @@ function paintFlowSections(): void {
   const filteredDoneRuns = doneRuns.filter((run) =>
     matchesActiveFilter(run.session.workspaceName?.trim() || "", run.session.runtime || ""),
   );
+  const doneScheduleIds = new Set(doneRuns.map((run) => run.schedule.id));
+  const settledOnceWithoutRun = schedulesCache.filter((s) => {
+    if (!isSettledOnceSchedule(s) || doneScheduleIds.has(s.id)) return false;
+    const b = getScheduleBinding(s.id, s.chat);
+    const m = findScheduleSession(s);
+    return matchesActiveFilter(
+      b?.projectName || m?.workspaceName?.trim() || "",
+      b?.runtime || m?.runtime || "",
+    );
+  });
   const doneOneShots = oneShotTaskSessions().filter(
     (s) =>
       !isChatRunning(s.id) &&
       s.messages.some((m) => m.role === "assistant" && m.content.trim().length > 0) &&
       matchesActiveFilter(s.workspaceName?.trim() || "", s.runtime || ""),
   );
-  const totalDone = filteredDoneRuns.length + doneOneShots.length;
+  const totalDone = filteredDoneRuns.length + doneOneShots.length + settledOnceWithoutRun.length;
 
   const doneStage = doneStageEl();
   const doneList = doneListEl();
@@ -1945,6 +2160,67 @@ function paintFlowSections(): void {
       openBtn.addEventListener("click", () => openScheduleSession(run.session));
 
       row.append(copy, openBtn);
+      doneList.append(row);
+    }
+    for (const schedule of settledOnceWithoutRun) {
+      const row = document.createElement("div");
+      row.className = "chat-schedules-done-row";
+      if (drawerSelection?.kind === "schedule" && drawerSelection.scheduleId === schedule.id) {
+        row.classList.add("is-selected");
+      }
+      row.addEventListener("click", (event) => {
+        if ((event.target as HTMLElement).closest("button")) return;
+        selectScheduleCard(schedule.id);
+      });
+
+      const binding = getScheduleBinding(schedule.id, schedule.chat);
+      const matched = findScheduleSession(schedule);
+      const workspaceTag = binding?.projectName || matched?.workspaceName?.trim() || "";
+      const runtimeId = binding?.runtime || matched?.runtime || "";
+
+      const copy = document.createElement("div");
+      copy.className = "chat-schedules-done-copy";
+
+      const metaTop = document.createElement("div");
+      metaTop.className = "chat-schedules-card-meta-top";
+      const tag = document.createElement("span");
+      tag.className = "chat-schedules-card-tag";
+      tag.textContent = workspaceTag || freqSummary(schedule);
+      const badge = document.createElement("span");
+      const ok = schedule.last_status === "done";
+      badge.className = `chat-schedules-status ${ok ? "is-done" : "is-failed"}`;
+      badge.textContent = statusLabel(schedule.last_status, schedule.enabled, schedule.freq);
+      metaTop.append(tag, badge);
+
+      const top = document.createElement("div");
+      top.className = "chat-schedules-topline";
+      const titleBtn = document.createElement("button");
+      titleBtn.type = "button";
+      titleBtn.className = "chat-schedules-title-btn";
+      titleBtn.textContent = schedule.title || schedule.prompt.slice(0, 32);
+      titleBtn.addEventListener("click", () => selectScheduleCard(schedule.id));
+      top.append(titleBtn);
+
+      const summary = document.createElement("p");
+      summary.className = "chat-schedules-done-summary";
+      summary.textContent = summarizeSchedulePrompt(schedule.prompt);
+
+      const cardFoot = document.createElement("div");
+      cardFoot.className = "chat-schedules-card-foot";
+      const owner = document.createElement("span");
+      owner.className = "chat-schedules-card-owner";
+      if (runtimeId) {
+        owner.append(makeAgentBadge(runtimeId, runtimeDisplayLabel(runtimeId)));
+      } else {
+        owner.textContent = computerName(schedule.client_id, schedule.client_name);
+      }
+      const time = document.createElement("span");
+      time.className = "chat-schedules-card-when";
+      time.textContent = formatDoneTime(schedule.last_run_at || schedule.next_run_at);
+      cardFoot.append(owner, time);
+
+      copy.append(metaTop, top, summary, cardFoot);
+      row.append(copy);
       doneList.append(row);
     }
   }
@@ -2555,12 +2831,12 @@ function paintScheduleDrawer(): void {
     : `chat-schedules-status is-${schedule.last_status || "quiet"}`;
   statusChip.textContent = running
     ? t("chat.schedulesRunningNow")
-    : statusLabel(schedule.last_status, schedule.enabled);
+    : statusLabel(schedule.last_status, schedule.enabled, schedule.freq);
   chips.append(statusChip);
 
   for (const label of [
     freqSummary(schedule),
-    `${t("chat.schedulesNext")} ${nextRunText(schedule.next_run_at)}`,
+    scheduleTimeLabel(schedule),
     computerName(schedule.client_id, schedule.client_name),
   ].filter(Boolean)) {
     const chip = document.createElement("span");
@@ -2582,6 +2858,13 @@ function paintScheduleDrawer(): void {
     failBox.className = "chat-schedule-drawer-failed";
     const failMsg = document.createElement("p");
     failMsg.textContent = t("chat.scheduleDrawerFailedHint");
+    const failActions = document.createElement("div");
+    failActions.className = "chat-schedule-drawer-failed-actions";
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "chat-schedules-primary";
+    retryBtn.textContent = t("chat.scheduleDrawerRetryNow");
+    retryBtn.addEventListener("click", () => void runNow(schedule, retryBtn));
     const switchBtn = document.createElement("button");
     switchBtn.type = "button";
     switchBtn.className = "chat-schedules-mini";
@@ -2591,7 +2874,8 @@ function paintScheduleDrawer(): void {
       openForm(schedule);
       runtimeChipsEl()?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     });
-    failBox.append(failMsg, switchBtn);
+    failActions.append(retryBtn, switchBtn);
+    failBox.append(failMsg, failActions);
     body.append(failBox);
   }
 
@@ -3248,13 +3532,15 @@ export function bindSchedule(next: Deps): void {
   });
   freqEl()?.addEventListener("change", () => {
     const box = daysEl();
-    if (!box) return;
-    if (freqEl()?.value === "weekly") {
-      box.hidden = false;
-      paintDays();
-    } else {
-      box.hidden = true;
+    if (box) {
+      if (freqEl()?.value === "weekly") {
+        box.hidden = false;
+        paintDays();
+      } else {
+        box.hidden = true;
+      }
     }
+    syncOnceTimeHint();
   });
   clientEl()?.addEventListener("change", () => {
     pickedClientId = clientEl()?.value ?? null;

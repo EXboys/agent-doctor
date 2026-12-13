@@ -3,10 +3,15 @@
 
 use agent_doctor_core::{
     check_and_record_gate, open_settings_store, teamups_computers, teamups_create_schedule,
-    teamups_delete_schedule, teamups_run_schedule, teamups_schedules, teamups_update_schedule,
-    ChangeSignal, GateKind, TeamupsComputer, TeamupsRunOutcome, TeamupsSchedule,
-    TeamupsScheduleInput,
+    teamups_delete_schedule, teamups_run_schedule, teamups_schedules,
+    teamups_server_clock_offset_ms, teamups_update_schedule, ChangeSignal, GateKind,
+    TeamupsComputer, TeamupsRunOutcome, TeamupsSchedule, TeamupsScheduleInput,
 };
+
+#[tauri::command]
+pub fn teamups_clock_offset_ms_command() -> Option<i64> {
+    teamups_server_clock_offset_ms()
+}
 
 #[tauri::command]
 pub async fn teamups_schedules_command() -> Result<Vec<TeamupsSchedule>, String> {

@@ -5,9 +5,87 @@
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::teamups_auth::{error_body, http_client, mall_base_url};
 use crate::store::open_settings_store;
+
+static SERVER_CLOCK_KNOWN: AtomicBool = AtomicBool::new(false);
+static SERVER_CLOCK_OFFSET_MS: AtomicI64 = AtomicI64::new(0);
+
+/// 最近一次 TeamUps HTTP 响应中测得的 `服务器时间 - 本机时间`（毫秒）。
+/// 尚未收到过带 `Date` 头的响应时返回 `None`。
+pub fn teamups_server_clock_offset_ms() -> Option<i64> {
+    if SERVER_CLOCK_KNOWN.load(Ordering::Relaxed) {
+        Some(SERVER_CLOCK_OFFSET_MS.load(Ordering::Relaxed))
+    } else {
+        None
+    }
+}
+
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = y - i64::from(m <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let m = i64::from(m);
+    let d = i64::from(d);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// 解析 HTTP `Date` 响应头（IMF-fixdate，如 `Sun, 13 Dec 2026 09:42:49 GMT`）为 Unix 毫秒。
+fn parse_http_date_ms(raw: &str) -> Option<i64> {
+    let parts: Vec<&str> = raw.split_whitespace().collect();
+    if parts.len() < 5 {
+        return None;
+    }
+    let day: u32 = parts[1].parse().ok()?;
+    let month: u32 = match parts[2] {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let year: i64 = parts[3].parse().ok()?;
+    let mut hms = parts[4].split(':');
+    let hour: i64 = hms.next()?.parse().ok()?;
+    let minute: i64 = hms.next()?.parse().ok()?;
+    let second: i64 = hms.next()?.parse().ok()?;
+    if !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=60).contains(&second)
+    {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    let secs = days * 86_400 + hour * 3600 + minute * 60 + second;
+    Some(secs * 1000)
+}
+
+fn record_server_clock_from_header(date_header: Option<&str>) {
+    let Some(raw) = date_header else { return };
+    let Some(server_ms) = parse_http_date_ms(raw) else {
+        return;
+    };
+    let Ok(local_dur) = SystemTime::now().duration_since(UNIX_EPOCH) else {
+        return;
+    };
+    let local_ms = local_dur.as_millis() as i64;
+    SERVER_CLOCK_OFFSET_MS.store(server_ms - local_ms, Ordering::Relaxed);
+    SERVER_CLOCK_KNOWN.store(true, Ordering::Relaxed);
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct TeamupsSchedule {
@@ -172,6 +250,11 @@ fn request_json(method: reqwest::Method, path: &str, body: Option<Value>) -> Res
             .json(&body);
     }
     let resp = request.send().with_context(|| format!("{method} {url}"))?;
+    record_server_clock_from_header(
+        resp.headers()
+            .get(reqwest::header::DATE)
+            .and_then(|v| v.to_str().ok()),
+    );
     let status = resp.status();
     let text = resp.text().unwrap_or_default();
     if status.as_u16() == 401 || status.as_u16() == 403 {
@@ -344,4 +427,20 @@ pub fn teamups_computers() -> Result<Vec<TeamupsComputer>> {
             })
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_http_date_ms;
+
+    #[test]
+    fn parse_http_date_ms_parses_imf_fixdate() {
+        assert_eq!(parse_http_date_ms("Thu, 01 Jan 1970 00:00:00 GMT"), Some(0));
+        // 2026-12-13T09:42:49Z
+        assert_eq!(
+            parse_http_date_ms("Sun, 13 Dec 2026 09:42:49 GMT"),
+            Some(1_797_154_969_000)
+        );
+        assert_eq!(parse_http_date_ms("not a date"), None);
+    }
 }

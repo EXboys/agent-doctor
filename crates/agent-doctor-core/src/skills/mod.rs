@@ -49,8 +49,8 @@ pub use teamups_channel::{
 };
 pub use teamups_schedules::{
     teamups_computers, teamups_create_schedule, teamups_delete_schedule, teamups_run_schedule,
-    teamups_schedules, teamups_update_schedule, TeamupsComputer, TeamupsRunOutcome,
-    TeamupsSchedule, TeamupsScheduleInput,
+    teamups_schedules, teamups_server_clock_offset_ms, teamups_update_schedule, TeamupsComputer,
+    TeamupsRunOutcome, TeamupsSchedule, TeamupsScheduleInput,
 };
 
 use anyhow::Result;

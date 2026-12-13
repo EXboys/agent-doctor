@@ -352,6 +352,10 @@ export function teamupsSchedules(): Promise<TeamupsSchedule[]> {
   return invoke("teamups_schedules_command");
 }
 
+export function teamupsClockOffsetMs(): Promise<number | null> {
+  return invoke("teamups_clock_offset_ms_command");
+}
+
 export function teamupsCreateSchedule(input: TeamupsScheduleInput): Promise<TeamupsSchedule> {
   return invoke("teamups_create_schedule_command", { input });
 }

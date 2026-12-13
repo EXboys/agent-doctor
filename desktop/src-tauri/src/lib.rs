@@ -1128,6 +1128,7 @@ pub fn run() {
             poll_teamups_login_command,
             teamups_account_status_command,
             teamups_schedules_command,
+            teamups_clock_offset_ms_command,
             teamups_create_schedule_command,
             teamups_update_schedule_command,
             teamups_toggle_schedule_command,
