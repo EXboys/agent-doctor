@@ -197,7 +197,7 @@ import { bindLayoutResize } from "./chat/layout-resize";
 import { bindTuneMenu } from "./chat/tune-menu";
 import { bindKnowledge } from "./chat/knowledge-page";
 import { bindResourcesPage, syncSubagentNames } from "./chat/resources-page";
-import { bindSchedule } from "./chat/schedule-page";
+import { bindSchedule, refreshProactiveSurfaces } from "./chat/schedule-page";
 import { orderedProjectNames } from "./chat/project-order";
 import { syncKnowledgeFolder } from "./chat/knowledge-sync";
 import { sessionWorkspaceName } from "./chat/session-workspace";
@@ -1260,6 +1260,7 @@ function bootChatTail(): void {
       if (finalized.channelText) {
         final = finalized.channelText;
       }
+      refreshProactiveSurfaces();
     }
     const trace = channelTurnTrace(session?.messages ?? [], started, turnPrompt);
     const shown = trace.files.filter((file) => file.addedLines.length + file.deletedLines.length > 0);

@@ -17,6 +17,7 @@ function applySidebarCollapsed(collapsed: boolean): void {
     // The list still hides for this visit when storage is blocked.
   }
   syncSidebarCollapseLabels();
+  document.dispatchEvent(new Event("ad-sidebar-collapsed"));
 }
 
 export function bindSidebarCollapse(): void {

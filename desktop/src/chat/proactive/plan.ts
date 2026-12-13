@@ -122,6 +122,136 @@ function normalizePermission(raw: unknown): TaskPermission {
   return raw === "write_with_backup" ? "write_with_backup" : "readonly";
 }
 
+function proposalFromParts(
+  opts: {
+    clientId: string;
+    projectName: string | null;
+    runtime: string | null;
+  },
+  index: number,
+  title: string,
+  reason: string,
+  prompt: string,
+  permission: TaskPermission,
+): TaskProposal {
+  return {
+    proposalId: `p${index}`,
+    title,
+    reason,
+    permission,
+    toTask: {
+      title,
+      mode: "digest",
+      prompt,
+      target: {
+        clientId: opts.clientId,
+        projectName: opts.projectName,
+        runtime: opts.runtime,
+      },
+      gate: { kind: "none" },
+      permission,
+      notify: {
+        enabled: true,
+        channel: "feishu",
+        respectQuietHours: false,
+      },
+    },
+  };
+}
+
+function proposalsFromJson(opts: {
+  rawReply: string;
+  clientId: string;
+  projectName: string | null;
+  runtime: string | null;
+}): TaskProposal[] | null {
+  const jsonText = extractJsonBlock(opts.rawReply);
+  if (!jsonText) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return null;
+  }
+  const list = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && Array.isArray((parsed as { proposals?: unknown }).proposals)
+      ? (parsed as { proposals: unknown[] }).proposals
+      : null;
+  if (!list || list.length === 0) return null;
+  const proposals: TaskProposal[] = [];
+  for (let i = 0; i < list.length && proposals.length < MAX_PROPOSALS; i += 1) {
+    const item = list[i];
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const title = typeof row.title === "string" ? row.title.trim() : "";
+    const prompt = typeof row.prompt === "string" ? row.prompt.trim() : title;
+    if (!title || !prompt) continue;
+    const reason = typeof row.reason === "string" ? row.reason.trim() : "";
+    proposals.push(
+      proposalFromParts(opts, proposals.length + 1, title, reason, prompt, normalizePermission(row.permission)),
+    );
+  }
+  return proposals.length > 0 ? proposals : null;
+}
+
+function splitHeadingLine(raw: string): { title: string; detail: string } {
+  const clean = raw.replace(/\*\*/g, "").trim();
+  const match = /^(.{2,26}?[？?]|.{2,24}?)(?:[：:]\s*|\s+)(.{8,})$/.exec(clean);
+  if (match?.[1] && match[2]) {
+    const title = match[1].replace(/[：:]$/, "").trim();
+    const detail = match[2].trim();
+    if (title && detail) return { title, detail };
+  }
+  return { title: clean, detail: "" };
+}
+
+/** When the model writes a numbered report instead of JSON, still offer those items for confirmation. */
+function proposalsFromHeadings(opts: {
+  rawReply: string;
+  clientId: string;
+  projectName: string | null;
+  runtime: string | null;
+}): TaskProposal[] | null {
+  const lines = opts.rawReply.split(/\r?\n/);
+  const heading = /^(?:#{1,3}\s*)?(?:[①②③]|[1-3][\.、)]|（[1-3]）)\s*(.+?)\s*$/;
+  const found: Array<{ title: string; reason: string }> = [];
+  let current: { title: string; inlineDetail: string; body: string[] } | null = null;
+  const flush = () => {
+    if (!current) return;
+    const bodyLine =
+      current.body
+        .map((line) => line.replace(/^[-*]\s+/, "").replace(/\*\*/g, "").trim())
+        .find((line) => line && !line.startsWith("|") && !line.startsWith("```")) ?? "";
+    const reason = current.inlineDetail || bodyLine;
+    found.push({ title: current.title, reason: reason.slice(0, 140) });
+    current = null;
+  };
+  for (const line of lines) {
+    const match = heading.exec(line.trim());
+    if (match?.[1]) {
+      flush();
+      if (found.length >= MAX_PROPOSALS) break;
+      const parts = splitHeadingLine(match[1]);
+      current = { title: parts.title, inlineDetail: parts.detail, body: [] };
+      continue;
+    }
+    if (current) current.body.push(line);
+  }
+  flush();
+  if (found.length === 0) return null;
+  return found.slice(0, MAX_PROPOSALS).map((item, index) =>
+    proposalFromParts(
+      opts,
+      index + 1,
+      item.title,
+      item.reason,
+      item.reason ? `请处理：${item.title}。${item.reason}` : `请处理：${item.title}`,
+      "readonly",
+    ),
+  );
+}
+
 function extractJsonBlock(raw: string): string | null {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(raw);
   if (fenced && fenced[1]) return fenced[1].trim();
@@ -148,59 +278,8 @@ export function parseDailyPlanReply(opts: {
   runtime: string | null;
   now: Date;
 }): DailyPlan | null {
-  const jsonText = extractJsonBlock(opts.rawReply);
-  if (!jsonText) return null;
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(jsonText);
-  } catch {
-    return null;
-  }
-
-  const list = Array.isArray(parsed)
-    ? parsed
-    : parsed && typeof parsed === "object" && Array.isArray((parsed as { proposals?: unknown }).proposals)
-      ? (parsed as { proposals: unknown[] }).proposals
-      : null;
-  if (!list || list.length === 0) return null;
-
-  const proposals: TaskProposal[] = [];
-  for (let i = 0; i < list.length && proposals.length < MAX_PROPOSALS; i += 1) {
-    const item = list[i];
-    if (!item || typeof item !== "object") continue;
-    const row = item as Record<string, unknown>;
-    const title = typeof row.title === "string" ? row.title.trim() : "";
-    const prompt = typeof row.prompt === "string" ? row.prompt.trim() : title;
-    if (!title || !prompt) continue;
-    const reason = typeof row.reason === "string" ? row.reason.trim() : "";
-    const permission = normalizePermission(row.permission);
-    proposals.push({
-      proposalId: `p${proposals.length + 1}`,
-      title,
-      reason,
-      permission,
-      toTask: {
-        title,
-        mode: "digest",
-        prompt,
-        target: {
-          clientId: opts.clientId,
-          projectName: opts.projectName,
-          runtime: opts.runtime,
-        },
-        gate: { kind: "none" },
-        permission,
-        notify: {
-          enabled: true,
-          channel: "feishu",
-          respectQuietHours: false,
-        },
-      },
-    });
-  }
-
-  if (proposals.length === 0) return null;
+  const proposals = proposalsFromJson(opts) ?? proposalsFromHeadings(opts);
+  if (!proposals || proposals.length === 0) return null;
   return createDailyPlan({
     planId: opts.planId,
     clientId: opts.clientId,

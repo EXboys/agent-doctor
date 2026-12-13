@@ -23,6 +23,8 @@ import {
   closeResourcesMainPage,
   closeSchedulePage,
   isSchedulePageOpen,
+  leaveChatOverlayPages,
+  syncWorkspaceModeTabs,
 } from "./overlay-pages";
 import { closeChatSettings } from "./settings-page";
 import {
@@ -30,10 +32,22 @@ import {
   scheduleSceneIntro,
   scheduleScenePreset,
   scheduleSceneTitle,
+  scheduleSceneWhen,
   type ScheduleScene,
   type ScheduleScenePreset,
 } from "./schedule-prompts";
-import { paintPendingPlans } from "./proactive/ui-plan-card";
+import { channelSessionWaiting } from "./channel-ask";
+import { backgroundChoiceCount, isChatRunning } from "./live-runs";
+import {
+  collectRecentDoneRuns,
+  collectWaitingSchedules,
+  sortSchedulesForFlow,
+  summarizeSchedulePrompt,
+} from "./schedule-flow";
+import { applyPlanDecision, approvedProposalsToTasks, parseDailyPlanReply } from "./proactive/plan";
+import { clearPendingPlan, listPendingPlans, savePendingPlan } from "./proactive/plan-store";
+import type { DailyPlan, TaskProposal } from "./proactive/types";
+import { paintPendingPlans, type PlanCardDeps } from "./proactive/ui-plan-card";
 import { sessionWorkspaceName } from "./session-workspace";
 import type { ChatSession } from "./types";
 
@@ -89,6 +103,56 @@ const clientEl = () => document.querySelector<HTMLSelectElement>("#chat-schedule
 const saveEl = () => document.querySelector<HTMLButtonElement>("#chat-schedules-save");
 const refreshEl = () => document.querySelector<HTMLButtonElement>("#chat-schedules-refresh");
 const countEl = () => document.querySelector<HTMLElement>("#chat-schedules-count");
+const waitingListEl = () => document.querySelector<HTMLElement>("#chat-schedules-waiting");
+const pendingColCountEl = () =>
+  document.querySelector<HTMLElement>("#chat-schedules-pending-col-count");
+const doneStageEl = () => document.querySelector<HTMLElement>("#chat-schedule-stage-done");
+const doneCountEl = () => document.querySelector<HTMLElement>("#chat-schedules-done-count");
+const doneListEl = () => document.querySelector<HTMLElement>("#chat-schedules-done-list");
+const doneEmptyEl = () => document.querySelector<HTMLElement>("#chat-schedules-done-empty");
+const viewToggleEl = () => document.querySelector<HTMLElement>("#chat-schedule-view-toggle");
+const drawerEl = () => document.querySelector<HTMLElement>("#chat-schedule-drawer");
+const drawerBackdropEl = () =>
+  document.querySelector<HTMLElement>("#chat-schedule-drawer-backdrop");
+
+type DrawerSelection =
+  | { kind: "schedule"; scheduleId: string }
+  | { kind: "proposal"; plan: DailyPlan; proposal: TaskProposal }
+  | null;
+
+let drawerSelection: DrawerSelection = null;
+
+const SCHEDULE_VIEW_KEY = "agent-doctor.schedule.view.v1";
+let scheduleView: "board" | "list" = (() => {
+  try {
+    return localStorage.getItem(SCHEDULE_VIEW_KEY) === "list" ? "list" : "board";
+  } catch {
+    return "board";
+  }
+})();
+
+function applyScheduleView(next: "board" | "list", persist = false): void {
+  scheduleView = next;
+  if (persist) {
+    try {
+      localStorage.setItem(SCHEDULE_VIEW_KEY, next);
+    } catch {
+      /* ignore */
+    }
+  }
+  const page = pageEl();
+  page?.classList.toggle("is-board-view", next === "board");
+  page?.classList.toggle("is-list-view", next === "list");
+  const toggle = viewToggleEl();
+  if (toggle) {
+    for (const btn of toggle.querySelectorAll<HTMLButtonElement>("[data-schedule-view]")) {
+      const on = btn.dataset.scheduleView === next;
+      btn.classList.toggle("is-on", on);
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+    }
+  }
+  paintFlowSections();
+}
 
 let deps: Deps = {
   activeSession: () => {
@@ -118,6 +182,9 @@ let pickedClientId: string | null = null;
 let channelSignedIn: boolean | null = null;
 let channelEnabled = true;
 let loginWaiting = false;
+let planAskBusy = false;
+let planAskNote = "";
+let planWatchStarted = false;
 const pickedDays = new Set<number>([1, 2, 3, 4, 5]);
 
 function findScheduleSession(schedule: TeamupsSchedule): ChatSession | undefined {
@@ -229,6 +296,7 @@ function paintSchedules(): void {
     if (form) form.hidden = true;
     const count = countEl();
     if (count) count.hidden = true;
+    paintFlowSections();
     return;
   }
 
@@ -245,6 +313,7 @@ function paintSchedules(): void {
     if (emptyText) emptyText.textContent = t("chat.schedulesLoading");
     if (emptyCta) emptyCta.hidden = true;
     if (createBtn) createBtn.hidden = true;
+    paintFlowSections();
     return;
   }
 
@@ -254,53 +323,106 @@ function paintSchedules(): void {
     if (emptyText) emptyText.textContent = t("chat.schedulesEmpty");
     if (emptyCta) emptyCta.hidden = formOpen;
     if (createBtn) createBtn.hidden = true;
+    paintFlowSections();
     return;
   }
 
   empty.hidden = true;
   if (createBtn) createBtn.hidden = formOpen;
   list.hidden = false;
-  for (const schedule of schedulesCache) list.append(scheduleRow(schedule));
+  const ordered = sortSchedulesForFlow(schedulesCache, (schedule) => {
+    const matched = findScheduleSession(schedule);
+    return Boolean(matched && isChatRunning(matched.id));
+  });
+  for (const schedule of ordered) list.append(scheduleRow(schedule));
+  paintFlowSections();
 }
 
 function scheduleRow(schedule: TeamupsSchedule): HTMLElement {
   const row = document.createElement("div");
   row.className = "chat-schedules-row";
-  if (!schedule.enabled) row.classList.add("is-off");
-  if (editingSchedule?.id === schedule.id) row.classList.add("is-editing");
-
   const matchedSession = findScheduleSession(schedule);
-  const labelText = schedule.title || schedule.prompt.slice(0, 32);
+  const running = Boolean(matchedSession && isChatRunning(matchedSession.id));
+  if (!schedule.enabled && !running) row.classList.add("is-off");
+  if (running) row.classList.add("is-running");
+  if (editingSchedule?.id === schedule.id) row.classList.add("is-editing");
+  if (drawerSelection?.kind === "schedule" && drawerSelection.scheduleId === schedule.id) {
+    row.classList.add("is-selected");
+  }
+  row.addEventListener("click", (event) => {
+    if ((event.target as HTMLElement).closest("button")) return;
+    selectScheduleCard(schedule.id);
+  });
+
+  const labelText = isDailyPlanSchedule(schedule)
+    ? t("chat.proactivePlanEmptyTitle")
+    : schedule.title || schedule.prompt.slice(0, 32);
 
   const copy = document.createElement("div");
   copy.className = "chat-schedules-copy";
+
+  const runtimeTag = matchedSession?.runtime ? runtimeDisplayLabel(matchedSession.runtime) : "";
+  const workspaceTag = matchedSession?.workspaceName?.trim() || "";
+
+  const metaTop = document.createElement("div");
+  metaTop.className = "chat-schedules-card-meta-top";
+  const tag = document.createElement("span");
+  tag.className = "chat-schedules-card-tag";
+  tag.textContent = workspaceTag || freqSummary(schedule);
+  const status = document.createElement("span");
+  status.className = running
+    ? "chat-schedules-status is-running"
+    : `chat-schedules-status is-${schedule.last_status || "quiet"}`;
+  status.textContent = running
+    ? t("chat.schedulesRunningNow")
+    : statusLabel(schedule.last_status, schedule.enabled);
+  metaTop.append(tag, status);
+  copy.append(metaTop);
+
   const topline = document.createElement("div");
   topline.className = "chat-schedules-topline";
-  if (matchedSession) {
-    const titleBtn = document.createElement("button");
-    titleBtn.type = "button";
-    titleBtn.className = "chat-schedules-title-btn";
-    titleBtn.textContent = labelText;
-    titleBtn.title = t("chat.schedulesOpenChat");
-    titleBtn.addEventListener("click", () => openScheduleSession(matchedSession));
-    topline.append(titleBtn);
-  } else {
-    const title = document.createElement("strong");
-    title.textContent = labelText;
-    topline.append(title);
-  }
-  const status = document.createElement("span");
-  status.className = `chat-schedules-status is-${schedule.last_status || "quiet"}`;
-  status.textContent = statusLabel(schedule.last_status, schedule.enabled);
-  topline.append(status);
+  const titleBtn = document.createElement("button");
+  titleBtn.type = "button";
+  titleBtn.className = "chat-schedules-title-btn";
+  titleBtn.textContent = labelText;
+  titleBtn.addEventListener("click", () => {
+    if (scheduleView === "board") selectScheduleCard(schedule.id);
+    else if (matchedSession) openScheduleSession(matchedSession);
+    else selectScheduleCard(schedule.id);
+  });
+  topline.append(titleBtn);
   copy.append(topline);
+
+  const promptPreview = summarizeSchedulePrompt(schedule.prompt);
+  if (promptPreview && promptPreview !== labelText) {
+    const desc = document.createElement("p");
+    desc.className = "chat-schedules-desc";
+    desc.textContent = promptPreview;
+    copy.append(desc);
+  }
+
+  const cardFoot = document.createElement("div");
+  cardFoot.className = "chat-schedules-card-foot";
+  const owner = document.createElement("span");
+  owner.className = "chat-schedules-card-owner";
+  owner.textContent = runtimeTag || computerName(schedule.client_id, schedule.client_name);
+  const when = document.createElement("span");
+  when.className = "chat-schedules-card-when";
+  when.textContent = nextRunText(schedule.next_run_at);
+  cardFoot.append(owner, when);
+  copy.append(cardFoot);
+
   const summary = document.createElement("span");
   summary.className = "chat-schedules-summary";
   summary.textContent = [
+    workspaceTag,
+    runtimeTag,
     freqSummary(schedule),
     `${t("chat.schedulesNext")} ${nextRunText(schedule.next_run_at)}`,
     computerName(schedule.client_id, schedule.client_name),
-  ].join(" · ");
+  ]
+    .filter(Boolean)
+    .join(" · ");
   copy.append(summary);
 
   const actions = document.createElement("div");
@@ -345,11 +467,15 @@ function freqSummary(schedule: TeamupsSchedule): string {
   const clock = schedule.hhmm;
   if (schedule.freq === "once") return t("chat.schedulesOnceAt", { time: clock });
   if (schedule.freq === "weekly") {
-    const names = String(schedule.weekdays || "")
+    const days = String(schedule.weekdays || "")
       .split(",")
-      .filter(Boolean)
-      .map((day) => weekdayLabel(Number(day)))
-      .join("·");
+      .map((part) => Number(part.trim()))
+      .filter((day) => day >= 1 && day <= 7)
+      .sort((a, b) => a - b);
+    const key = days.join(",");
+    if (key === "1,2,3,4,5") return t("chat.schedulesWeekdaysAt", { time: clock });
+    if (key === "6,7") return t("chat.schedulesWeekendsAt", { time: clock });
+    const names = days.map((day) => weekdayLabel(day)).join("·");
     return `${t("chat.schedulesWeeklyAt", { time: clock })}${names ? ` ${names}` : ""}`;
   }
   return t("chat.schedulesDailyAt", { time: clock });
@@ -476,6 +602,8 @@ async function loadSchedules(opts: { silent?: boolean } = {}): Promise<void> {
     syncRefreshButton();
     paintClientSelect();
     paintSchedules();
+    paintPlans();
+    if (isSchedulePageOpen()) paint();
   }
 }
 
@@ -1082,26 +1210,70 @@ function paintManageChrome(): void {
 function paint(): void {
   const grid = gridEl();
   if (!grid) return;
+  const planExists = hasDailyPlanSchedule();
   grid.replaceChildren();
   for (const scene of SCHEDULE_SCENES) {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "chat-schedule-card";
+    button.className =
+      scene === "plan" && !planExists ? "chat-schedule-card is-plan" : "chat-schedule-card";
     button.dataset.scheduleScene = scene;
+    const when = document.createElement("span");
+    when.className = "chat-schedule-card-when";
+    when.textContent = scheduleSceneWhen(scene);
+    if (scene === "plan") {
+      const mark = document.createElement("em");
+      if (planExists) {
+        mark.className = "is-added";
+        mark.textContent = t("chat.scheduleScenesAdded");
+      } else {
+        mark.textContent = t("chat.scheduleScenesRecommended");
+      }
+      when.append(mark);
+    }
     const title = document.createElement("strong");
     title.textContent = scheduleSceneTitle(scene);
     const intro = document.createElement("span");
     intro.textContent = scheduleSceneIntro(scene);
-    button.append(title, intro);
+    button.append(when, title, intro);
     grid.append(button);
   }
 }
 
-function paintPlans(): void {
-  paintPendingPlans({
+function isDailyPlanSchedule(item: TeamupsSchedule): boolean {
+  const what = t("chat.schedulePlanWhat");
+  const prompt = item.prompt.trim();
+  const title = item.title.trim();
+  return (
+    prompt === what ||
+    prompt.includes("等我确认后再执行") ||
+    prompt.includes("wait for my confirmation") ||
+    title.includes("今日计划") ||
+    title.toLowerCase().includes("daily plan")
+  );
+}
+
+function hasDailyPlanSchedule(): boolean {
+  return schedulesCache.some(isDailyPlanSchedule);
+}
+
+function planCardDeps(): PlanCardDeps {
+  return {
     projectPathFor: (projectName) => {
       if (!projectName) return null;
       return deps.workspaceDoc()?.workspaces[projectName]?.path?.trim() || null;
+    },
+    planScheduled: hasDailyPlanSchedule(),
+    onCreatePlan: () => useScene("plan"),
+    onAskPlan: () => void askTodayPlan(),
+    onOpenRun: () => openDailyPlanRun(),
+    asking: planAskBusy,
+    askNote: planAskNote,
+    waitingChoice: dailyPlanWaitingChoice(),
+    selectedProposalId:
+      drawerSelection?.kind === "proposal" ? drawerSelection.proposal.proposalId : null,
+    onSelectProposal: (proposal, plan) => {
+      selectProposalCard(proposal, plan);
     },
     onApproved: (tasks) => {
       if (tasks.length === 0) return;
@@ -1118,7 +1290,728 @@ function paintPlans(): void {
       deps.fillPrompt(`请按顺序完成我确认的今日计划，并在结束后简要汇报结果：\n${combined}`);
     },
     setStatus: (text, tone) => deps.setStatus(text, tone),
+  };
+}
+
+const RECOVER_KEY = "agent-doctor.proactive.recovered.v1";
+
+function paintHint(hint: HTMLElement | null, kind: "count" | "text" | "dot" | "", text: string): void {
+  if (!hint) return;
+  if (!kind) {
+    hint.hidden = true;
+    hint.textContent = "";
+    delete hint.dataset.kind;
+    return;
+  }
+  hint.hidden = false;
+  hint.dataset.kind = kind;
+  hint.textContent = text;
+}
+
+function paintScheduleHint(): void {
+  const button = openEl();
+  const pending = listPendingPlans();
+  const count = pending.reduce((sum, plan) => sum + plan.proposals.length, 0);
+  const waiting = dailyPlanWaitingChoice();
+  const active = count > 0 || planAskBusy || waiting;
+  let label = t("chat.schedule");
+  let kind: "count" | "text" | "dot" | "" = "";
+  let text = "";
+  if (count > 0) {
+    kind = "count";
+    text = String(count);
+    label = t("chat.proactivePlanNavReady", { count: String(count) });
+  } else if (waiting) {
+    kind = "text";
+    text = t("chat.proactivePlanNavChoice");
+    label = t("chat.proactivePlanAskWaitingChoice");
+  } else if (planAskBusy) {
+    kind = "text";
+    text = t("chat.proactivePlanNavLooking");
+    label = t("chat.proactivePlanAsking");
+  }
+  if (button) {
+    button.classList.toggle("has-plan", active);
+    paintHint(button.querySelector<HTMLElement>(".chat-schedule-hint"), kind, text);
+    button.title = label;
+    button.setAttribute("aria-label", label);
+  }
+  const collapsed = document.querySelector("#chat-shell")?.classList.contains("is-side-collapsed") ?? false;
+  document.querySelectorAll<HTMLButtonElement>(".chat-side-expand").forEach((expand) => {
+    const show = collapsed && active;
+    expand.classList.toggle("has-plan", show);
+    let hint = expand.querySelector<HTMLElement>(".chat-schedule-hint");
+    if (!show) {
+      hint?.remove();
+      return;
+    }
+    if (!hint) {
+      hint = document.createElement("span");
+      hint.className = "chat-schedule-hint";
+      hint.setAttribute("aria-hidden", "true");
+      expand.append(hint);
+    }
+    paintHint(hint, count > 0 ? "count" : "dot", count > 0 ? String(count) : "");
   });
+}
+
+function dailyPlanSession(): ChatSession | undefined {
+  const schedule = schedulesCache.find(isDailyPlanSchedule);
+  return schedule ? findScheduleSession(schedule) : undefined;
+}
+
+function dailyPlanWaitingChoice(): boolean {
+  const session = dailyPlanSession();
+  return Boolean(session && channelSessionWaiting(session.id));
+}
+
+function openDailyPlanRun(): void {
+  const session = dailyPlanSession();
+  if (!session) return;
+  openScheduleSession(session);
+}
+
+function recoverFinishedPlan(): void {
+  if (listPendingPlans().length > 0) return;
+  const schedule = schedulesCache.find(isDailyPlanSchedule);
+  const session = schedule ? findScheduleSession(schedule) : undefined;
+  if (!schedule || !session) return;
+  if (isChatRunning(session.id) || channelSessionWaiting(session.id)) return;
+  const last = [...session.messages]
+    .reverse()
+    .find((message) => message.role === "assistant" && message.content.trim());
+  if (!last) return;
+  const stamp = `${session.id}:${last.at}`;
+  try {
+    if (sessionStorage.getItem(RECOVER_KEY) === stamp) return;
+  } catch {
+    /* ignore */
+  }
+  const plan = parseDailyPlanReply({
+    rawReply: last.content,
+    planId: `plan-recover-${session.id}`,
+    clientId: schedule.client_id,
+    computerName: schedule.client_name,
+    projectName: session.workspaceName?.trim() || null,
+    runtime: session.runtime ?? null,
+    now: new Date(),
+  });
+  try {
+    sessionStorage.setItem(RECOVER_KEY, stamp);
+  } catch {
+    /* ignore */
+  }
+  if (!plan) {
+    if (!planAskBusy && !planAskNote) planAskNote = t("chat.proactivePlanAskEmpty");
+    return;
+  }
+  savePendingPlan(schedule.chat || `sched-${schedule.id}`, plan);
+  planAskNote = "";
+}
+
+function runtimeDisplayLabel(runtime: string): string {
+  switch (runtime) {
+    case "claude-code":
+      return "Claude Code";
+    case "codex":
+      return "Codex";
+    case "workbuddy":
+      return "WorkBuddy";
+    case "qoder":
+      return "Qoder";
+    case "cursor":
+      return "Cursor";
+    case "zcode":
+      return "ZCode";
+    case "deepseek-harness":
+      return "DeepSeek";
+    case "hermes":
+      return "Hermes";
+    case "openclaw":
+      return "OpenClaw";
+    case "antigravity":
+      return "Antigravity";
+    case "pi":
+      return "Pi";
+    case "doctor":
+      return "Agent Doctor";
+    default:
+      return runtime;
+  }
+}
+
+function isScheduleWaiting(sessionId: string): boolean {
+  return channelSessionWaiting(sessionId) || backgroundChoiceCount(sessionId) > 0;
+}
+
+function formatDoneTime(atMs: number): string {
+  if (!atMs) return "";
+  const now = new Date();
+  const date = new Date(atMs);
+  const diffMin = Math.max(0, Math.round((now.getTime() - atMs) / 60_000));
+  const zh = getLocale() === "zh";
+  if (diffMin < 1) return zh ? "刚刚" : "Just now";
+  if (diffMin < 60) return zh ? `${diffMin} 分钟前` : `${diffMin}m ago`;
+  const hhmm = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) return zh ? `今天 ${hhmm}` : `Today ${hhmm}`;
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (
+    date.getFullYear() === yesterday.getFullYear() &&
+    date.getMonth() === yesterday.getMonth() &&
+    date.getDate() === yesterday.getDate()
+  ) {
+    return zh ? `昨天 ${hhmm}` : `Yesterday ${hhmm}`;
+  }
+  return `${date.getMonth() + 1}/${date.getDate()} ${hhmm}`;
+}
+
+function paintFlowSections(): void {
+  const pendingPlans = listPendingPlans();
+  const waitingRuns = collectWaitingSchedules({
+    schedules: schedulesCache,
+    findSession: findScheduleSession,
+    isWaiting: isScheduleWaiting,
+    skipSchedule: (schedule) => isDailyPlanSchedule(schedule),
+  });
+  const doneRuns = collectRecentDoneRuns({
+    schedules: schedulesCache,
+    findSession: findScheduleSession,
+    isRunning: isChatRunning,
+    isWaiting: isScheduleWaiting,
+  });
+
+  const waitingBox = waitingListEl();
+  if (waitingBox) {
+    waitingBox.replaceChildren();
+    waitingBox.hidden = waitingRuns.length === 0;
+    for (const item of waitingRuns) {
+      const row = document.createElement("div");
+      row.className = "chat-schedules-waiting-row";
+      if (drawerSelection?.kind === "schedule" && drawerSelection.scheduleId === item.schedule.id) {
+        row.classList.add("is-selected");
+      }
+      row.addEventListener("click", (event) => {
+        if ((event.target as HTMLElement).closest("button")) return;
+        selectScheduleCard(item.schedule.id);
+      });
+      const copy = document.createElement("div");
+      copy.className = "chat-schedules-waiting-copy";
+      const title = document.createElement("strong");
+      title.textContent = item.schedule.title || item.schedule.prompt.slice(0, 32);
+      const hint = document.createElement("span");
+      hint.textContent = t("chat.schedulesWaitingChoice");
+      copy.append(title, hint);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chat-schedules-primary";
+      btn.textContent = t("chat.schedulesWaitingAction");
+      btn.addEventListener("click", () => openScheduleSession(item.session));
+      row.append(copy, btn);
+      waitingBox.append(row);
+    }
+  }
+
+  const doneStage = doneStageEl();
+  const doneList = doneListEl();
+  const doneCount = doneCountEl();
+  const doneEmpty = doneEmptyEl();
+  if (doneStage && doneList) {
+    doneList.replaceChildren();
+    const showEmptyInBoard = scheduleView === "board" && doneRuns.length === 0;
+    doneStage.hidden = scheduleView === "list" && doneRuns.length === 0;
+    doneList.hidden = doneRuns.length === 0;
+    if (doneEmpty) doneEmpty.hidden = !showEmptyInBoard;
+    if (doneCount) {
+      doneCount.textContent = String(doneRuns.length);
+      doneCount.hidden = doneRuns.length === 0;
+    }
+    for (const run of doneRuns) {
+      const row = document.createElement("div");
+      row.className = "chat-schedules-done-row";
+      if (drawerSelection?.kind === "schedule" && drawerSelection.scheduleId === run.schedule.id) {
+        row.classList.add("is-selected");
+      }
+      row.addEventListener("click", (event) => {
+        if ((event.target as HTMLElement).closest("button")) return;
+        selectScheduleCard(run.schedule.id);
+      });
+
+      const copy = document.createElement("div");
+      copy.className = "chat-schedules-done-copy";
+
+      const metaTop = document.createElement("div");
+      metaTop.className = "chat-schedules-card-meta-top";
+      const tag = document.createElement("span");
+      tag.className = "chat-schedules-card-tag";
+      tag.textContent = run.session.workspaceName?.trim() || freqSummary(run.schedule);
+      const badge = document.createElement("span");
+      badge.className = `chat-schedules-status ${run.ok ? "is-done" : "is-failed"}`;
+      badge.textContent = run.ok ? t("chat.schedulesDoneOk") : t("chat.schedulesDoneFailed");
+      metaTop.append(tag, badge);
+
+      const top = document.createElement("div");
+      top.className = "chat-schedules-topline";
+      const titleBtn = document.createElement("button");
+      titleBtn.type = "button";
+      titleBtn.className = "chat-schedules-title-btn";
+      titleBtn.textContent = isDailyPlanSchedule(run.schedule)
+        ? t("chat.proactivePlanEmptyTitle")
+        : run.schedule.title || run.schedule.prompt.slice(0, 32);
+      titleBtn.addEventListener("click", () => {
+        if (scheduleView === "board") selectScheduleCard(run.schedule.id);
+        else openScheduleSession(run.session);
+      });
+      top.append(titleBtn);
+
+      const summary = document.createElement("p");
+      summary.className = "chat-schedules-done-summary";
+      summary.textContent = run.summary;
+
+      const cardFoot = document.createElement("div");
+      cardFoot.className = "chat-schedules-card-foot";
+      const owner = document.createElement("span");
+      owner.className = "chat-schedules-card-owner";
+      owner.textContent =
+        (run.session.runtime ? runtimeDisplayLabel(run.session.runtime) : "") ||
+        computerName(run.schedule.client_id, run.schedule.client_name);
+      const time = document.createElement("span");
+      time.className = "chat-schedules-card-when";
+      time.textContent = formatDoneTime(run.completedAt);
+      cardFoot.append(owner, time);
+
+      copy.append(metaTop, top, summary, cardFoot);
+
+      const openBtn = document.createElement("button");
+      openBtn.type = "button";
+      openBtn.className = "chat-schedules-mini chat-schedules-done-open";
+      openBtn.textContent = t("chat.schedulesDoneView");
+      openBtn.addEventListener("click", () => openScheduleSession(run.session));
+
+      row.append(copy, openBtn);
+      doneList.append(row);
+    }
+  }
+
+  const pendingItemCount =
+    pendingPlans.reduce((sum, plan) => sum + plan.proposals.length, 0) +
+    waitingRuns.length +
+    (dailyPlanWaitingChoice() ? 1 : 0);
+  const pendingColCount = pendingColCountEl();
+  if (pendingColCount) {
+    pendingColCount.textContent = String(pendingItemCount);
+    pendingColCount.hidden = pendingItemCount === 0;
+  }
+  paintScheduleDrawer();
+}
+
+function syncProposalSelectionHighlight(): void {
+  const selectedId =
+    drawerSelection?.kind === "proposal" ? drawerSelection.proposal.proposalId : null;
+  document.querySelectorAll<HTMLElement>(".chat-proactive-plan-item").forEach((el) => {
+    el.classList.toggle("is-selected", selectedId !== null && el.dataset.proposalId === selectedId);
+  });
+}
+
+function selectScheduleCard(scheduleId: string): void {
+  drawerSelection =
+    drawerSelection?.kind === "schedule" && drawerSelection.scheduleId === scheduleId
+      ? null
+      : { kind: "schedule", scheduleId };
+  syncProposalSelectionHighlight();
+  paintSchedules();
+}
+
+function selectProposalCard(proposal: TaskProposal, plan: DailyPlan): void {
+  drawerSelection =
+    drawerSelection?.kind === "proposal" &&
+    drawerSelection.proposal.proposalId === proposal.proposalId
+      ? null
+      : { kind: "proposal", plan, proposal };
+  syncProposalSelectionHighlight();
+  paintSchedules();
+}
+
+function closeScheduleDrawer(): void {
+  if (drawerSelection === null) return;
+  drawerSelection = null;
+  syncProposalSelectionHighlight();
+  paintSchedules();
+}
+
+function paintScheduleDrawer(): void {
+  const box = drawerEl();
+  const backdrop = drawerBackdropEl();
+  if (!box) return;
+  if (drawerSelection === null) {
+    box.hidden = true;
+    if (backdrop) backdrop.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+
+  const zh = getLocale() === "zh";
+
+  if (drawerSelection.kind === "proposal") {
+    const { plan, proposal } = drawerSelection;
+    box.hidden = false;
+    if (backdrop) backdrop.hidden = false;
+    box.replaceChildren();
+
+    const head = document.createElement("div");
+    head.className = "chat-schedule-drawer-head";
+    const crumb = document.createElement("span");
+    crumb.className = "chat-schedule-drawer-crumb";
+    crumb.textContent = [plan.projectName?.trim(), t("chat.proactivePlanHeading")]
+      .filter(Boolean)
+      .join(" › ");
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "chat-schedule-drawer-close";
+    closeBtn.setAttribute("aria-label", zh ? "关闭详情" : "Close details");
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", () => closeScheduleDrawer());
+    head.append(crumb, closeBtn);
+
+    const body = document.createElement("div");
+    body.className = "chat-schedule-drawer-body";
+
+    const heading = document.createElement("h3");
+    heading.className = "chat-schedule-drawer-title";
+    heading.textContent = (proposal.title || "").trim() || t("chat.proactivePlanHeading");
+
+    const chips = document.createElement("div");
+    chips.className = "chat-schedule-drawer-chips";
+    const permChip = document.createElement("span");
+    permChip.className = `chat-proactive-plan-perm is-${proposal.permission}`;
+    permChip.textContent =
+      proposal.permission === "write_with_backup"
+        ? t("chat.proactivePlanWriteBackup")
+        : t("chat.proactivePlanReadonly");
+    chips.append(permChip);
+    for (const label of [
+      plan.date || "",
+      plan.projectName?.trim() || "",
+      plan.computerName || "",
+    ].filter(Boolean)) {
+      const chip = document.createElement("span");
+      chip.className = "chat-schedule-drawer-chip";
+      chip.textContent = label;
+      chips.append(chip);
+    }
+
+    body.append(heading, chips);
+
+    const reasonText = (proposal.reason || "").trim();
+    if (reasonText) {
+      const sec = document.createElement("h4");
+      sec.className = "chat-schedule-drawer-section";
+      sec.textContent = zh ? "建议说明" : "Why this matters";
+      const p = document.createElement("p");
+      p.className = "chat-schedule-drawer-prompt";
+      p.textContent = reasonText;
+      body.append(sec, p);
+    }
+
+    const taskPrompt = (proposal.toTask?.prompt || "").trim();
+    if (taskPrompt && taskPrompt !== reasonText && taskPrompt !== (proposal.title || "").trim()) {
+      const sec = document.createElement("h4");
+      sec.className = "chat-schedule-drawer-section";
+      sec.textContent = zh ? "将要执行的内容" : "Planned prompt";
+      const p = document.createElement("p");
+      p.className = "chat-schedule-drawer-prompt";
+      p.textContent = taskPrompt;
+      body.append(sec, p);
+    }
+
+    const foot = document.createElement("div");
+    foot.className = "chat-schedule-drawer-foot";
+    const startOneBtn = document.createElement("button");
+    startOneBtn.type = "button";
+    startOneBtn.className = "chat-schedules-primary";
+    startOneBtn.textContent = zh ? "开始做这一项" : "Run this item";
+    startOneBtn.addEventListener("click", () => {
+      const now = new Date();
+      const applied = applyPlanDecision(plan, {
+        planId: plan.planId,
+        approvedIds: [proposal.proposalId],
+        rejectedIds: [],
+        decidedVia: "desktop",
+        decidedAtMs: now.getTime(),
+      });
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
+      const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      const tasks = approvedProposalsToTasks(applied.plan, tz, hhmm);
+      if (plan.proposals.length <= 1) clearPendingPlan("", plan.planId);
+      closeScheduleDrawer();
+      planCardDeps().onApproved(tasks, applied.plan);
+    });
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "chat-schedules-mini";
+    cancelBtn.textContent = zh ? "关闭" : "Close";
+    cancelBtn.addEventListener("click", () => closeScheduleDrawer());
+    foot.append(startOneBtn, cancelBtn);
+
+    box.append(head, body, foot);
+    return;
+  }
+
+  const targetId = drawerSelection.kind === "schedule" ? drawerSelection.scheduleId : null;
+  const schedule = schedulesCache.find((item) => item.id === targetId);
+  if (!schedule) {
+    drawerSelection = null;
+    box.hidden = true;
+    if (backdrop) backdrop.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+
+  const matchedSession = findScheduleSession(schedule);
+  const running = Boolean(matchedSession && isChatRunning(matchedSession.id));
+  const titleText = isDailyPlanSchedule(schedule)
+    ? t("chat.proactivePlanEmptyTitle")
+    : schedule.title || schedule.prompt.slice(0, 40);
+  const workspaceTag = matchedSession?.workspaceName?.trim() || "";
+  const runtimeTag = matchedSession?.runtime ? runtimeDisplayLabel(matchedSession.runtime) : "";
+
+  box.hidden = false;
+  if (backdrop) backdrop.hidden = false;
+  box.replaceChildren();
+
+  const head = document.createElement("div");
+  head.className = "chat-schedule-drawer-head";
+  const crumb = document.createElement("span");
+  crumb.className = "chat-schedule-drawer-crumb";
+  crumb.textContent = workspaceTag ? `${workspaceTag} › ${titleText}` : titleText;
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "chat-schedule-drawer-close";
+  closeBtn.setAttribute("aria-label", zh ? "关闭详情" : "Close details");
+  closeBtn.textContent = "×";
+  closeBtn.addEventListener("click", () => closeScheduleDrawer());
+  head.append(crumb, closeBtn);
+
+  const body = document.createElement("div");
+  body.className = "chat-schedule-drawer-body";
+
+  const heading = document.createElement("h3");
+  heading.className = "chat-schedule-drawer-title";
+  heading.textContent = titleText;
+
+  const chips = document.createElement("div");
+  chips.className = "chat-schedule-drawer-chips";
+  const statusChip = document.createElement("span");
+  statusChip.className = running
+    ? "chat-schedules-status is-running"
+    : `chat-schedules-status is-${schedule.last_status || "quiet"}`;
+  statusChip.textContent = running
+    ? t("chat.schedulesRunningNow")
+    : statusLabel(schedule.last_status, schedule.enabled);
+  chips.append(statusChip);
+
+  for (const label of [
+    freqSummary(schedule),
+    `${t("chat.schedulesNext")} ${nextRunText(schedule.next_run_at)}`,
+    runtimeTag,
+    computerName(schedule.client_id, schedule.client_name),
+  ].filter(Boolean)) {
+    const chip = document.createElement("span");
+    chip.className = "chat-schedule-drawer-chip";
+    chip.textContent = label;
+    chips.append(chip);
+  }
+
+  const promptBlock = document.createElement("p");
+  promptBlock.className = "chat-schedule-drawer-prompt";
+  promptBlock.textContent = schedule.prompt;
+
+  body.append(heading, chips, promptBlock);
+
+  if (matchedSession) {
+    const replies = matchedSession.messages
+      .filter((m) => m.role === "assistant" && m.content.trim().length > 0)
+      .slice(-2)
+      .reverse();
+    if (replies.length > 0) {
+      const actHead = document.createElement("h4");
+      actHead.className = "chat-schedule-drawer-section";
+      actHead.textContent = zh ? "最近执行记录" : "Activity";
+      body.append(actHead);
+
+      for (const reply of replies) {
+        const card = document.createElement("div");
+        card.className = "chat-schedule-drawer-activity";
+        const meta = document.createElement("div");
+        meta.className = "chat-schedule-drawer-activity-meta";
+        const who = document.createElement("strong");
+        who.textContent = runtimeTag || "Agent";
+        const at = document.createElement("span");
+        at.textContent = formatDoneTime(reply.at);
+        meta.append(who, at);
+        const text = document.createElement("p");
+        text.className = "chat-schedule-drawer-activity-text";
+        text.textContent = reply.content.trim().slice(0, 420);
+        card.append(meta, text);
+        body.append(card);
+      }
+    }
+  }
+
+  const foot = document.createElement("div");
+  foot.className = "chat-schedule-drawer-foot";
+  if (matchedSession) {
+    const openChatBtn = document.createElement("button");
+    openChatBtn.type = "button";
+    openChatBtn.className = "chat-schedules-primary";
+    openChatBtn.textContent = zh ? "打开完整对话" : "Open full chat";
+    openChatBtn.addEventListener("click", () => openScheduleSession(matchedSession));
+    foot.append(openChatBtn);
+  }
+  const runBtn = document.createElement("button");
+  runBtn.type = "button";
+  runBtn.className = "chat-schedules-mini";
+  runBtn.textContent = t("chat.schedulesRunNow");
+  runBtn.addEventListener("click", () => void runNow(schedule, runBtn));
+  const editBtn = document.createElement("button");
+  editBtn.type = "button";
+  editBtn.className = "chat-schedules-mini";
+  editBtn.textContent = t("chat.schedulesEdit");
+  editBtn.addEventListener("click", () => {
+    closeScheduleDrawer();
+    openForm(schedule);
+  });
+  const toggleBtn = document.createElement("button");
+  toggleBtn.type = "button";
+  toggleBtn.className = "chat-schedules-mini";
+  toggleBtn.textContent = schedule.enabled ? t("chat.schedulesDisable") : t("chat.schedulesEnable");
+  toggleBtn.addEventListener("click", () => void toggleSchedule(schedule, toggleBtn));
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "chat-schedules-mini is-danger";
+  delBtn.textContent = t("chat.schedulesDelete");
+  delBtn.addEventListener("click", () => {
+    closeScheduleDrawer();
+    void removeSchedule(schedule);
+  });
+  foot.append(runBtn, editBtn, toggleBtn, delBtn);
+
+  box.append(head, body, foot);
+}
+
+function paintPlans(): void {
+  recoverFinishedPlan();
+  paintPendingPlans(planCardDeps());
+  paintFlowSections();
+  paintScheduleHint();
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function askTodayPlan(): Promise<void> {
+  if (planAskBusy) return;
+  planAskNote = "";
+  planAskBusy = true;
+  paintPlans();
+  try {
+    const pref = await teamupsChannelPref().catch(() => null);
+    if (pref) {
+      channelSignedIn = pref.signed_in;
+      channelEnabled = pref.enabled;
+      if (pref.client_id?.trim()) ownClientId = pref.client_id.trim();
+      if (pref.computer_name?.trim()) ownComputerName = pref.computer_name.trim();
+    }
+    if (channelSignedIn === false) {
+      planAskNote = t("chat.proactivePlanAskSignIn");
+      openSchedule();
+      return;
+    }
+    if (!channelEnabled) {
+      await teamupsChannelSetEnabled(true);
+      channelEnabled = true;
+    }
+    await ensureOwnClientInfo();
+    const latest = await teamupsSchedules();
+    schedulesCache = latest;
+    schedulesLoaded = true;
+    let schedule = latest.find(isDailyPlanSchedule);
+    if (!schedule) {
+      const preset = scheduleScenePreset("plan");
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
+      schedule = await teamupsCreateSchedule({
+        prompt: preset.prompt,
+        freq: preset.freq,
+        hhmm: preset.hhmm,
+        weekdays: preset.weekdays.join(","),
+        tz,
+        client_id: ownClientId,
+        ...(ownComputerName ? { client_name: ownComputerName } : {}),
+      });
+      schedulesCache = [...schedulesCache, schedule];
+      paintSchedules();
+    }
+    await teamupsRunSchedule(schedule.id);
+    const started = Date.now();
+    while (Date.now() - started < 12 * 60_000) {
+      recoverFinishedPlan();
+      if (listPendingPlans().length > 0) {
+        planAskNote = "";
+        return;
+      }
+      const session = findScheduleSession(schedule);
+      const waiting = Boolean(session && channelSessionWaiting(session.id));
+      const running = Boolean(session && isChatRunning(session.id));
+      if (waiting) {
+        planAskNote = t("chat.proactivePlanAskWaitingChoice");
+        return;
+      }
+      if (session && !running && Date.now() - started > 2500) break;
+      await sleep(800);
+    }
+    recoverFinishedPlan();
+    if (listPendingPlans().length > 0) {
+      planAskNote = "";
+      return;
+    }
+    planAskNote = t("chat.proactivePlanAskEmpty");
+  } catch (error) {
+    planAskNote = friendlyScheduleError(error, "chat.proactivePlanAskFailed");
+    deps.setStatus(planAskNote, "warn");
+  } finally {
+    planAskBusy = false;
+    paintPlans();
+    if (isSchedulePageOpen()) paintSchedules();
+  }
+}
+
+function startPlanWatch(): void {
+  if (planWatchStarted) return;
+  planWatchStarted = true;
+  let last = "";
+  window.setInterval(() => {
+    const pending = listPendingPlans();
+    if (pending.length > 0 && planAskNote) planAskNote = "";
+    const collapsed = document.querySelector("#chat-shell")?.classList.contains("is-side-collapsed") ? "1" : "0";
+    const flowSig = schedulesCache
+      .map((s) => {
+        const m = findScheduleSession(s);
+        if (!m) return `${s.id}:0`;
+        const r = isChatRunning(m.id) ? "r" : "";
+        const w = isScheduleWaiting(m.id) ? "w" : "";
+        return `${s.id}:${r}${w}:${m.updatedAt}`;
+      })
+      .join(",");
+    const key = `${pending.map((plan) => plan.planId).join(",")}|${planAskBusy}|${planAskNote}|${dailyPlanWaitingChoice()}|${collapsed}|${flowSig}`;
+    if (key === last) return;
+    last = key;
+    paintPlans();
+    if (isSchedulePageOpen()) paintSchedules();
+  }, 1200);
 }
 
 function openSchedule(): void {
@@ -1134,11 +2027,23 @@ function openSchedule(): void {
   }
   openEl()?.classList.add("is-on");
   openEl()?.setAttribute("aria-pressed", "true");
+  syncWorkspaceModeTabs();
   paint();
   paintPlans();
   paintManageChrome();
   paintSchedules();
   void loadSchedules({ silent: schedulesLoaded });
+}
+
+export function refreshProactiveSurfaces(): void {
+  recoverFinishedPlan();
+  if (listPendingPlans().length === 0 && !dailyPlanWaitingChoice() && !planAskBusy) {
+    const session = dailyPlanSession();
+    if (session && !isChatRunning(session.id)) {
+      planAskNote = planAskNote || t("chat.proactivePlanAskEmpty");
+    }
+  }
+  paintPlans();
 }
 
 /** Latest chat in the project that is open in the main window. */
@@ -1166,15 +2071,9 @@ function useScene(scene: ScheduleScene): void {
 }
 
 export function syncScheduleLabels(): void {
-  const button = openEl();
-  if (button) {
-    const label = t("chat.schedule");
-    button.title = label;
-    button.setAttribute("aria-label", label);
-  }
+  paintPlans();
   if (isSchedulePageOpen()) {
     paint();
-    paintPlans();
     paintManageChrome();
     paintSchedules();
     if (daysEl() && !daysEl()!.hidden) paintDays();
@@ -1186,10 +2085,36 @@ export function bindSchedule(next: Deps): void {
   void ensureOwnClientInfo().then(() => {
     paintClientSelect();
   });
-  openEl()?.addEventListener("click", () => {
-    if (isSchedulePageOpen()) closeSchedulePage();
-    else openSchedule();
+  document.querySelector<HTMLButtonElement>("#chat-mode-chat")?.addEventListener("click", () => {
+    leaveChatOverlayPages();
+    syncWorkspaceModeTabs();
   });
+  document
+    .querySelector<HTMLButtonElement>("#chat-schedule-back-chat")
+    ?.addEventListener("click", () => {
+      closeSchedulePage();
+    });
+  openEl()?.addEventListener("click", () => {
+    if (!isSchedulePageOpen()) openSchedule();
+  });
+  document
+    .querySelector<HTMLButtonElement>("#chat-schedules-col-add")
+    ?.addEventListener("click", () => openForm());
+  drawerBackdropEl()?.addEventListener("click", () => closeScheduleDrawer());
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && drawerSelection !== null && isSchedulePageOpen()) {
+      closeScheduleDrawer();
+    }
+  });
+  viewToggleEl()?.addEventListener("click", (event) => {
+    const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-schedule-view]");
+    const next = btn?.dataset.scheduleView;
+    if (next === "board" || next === "list") {
+      applyScheduleView(next, true);
+    }
+  });
+  applyScheduleView(scheduleView);
+  syncWorkspaceModeTabs();
   gridEl()?.addEventListener("click", (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-schedule-scene]");
     const scene = button?.dataset.scheduleScene;
@@ -1272,4 +2197,8 @@ export function bindSchedule(next: Deps): void {
     schedulesLoaded = false;
     if (isSchedulePageOpen()) void loadSchedules();
   });
+  document.addEventListener("ad-sidebar-collapsed", () => paintPlans());
+  paintPlans();
+  startPlanWatch();
+  void loadSchedules({ silent: true });
 }

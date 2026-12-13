@@ -90,6 +90,28 @@ check("parseDailyPlanReply parses fenced JSON and caps proposals to 3", () => {
   ok(fallback.includes("（会改文件，先备份）"), "marks write permission clearly");
 });
 
+check("parseDailyPlanReply reads numbered headings when the model skips JSON", () => {
+  const plan = parseDailyPlanReply({
+    rawReply: [
+      "## 收尾报告",
+      "### ① 定时播报功能（已验证，可提交）",
+      "今早写入的改动检查都通过了。",
+      "### ② 屏幕录制权限（卡在你手上）",
+      "开关还没开上，需要你打开后再试。",
+    ].join("\n"),
+    planId: "plan-headings",
+    clientId: "mac-1",
+    computerName: "工作 Mac",
+    projectName: "agent-doctor",
+    runtime: "claude-code",
+    now: morning,
+  });
+  ok(plan !== null, "heading report becomes a plan");
+  ok(plan!.proposals.length === 2, `expected 2 proposals, got ${plan?.proposals.length}`);
+  ok(plan!.proposals[0]!.title.includes("定时播报"), "first heading is the title");
+  ok(plan!.proposals[0]!.permission === "readonly", "heading proposals stay read-only");
+});
+
 check("parseDailyPlanReply returns null on plain prose so caller degrades safely", () => {
   const res = parseDailyPlanReply({
     rawReply: "今天项目很安静，没什么需要特别做的。",

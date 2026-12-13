@@ -66,6 +66,25 @@ export function isSchedulePageOpen(): boolean {
   return document.querySelector("#chat-main")?.classList.contains("is-schedule") === true;
 }
 
+export function syncWorkspaceModeTabs(): void {
+  const planOn = isSchedulePageOpen();
+  const otherOverlay =
+    isKnowledgePageOpen() || isChatSettingsPageOpen() || isResourcesMainPageOpen();
+  const chatOn = !planOn && !otherOverlay;
+
+  const chatBtn = document.querySelector<HTMLButtonElement>("#chat-mode-chat");
+  if (chatBtn) {
+    chatBtn.classList.toggle("is-on", chatOn);
+    chatBtn.setAttribute("aria-selected", chatOn ? "true" : "false");
+  }
+  const planBtn = document.querySelector<HTMLButtonElement>("#chat-schedule-open");
+  if (planBtn) {
+    planBtn.classList.toggle("is-on", planOn);
+    planBtn.setAttribute("aria-selected", planOn ? "true" : "false");
+    planBtn.setAttribute("aria-pressed", planOn ? "true" : "false");
+  }
+}
+
 export function closeSchedulePage(): void {
   document.querySelector("#chat-shell")?.classList.remove("is-schedule");
   document.querySelector("#chat-main")?.classList.remove("is-schedule");
@@ -74,9 +93,7 @@ export function closeSchedulePage(): void {
     page.hidden = true;
     page.setAttribute("aria-hidden", "true");
   }
-  const open = document.querySelector<HTMLButtonElement>("#chat-schedule-open");
-  open?.classList.remove("is-on");
-  open?.setAttribute("aria-pressed", "false");
+  syncWorkspaceModeTabs();
 }
 
 /** Leave knowledge / settings / resources / schedule so the chat transcript is visible again. */
@@ -90,5 +107,6 @@ export function leaveChatOverlayPages(): boolean {
   if (isChatSettingsPageOpen()) closeChatSettingsPage();
   if (isResourcesMainPageOpen()) closeResourcesMainPage();
   if (isSchedulePageOpen()) closeSchedulePage();
+  syncWorkspaceModeTabs();
   return hadOverlay;
 }

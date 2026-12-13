@@ -8,7 +8,7 @@
 }
 
 /* Explicit display rules below must never override HTML [hidden]. */
-.chat-schedules-manage [hidden] {
+#chat-schedule [hidden] {
   display: none !important;
 }
 
@@ -874,13 +874,82 @@ html[data-theme="dark"] .chat-schedules-primary {
   gap: 4px;
 }
 
-/* ---- 今日计划确认卡片 ---- */
+/* ---- 今日计划：确认只在计划任务页，侧栏只留一处提示 ---- */
+
+.chat-schedule-lead {
+  margin: -4px 0 2px;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.chat-schedule-hint {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+html[data-theme="dark"] .chat-schedule-hint {
+  color: #0c0c0c;
+}
+
+.chat-schedule-hint[data-kind="text"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.chat-schedule-hint[hidden] {
+  display: none !important;
+}
+
+.chat-schedule-hint[data-kind="dot"] {
+  min-width: 8px;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  line-height: 8px;
+}
+
+.chat-schedule-open.has-plan {
+  color: var(--text);
+}
+
+.chat-side-expand.has-plan {
+  width: auto;
+  padding: 0 6px 0 5px;
+  gap: 4px;
+}
+
+.chat-side-expand .chat-schedule-hint {
+  position: static;
+  margin: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+#chat-schedule .chat-knowledge-inner {
+  gap: 18px;
+  container-type: inline-size;
+  container-name: schedule-board;
+}
 
 .chat-proactive-plans {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin-bottom: 14px;
+  margin: 0;
 }
 
 .chat-proactive-plans[hidden] {
@@ -890,94 +959,997 @@ html[data-theme="dark"] .chat-schedules-primary {
 .chat-proactive-plan-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: var(--composer-bg);
+  overflow: hidden;
+}
+
+.chat-proactive-plan-card.is-empty {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  border-color: var(--line);
+  flex-wrap: wrap;
+}
+
+.chat-proactive-plan-empty-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 280px;
 }
 
 .chat-proactive-plan-head {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.chat-proactive-plan-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chat-proactive-plan-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
 }
 
 .chat-proactive-plan-title {
-  font-size: 0.92rem;
+  font-size: 0.94rem;
   font-weight: 650;
+  letter-spacing: -0.01em;
   color: var(--text);
+}
+
+.chat-proactive-plan-meta {
+  font-size: 0.76rem;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 .chat-proactive-plan-hint {
   margin: 0;
-  font-size: 0.76rem;
+  font-size: 0.8rem;
+  line-height: 1.5;
   color: var(--muted);
 }
 
 .chat-proactive-plan-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
 }
 
 .chat-proactive-plan-item {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 9px 11px;
-  border-radius: 9px;
-  border: 1px solid var(--line);
+  gap: 12px;
+  padding: 13px 16px;
   cursor: pointer;
+  transition: background 0.12s ease, opacity 0.12s ease;
 }
 
-.chat-proactive-plan-item input[type="checkbox"] {
-  margin-top: 2px;
-  accent-color: var(--accent);
+.chat-proactive-plan-item + .chat-proactive-plan-item {
+  border-top: 1px solid var(--line);
+}
+
+.chat-proactive-plan-item:hover {
+  background: var(--fill);
+}
+
+.chat-proactive-plan-item:not(:has(input:checked)) .chat-proactive-plan-copy {
+  opacity: 0.5;
+}
+
+.chat-proactive-plan-check {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  border-radius: 5px;
+  border: 1.5px solid var(--line-strong);
+  background: transparent;
+  cursor: pointer;
+  position: relative;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.chat-proactive-plan-check:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.chat-proactive-plan-check:checked::after {
+  content: "";
+  position: absolute;
+  left: 4.5px;
+  top: 1.5px;
+  width: 4px;
+  height: 8px;
+  border: solid #fff;
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg);
+}
+
+html[data-theme="dark"] .chat-proactive-plan-check:checked::after {
+  border-color: #0c0c0c;
 }
 
 .chat-proactive-plan-copy {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
   flex: 1;
 }
 
 .chat-proactive-plan-item-top {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .chat-proactive-plan-item-title {
-  font-size: 0.84rem;
+  font-size: 0.88rem;
   font-weight: 600;
+  line-height: 1.4;
   color: var(--text);
 }
 
 .chat-proactive-plan-perm {
-  font-size: 0.68rem;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent);
+  flex: none;
+  font-size: 0.7rem;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 .chat-proactive-plan-perm.is-write_with_backup {
   background: rgba(217, 119, 6, 0.14);
-  color: #b45309;
+  color: #e0a23a;
 }
 
 .chat-proactive-plan-reason {
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.chat-proactive-plan-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--panel-soft);
+  flex-wrap: wrap;
+}
+
+.chat-proactive-plan-safety {
   font-size: 0.76rem;
   color: var(--muted);
-  line-height: 1.45;
 }
 
 .chat-proactive-plan-actions {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+#chat-schedule .chat-schedule-grid {
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+#chat-schedule .chat-schedule-card {
+  gap: 5px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+#chat-schedule .chat-schedule-card-when {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+#chat-schedule .chat-schedule-card-when em {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-style: normal;
+  font-size: 0.66rem;
+  font-weight: 650;
+}
+
+#chat-schedule .chat-schedule-card-when em.is-added {
+  background: var(--fill);
+  color: var(--muted);
+}
+
+#chat-schedule .chat-schedule-card.is-plan {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+#chat-schedule .chat-schedule-card:hover {
+  border-color: var(--line-strong);
+  background: var(--panel-soft);
+}
+
+.chat-schedules-empty {
+  padding: 16px 16px;
+  border-radius: 14px;
+  background: var(--composer-bg);
+}
+
+.chat-schedules-manage {
+  gap: 10px;
+}
+
+/* ---- 3-stage schedule flow: Waiting for you / Running & scheduled / Recent results ---- */
+
+.chat-schedule-flow-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chat-schedule-flow-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.chat-schedule-flow-pill:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--panel-soft);
+}
+
+.chat-schedule-flow-pill:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.chat-schedule-flow-pill.is-attention {
+  border-color: color-mix(in srgb, #d97706 48%, var(--line));
+  background: rgba(217, 119, 6, 0.08);
+}
+
+.chat-schedule-flow-pill.is-live {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+  background: var(--accent-soft);
+}
+
+.chat-schedule-flow-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.chat-schedule-flow-dot.is-pending {
+  background: #d97706;
+}
+
+.chat-schedule-flow-dot.is-active {
+  background: var(--accent);
+}
+
+.chat-schedule-flow-dot.is-done {
+  background: #16a34a;
+}
+
+.chat-schedule-flow-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chat-schedule-flow-pill.is-attention .chat-schedule-flow-count {
+  background: rgba(217, 119, 6, 0.16);
+  color: #d97706;
+}
+
+.chat-schedule-flow-pill.is-live .chat-schedule-flow-count {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
+.chat-schedule-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chat-schedules-waiting {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chat-schedules-waiting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, #d97706 42%, var(--line));
+  border-radius: 12px;
+  background: rgba(217, 119, 6, 0.06);
+  cursor: pointer;
+}
+
+.chat-schedules-waiting-row.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.chat-schedules-waiting-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chat-schedules-waiting-copy strong {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.chat-schedules-waiting-copy span {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.chat-schedules-row.is-running {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.chat-schedules-status.is-running {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chat-schedules-done {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chat-schedules-done-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.chat-schedules-done-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chat-schedules-done-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.chat-schedules-done-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.chat-schedules-done-time {
+  font-size: 0.72rem;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-schedules-desc {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--text);
+  opacity: 0.86;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.chat-schedules-done-summary {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--text);
+  opacity: 0.86;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.chat-schedules-done-meta {
+  font-size: 0.72rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.chat-schedules-done-empty {
+  margin: 0;
+  padding: 14px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* ---- Multica-style Board / List dual view inside Plan mode ---- */
+
+#chat-schedule.is-board-view .chat-knowledge-inner {
+  max-width: none;
+  padding: 24px 28px 48px;
+}
+
+.chat-schedule-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.chat-schedule-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.chat-schedule-view-toggle {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.055);
+  border: 1px solid var(--line);
+}
+
+html[data-theme="dark"] .chat-schedule-view-toggle {
+  background: rgba(0, 0, 0, 0.34);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.chat-schedule-view-btn {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.chat-schedule-view-btn:hover {
+  color: var(--text);
+}
+
+.chat-schedule-view-btn.is-on {
+  background: #ffffff;
+  color: #111111;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+html[data-theme="dark"] .chat-schedule-view-btn.is-on {
+  background: #303136;
+  color: #f4f4f5;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.38);
+}
+
+.chat-schedule-workspace {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  min-width: 0;
+}
+
+.chat-schedule-board {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.chat-schedule-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.chat-schedule-col-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.chat-schedule-col-add {
+  margin-left: auto;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chat-schedule-col-add:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+/* Multica-style clean card rows (used in Board view; List view keeps inline summary/actions) */
+.chat-schedules-card-meta-top,
+.chat-schedules-card-foot {
+  display: none;
+}
+
+.chat-schedules-card-tag {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-schedules-card-owner {
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-schedules-card-when {
+  flex: none;
+  font-size: 0.72rem;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+#chat-schedule.is-board-view .chat-schedules-row,
+#chat-schedule.is-board-view .chat-schedules-done-row {
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+#chat-schedule.is-board-view .chat-schedules-row:hover,
+#chat-schedule.is-board-view .chat-schedules-done-row:hover {
+  border-color: var(--line-strong);
+}
+
+#chat-schedule.is-board-view .chat-schedules-row.is-selected,
+#chat-schedule.is-board-view .chat-schedules-done-row.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+#chat-schedule.is-board-view .chat-schedules-card-meta-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+#chat-schedule.is-board-view .chat-schedules-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+#chat-schedule.is-board-view .chat-schedules-row .chat-schedules-summary,
+#chat-schedule.is-board-view .chat-schedules-row .chat-schedules-actions,
+#chat-schedule.is-board-view .chat-schedules-done-row .chat-schedules-done-open {
+  display: none;
+}
+
+/* Right Detail Modal / Sheet (Multica-style floating over the right side of the board) */
+.chat-schedule-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 38;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.chat-schedule-drawer {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  bottom: 16px;
+  z-index: 40;
+  width: min(500px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.36);
+  overflow: hidden;
+}
+
+.chat-schedule-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.chat-schedule-drawer-crumb {
+  font-size: 0.76rem;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-schedule-drawer-close {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chat-schedule-drawer-close:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.chat-schedule-drawer-body {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  overflow-y: auto;
+}
+
+.chat-schedule-drawer-title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.chat-schedule-drawer-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-schedule-drawer-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel-soft);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.chat-schedule-drawer-prompt {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.chat-schedule-drawer-section {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.chat-schedule-drawer-activity {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-soft);
+}
+
+.chat-schedule-drawer-activity-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.chat-schedule-drawer-activity-meta strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.chat-schedule-drawer-activity-text {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: var(--text);
+  opacity: 0.9;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.chat-schedule-drawer-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--panel-soft);
+}
+
+/* Board view card & column chrome (applies at all widths; grid columns adapt below) */
+#chat-schedule.is-board-view .chat-schedule-board {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+
+#chat-schedule.is-board-view .chat-schedule-col {
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--panel-soft) 72%, transparent);
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Left column: keep plan card titles full-width, metadata below */
+#chat-schedule.is-board-view .chat-proactive-plan-head {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 11px 12px;
+}
+
+#chat-schedule.is-board-view .chat-proactive-plan-item {
+  padding: 10px 12px;
+  gap: 8px;
+  cursor: pointer;
+  transition: background-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+#chat-schedule.is-board-view .chat-proactive-plan-item:hover {
+  background: var(--panel-soft);
+}
+
+#chat-schedule.is-board-view .chat-proactive-plan-item.is-selected {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+#chat-schedule.is-board-view .chat-proactive-plan-reason {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+#chat-schedule.is-board-view .chat-proactive-plan-item-top {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+#chat-schedule.is-board-view .chat-proactive-plan-foot {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+#chat-schedule.is-board-view .chat-proactive-plan-actions {
+  justify-content: flex-start;
+}
+
+/* Middle column: compact vertical card, no stretching or overflow */
+#chat-schedule.is-board-view .chat-schedules-row {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 12px;
+  height: auto;
+  overflow: hidden;
+}
+
+#chat-schedule.is-board-view .chat-schedules-copy {
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  gap: 6px;
+}
+
+#chat-schedule.is-board-view .chat-schedules-topline {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+}
+
+#chat-schedule.is-board-view .chat-schedules-title-btn,
+#chat-schedule.is-board-view .chat-schedules-copy strong {
+  white-space: normal;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+#chat-schedule.is-board-view .chat-schedules-summary {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+
+#chat-schedule.is-board-view .chat-schedules-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+/* Right column: clean title row + meta row + 2-line summary */
+#chat-schedule.is-board-view .chat-schedules-done-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 12px;
+  overflow: hidden;
+}
+
+#chat-schedule.is-board-view .chat-schedules-done-copy {
+  flex: 0 0 auto;
+  width: 100%;
+  gap: 6px;
+}
+
+#chat-schedule.is-board-view .chat-schedules-done-row .chat-schedules-title-btn {
+  flex: 1 1 100%;
+}
+
+#chat-schedule.is-board-view .chat-schedules-done-row > .chat-schedules-mini {
+  align-self: flex-start;
+}
+
+#chat-schedule.is-board-view .chat-proactive-plan-card.is-empty {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+/* Medium width (560px–859px): Pending + Active side-by-side, Done wraps full-width below */
+@container schedule-board (min-width: 560px) {
+  #chat-schedule.is-board-view .chat-schedule-board {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  #chat-schedule.is-board-view #chat-schedule-stage-done {
+    grid-column: 1 / -1;
+  }
+
+  #chat-schedule.is-board-view #chat-schedule-stage-done .chat-schedules-done-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}
+
+/* Wide width (>= 860px): full 3-column Kanban with zero horizontal scroll */
+@container schedule-board (min-width: 860px) {
+  #chat-schedule.is-board-view .chat-schedule-board {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  #chat-schedule.is-board-view #chat-schedule-stage-done {
+    grid-column: auto;
+  }
+
+  #chat-schedule.is-board-view #chat-schedule-stage-done .chat-schedules-done-list {
+    display: flex;
+    flex-direction: column;
+  }
 }

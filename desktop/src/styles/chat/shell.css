@@ -231,6 +231,100 @@ body.chat-is-resizing * {
   color: inherit;
 }
 
+.chat-workspace-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  margin: 4px 0 8px;
+  padding: 3px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.055);
+  border: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+html[data-theme="dark"] .chat-workspace-modes {
+  background: rgba(0, 0, 0, 0.36);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.chat-workspace-mode-btn,
+.chat-workspace-mode-btn.chat-schedule-open {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6.5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.chat-workspace-mode-btn svg,
+.chat-workspace-mode-btn.chat-schedule-open svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  opacity: 0.78;
+}
+
+.chat-workspace-mode-btn.is-on svg,
+.chat-workspace-mode-btn.chat-schedule-open.is-on svg {
+  opacity: 1;
+}
+
+.chat-workspace-mode-btn:hover,
+.chat-workspace-mode-btn.chat-schedule-open:hover {
+  background: rgba(0, 0, 0, 0.04);
+  color: var(--text);
+}
+
+.chat-workspace-mode-btn.is-on,
+.chat-workspace-mode-btn.chat-schedule-open.is-on {
+  background: #ffffff;
+  color: #111111;
+  font-weight: 600;
+  box-shadow:
+    0 1px 2.5px rgba(0, 0, 0, 0.1),
+    0 0 0 0.5px rgba(0, 0, 0, 0.06);
+}
+
+html[data-theme="dark"] .chat-workspace-mode-btn:hover,
+html[data-theme="dark"] .chat-workspace-mode-btn.chat-schedule-open:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: #e4e4e7;
+}
+
+html[data-theme="dark"] .chat-workspace-mode-btn.is-on,
+html[data-theme="dark"] .chat-workspace-mode-btn.chat-schedule-open.is-on {
+  background: #303136;
+  color: #f4f4f5;
+  font-weight: 600;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.chat-workspace-mode-btn .chat-schedule-hint {
+  margin-left: 1px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4.5px;
+  font-size: 10px;
+  line-height: 16px;
+  border-radius: 999px;
+}
+
 .chat-res-tabs {
   display: flex;
   gap: 4px;

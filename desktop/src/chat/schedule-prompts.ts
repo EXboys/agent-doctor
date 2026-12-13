@@ -108,6 +108,10 @@ export function scheduleSceneIntro(scene: ScheduleScene): string {
   return t(SCENE_KEYS[scene].intro);
 }
 
+export function scheduleSceneWhen(scene: ScheduleScene): string {
+  return t(SCENE_KEYS[scene].when);
+}
+
 /** Pre-filled unified schedule form values for a scene card (single alarm owned by Agent Doctor). */
 export function scheduleScenePreset(scene: ScheduleScene): ScheduleScenePreset {
   const cfg = SCENE_KEYS[scene];
