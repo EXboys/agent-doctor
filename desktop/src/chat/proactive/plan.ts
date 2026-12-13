@@ -6,6 +6,7 @@
 import type {
   DailyPlan,
   PlanDecision,
+  ProposalRiskLevel,
   TaskPermission,
   TaskProposal,
   TaskSpec,
@@ -122,6 +123,50 @@ function normalizePermission(raw: unknown): TaskPermission {
   return raw === "write_with_backup" ? "write_with_backup" : "readonly";
 }
 
+function normalizeRiskLevel(raw: unknown): ProposalRiskLevel | undefined {
+  if (raw === "low" || raw === "medium" || raw === "high") return raw;
+  return undefined;
+}
+
+/** Always returns a clear risk tier + plain-language reversibility note for UI display. */
+export function resolveProposalRisk(
+  proposal: Pick<TaskProposal, "permission" | "riskLevel" | "riskNote" | "draftContent">,
+  zh = true,
+): { level: ProposalRiskLevel; label: string; note: string } {
+  const level: ProposalRiskLevel =
+    proposal.riskLevel ?? (proposal.permission === "write_with_backup" ? "medium" : "low");
+  const label =
+    level === "high"
+      ? zh
+        ? "高风险"
+        : "High risk"
+      : level === "medium"
+        ? zh
+          ? "中风险"
+          : "Medium risk"
+        : zh
+          ? "低风险"
+          : "Low risk";
+  const note =
+    proposal.riskNote?.trim() ||
+    (level === "high"
+      ? zh
+        ? "涉及不可逆或对外操作，建议仔细核对后再确认。"
+        : "Involves external or hard-to-reverse actions. Review carefully first."
+      : level === "medium"
+        ? zh
+          ? "会修改项目文件，执行前会自动备份，可随时还原。"
+          : "Will edit project files with an automatic backup so you can revert."
+        : proposal.draftContent
+          ? zh
+            ? "草稿阶段不改动原文件，采纳前随时可以丢弃。"
+            : "Workspace files stay untouched until you adopt this draft."
+          : zh
+            ? "只读分析与整理，不会修改你的项目文件。"
+            : "Read-only analysis. Does not modify your project files.");
+  return { level, label, note };
+}
+
 function proposalFromParts(
   opts: {
     clientId: string;
@@ -133,12 +178,32 @@ function proposalFromParts(
   reason: string,
   prompt: string,
   permission: TaskPermission,
+  extra?: {
+    expectedValue?: string;
+    riskLevel?: ProposalRiskLevel;
+    riskNote?: string;
+    summary?: string;
+    content?: string;
+    check?: string;
+  },
 ): TaskProposal {
+  const expectedValue = extra?.expectedValue?.trim() || undefined;
+  const riskLevel = extra?.riskLevel;
+  const riskNote = extra?.riskNote?.trim() || undefined;
+  const draftSummary = extra?.summary?.trim() || undefined;
+  const draftContent = extra?.content?.trim() || undefined;
+  const draftCheck = extra?.check?.trim() || undefined;
   return {
     proposalId: `p${index}`,
     title,
     reason,
     permission,
+    ...(expectedValue ? { expectedValue } : {}),
+    ...(riskLevel ? { riskLevel } : {}),
+    ...(riskNote ? { riskNote } : {}),
+    ...(draftSummary ? { draftSummary } : {}),
+    ...(draftContent ? { draftContent } : {}),
+    ...(draftCheck ? { draftCheck } : {}),
     toTask: {
       title,
       mode: "digest",
@@ -188,8 +253,36 @@ function proposalsFromJson(opts: {
     const prompt = typeof row.prompt === "string" ? row.prompt.trim() : title;
     if (!title || !prompt) continue;
     const reason = typeof row.reason === "string" ? row.reason.trim() : "";
+    const expectedValue =
+      typeof row.expectedValue === "string"
+        ? row.expectedValue.trim()
+        : typeof row.value === "string"
+          ? row.value.trim()
+          : "";
+    const riskLevel = normalizeRiskLevel(row.riskLevel ?? row.risk);
+    const riskNote = typeof row.riskNote === "string" ? row.riskNote.trim() : "";
+    const draftSummary = typeof row.draftSummary === "string" ? row.draftSummary.trim() : "";
+    const draftContent = typeof row.draftContent === "string" ? row.draftContent.trim() : "";
+    const draftCheck = typeof row.draftCheck === "string" ? row.draftCheck.trim() : "";
     proposals.push(
-      proposalFromParts(opts, proposals.length + 1, title, reason, prompt, normalizePermission(row.permission)),
+      proposalFromParts(
+        opts,
+        proposals.length + 1,
+        title,
+        reason,
+        prompt,
+        normalizePermission(row.permission),
+        expectedValue || riskLevel || riskNote || draftSummary || draftContent || draftCheck
+          ? {
+              expectedValue,
+              riskLevel,
+              riskNote,
+              summary: draftSummary,
+              content: draftContent,
+              check: draftCheck,
+            }
+          : undefined,
+      ),
     );
   }
   return proposals.length > 0 ? proposals : null;

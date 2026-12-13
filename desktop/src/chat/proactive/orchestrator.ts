@@ -155,8 +155,15 @@ export async function prepareProactiveTurn(
 
   const logMarkdown = await readLog(projectPath).catch(() => "");
   const memorySection = proactiveMemoryPromptSection(logMarkdown);
+  const autonomyConfig = loadAutonomyConfig();
   const principlesSection = readPrinciples();
-  const prompt = buildProactivePrompt({ spec, signal, memorySection, principlesSection });
+  const prompt = buildProactivePrompt({
+    spec,
+    signal,
+    memorySection,
+    principlesSection,
+    trustLevel: autonomyConfig.trustLevel,
+  });
 
   return {
     skip: false,

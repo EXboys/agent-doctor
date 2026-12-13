@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   appendAutonomyCheck,
+  applyAutonomyPreset,
   buildAutonomyPrinciplesPrompt,
   decideAutoTrigger,
   defaultAutonomyConfig,
   defaultAutonomyState,
+  detectAutonomyPreset,
   formatAutonomyCheckSentence,
   localDateStamp,
 } from "../src/chat/proactive/autonomy";
@@ -173,4 +175,28 @@ test("buildProactivePrompt injects operating principles when provided", () => {
   assert.match(prompt, /一、世界观/);
   assert.match(prompt, /克制 > 勤快/);
   assert.match(prompt, /检查项目状态/);
+});
+
+test("beginner autonomy presets map cleanly and preserve custom charter and note", () => {
+  const base = defaultAutonomyConfig("zh");
+  base.enabled = true;
+  base.customNote = "周末别找我";
+  assert.equal(detectAutonomyPreset(base), "watchful");
+
+  const daily = applyAutonomyPreset(base, "daily");
+  assert.equal(daily.triggers.dailyFirstActive, true);
+  assert.equal(daily.triggers.workspaceChanges, false);
+  assert.equal(daily.customNote, "周末别找我");
+  assert.equal(detectAutonomyPreset(daily), "daily");
+
+  const quiet = applyAutonomyPreset(daily, "quiet");
+  assert.equal(quiet.triggers.dailyFirstActive, false);
+  assert.equal(quiet.triggers.workspaceChanges, false);
+  assert.equal(quiet.enabled, true);
+  assert.equal(detectAutonomyPreset(quiet), "quiet");
+
+  const watchful = applyAutonomyPreset(quiet, "watchful");
+  assert.equal(watchful.triggers.dailyFirstActive, true);
+  assert.equal(watchful.triggers.workspaceChanges, true);
+  assert.equal(detectAutonomyPreset(watchful), "watchful");
 });

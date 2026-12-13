@@ -41,8 +41,9 @@ export function buildProactivePrompt(opts: {
   signal?: ChangeSignal;
   memorySection?: string;
   principlesSection?: string;
+  trustLevel?: "propose_only" | "draft_ready";
 }): string {
-  const { spec, signal, memorySection, principlesSection } = opts;
+  const { spec, signal, memorySection, principlesSection, trustLevel = "propose_only" } = opts;
   const sections: string[] = [];
 
   sections.push(
@@ -72,13 +73,23 @@ export function buildProactivePrompt(opts: {
       `静默约定：如果没有值得打扰用户的新变化，只回复 ${SILENT_REPLY_TOKEN}（不要加任何其他文字）。有变化时，第一行用一句话说清结论。`,
     );
   } else if (spec.mode === "plan") {
-    sections.push(
-      [
-        "请基于当前项目状态和最近记录，给出今天最值得做的 1 到 3 条建议，严格输出 JSON：",
-        '{"proposals":[{"title":"一句话标题","reason":"为什么建议做","permission":"readonly","prompt":"用户确认后要执行的具体指令"}]}',
-        "如果今天没有值得主动做的事，只回复 " + SILENT_REPLY_TOKEN + "。",
-      ].join("\n"),
-    );
+    if (trustLevel === "draft_ready") {
+      sections.push(
+        [
+          "请基于当前项目状态和最近记录，给出今天最值得做的 1 到 3 条建议；每条建议都要写清预期价值（expectedValue）、风险等级（riskLevel: low/medium/high）和风险与退路提示（riskNote）。对低风险、可直接产出成品的事项（例如整理日报/周报、起草文案、补齐测试代码或具体修复草稿），请直接把完整草稿先准备好放进 draftContent（不要直接改动磁盘文件），严格输出 JSON：",
+          '{"proposals":[{"title":"一句话标题","reason":"为什么建议做","expectedValue":"做完能带来什么具体价值或省下什么","riskLevel":"low","riskNote":"是否改文件、有什么风险、能不能撤销","permission":"readonly","prompt":"用户确认后要执行的具体指令","draftSummary":"一句话概括草稿成品（可选）","draftCheck":"你核对过哪些事实或检查项（可选）","draftContent":"完整可直接采纳的草稿正文或补丁方案（可选）"}]}',
+          "如果今天没有值得主动做的事，只回复 " + SILENT_REPLY_TOKEN + "。",
+        ].join("\n"),
+      );
+    } else {
+      sections.push(
+        [
+          "请基于当前项目状态和最近记录，给出今天最值得做的 1 到 3 条建议；每条建议都要写清预期价值（expectedValue）、风险等级（riskLevel: low/medium/high）和风险与退路提示（riskNote），严格输出 JSON：",
+          '{"proposals":[{"title":"一句话标题","reason":"为什么建议做","expectedValue":"做完能带来什么具体价值或省下什么","riskLevel":"low","riskNote":"是否改文件、有什么风险、能不能撤销","permission":"readonly","prompt":"用户确认后要执行的具体指令"}]}',
+          "如果今天没有值得主动做的事，只回复 " + SILENT_REPLY_TOKEN + "。",
+        ].join("\n"),
+      );
+    }
   } else {
     sections.push("输出约定：第一行用一句话说清核心结论（会推送到手机），后面再放简要明细。");
   }

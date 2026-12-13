@@ -452,6 +452,129 @@ pub fn teamups_computers() -> Result<Vec<TeamupsComputer>> {
         .collect())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TeamupsProactiveProposal {
+    #[serde(rename = "proposalId")]
+    pub proposal_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub permission: String,
+    pub prompt: String,
+    #[serde(
+        default,
+        rename = "expectedValue",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub expected_value: String,
+    #[serde(
+        default,
+        rename = "riskLevel",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub risk_level: String,
+    #[serde(default, rename = "riskNote", skip_serializing_if = "String::is_empty")]
+    pub risk_note: String,
+    #[serde(
+        default,
+        rename = "draftSummary",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub draft_summary: String,
+    #[serde(
+        default,
+        rename = "draftContent",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub draft_content: String,
+    #[serde(
+        default,
+        rename = "draftCheck",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub draft_check: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default, rename = "decidedAt")]
+    pub decided_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TeamupsProactivePlan {
+    pub id: String,
+    #[serde(default)]
+    pub chat: String,
+    #[serde(default)]
+    pub date: String,
+    #[serde(default, rename = "projectName")]
+    pub project_name: String,
+    #[serde(default)]
+    pub runtime: String,
+    #[serde(default, rename = "clientId")]
+    pub client_id: String,
+    #[serde(default, rename = "clientName")]
+    pub client_name: String,
+    #[serde(default)]
+    pub proposals: Vec<TeamupsProactiveProposal>,
+    #[serde(default, rename = "createdAt")]
+    pub created_at: u64,
+    #[serde(default, rename = "updatedAt")]
+    pub updated_at: u64,
+}
+
+/// 拉取当前账号云端「待你确认」的主动建议列表（含手机/网页已批准待执行的条目）。
+pub fn teamups_proactive_plans() -> Result<Vec<TeamupsProactivePlan>> {
+    let body = request_json(reqwest::Method::GET, "/api/v1/doctor/proactive-plans", None)?;
+    let raw = body
+        .get("plans")
+        .cloned()
+        .unwrap_or_else(|| Value::Array(vec![]));
+    Ok(serde_json::from_value(raw).unwrap_or_default())
+}
+
+/// 桌面巡检出「待你确认」建议后同步上传到云端，供手机和网页查看审批。
+pub fn teamups_upsert_proactive_plan(plan: &TeamupsProactivePlan) -> Result<TeamupsProactivePlan> {
+    let mut payload = plan.clone();
+    if payload.client_id.trim().is_empty() {
+        payload.client_id = super::teamups_channel::channel_client_id();
+    }
+    if payload.client_name.trim().is_empty() {
+        payload.client_name = super::teamups_channel::computer_name();
+    }
+    let body = request_json(
+        reqwest::Method::POST,
+        "/api/v1/doctor/proactive-plans",
+        Some(serde_json::to_value(&payload)?),
+    )?;
+    let saved = body.get("plan").cloned().unwrap_or(Value::Null);
+    serde_json::from_value(saved).context("invalid proactive plan response")
+}
+
+/// 同步某条建议的审批/派发状态（approve | reject | dispatched）。
+pub fn teamups_decide_proactive_plan(
+    plan_id: &str,
+    proposal_id: &str,
+    action: &str,
+) -> Result<TeamupsProactivePlan> {
+    let plan_id = clip(plan_id, 120);
+    let proposal_id = clip(proposal_id, 80);
+    let action = clip(action, 24);
+    if plan_id.is_empty() || proposal_id.is_empty() || action.is_empty() {
+        bail!("缺少待确认建议的参数。");
+    }
+    let body = request_json(
+        reqwest::Method::POST,
+        &format!("/api/v1/doctor/proactive-plans/{plan_id}/decide"),
+        Some(json!({
+            "proposalId": proposal_id,
+            "action": action,
+        })),
+    )?;
+    let saved = body.get("plan").cloned().unwrap_or(Value::Null);
+    serde_json::from_value(saved).context("invalid proactive plan decide response")
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_http_date_ms;

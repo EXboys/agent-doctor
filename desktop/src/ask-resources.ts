@@ -776,7 +776,7 @@ export class AskResourcesController {
         id: skill.skill_id,
         title,
         description: card.description || skill.skill_id,
-        badge: "Skill",
+        badge: t("chat.resBadgeSkill"),
         meta,
         tone: "skill",
         active: this.hasMention("skill", skill.skill_id),
@@ -814,7 +814,7 @@ export class AskResourcesController {
 
     for (const server of mcps) {
       const title = mcpChipLabel(server);
-      const badge = server.is_browser ? "Browser" : "MCP";
+      const badge = server.is_browser ? t("chat.resBadgeBrowser") : t("chat.resBadgeTool");
       const meta = server.healthy ? "" : server.issue || t("chat.resourcesUnhealthy");
       targets.mcpListEl.appendChild(
         this.buildResourceRow({
@@ -898,7 +898,7 @@ export class AskResourcesController {
           id: skill.skill_id,
           title,
           description: card.description || skill.skill_id,
-          badge: "Skill",
+          badge: t("chat.resBadgeSkill"),
           meta,
           tone: "skill",
           active: this.hasMention("skill", skill.skill_id),
@@ -914,7 +914,7 @@ export class AskResourcesController {
 
     for (const server of mcps) {
       const title = mcpChipLabel(server);
-      const badge = server.is_browser ? "Browser" : "MCP";
+      const badge = server.is_browser ? t("chat.resBadgeBrowser") : t("chat.resBadgeTool");
       const meta = server.healthy ? "" : server.issue || t("chat.resourcesUnhealthy");
       this.dom.mcpListEl.appendChild(
         this.buildResourceRow({

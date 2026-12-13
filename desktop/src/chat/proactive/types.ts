@@ -57,12 +57,26 @@ export type TaskSpec = {
   sourcePlanId?: string;
 };
 
+export type ProposalRiskLevel = "low" | "medium" | "high";
+
 export type TaskProposal = {
   proposalId: string;
   title: string;
   reason: string;
   permission: TaskPermission;
   toTask: Omit<TaskSpec, "id" | "schedule">;
+  /** Plain-language expected value / benefit if the user approves this action. */
+  expectedValue?: string;
+  /** Risk tier for fast human judgment (low / medium / high). */
+  riskLevel?: ProposalRiskLevel;
+  /** Plain-language risk & reversibility note (e.g. "不改原文件" / "修改前自动备份，可还原"). */
+  riskNote?: string;
+  /** One-line summary of a ready-to-adopt draft prepared during the proactive scan. */
+  draftSummary?: string;
+  /** Full draft content (report / patch / checklist / rewrite) ready for one-click adoption. */
+  draftContent?: string;
+  /** Short verification note (e.g. "已核对最近改动"). */
+  draftCheck?: string;
 };
 
 export type DailyPlanStatus = "pending" | "decided" | "expired";

@@ -3,6 +3,10 @@
  * Expired plans are cleaned lazily on read and never auto-executed.
  */
 
+import {
+  teamupsDecideProactivePlan,
+  teamupsUpsertProactivePlan,
+} from "../../ipc";
 import { expirePlanIfNeeded } from "./plan";
 import type { DailyPlan } from "./types";
 
@@ -42,8 +46,66 @@ function writeAll(map: StoredPlans): void {
 
 export function savePendingPlan(channelKey: string, plan: DailyPlan): void {
   const all = readAll();
-  all[normalizeKey(channelKey)] = plan;
+  const normalized = normalizeKey(channelKey);
+  all[normalized] = plan;
   writeAll(all);
+  if (plan.status === "pending" && plan.proposals.length > 0) {
+    const firstRuntime = plan.proposals.find((p) => p.toTask.target.runtime)?.toTask.target.runtime ?? "";
+    void teamupsUpsertProactivePlan({
+      id: plan.planId,
+      chat: normalized,
+      date: plan.date,
+      projectName: plan.projectName ?? "",
+      runtime: firstRuntime,
+      clientId: plan.clientId ?? "",
+      clientName: plan.computerName ?? "",
+      proposals: plan.proposals.map((p) => ({
+        proposalId: p.proposalId,
+        title: p.title,
+        reason: p.reason,
+        permission: p.permission,
+        prompt: p.toTask.prompt,
+        ...(p.expectedValue ? { expectedValue: p.expectedValue } : {}),
+        ...(p.riskLevel ? { riskLevel: p.riskLevel } : {}),
+        ...(p.riskNote ? { riskNote: p.riskNote } : {}),
+        ...(p.draftSummary ? { draftSummary: p.draftSummary } : {}),
+        ...(p.draftContent ? { draftContent: p.draftContent } : {}),
+        ...(p.draftCheck ? { draftCheck: p.draftCheck } : {}),
+        status: "pending",
+      })),
+    }).catch(() => {
+      /* Offline or signed out — local plan stays intact. */
+    });
+  }
+}
+
+export function syncProposalDecisionToCloud(
+  planId: string,
+  proposalId: string,
+  action: "approve" | "reject" | "dispatched",
+): void {
+  if (!planId || !proposalId) return;
+  void teamupsDecideProactivePlan(planId, proposalId, action).catch(() => {
+    /* Non-fatal if offline or signed out. */
+  });
+}
+
+export function removeProposalFromPendingPlan(planId: string, proposalId: string): boolean {
+  const all = readAll();
+  let changed = false;
+  for (const [k, plan] of Object.entries(all)) {
+    if (plan.planId !== planId) continue;
+    const next = plan.proposals.filter((p) => p.proposalId !== proposalId);
+    if (next.length === plan.proposals.length) continue;
+    changed = true;
+    if (next.length === 0) {
+      delete all[k];
+    } else {
+      all[k] = { ...plan, proposals: next };
+    }
+  }
+  if (changed) writeAll(all);
+  return changed;
 }
 
 /** Return the active pending plan for `channelKey` (falling back to the latest pending plan). */

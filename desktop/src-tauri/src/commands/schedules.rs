@@ -3,9 +3,11 @@
 
 use agent_doctor_core::{
     check_and_record_gate, open_settings_store, teamups_computers, teamups_create_schedule,
-    teamups_delete_schedule, teamups_run_schedule, teamups_schedules,
-    teamups_server_clock_offset_ms, teamups_update_schedule, ChangeSignal, GateKind,
-    TeamupsComputer, TeamupsRunOutcome, TeamupsSchedule, TeamupsScheduleInput,
+    teamups_decide_proactive_plan, teamups_delete_schedule, teamups_proactive_plans,
+    teamups_run_schedule, teamups_schedules, teamups_server_clock_offset_ms,
+    teamups_update_schedule, teamups_upsert_proactive_plan, ChangeSignal, GateKind,
+    TeamupsComputer, TeamupsProactivePlan, TeamupsRunOutcome, TeamupsSchedule,
+    TeamupsScheduleInput,
 };
 
 #[tauri::command]
@@ -83,6 +85,38 @@ pub async fn teamups_toggle_schedule_command(
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn teamups_proactive_plans_command() -> Result<Vec<TeamupsProactivePlan>, String> {
+    tauri::async_runtime::spawn_blocking(teamups_proactive_plans)
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn teamups_upsert_proactive_plan_command(
+    plan: TeamupsProactivePlan,
+) -> Result<TeamupsProactivePlan, String> {
+    tauri::async_runtime::spawn_blocking(move || teamups_upsert_proactive_plan(&plan))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn teamups_decide_proactive_plan_command(
+    plan_id: String,
+    proposal_id: String,
+    action: String,
+) -> Result<TeamupsProactivePlan, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        teamups_decide_proactive_plan(&plan_id, &proposal_id, &action)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
 }
 
 /// Layer 2 (Gate): zero-token local workspace/git fingerprint check before running a schedule.

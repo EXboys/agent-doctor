@@ -4,9 +4,9 @@
  * and calls back with approved TaskSpecs when the user confirms.
  */
 
-import { t } from "../../i18n";
+import { getLocale, t } from "../../i18n";
 import { commitRejectedProposals } from "./memory-store";
-import { applyPlanDecision, approvedProposalsToTasks } from "./plan";
+import { applyPlanDecision, approvedProposalsToTasks, resolveProposalRisk } from "./plan";
 import { clearPendingPlan, listPendingPlans } from "./plan-store";
 import type { DailyPlan, TaskProposal, TaskSpec } from "./types";
 
@@ -126,8 +126,40 @@ function renderOnePlan(plan: DailyPlan, deps: PlanCardDeps, repaint: () => void)
       proposal.permission === "write_with_backup"
         ? t("chat.proactivePlanWriteBackup")
         : t("chat.proactivePlanReadonly");
-    top.append(name, perm);
+    const zh = getLocale() !== "en";
+    const risk = resolveProposalRisk(proposal, zh);
+    const badges = document.createElement("span");
+    badges.className = "chat-proactive-plan-badges";
+    const riskBadge = document.createElement("span");
+    riskBadge.className = `chat-proactive-plan-risk is-${risk.level}`;
+    riskBadge.textContent = risk.label;
+    badges.append(riskBadge, perm);
+    if (proposal.draftContent || proposal.draftSummary) {
+      const draftPill = document.createElement("span");
+      draftPill.className = "chat-proactive-plan-draft-badge";
+      draftPill.textContent = zh ? "草稿已备好" : "Draft ready";
+      badges.append(draftPill);
+    }
+    top.append(name, badges);
     copy.append(top);
+
+    const valueText =
+      proposal.expectedValue?.trim() ||
+      (proposal.draftSummary?.trim()
+        ? proposal.draftSummary.trim()
+        : detail
+          ? zh
+            ? `解决「${displayTitle}」，减少后续返工与排查成本`
+            : `Resolves "${displayTitle}" and prevents follow-up rework`
+          : zh
+            ? "推进当前项目里的未闭环事项"
+            : "Closes an open loop in this project");
+    const val = document.createElement("span");
+    val.className = "chat-proactive-plan-value";
+    const valTag = document.createElement("strong");
+    valTag.textContent = zh ? "价值" : "Value";
+    val.append(valTag, document.createTextNode(valueText));
+    copy.append(val);
 
     if (detail) {
       const reason = document.createElement("span");

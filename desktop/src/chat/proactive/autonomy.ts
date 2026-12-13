@@ -13,6 +13,16 @@ import type { QuietHoursPref } from "./types";
 
 export type AutonomyTriggerKind = "daily_first_active" | "workspace_changes";
 
+export type AutonomyPreset = "quiet" | "daily" | "watchful";
+
+/**
+ * Graduated trust ladder:
+ * - `propose_only`: strictly read-only suggestions; executes only after confirmation.
+ * - `draft_ready`: prepares complete, ready-to-adopt drafts for low-risk items during the scan
+ *   without touching workspace files until the user clicks Adopt.
+ */
+export type AutonomyTrustLevel = "propose_only" | "draft_ready";
+
 export type AutonomyCharter = {
   /** How the assistant understands attention, unfinished work, and context. */
   worldview: string[];
@@ -25,6 +35,8 @@ export type AutonomyCharter = {
 export type AutonomyConfig = {
   /** Default false: user opts in explicitly. */
   enabled: boolean;
+  /** Graduated trust level: propose only vs prepare ready-to-adopt drafts. */
+  trustLevel: AutonomyTrustLevel;
   /** Structured three-layer operating charter injected into proactive runs. */
   charter: AutonomyCharter;
   /** Optional plain-language personal preference (e.g. "周末别打扰我"). */
@@ -115,6 +127,7 @@ export function defaultCharterForLocale(locale: "zh" | "en" = "zh"): AutonomyCha
 export function defaultAutonomyConfig(locale: "zh" | "en" = "zh"): AutonomyConfig {
   return {
     enabled: false,
+    trustLevel: "propose_only",
     charter: defaultCharterForLocale(locale),
     customNote: "",
     triggers: {
@@ -126,6 +139,34 @@ export function defaultAutonomyConfig(locale: "zh" | "en" = "zh"): AutonomyConfi
       startHhmm: "22:00",
       endHhmm: "08:00",
     },
+  };
+}
+
+/** Map trigger flags to one of the three beginner-friendly autonomy presets. */
+export function detectAutonomyPreset(config: AutonomyConfig): AutonomyPreset {
+  if (!config.triggers.dailyFirstActive && !config.triggers.workspaceChanges) {
+    return "quiet";
+  }
+  if (config.triggers.workspaceChanges) {
+    return "watchful";
+  }
+  return "daily";
+}
+
+/** Apply a beginner-friendly preset without overwriting the user's charter or note. */
+export function applyAutonomyPreset(
+  config: AutonomyConfig,
+  preset: AutonomyPreset,
+): AutonomyConfig {
+  const triggers =
+    preset === "quiet"
+      ? { dailyFirstActive: false, workspaceChanges: false }
+      : preset === "daily"
+        ? { dailyFirstActive: true, workspaceChanges: false }
+        : { dailyFirstActive: true, workspaceChanges: true };
+  return {
+    ...config,
+    triggers,
   };
 }
 
@@ -170,6 +211,7 @@ export function loadAutonomyConfig(locale: "zh" | "en" = "zh"): AutonomyConfig {
 
     return {
       enabled: parsed.enabled === true,
+      trustLevel: parsed.trustLevel === "draft_ready" ? "draft_ready" : "propose_only",
       charter,
       customNote: typeof parsed.customNote === "string" ? parsed.customNote : "",
       triggers: {

@@ -20,7 +20,7 @@
         <div class="chat-resources-panel-inner">
           <div class="chat-resources-panel-head" data-tauri-drag-region="deep">
             <div class="chat-resources-panel-titles">
-              <strong data-i18n="chat.resourcesPanelTitle">Skills / MCP</strong>
+              <strong data-i18n="chat.resourcesPanelTitle">技能 / 工具</strong>
               <span id="chat-resources-count" class="chat-resources-count">—</span>
             </div>
             <div class="chat-resources-actions">
@@ -31,8 +31,8 @@
 
           <div class="chat-res-tabs" id="chat-resources-tabs" role="tablist">
             <button type="button" class="chat-res-tab is-active" data-res-tab="all" role="tab" aria-selected="true" data-i18n="chat.resourcesTabAll">全部</button>
-            <button type="button" class="chat-res-tab" data-res-tab="skills" role="tab" aria-selected="false" data-i18n="chat.resourcesTabSkills">Skills</button>
-            <button type="button" class="chat-res-tab" data-res-tab="mcp" role="tab" aria-selected="false" data-i18n="chat.resourcesTabMcp">MCP</button>
+            <button type="button" class="chat-res-tab" data-res-tab="skills" role="tab" aria-selected="false" data-i18n="chat.resourcesTabSkills">技能</button>
+            <button type="button" class="chat-res-tab" data-res-tab="mcp" role="tab" aria-selected="false" data-i18n="chat.resourcesTabMcp">工具</button>
           </div>
 
           <label class="chat-res-search">
@@ -62,16 +62,16 @@
 
           <div class="chat-res-scroll">
             <section class="chat-resources-section" data-res-section="skills">
-              <h3 data-i18n="chat.skillsTitle">Skills</h3>
+              <h3 data-i18n="chat.skillsTitle">技能</h3>
               <div id="chat-skills-list" class="chat-res-list" role="list"></div>
-              <p id="chat-skills-empty" class="chat-resources-empty" hidden data-i18n="chat.skillsEmpty">当前 runtime 暂无已挂载 skill</p>
+              <p id="chat-skills-empty" class="chat-resources-empty" hidden data-i18n="chat.skillsEmpty">当前助手还没有可用技能</p>
             </section>
             <section class="chat-resources-section" data-res-section="mcp">
-              <h3 data-i18n="chat.mcpTitle">MCP</h3>
+              <h3 data-i18n="chat.mcpTitle">工具</h3>
               <div id="chat-mcp-list" class="chat-res-list" role="list"></div>
-              <p id="chat-mcp-empty" class="chat-resources-empty" hidden data-i18n="chat.mcpEmpty">当前 runtime 暂无 MCP</p>
+              <p id="chat-mcp-empty" class="chat-resources-empty" hidden data-i18n="chat.mcpEmpty">当前助手还没有工具</p>
             </section>
-            <p class="chat-resources-hint" data-i18n="chat.resourcesHint">点击加入本轮优先；完整 CLI 用「打开终端」。</p>
+            <p class="chat-resources-hint" data-i18n="chat.resourcesHint">点击加入本轮优先；完整交互用「打开原生」。</p>
           </div>
         </div>
       </aside>
@@ -781,7 +781,7 @@
                 </div>
                 <div class="chat-autonomy-actions">
                   <button type="button" id="chat-autonomy-config-btn" class="chat-autonomy-config-btn" aria-expanded="false">
-                    <span data-i18n="chat.autonomyPrinciplesBtn">主动原则</span>
+                    <span data-i18n="chat.autonomyPrinciplesBtn">设置</span>
                     <svg class="chat-autonomy-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
                       <path d="M2.5 4.5L6 8l3.5-3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
                     </svg>
@@ -801,43 +801,76 @@
                   <ul id="chat-autonomy-log-list" class="chat-autonomy-log-list" hidden></ul>
                 </div>
                 <div class="chat-autonomy-section">
-                  <h4 class="chat-autonomy-group-title" data-i18n="chat.autonomyWhenTitle">何时主动看看</h4>
-                  <div class="chat-autonomy-triggers-row">
-                    <label class="chat-autonomy-check">
-                      <input type="checkbox" id="chat-autonomy-trigger-daily" />
-                      <span data-i18n="chat.autonomyTriggerDaily">每天首次打开时，先帮你看看今天最值得做什么</span>
-                    </label>
-                    <label class="chat-autonomy-check">
-                      <input type="checkbox" id="chat-autonomy-trigger-workspace" />
-                      <span data-i18n="chat.autonomyTriggerWorkspace">当前项目有未收尾的改动时，提醒你收尾或检查风险</span>
-                    </label>
-                    <label class="chat-autonomy-check">
-                      <input type="checkbox" id="chat-autonomy-quiet" />
-                      <span data-i18n="chat.autonomyQuietHours">夜间静默（22:00 – 08:00 不主动打扰）</span>
-                    </label>
+                  <h4 class="chat-autonomy-group-title" data-i18n="chat.autonomyStyleTitle">提醒方式</h4>
+                  <div id="chat-autonomy-presets" class="chat-autonomy-presets" role="radiogroup" aria-label="提醒方式">
+                    <button type="button" class="chat-autonomy-preset" data-autonomy-preset="quiet" role="radio" aria-checked="false">
+                      <strong data-i18n="chat.autonomyPresetQuiet">安静模式</strong>
+                      <span data-i18n="chat.autonomyPresetQuietDesc">平时不打扰，只在你点「帮我看看」或按排期时运行。</span>
+                    </button>
+                    <button type="button" class="chat-autonomy-preset" data-autonomy-preset="daily" role="radio" aria-checked="false">
+                      <strong data-i18n="chat.autonomyPresetDaily">日常搭档</strong>
+                      <span data-i18n="chat.autonomyPresetDailyDesc">每天首次打开帮你看一次今日待办，夜间保持安静。</span>
+                    </button>
+                    <button type="button" class="chat-autonomy-preset" data-autonomy-preset="watchful" role="radio" aria-checked="false">
+                      <strong data-i18n="chat.autonomyPresetWatchful">盯紧项目</strong>
+                      <span data-i18n="chat.autonomyPresetWatchfulDesc">每天看一次，项目有未收尾改动时也主动提醒你。</span>
+                    </button>
                   </div>
-                </div>
-                <div class="chat-autonomy-charter-list">
-                  <div class="chat-autonomy-charter-box">
-                    <div class="chat-autonomy-charter-head">
-                      <h4 class="chat-autonomy-group-title" data-i18n="chat.autonomyWorldviewTitle">一、世界观（每行一条）</h4>
-                    </div>
-                    <textarea id="chat-autonomy-worldview" class="chat-autonomy-textarea" rows="3"></textarea>
-                  </div>
-                  <div class="chat-autonomy-charter-box">
-                    <div class="chat-autonomy-charter-head">
-                      <h4 class="chat-autonomy-group-title" data-i18n="chat.autonomyValuesTitle">二、价值观（每行一条）</h4>
-                    </div>
-                    <textarea id="chat-autonomy-values" class="chat-autonomy-textarea" rows="4"></textarea>
-                  </div>
-                  <div class="chat-autonomy-charter-box">
-                    <div class="chat-autonomy-charter-head">
-                      <h4 class="chat-autonomy-group-title" data-i18n="chat.autonomyConductTitle">三、行为准则（每行一条）</h4>
-                    </div>
-                    <textarea id="chat-autonomy-conduct" class="chat-autonomy-textarea" rows="4"></textarea>
+                  <h4 class="chat-autonomy-group-title">出手方式</h4>
+                  <div id="chat-autonomy-trust" class="chat-autonomy-presets" role="radiogroup" aria-label="出手方式">
+                    <button type="button" class="chat-autonomy-preset" data-autonomy-trust="propose_only" role="radio" aria-checked="true">
+                      <strong>只提建议</strong>
+                      <span>巡检只看情况并给出 1～3 条建议，点确认后再开始做。</span>
+                    </button>
+                    <button type="button" class="chat-autonomy-preset" data-autonomy-trust="draft_ready" role="radio" aria-checked="false">
+                      <strong>先备草稿，一键采纳</strong>
+                      <span>低风险事项先做好草稿并核对，不改原文件，放进「待你确认」等你采纳。</span>
+                    </button>
                   </div>
                   <input type="text" id="chat-autonomy-note" class="chat-autonomy-input" data-i18n-placeholder="chat.autonomyNotePlaceholder" placeholder="补充你的个人偏好，例如：周末别找我、重点盯发布前风险" />
                 </div>
+                <details id="chat-autonomy-advanced" class="chat-autonomy-advanced">
+                  <summary class="chat-autonomy-advanced-summary" data-i18n="chat.autonomyAdvancedTitle">高级设置：触发细节与判断原则</summary>
+                  <div class="chat-autonomy-advanced-body">
+                    <div class="chat-autonomy-section">
+                      <h4 class="chat-autonomy-group-title" data-i18n="chat.autonomyWhenTitle">何时主动看看</h4>
+                      <div class="chat-autonomy-triggers-row">
+                        <label class="chat-autonomy-check">
+                          <input type="checkbox" id="chat-autonomy-trigger-daily" />
+                          <span data-i18n="chat.autonomyTriggerDaily">每天首次打开时，先帮你看看今天最值得做什么</span>
+                        </label>
+                        <label class="chat-autonomy-check">
+                          <input type="checkbox" id="chat-autonomy-trigger-workspace" />
+                          <span data-i18n="chat.autonomyTriggerWorkspace">当前项目有未收尾的改动时，提醒你收尾或检查风险</span>
+                        </label>
+                        <label class="chat-autonomy-check">
+                          <input type="checkbox" id="chat-autonomy-quiet" />
+                          <span data-i18n="chat.autonomyQuietHours">夜间静默（22:00 – 08:00 不主动打扰）</span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="chat-autonomy-charter-list">
+                      <div class="chat-autonomy-charter-box">
+                        <div class="chat-autonomy-charter-head">
+                          <h4 class="chat-autonomy-group-title" data-i18n="chat.autonomyWorldviewTitle">一、世界观（每行一条）</h4>
+                        </div>
+                        <textarea id="chat-autonomy-worldview" class="chat-autonomy-textarea" rows="3"></textarea>
+                      </div>
+                      <div class="chat-autonomy-charter-box">
+                        <div class="chat-autonomy-charter-head">
+                          <h4 class="chat-autonomy-group-title" data-i18n="chat.autonomyValuesTitle">二、价值观（每行一条）</h4>
+                        </div>
+                        <textarea id="chat-autonomy-values" class="chat-autonomy-textarea" rows="4"></textarea>
+                      </div>
+                      <div class="chat-autonomy-charter-box">
+                        <div class="chat-autonomy-charter-head">
+                          <h4 class="chat-autonomy-group-title" data-i18n="chat.autonomyConductTitle">三、行为准则（每行一条）</h4>
+                        </div>
+                        <textarea id="chat-autonomy-conduct" class="chat-autonomy-textarea" rows="4"></textarea>
+                      </div>
+                    </div>
+                  </div>
+                </details>
                 <div class="chat-autonomy-panel-foot">
                   <span class="chat-autonomy-guard-note" data-i18n="chat.autonomyGuardNote">主动巡检始终只读；你点「开始做」之前不会修改文件。</span>
                   <div class="chat-autonomy-panel-btns">
@@ -1182,6 +1215,12 @@
         </div>
 
         <footer class="chat-composer">
+          <div id="chat-proactive-toast" class="chat-proactive-toast" hidden role="status" aria-live="polite">
+            <span class="chat-proactive-toast-dot" aria-hidden="true"></span>
+            <span id="chat-proactive-toast-text" class="chat-proactive-toast-text"></span>
+            <button type="button" id="chat-proactive-toast-open" class="chat-proactive-toast-open" data-i18n="chat.proactiveToastOpen">去看看</button>
+            <button type="button" id="chat-proactive-toast-dismiss" class="chat-proactive-toast-dismiss" data-i18n="chat.proactiveToastDismiss">先不管</button>
+          </div>
           <div id="chat-hands-notice" class="chat-hands-notice" hidden></div>
           <div id="chat-decision-dock" class="chat-decision-dock" hidden role="region" aria-live="assertive">
             <div class="chat-decision-dock-body">

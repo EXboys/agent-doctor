@@ -318,7 +318,7 @@ export function bootChat(): void {
       });
       return result === "started" || result === "queued";
     },
-    dispatchOneShotTask: async ({ prompt, projectName, runtime }) => {
+    dispatchOneShotTask: async ({ prompt, projectName, runtime, permission }) => {
       const store = chatState.store;
       if (!store) return null;
       const doc = chatState.workspaceDoc;
@@ -341,6 +341,7 @@ export function bootChat(): void {
           text: prompt,
           attachments: [],
           mentions: [],
+          ...(permission ? { proactivePermission: permission } : {}),
         },
       });
       return result === "started" || result === "queued" ? session.id : null;

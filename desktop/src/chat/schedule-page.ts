@@ -15,7 +15,9 @@ import {
   teamupsClockOffsetMs,
   teamupsComputers,
   teamupsCreateSchedule,
+  teamupsDecideProactivePlan,
   teamupsDeleteSchedule,
+  teamupsProactivePlans,
   teamupsRunSchedule,
   teamupsSchedules,
   teamupsUpdateSchedule,
@@ -56,8 +58,11 @@ import {
 } from "./schedule-flow";
 import {
   appendAutonomyCheck,
+  applyAutonomyPreset,
+  buildAutonomyPrinciplesPrompt,
   decideAutoTrigger,
   defaultCharterForLocale,
+  detectAutonomyPreset,
   formatAutonomyCheckSentence,
   loadAutonomyConfig,
   loadAutonomyLog,
@@ -67,15 +72,30 @@ import {
   saveAutonomyLog,
   saveAutonomyState,
   type AutonomyCheckEntry,
+  type AutonomyPreset,
 } from "./proactive/autonomy";
+import { proactiveMemoryPromptSection } from "./proactive/memory";
+import { readProactiveLog } from "./proactive/memory-store";
+import { buildProactivePrompt } from "./proactive/runner";
 import {
   deleteScheduleBinding,
   getScheduleBinding,
   saveScheduleBinding,
 } from "./proactive/schedule-bindings";
-import { applyPlanDecision, approvedProposalsToTasks, parseDailyPlanReply } from "./proactive/plan";
-import { clearPendingPlan, listPendingPlans, savePendingPlan } from "./proactive/plan-store";
-import type { DailyPlan, TaskProposal } from "./proactive/types";
+import {
+  applyPlanDecision,
+  approvedProposalsToTasks,
+  parseDailyPlanReply,
+  resolveProposalRisk,
+} from "./proactive/plan";
+import {
+  clearPendingPlan,
+  listPendingPlans,
+  removeProposalFromPendingPlan,
+  savePendingPlan,
+  syncProposalDecisionToCloud,
+} from "./proactive/plan-store";
+import type { DailyPlan, TaskPermission, TaskProposal, TaskSpec } from "./proactive/types";
 import { paintPendingPlans, type PlanCardDeps } from "./proactive/ui-plan-card";
 import { sessionWorkspaceName } from "./session-workspace";
 import type { ChatSession } from "./types";
@@ -97,6 +117,7 @@ type Deps = {
     prompt: string;
     projectName: string;
     runtime: string;
+    permission?: TaskPermission;
   }) => Promise<string | null>;
 };
 
@@ -1903,6 +1924,48 @@ function paintHint(hint: HTMLElement | null, kind: "count" | "text" | "dot" | ""
   hint.textContent = text;
 }
 
+let localPlanSessionId: string | null = null;
+let dismissedToastPlanKey = "";
+let notifiedSystemPlanKey = "";
+
+function paintProactiveToast(pending: DailyPlan[], count: number): void {
+  const toast = document.querySelector<HTMLElement>("#chat-proactive-toast");
+  const textEl = document.querySelector<HTMLElement>("#chat-proactive-toast-text");
+  const planKey = pending.map((p) => p.planId).join(",");
+
+  if (count > 0 && planKey && planKey !== notifiedSystemPlanKey) {
+    notifiedSystemPlanKey = planKey;
+    if (
+      typeof document !== "undefined" &&
+      document.hidden &&
+      typeof Notification !== "undefined" &&
+      Notification.permission === "granted"
+    ) {
+      try {
+        const notice = new Notification(t("chat.autonomyTitle"), {
+          body: t("chat.proactiveToastReady", { count: String(count) }),
+        });
+        notice.onclick = () => {
+          window.focus();
+          openSchedule();
+          notice.close();
+        };
+      } catch {
+        /* ignore platform notification errors */
+      }
+    }
+  }
+
+  if (!toast || !textEl) return;
+  const shouldShow =
+    count > 0 && !isSchedulePageOpen() && Boolean(planKey) && planKey !== dismissedToastPlanKey;
+  toast.hidden = !shouldShow;
+  if (shouldShow) {
+    toast.dataset.planKey = planKey;
+    textEl.textContent = t("chat.proactiveToastReady", { count: String(count) });
+  }
+}
+
 function paintScheduleHint(): void {
   const button = openEl();
   const pending = listPendingPlans();
@@ -1948,11 +2011,17 @@ function paintScheduleHint(): void {
     }
     paintHint(hint, count > 0 ? "count" : "dot", count > 0 ? String(count) : "");
   });
+  paintProactiveToast(pending, count);
 }
 
 function dailyPlanSession(): ChatSession | undefined {
   const schedule = schedulesCache.find(isDailyPlanSchedule);
-  return schedule ? findScheduleSession(schedule) : undefined;
+  const remote = schedule ? findScheduleSession(schedule) : undefined;
+  if (remote) return remote;
+  if (localPlanSessionId) {
+    return deps.sessions().find((item) => item.id === localPlanSessionId);
+  }
+  return undefined;
 }
 
 function dailyPlanWaitingChoice(): boolean {
@@ -1969,8 +2038,13 @@ function openDailyPlanRun(): void {
 function recoverFinishedPlan(): void {
   if (listPendingPlans().length > 0) return;
   const schedule = schedulesCache.find(isDailyPlanSchedule);
-  const session = schedule ? findScheduleSession(schedule) : undefined;
-  if (!schedule || !session) return;
+  const remoteSession = schedule ? findScheduleSession(schedule) : undefined;
+  const localSession =
+    !remoteSession && localPlanSessionId
+      ? deps.sessions().find((item) => item.id === localPlanSessionId)
+      : undefined;
+  const session = remoteSession ?? localSession;
+  if (!session) return;
   if (isChatRunning(session.id) || channelSessionWaiting(session.id)) return;
   const last = [...session.messages]
     .reverse()
@@ -1985,8 +2059,8 @@ function recoverFinishedPlan(): void {
   const plan = parseDailyPlanReply({
     rawReply: last.content,
     planId: `plan-recover-${session.id}`,
-    clientId: schedule.client_id,
-    computerName: schedule.client_name,
+    clientId: schedule?.client_id ?? ownClientId,
+    computerName: schedule?.client_name ?? ownComputerName,
     projectName: session.workspaceName?.trim() || null,
     runtime: session.runtime ?? null,
     now: new Date(),
@@ -2000,7 +2074,10 @@ function recoverFinishedPlan(): void {
     if (!planAskBusy && !planAskNote) planAskNote = t("chat.proactivePlanAskEmpty");
     return;
   }
-  savePendingPlan(schedule.chat || `sched-${schedule.id}`, plan);
+  const channelKey = remoteSession && schedule
+    ? schedule.chat || `sched-${schedule.id}`
+    : "local-daily-plan";
+  savePendingPlan(channelKey, plan);
   planAskNote = "";
 }
 
@@ -2695,6 +2772,11 @@ function paintScheduleDrawer(): void {
 
     const chips = document.createElement("div");
     chips.className = "chat-schedule-drawer-chips";
+    const risk = resolveProposalRisk(proposal, zh);
+    const riskChip = document.createElement("span");
+    riskChip.className = `chat-proactive-plan-risk is-${risk.level}`;
+    riskChip.textContent = risk.label;
+    chips.append(riskChip);
     const permChip = document.createElement("span");
     permChip.className = `chat-proactive-plan-perm is-${proposal.permission}`;
     permChip.textContent =
@@ -2702,6 +2784,19 @@ function paintScheduleDrawer(): void {
         ? t("chat.proactivePlanWriteBackup")
         : t("chat.proactivePlanReadonly");
     chips.append(permChip);
+    const hasDraft = Boolean(proposal.draftContent || proposal.draftSummary);
+    if (hasDraft) {
+      const draftChip = document.createElement("span");
+      draftChip.className = "chat-proactive-plan-draft-badge";
+      draftChip.textContent = zh ? "草稿已备好" : "Draft ready";
+      chips.append(draftChip);
+    }
+    if (proposal.draftCheck) {
+      const checkChip = document.createElement("span");
+      checkChip.className = "chat-schedule-drawer-chip";
+      checkChip.textContent = proposal.draftCheck;
+      chips.append(checkChip);
+    }
     for (const label of [
       plan.date || "",
       plan.projectName?.trim() || "",
@@ -2715,6 +2810,30 @@ function paintScheduleDrawer(): void {
 
     body.append(heading, chips);
 
+    const assessBox = document.createElement("div");
+    assessBox.className = `chat-schedule-drawer-assess is-${risk.level}`;
+    const valueRow = document.createElement("div");
+    valueRow.className = "chat-schedule-drawer-assess-row";
+    const valueKey = document.createElement("strong");
+    valueKey.textContent = zh ? "预期价值" : "Value";
+    const valueVal = document.createElement("span");
+    valueVal.textContent =
+      proposal.expectedValue?.trim() ||
+      proposal.reason?.trim() ||
+      (zh ? "帮助推进当前项目里的未闭环事项。" : "Helps close an open loop in this project.");
+    valueRow.append(valueKey, valueVal);
+
+    const riskRow = document.createElement("div");
+    riskRow.className = "chat-schedule-drawer-assess-row";
+    const riskKey = document.createElement("strong");
+    riskKey.textContent = zh ? "风险与退路" : "Risk & rollback";
+    const riskVal = document.createElement("span");
+    riskVal.textContent = `${risk.label} · ${risk.note}`;
+    riskRow.append(riskKey, riskVal);
+
+    assessBox.append(valueRow, riskRow);
+    body.append(assessBox);
+
     const reasonText = (proposal.reason || "").trim();
     if (reasonText) {
       const sec = document.createElement("h4");
@@ -2724,6 +2843,27 @@ function paintScheduleDrawer(): void {
       p.className = "chat-schedule-drawer-prompt";
       p.textContent = reasonText;
       body.append(sec, p);
+    }
+
+    if (hasDraft) {
+      const draftHead = document.createElement("h4");
+      draftHead.className = "chat-schedule-drawer-section";
+      draftHead.textContent = zh ? "已准备好的草稿（未改动原文件）" : "Ready draft (workspace untouched)";
+      const draftBox = document.createElement("div");
+      draftBox.className = "chat-schedule-drawer-draft";
+      if (proposal.draftSummary) {
+        const sum = document.createElement("p");
+        sum.className = "chat-schedule-drawer-draft-summary";
+        sum.textContent = proposal.draftSummary;
+        draftBox.append(sum);
+      }
+      if (proposal.draftContent) {
+        const pre = document.createElement("pre");
+        pre.className = "chat-schedule-drawer-draft-body";
+        pre.textContent = proposal.draftContent;
+        draftBox.append(pre);
+      }
+      body.append(draftHead, draftBox);
     }
 
     const taskPrompt = (proposal.toTask?.prompt || "").trim();
@@ -2742,7 +2882,13 @@ function paintScheduleDrawer(): void {
     const startOneBtn = document.createElement("button");
     startOneBtn.type = "button";
     startOneBtn.className = "chat-schedules-primary";
-    startOneBtn.textContent = zh ? "开始做这一项" : "Run this item";
+    startOneBtn.textContent = hasDraft
+      ? zh
+        ? "一键采纳"
+        : "Adopt draft"
+      : zh
+        ? "开始做这一项"
+        : "Run this item";
     startOneBtn.addEventListener("click", () => {
       const now = new Date();
       const applied = applyPlanDecision(plan, {
@@ -2754,17 +2900,48 @@ function paintScheduleDrawer(): void {
       });
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
       const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-      const tasks = approvedProposalsToTasks(applied.plan, tz, hhmm);
+      const tasks = approvedProposalsToTasks(applied.plan, tz, hhmm).map((task) =>
+        proposal.draftContent
+          ? {
+              ...task,
+              prompt: `请直接按我确认采纳的以下草稿落地执行，不需要重新调研；完成后用一句话说明结果：\n\n${proposal.draftContent}`,
+            }
+          : task,
+      );
       if (plan.proposals.length <= 1) clearPendingPlan("", plan.planId);
+      else removeProposalFromPendingPlan(plan.planId, proposal.proposalId);
+      syncProposalDecisionToCloud(plan.planId, proposal.proposalId, "dispatched");
       closeScheduleDrawer();
       planCardDeps().onApproved(tasks, applied.plan);
     });
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "chat-schedules-mini";
-    cancelBtn.textContent = zh ? "关闭" : "Close";
-    cancelBtn.addEventListener("click", () => closeScheduleDrawer());
-    foot.append(startOneBtn, cancelBtn);
+    if (proposal.draftContent) {
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "chat-schedules-mini";
+      copyBtn.textContent = zh ? "复制草稿" : "Copy draft";
+      copyBtn.addEventListener("click", () => {
+        void navigator.clipboard
+          ?.writeText(proposal.draftContent || "")
+          .then(() => deps.setStatus(zh ? "草稿已复制到剪贴板。" : "Draft copied.", "ok"))
+          .catch(() => {});
+      });
+      foot.append(startOneBtn, copyBtn);
+    } else {
+      foot.append(startOneBtn);
+    }
+    const discardBtn = document.createElement("button");
+    discardBtn.type = "button";
+    discardBtn.className = "chat-schedules-mini";
+    discardBtn.textContent = hasDraft ? (zh ? "丢弃" : "Discard") : zh ? "这次不做" : "Skip";
+    discardBtn.addEventListener("click", () => {
+      removeProposalFromPendingPlan(plan.planId, proposal.proposalId);
+      syncProposalDecisionToCloud(plan.planId, proposal.proposalId, "reject");
+      closeScheduleDrawer();
+      paintPlans();
+      paintSchedules();
+      deps.setStatus(zh ? "已跳过这条建议。" : "Skipped this proposal.", "muted");
+    });
+    foot.append(discardBtn);
 
     box.append(head, body, foot);
     return;
@@ -3093,6 +3270,81 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
+async function runLocalTodayPlan(): Promise<boolean> {
+  if (!deps.dispatchOneShotTask) return false;
+  const locale = getLocale() === "en" ? "en" : "zh";
+  const preset = scheduleScenePreset("plan");
+  const active = deps.activeSession();
+  const doc = deps.workspaceDoc();
+  const projectName = sessionWorkspaceName(active, doc) || "";
+  const projectPath = projectName && doc ? doc.workspaces[projectName]?.path?.trim() || null : null;
+  const runtime = deps.defaultModelPick?.().runtime || active.runtime || "doctor";
+
+  const spec: TaskSpec = {
+    id: "local-daily-plan",
+    title: t("chat.schedulePlan"),
+    mode: "plan",
+    prompt: preset.prompt,
+    schedule: {
+      kind: "once",
+      freq: "once",
+      hhmm: preset.hhmm,
+      weekdays: "",
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai",
+    },
+    target: {
+      clientId: ownClientId,
+      projectName: projectName || null,
+      runtime,
+    },
+    gate: { kind: "none" },
+    permission: "readonly",
+    notify: { enabled: false, channel: "none", respectQuietHours: false },
+  };
+
+  const logMarkdown = await readProactiveLog(projectPath).catch(() => "");
+  const memorySection = proactiveMemoryPromptSection(logMarkdown);
+  const principlesSection = buildAutonomyPrinciplesPrompt(loadAutonomyConfig(locale));
+  const prompt = buildProactivePrompt({ spec, memorySection, principlesSection });
+
+  const sessionId = await deps.dispatchOneShotTask({
+    prompt,
+    projectName,
+    runtime,
+    permission: "readonly",
+  });
+  if (!sessionId) {
+    planAskNote = t("chat.proactivePlanAskFailed");
+    return false;
+  }
+  localPlanSessionId = sessionId;
+
+  const started = Date.now();
+  while (Date.now() - started < 12 * 60_000) {
+    recoverFinishedPlan();
+    if (listPendingPlans().length > 0) {
+      planAskNote = "";
+      return true;
+    }
+    const session = deps.sessions().find((item) => item.id === sessionId);
+    const waiting = Boolean(session && channelSessionWaiting(session.id));
+    const running = Boolean(session && isChatRunning(session.id));
+    if (waiting) {
+      planAskNote = t("chat.proactivePlanAskWaitingChoice");
+      return true;
+    }
+    if (session && !running && Date.now() - started > 2500) break;
+    await sleep(800);
+  }
+  recoverFinishedPlan();
+  if (listPendingPlans().length > 0) {
+    planAskNote = "";
+    return true;
+  }
+  planAskNote = t("chat.proactivePlanAskEmpty");
+  return true;
+}
+
 async function askTodayPlan(): Promise<void> {
   if (planAskBusy) return;
   planAskNote = "";
@@ -3106,7 +3358,11 @@ async function askTodayPlan(): Promise<void> {
       if (pref.client_id?.trim()) ownClientId = pref.client_id.trim();
       if (pref.computer_name?.trim()) ownComputerName = pref.computer_name.trim();
     }
-    if (channelSignedIn === false) {
+    if (channelSignedIn !== true) {
+      if (deps.dispatchOneShotTask) {
+        await runLocalTodayPlan();
+        return;
+      }
       planAskNote = t("chat.proactivePlanAskSignIn");
       openSchedule();
       return;
@@ -3271,6 +3527,18 @@ function paintAutonomyCard(): void {
     toggle.setAttribute("aria-checked", cfg.enabled ? "true" : "false");
   }
 
+  const activePreset = detectAutonomyPreset(cfg);
+  document.querySelectorAll<HTMLButtonElement>("[data-autonomy-preset]").forEach((btn) => {
+    const matched = btn.dataset.autonomyPreset === activePreset;
+    btn.classList.toggle("is-on", matched);
+    btn.setAttribute("aria-checked", matched ? "true" : "false");
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-autonomy-trust]").forEach((btn) => {
+    const matched = btn.dataset.autonomyTrust === cfg.trustLevel;
+    btn.classList.toggle("is-on", matched);
+    btn.setAttribute("aria-checked", matched ? "true" : "false");
+  });
+
   const dailyBox = document.querySelector<HTMLInputElement>("#chat-autonomy-trigger-daily");
   if (dailyBox) dailyBox.checked = cfg.triggers.dailyFirstActive;
   const wsBox = document.querySelector<HTMLInputElement>("#chat-autonomy-trigger-workspace");
@@ -3332,6 +3600,58 @@ function bindAutonomyControls(): void {
       fitAutonomyTextareas();
     });
   }
+
+  document.querySelector<HTMLDetailsElement>("#chat-autonomy-advanced")?.addEventListener("toggle", () => {
+    window.requestAnimationFrame(() => fitAutonomyTextareas());
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-autonomy-preset]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const preset = btn.dataset.autonomyPreset as AutonomyPreset | undefined;
+      if (preset !== "quiet" && preset !== "daily" && preset !== "watchful") return;
+      const locale = getLocale() === "en" ? "en" : "zh";
+      const next = applyAutonomyPreset(loadAutonomyConfig(locale), preset);
+      saveAutonomyConfig(next);
+      paintAutonomyCard();
+      deps.setStatus(t("chat.autonomySaved"), "ok");
+      if (next.enabled) {
+        void evaluateAutonomyTriggers();
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-autonomy-trust]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const trust = btn.dataset.autonomyTrust;
+      if (trust !== "propose_only" && trust !== "draft_ready") return;
+      const locale = getLocale() === "en" ? "en" : "zh";
+      const current = loadAutonomyConfig(locale);
+      saveAutonomyConfig({ ...current, trustLevel: trust });
+      paintAutonomyCard();
+      deps.setStatus(
+        trust === "draft_ready"
+          ? locale === "en"
+            ? "Draft-ready mode enabled."
+            : "已切换为「先备草稿，一键采纳」模式。"
+          : locale === "en"
+            ? "Propose-only mode enabled."
+            : "已切换为「只提建议」模式。",
+        "ok",
+      );
+    });
+  });
+
+  document.querySelector<HTMLButtonElement>("#chat-proactive-toast-open")?.addEventListener("click", () => {
+    const toast = document.querySelector<HTMLElement>("#chat-proactive-toast");
+    if (toast) toast.hidden = true;
+    openSchedule();
+  });
+
+  document.querySelector<HTMLButtonElement>("#chat-proactive-toast-dismiss")?.addEventListener("click", () => {
+    const toast = document.querySelector<HTMLElement>("#chat-proactive-toast");
+    if (toast?.dataset.planKey) dismissedToastPlanKey = toast.dataset.planKey;
+    if (toast) toast.hidden = true;
+  });
 
   toggle?.addEventListener("click", () => {
     const locale = getLocale() === "en" ? "en" : "zh";
@@ -3420,7 +3740,7 @@ async function evaluateAutonomyTriggers(): Promise<void> {
     noteAutonomyCheck({ atMs: now.getTime(), kind: "look", reason: "disabled" });
     return;
   }
-  if (channelSignedIn === false) {
+  if (channelSignedIn === false && !deps.dispatchOneShotTask) {
     noteAutonomyCheck({ atMs: now.getTime(), kind: "look", reason: "not_signed_in" });
     return;
   }
@@ -3517,6 +3837,68 @@ async function evaluateAutonomyTriggers(): Promise<void> {
   }
 }
 
+const dispatchedCloudProposals = new Set<string>();
+let cloudPlanSyncInFlight = false;
+
+async function syncCloudProactivePlans(): Promise<void> {
+  if (cloudPlanSyncInFlight) return;
+  cloudPlanSyncInFlight = true;
+  try {
+    const plans = await teamupsProactivePlans();
+    let changed = false;
+    for (const plan of plans) {
+      const targetsThisPc = !plan.clientId || !ownClientId || plan.clientId === ownClientId;
+      for (const proposal of plan.proposals) {
+        const key = `${plan.id}:${proposal.proposalId}`;
+        if (proposal.status === "rejected") {
+          if (removeProposalFromPendingPlan(plan.id, proposal.proposalId)) {
+            changed = true;
+          }
+          continue;
+        }
+        if (proposal.status !== "approved" || !targetsThisPc) continue;
+        if (dispatchedCloudProposals.has(key)) continue;
+        dispatchedCloudProposals.add(key);
+
+        void teamupsDecideProactivePlan(plan.id, proposal.proposalId, "dispatched").catch(() => {});
+        if (removeProposalFromPendingPlan(plan.id, proposal.proposalId)) {
+          changed = true;
+        }
+        if (deps.dispatchOneShotTask) {
+          const runPrompt = proposal.draftContent
+            ? `请直接按我确认采纳的以下草稿落地执行，不需要重新调研；完成后用一句话说明结果：\n\n${proposal.draftContent}`
+            : proposal.prompt;
+          void deps
+            .dispatchOneShotTask({
+              prompt: runPrompt,
+              projectName: plan.projectName || "",
+              runtime: plan.runtime || "",
+            })
+            .then(() => {
+              deps.setStatus(
+                getLocale() === "zh"
+                  ? `已按手机/网页确认开始执行：${proposal.title}`
+                  : `Started remotely approved task: ${proposal.title}`,
+                "ok",
+              );
+              paintPlans();
+              if (isSchedulePageOpen()) paintSchedules();
+            })
+            .catch(() => {});
+        }
+      }
+    }
+    if (changed) {
+      paintPlans();
+      if (isSchedulePageOpen()) paintSchedules();
+    }
+  } catch {
+    /* Offline or signed out — skip silently. */
+  } finally {
+    cloudPlanSyncInFlight = false;
+  }
+}
+
 function startPlanWatch(): void {
   if (planWatchStarted) return;
   planWatchStarted = true;
@@ -3543,10 +3925,14 @@ function startPlanWatch(): void {
 
   window.setTimeout(() => {
     void evaluateAutonomyTriggers();
+    void syncCloudProactivePlans();
   }, 8000);
   window.setInterval(() => {
     void evaluateAutonomyTriggers();
   }, 60_000);
+  window.setInterval(() => {
+    void syncCloudProactivePlans();
+  }, 20_000);
 }
 
 function openSchedule(): void {

@@ -48,9 +48,11 @@ pub use teamups_channel::{
     REPLY_IMAGE_MAX,
 };
 pub use teamups_schedules::{
-    teamups_computers, teamups_create_schedule, teamups_delete_schedule, teamups_run_schedule,
-    teamups_schedules, teamups_server_clock_offset_ms, teamups_update_schedule, TeamupsComputer,
-    TeamupsRunOutcome, TeamupsSchedule, TeamupsScheduleInput,
+    teamups_computers, teamups_create_schedule, teamups_decide_proactive_plan,
+    teamups_delete_schedule, teamups_proactive_plans, teamups_run_schedule, teamups_schedules,
+    teamups_server_clock_offset_ms, teamups_update_schedule, teamups_upsert_proactive_plan,
+    TeamupsComputer, TeamupsProactivePlan, TeamupsProactiveProposal, TeamupsRunOutcome,
+    TeamupsSchedule, TeamupsScheduleInput,
 };
 
 use anyhow::Result;

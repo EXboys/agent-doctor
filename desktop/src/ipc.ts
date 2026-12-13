@@ -383,6 +383,53 @@ export function teamupsRunSchedule(id: string): Promise<{ sent: boolean; job_id:
   return invoke("teamups_run_schedule_command", { id });
 }
 
+export type TeamupsProactiveProposal = {
+  proposalId: string;
+  title: string;
+  reason: string;
+  permission: string;
+  prompt: string;
+  expectedValue?: string;
+  riskLevel?: "low" | "medium" | "high";
+  riskNote?: string;
+  draftSummary?: string;
+  draftContent?: string;
+  draftCheck?: string;
+  status: "pending" | "approved" | "rejected" | "dispatched";
+  decidedAt?: number;
+};
+
+export type TeamupsProactivePlan = {
+  id: string;
+  chat: string;
+  date: string;
+  projectName: string;
+  runtime: string;
+  clientId: string;
+  clientName: string;
+  proposals: TeamupsProactiveProposal[];
+  createdAt?: number;
+  updatedAt?: number;
+};
+
+export function teamupsProactivePlans(): Promise<TeamupsProactivePlan[]> {
+  return invoke("teamups_proactive_plans_command");
+}
+
+export function teamupsUpsertProactivePlan(
+  plan: TeamupsProactivePlan,
+): Promise<TeamupsProactivePlan> {
+  return invoke("teamups_upsert_proactive_plan_command", { plan });
+}
+
+export function teamupsDecideProactivePlan(
+  planId: string,
+  proposalId: string,
+  action: "approve" | "reject" | "dispatched",
+): Promise<TeamupsProactivePlan> {
+  return invoke("teamups_decide_proactive_plan_command", { planId, proposalId, action });
+}
+
 export type ProactiveGateSignal = {
   changed: boolean;
   fingerprint: string;
