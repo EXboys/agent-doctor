@@ -340,8 +340,11 @@ mod tests {
     #[test]
     fn check_and_record_gate_persists_fingerprint_in_settings_store() {
         let dir = temp_dir("store");
+        // Keep the settings database outside the scanned folder. Writing the
+        // fingerprint must not look like a project change on the next check.
+        let db_dir = temp_dir("store-db");
         fs::write(dir.join("a.txt"), "hello").unwrap();
-        let db_path = dir.join("settings.db");
+        let db_path = db_dir.join("settings.db");
         let store =
             SettingsStore::open_at(&db_path, Arc::new(MemorySecretBackend::default())).unwrap();
 
@@ -357,5 +360,6 @@ mod tests {
         assert_eq!(saved.fingerprint, r1.fingerprint);
 
         let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&db_dir);
     }
 }
