@@ -131,6 +131,7 @@ const REPAIR_FIX_LABEL_KEYS: Record<string, string> = {
   "fix-deepseek-harness-install": "repair.fix.deepseekInstall",
   "fix-deepseek-harness-version": "repair.fix.deepseekVersion",
   "fix-qoder-install": "repair.fix.qoderInstall",
+  "fix-workbuddy-cli-permissions": "repair.fix.workbuddyCliPermissions",
   "fix-workbuddy-install": "repair.fix.workbuddyInstall",
   "fix-cursor-install": "repair.fix.cursorInstall",
   "fix-zcode-install": "repair.fix.zcodeInstall",

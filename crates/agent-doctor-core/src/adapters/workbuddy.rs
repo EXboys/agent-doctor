@@ -1,4 +1,6 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::time::Duration;
 
 use crate::adapter::{AdapterDiscovery, RuntimeAdapter, RuntimeProfile};
 use crate::adapters::util::{
@@ -23,17 +25,37 @@ const DESKTOP_REQUIRED: bool = cfg!(any(target_os = "macos", target_os = "window
 /// The official WorkBuddy command line (`codebuddy`). The desktop app is not this binary.
 pub fn workbuddy_cli_path() -> Option<PathBuf> {
     if let Some(path) = find_binary("codebuddy") {
-        return Some(path);
+        if is_executable_file(&path) {
+            return Some(path);
+        }
     }
     let unix_home = home_join(".codebuddy/bin/codebuddy");
-    if unix_home.is_file() {
+    if is_executable_file(&unix_home) {
         return Some(unix_home);
     }
     let win_home = home_join("AppData/Local/codebuddy/bin/codebuddy.exe");
-    if win_home.is_file() {
+    if is_executable_file(&win_home) {
         return Some(win_home);
     }
     versioned_codebuddy_cli_path()
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
 fn versioned_codebuddy_cli_path() -> Option<PathBuf> {
@@ -54,7 +76,7 @@ fn versioned_codebuddy_cli_path() -> Option<PathBuf> {
                 continue;
             }
             let candidate = dir.join(bin_name);
-            if !candidate.is_file() {
+            if !is_executable_file(&candidate) {
                 continue;
             }
             let ver = entry.file_name().to_string_lossy().into_owned();
@@ -65,6 +87,100 @@ fn versioned_codebuddy_cli_path() -> Option<PathBuf> {
         }
     }
     best.map(|(_, path)| path)
+}
+
+/// Non-empty WorkBuddy CLI binaries on Unix that exist on disk but are missing
+/// execute permission (e.g., left behind by an interrupted self-update).
+pub fn workbuddy_non_executable_cli_paths() -> Vec<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let is_non_exec_file = |path: &Path| {
+            std::fs::metadata(path).is_ok_and(|meta| {
+                meta.is_file() && meta.len() > 0 && (meta.permissions().mode() & 0o111 == 0)
+            })
+        };
+
+        let mut versioned: Vec<((u64, u64, u64, String), PathBuf)> = Vec::new();
+        let versions_dir = home_join(".local/share/codebuddy/versions");
+        if let Ok(entries) = std::fs::read_dir(&versions_dir) {
+            for entry in entries.flatten() {
+                let dir = entry.path();
+                if !dir.is_dir() {
+                    continue;
+                }
+                let candidate = dir.join("codebuddy");
+                if is_non_exec_file(&candidate) {
+                    let ver = entry.file_name().to_string_lossy().into_owned();
+                    versioned.push((parse_version_key(&ver), candidate));
+                }
+            }
+        }
+        versioned.sort_by(|a, b| b.0.cmp(&a.0));
+
+        let mut out: Vec<PathBuf> = versioned.into_iter().map(|(_, path)| path).collect();
+        let unix_home = home_join(".codebuddy/bin/codebuddy");
+        if is_non_exec_file(&unix_home) {
+            out.push(unix_home);
+        }
+        out
+    }
+    #[cfg(not(unix))]
+    {
+        Vec::new()
+    }
+}
+
+/// Grant execute permission to non-executable WorkBuddy CLI binaries and verify
+/// each repaired binary responds to `--version`. If a binary cannot start (e.g.
+/// truncated download), its original permissions are restored so it is not
+/// picked over a working version.
+pub fn repair_workbuddy_cli_permissions() -> anyhow::Result<Vec<PathBuf>> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let candidates = workbuddy_non_executable_cli_paths();
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut repaired = Vec::new();
+        for path in candidates {
+            let Ok(meta) = std::fs::metadata(&path) else {
+                continue;
+            };
+            let orig_mode = meta.permissions().mode();
+            let mut next_mode = orig_mode | 0o100;
+            if orig_mode & 0o040 != 0 {
+                next_mode |= 0o010;
+            }
+            if orig_mode & 0o004 != 0 {
+                next_mode |= 0o001;
+            }
+            if std::fs::set_permissions(&path, std::fs::Permissions::from_mode(next_mode)).is_err()
+            {
+                continue;
+            }
+            let verified = crate::exec::run_output(&path, &["--version"], Duration::from_secs(10))
+                .is_ok_and(|out| out.status.success());
+            if verified {
+                repaired.push(path);
+            } else {
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(orig_mode));
+            }
+        }
+        if repaired.is_empty() {
+            anyhow::bail!(
+                "WorkBuddy 命令行文件无法启动（可能未下载完整或已损坏），请重新安装或更新 WorkBuddy。"
+            );
+        }
+        Ok(repaired)
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(Vec::new())
+    }
 }
 
 fn parse_version_key(raw: &str) -> (u64, u64, u64, String) {
@@ -195,6 +311,19 @@ mod tests {
         });
     }
 
+    fn write_bin(path: &Path, executable: bool) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = if executable { 0o755 } else { 0o644 };
+            fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        }
+        #[cfg(not(unix))]
+        let _ = executable;
+    }
+
     #[test]
     fn finds_newest_versioned_codebuddy_binary_under_local_share() {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -204,12 +333,66 @@ mod tests {
         let newer = temp
             .path()
             .join(".local/share/codebuddy/versions/2.184.0/codebuddy");
-        fs::create_dir_all(older.parent().unwrap()).unwrap();
-        fs::create_dir_all(newer.parent().unwrap()).unwrap();
-        fs::write(&older, b"").unwrap();
-        fs::write(&newer, b"").unwrap();
+        write_bin(&older, true);
+        write_bin(&newer, true);
         with_test_home(temp.path(), || {
             assert_eq!(versioned_codebuddy_cli_path(), Some(newer));
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_newer_non_executable_versioned_codebuddy_binary() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let runnable = temp
+            .path()
+            .join(".local/share/codebuddy/versions/2.184.0/codebuddy");
+        let staged = temp
+            .path()
+            .join(".local/share/codebuddy/versions/2.185.0/codebuddy");
+        write_bin(&runnable, true);
+        write_bin(&staged, false);
+        with_test_home(temp.path(), || {
+            assert_eq!(versioned_codebuddy_cli_path(), Some(runnable));
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repairs_non_executable_workbuddy_cli_and_reverts_broken_binary() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().expect("tempdir");
+        let valid = temp
+            .path()
+            .join(".local/share/codebuddy/versions/2.185.0/codebuddy");
+        let broken = temp
+            .path()
+            .join(".local/share/codebuddy/versions/2.186.0/codebuddy");
+        fs::create_dir_all(valid.parent().unwrap()).unwrap();
+        fs::create_dir_all(broken.parent().unwrap()).unwrap();
+        fs::write(&valid, b"#!/bin/sh\necho 2.185.0\n").unwrap();
+        fs::write(&broken, b"not-a-valid-executable").unwrap();
+        fs::set_permissions(&valid, fs::Permissions::from_mode(0o644)).unwrap();
+        fs::set_permissions(&broken, fs::Permissions::from_mode(0o644)).unwrap();
+
+        with_test_home(temp.path(), || {
+            assert_eq!(
+                workbuddy_non_executable_cli_paths(),
+                vec![broken.clone(), valid.clone()]
+            );
+            let repaired = repair_workbuddy_cli_permissions().expect("repair succeeds");
+            assert_eq!(repaired, vec![valid.clone()]);
+            assert_eq!(
+                fs::metadata(&valid).unwrap().permissions().mode() & 0o777,
+                0o755
+            );
+            // Broken binary had its permissions restored so it won't be selected.
+            assert_eq!(
+                fs::metadata(&broken).unwrap().permissions().mode() & 0o777,
+                0o644
+            );
+            assert_eq!(versioned_codebuddy_cli_path(), Some(valid));
         });
     }
 }

@@ -70,12 +70,27 @@ pub(crate) const QODER_RULES: &[Rule] = &[install_rule!(
     APP_INSTALL_TEXT,
     "qoder"
 )];
-pub(crate) const WORKBUDDY_RULES: &[Rule] = &[install_rule!(
-    "fix-workbuddy-install",
-    "Install WorkBuddy",
-    APP_INSTALL_TEXT,
-    "workbuddy"
-)];
+pub(crate) const WORKBUDDY_RULES: &[Rule] = &[
+    Rule {
+        id: "fix-workbuddy-cli-permissions",
+        title: "Restore execute permission for WorkBuddy CLI",
+        description: "Grant execute permission to downloaded WorkBuddy CLI binaries that are missing it and verify they start.",
+        check: CheckMatch::Custom(|check| {
+            check.id == "workbuddy.cli.executable"
+                && matches!(check.status, ProbeStatus::Warn | ProbeStatus::Fail)
+        }),
+        versions: Versions::ANY,
+        fix: Fix::Auto(|_| {
+            agent_doctor_core::adapters::repair_workbuddy_cli_permissions().map(|_| None)
+        }),
+    },
+    install_rule!(
+        "fix-workbuddy-install",
+        "Install WorkBuddy",
+        APP_INSTALL_TEXT,
+        "workbuddy"
+    ),
+];
 pub(crate) const CURSOR_RULES: &[Rule] = &[install_rule!(
     "fix-cursor-install",
     "Install Cursor",
@@ -1197,6 +1212,30 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].id, "fix-qoder-install");
         assert_eq!(items[0].title, "Install Qoder");
+    }
+
+    #[test]
+    fn suggests_workbuddy_cli_permission_fix_on_warn_and_fail() {
+        for (status, severity) in [
+            (ProbeStatus::Warn, ProbeSeverity::Warning),
+            (ProbeStatus::Fail, ProbeSeverity::Error),
+        ] {
+            let probe = probe_with(
+                "workbuddy",
+                vec![ProbeCheck::new(
+                    "workbuddy.cli.executable",
+                    "WorkBuddy CLI executable",
+                    status,
+                    severity,
+                    "missing execute permission",
+                    SensitivityLevel::Public,
+                )],
+            );
+            let items = suggest_workbuddy_repairs(&probe);
+            assert_eq!(items.len(), 1);
+            assert_eq!(items[0].id, "fix-workbuddy-cli-permissions");
+            assert!(items[0].auto_fixable);
+        }
     }
 
     #[test]

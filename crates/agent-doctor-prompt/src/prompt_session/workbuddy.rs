@@ -229,9 +229,13 @@ fn run_workbuddy(
                 writer.attach_stdin(ready.stdin);
                 (ready.child, ready.pipes, None)
             } else {
-                let mut child = cmd
-                    .spawn()
-                    .map_err(|_| anyhow::Error::msg(WORKBUDDY_CLI_MISSING))?;
+                let mut child = cmd.spawn().map_err(|err| {
+                    if err.kind() == std::io::ErrorKind::NotFound {
+                        anyhow::Error::msg(WORKBUDDY_CLI_MISSING)
+                    } else {
+                        anyhow::anyhow!("WorkBuddy 命令行启动失败：{err}")
+                    }
+                })?;
                 let pipes = match LivePipes::attach(&mut child) {
                     Ok(pipes) => pipes,
                     Err(err) => {

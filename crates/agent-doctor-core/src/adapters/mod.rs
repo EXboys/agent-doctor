@@ -38,7 +38,8 @@ pub use qoder::{
 pub use util::{hermes_root, refresh_managed_runtime_path};
 pub(crate) use workbuddy::workbuddy_desktop_installs;
 pub use workbuddy::{
-    workbuddy_cli_path, workbuddy_desktop_path, workbuddy_missing_install_part, WorkbuddyAdapter,
+    repair_workbuddy_cli_permissions, workbuddy_cli_path, workbuddy_desktop_path,
+    workbuddy_missing_install_part, workbuddy_non_executable_cli_paths, WorkbuddyAdapter,
 };
 pub use zcode::ZcodeAdapter;
 pub use zcode::{

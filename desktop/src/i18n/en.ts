@@ -1546,6 +1546,7 @@ export const en = {
     "repair.fix.deepseekInstall": "Install DeepSeek Harness",
     "repair.fix.deepseekVersion": "Switch DeepSeek Harness to the required version",
     "repair.fix.qoderInstall": "Install Qoder",
+    "repair.fix.workbuddyCliPermissions": "Restore permission to run the WorkBuddy command line",
     "repair.fix.workbuddyInstall": "Install WorkBuddy",
     "repair.fix.cursorInstall": "Install Cursor",
     "repair.fix.zcodeInstall": "Install ZCode",

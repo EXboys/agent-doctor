@@ -166,6 +166,12 @@ else
   fi
 fi
 
+for cb in "$HOME/.codebuddy/bin/codebuddy" "$HOME/.local/share/codebuddy/versions"/*/codebuddy; do
+  if [ -f "$cb" ] && [ -s "$cb" ] && [ ! -x "$cb" ]; then
+    chmod +x "$cb" || true
+  fi
+done
+
 if [ "$(uname -s)" = "Darwin" ]; then
   if [ -w /Applications ]; then
     app_dir="/Applications"

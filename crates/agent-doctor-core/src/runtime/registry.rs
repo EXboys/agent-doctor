@@ -26,7 +26,7 @@ use crate::probe::runtimes::{
     claude_code_probe_deep, codex_probe_deep, deepseek_harness_probe_deep, openclaw_probe_deep,
     probe_deep, probe_deep_noop, schema_antigravity, schema_claude_code, schema_codex,
     schema_cursor, schema_deepseek_harness, schema_hermes, schema_openclaw, schema_pi,
-    schema_qoder, schema_workbuddy, schema_zcode,
+    schema_qoder, schema_workbuddy, schema_zcode, workbuddy_probe_deep,
 };
 use crate::probe::ParsedConfig;
 use crate::probe::{ProbeCheck, ProbeStatus, RuntimeProbeReport};
@@ -709,7 +709,7 @@ static RUNTIME_REGISTRY: &[RuntimeDescriptor] = &[
         },
         create_adapter: workbuddy_adapter,
         schema_probe: Some(schema_workbuddy),
-        deep_probe: Some(probe_deep_noop),
+        deep_probe: Some(workbuddy_probe_deep),
         run_lifecycle: Some(run_workbuddy_lifecycle_action),
         wiring: Some(WIRE_WORKBUDDY),
         workspace_bind: None,

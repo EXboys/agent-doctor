@@ -1544,6 +1544,7 @@ export const zh = {
     "repair.fix.deepseekInstall": "安装 DeepSeek Harness",
     "repair.fix.deepseekVersion": "把 DeepSeek Harness 换成要求的版本",
     "repair.fix.qoderInstall": "安装 Qoder",
+    "repair.fix.workbuddyCliPermissions": "补齐 WorkBuddy 命令行的运行权限",
     "repair.fix.workbuddyInstall": "安装 WorkBuddy",
     "repair.fix.cursorInstall": "安装 Cursor",
     "repair.fix.zcodeInstall": "安装 ZCode",
