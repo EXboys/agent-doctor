@@ -411,14 +411,15 @@ export function createSendController(deps: SendDeps) {
       deps.setVerifyTurnText("");
     }
 
+    const intentText = draft.intentText ?? text;
     const earlyMentions = mergeMentionsForSend(
-      text,
+      intentText,
       draft.mentions,
       deps.askResources.mountedSkills,
       deps.askResources.enabledMcps,
     );
     const blocked = handsBlockForText(
-      text,
+      intentText,
       readBrowserToolsEnabled(),
       readComputerUseEnabled(),
       earlyMentions,
@@ -427,7 +428,7 @@ export function createSendController(deps: SendDeps) {
       if (foreground) showHandsNotice(blocked);
       return "blocked";
     }
-    if (promptRequestsComputerUse(text) && readComputerUseEnabled()) {
+    if (promptRequestsComputerUse(intentText) && readComputerUseEnabled()) {
       const access = await computerUseAccess().catch(() => null);
       if (access && !access.trusted && access.step === "accessibility") {
         if (foreground) showHandsNotice("computer", "system", null, true);

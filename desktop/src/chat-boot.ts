@@ -1267,6 +1267,7 @@ function bootChatTail(): void {
           mentions: [],
           channelJobId: job.id,
           channelChat: job.chat,
+          intentText: job.text,
           ...(proactiveSpec ? { proactivePermission: proactiveSpec.permission } : {}),
         },
       });

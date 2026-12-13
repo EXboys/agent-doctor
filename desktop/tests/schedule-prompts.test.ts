@@ -2,8 +2,13 @@
  * Schedule scene prompts and which chat they target.
  *
  * Run from desktop/:
- *   node_modules/.bin/tsx tests/schedule-prompts.test.ts
+ *   node --import tsx tests/schedule-prompts.test.ts
+ *
+ * schedule-page.ts pulls in agent-brand.ts, which needs Vite's import.meta.glob;
+ * vite-shims.mjs stands in for it.
  */
+
+await import("./vite-shims.mjs");
 
 const storage = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {

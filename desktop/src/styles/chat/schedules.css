@@ -2328,6 +2328,29 @@ html[data-theme="dark"] .chat-schedule-view-btn.is-on {
   gap: 8px;
 }
 
+.chat-schedule-drawer-run-note {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.chat-schedule-drawer-run-note.is-ok {
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  color: var(--ok);
+}
+
+.chat-schedule-drawer-run-note.is-warn {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn);
+}
+
+.chat-schedule-drawer-run-note.is-error {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+}
+
 .chat-schedules-once-quick {
   display: flex;
   flex-wrap: wrap;

@@ -161,6 +161,7 @@ type DrawerSelection =
   | null;
 
 let drawerSelection: DrawerSelection = null;
+let drawerRunNote: { scheduleId: string; text: string; tone: "ok" | "warn" | "error" } | null = null;
 let formMode: "schedule" | "oneshot" = "schedule";
 let filterProject = "";
 let filterRuntime = "";
@@ -883,25 +884,109 @@ async function handleGuardAction(): Promise<void> {
 }
 
 async function runNow(schedule: TeamupsSchedule, button: HTMLButtonElement): Promise<void> {
+  const zh = getLocale() === "zh";
+  const prevText = button.textContent || "";
   button.disabled = true;
+  button.textContent = zh ? "正在派发…" : "Starting…";
+  drawerRunNote = {
+    scheduleId: schedule.id,
+    text: zh ? "正在向电脑派发这次执行…" : "Dispatching to your computer…",
+    tone: "ok",
+  };
+  paintScheduleDrawer();
+
+  const targetsThisPc = !schedule.client_id || schedule.client_id === ownClientId;
+  const runLocally = async (): Promise<boolean> => {
+    const matched = findScheduleSession(schedule);
+    if (matched && deps.sendFollowUp) {
+      const ok = await deps.sendFollowUp(matched.id, schedule.prompt);
+      if (ok) return true;
+    }
+    if (deps.dispatchOneShotTask) {
+      const binding = getScheduleBinding(schedule.id, schedule.chat);
+      const sessionId = await deps.dispatchOneShotTask({
+        prompt: schedule.prompt,
+        projectName: binding?.projectName || schedule.project_name || "",
+        runtime: binding?.runtime || schedule.runtime || "",
+      });
+      if (sessionId) {
+        drawerSelection = { kind: "session", sessionId };
+        return true;
+      }
+    }
+    return false;
+  };
+
   try {
     const outcome = await teamupsRunSchedule(schedule.id);
+    if (!outcome.sent && targetsThisPc) {
+      const localStarted = await runLocally();
+      if (localStarted) {
+        drawerRunNote = {
+          scheduleId: schedule.id,
+          text: zh ? "已在本机直接开始执行。" : "Started directly on this computer.",
+          tone: "ok",
+        };
+        deps.setStatus(t("chat.schedulesRunSent"), "ok");
+        paintSchedules();
+        return;
+      }
+    }
+    const msg = outcome.sent
+      ? zh
+        ? "已派发给电脑，正在启动执行…"
+        : "Sent to your computer. Starting…"
+      : zh
+        ? "已加入队列，但电脑的远程通道当前未连接；连上后会自动开始。"
+        : "Queued — this computer's remote link is offline right now; it will start once connected.";
+    drawerRunNote = {
+      scheduleId: schedule.id,
+      text: msg,
+      tone: outcome.sent ? "ok" : "warn",
+    };
     deps.setStatus(
       outcome.sent
         ? t("chat.schedulesRunSent")
         : t("chat.schedulesRunQueued"),
       outcome.sent ? "ok" : "muted",
     );
+    paintScheduleDrawer();
     void loadSchedules({ silent: true });
     if (outcome.sent) {
-      window.setTimeout(() => {
-        if (isSchedulePageOpen()) paintSchedules();
-      }, 700);
+      for (const delay of [1200, 3500]) {
+        window.setTimeout(() => {
+          if (isSchedulePageOpen()) {
+            void loadSchedules({ silent: true });
+            paintSchedules();
+          }
+        }, delay);
+      }
     }
   } catch (error) {
-    deps.setStatus(friendlyScheduleError(error, "chat.schedulesLoadFailed"), "error");
+    if (targetsThisPc) {
+      const localStarted = await runLocally().catch(() => false);
+      if (localStarted) {
+        drawerRunNote = {
+          scheduleId: schedule.id,
+          text: zh ? "已在本机直接开始执行。" : "Started directly on this computer.",
+          tone: "ok",
+        };
+        deps.setStatus(t("chat.schedulesRunSent"), "ok");
+        paintSchedules();
+        return;
+      }
+    }
+    const errText = friendlyScheduleError(error, "chat.schedulesLoadFailed");
+    drawerRunNote = {
+      scheduleId: schedule.id,
+      text: errText,
+      tone: "error",
+    };
+    deps.setStatus(errText, "error");
+    paintScheduleDrawer();
   } finally {
     button.disabled = false;
+    button.textContent = prevText;
   }
 }
 
@@ -2297,6 +2382,7 @@ function selectProposalCard(proposal: TaskProposal, plan: DailyPlan): void {
 function closeScheduleDrawer(): void {
   if (drawerSelection === null) return;
   drawerSelection = null;
+  drawerRunNote = null;
   syncProposalSelectionHighlight();
   paintSchedules();
 }
@@ -2873,6 +2959,11 @@ function paintScheduleDrawer(): void {
 
   body.append(heading, chips);
 
+  if (running && drawerRunNote?.scheduleId === schedule.id) {
+    drawerRunNote = null;
+  }
+  const activeRunNote = drawerRunNote?.scheduleId === schedule.id ? drawerRunNote : null;
+
   if (schedule.last_status === "failed" && !running) {
     const failBox = document.createElement("div");
     failBox.className = "chat-schedule-drawer-failed";
@@ -2896,7 +2987,18 @@ function paintScheduleDrawer(): void {
     });
     failActions.append(retryBtn, switchBtn);
     failBox.append(failMsg, failActions);
+    if (activeRunNote) {
+      const noteEl = document.createElement("p");
+      noteEl.className = `chat-schedule-drawer-run-note is-${activeRunNote.tone}`;
+      noteEl.textContent = activeRunNote.text;
+      failBox.append(noteEl);
+    }
     body.append(failBox);
+  } else if (activeRunNote) {
+    const noteEl = document.createElement("p");
+    noteEl.className = `chat-schedule-drawer-run-note is-${activeRunNote.tone}`;
+    noteEl.textContent = activeRunNote.text;
+    body.append(noteEl);
   }
 
   const promptBlock = document.createElement("p");

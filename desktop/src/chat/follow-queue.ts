@@ -17,6 +17,8 @@ export type FollowDraft = {
   channelChat?: string;
   /** Set for unattended proactive turns so permission never inherits interactive autoApprove. */
   proactivePermission?: TaskPermission;
+  /** Raw user task text for intent checks (excludes injected proactive memory/system wrappers). */
+  intentText?: string;
 };
 
 const queues = new Map<string, FollowDraft[]>();
