@@ -40,8 +40,9 @@ export function buildProactivePrompt(opts: {
   spec: TaskSpec;
   signal?: ChangeSignal;
   memorySection?: string;
+  principlesSection?: string;
 }): string {
-  const { spec, signal, memorySection } = opts;
+  const { spec, signal, memorySection, principlesSection } = opts;
   const sections: string[] = [];
 
   sections.push(
@@ -52,6 +53,10 @@ export function buildProactivePrompt(opts: {
     sections.push("权限要求：只读。只能查看和汇报，不要修改、删除文件或执行有副作用的命令。");
   } else {
     sections.push("权限要求：允许修改当前项目文件（已自动备份）。改动尽量克制，并在结尾用一句话说明改了什么。");
+  }
+
+  if (principlesSection && principlesSection.trim()) {
+    sections.push(principlesSection.trim());
   }
 
   if (signal && signal.changed && signal.deltaSummary.trim()) {

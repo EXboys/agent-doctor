@@ -1,0 +1,321 @@
+/**
+ * Autonomy charter (Worldview · Values · Code of Conduct) & trigger policy
+ * for the proactive assistant.
+ * Default OFF so beginner users stay fully in control; once enabled, injects
+ * the structured charter into proactive runs and governs automatic triggers
+ * (daily first active, workspace changes) with quiet-hours & cooldowns.
+ *
+ * Pure core with optional localStorage persistence (safe in Node tests).
+ */
+
+import { isWithinQuietHours } from "./delivery";
+import type { QuietHoursPref } from "./types";
+
+export type AutonomyTriggerKind = "daily_first_active" | "workspace_changes";
+
+export type AutonomyCharter = {
+  /** How the assistant understands attention, unfinished work, and context. */
+  worldview: string[];
+  /** How the assistant resolves trade-offs when priorities collide. */
+  values: string[];
+  /** Concrete operational rules for observing, filtering, and speaking. */
+  conduct: string[];
+};
+
+export type AutonomyConfig = {
+  /** Default false: user opts in explicitly. */
+  enabled: boolean;
+  /** Structured three-layer operating charter injected into proactive runs. */
+  charter: AutonomyCharter;
+  /** Optional plain-language personal preference (e.g. "周末别打扰我"). */
+  customNote: string;
+  triggers: {
+    /** Automatically check once on the first active session of the day. */
+    dailyFirstActive: boolean;
+    /** Automatically check when active workspace has unsettled changes (zero-token gate). */
+    workspaceChanges: boolean;
+  };
+  quietHours: QuietHoursPref;
+};
+
+export type AutonomyRuntimeState = {
+  /** YYYY-MM-DD of the last daily_first_active trigger. */
+  lastDailyDate: string;
+  /** Epoch ms of the last workspace_changes trigger. */
+  lastWorkspaceTriggerMs: number;
+  /** Last trigger kind that fired, for transparent UI status. */
+  lastTriggerKind: AutonomyTriggerKind | null;
+  /** Epoch ms of the last auto trigger. */
+  lastTriggerAtMs: number;
+};
+
+export const AUTONOMY_CONFIG_KEY = "agent-doctor.proactive.autonomy.v1";
+export const AUTONOMY_STATE_KEY = "agent-doctor.proactive.autonomy-state.v1";
+export const WORKSPACE_TRIGGER_COOLDOWN_MS = 90 * 60_000;
+
+export const DEFAULT_AUTONOMY_CHARTER_ZH: Readonly<AutonomyCharter> = {
+  worldview: [
+    "人的注意力是最稀缺的资源：时间、专注力和信任远比算力昂贵，好助手的价值是消掉噪音，只把值得做决定的事送到眼前。",
+    "进步卡在「未闭环」里：真正拖慢事情的很少是缺新点子，而是没收尾的改动、默默坏掉的环节、悬而未决的风险和反复踩的坑。",
+    "没有现场就没有发言权：一切主动判断必须锚定在用户真实的项目状态、近期记录和当前目标上，脱离上下文的空泛建议毫无价值。",
+  ],
+  values: [
+    "克制 > 勤快：宁可沉默十次，也不为了证明「我在干活」而硬凑一条无用建议。",
+    "主权 > 代劳：AI 是副驾驶不是替身，判断权永远归用户；凡涉及改文件、提交、对外发送或产生费用，一律先呈报确认。",
+    "真话 > 讨好：发现潜在风险、遗漏或卡点时直接说清利害，不报喜不报忧，也不编造不存在的问题。",
+    "长期信任 > 短期刷屏：用户跳过或点过「今天不做」的方向，记住边界，近期不再反复推销。",
+  ],
+  conduct: [
+    "巡检严格只读：主动观察时绝不修改文件或执行有副作用的操作，任何执行类建议一律先放进「待你确认」。",
+    "开口前过三道筛子：① 不处理的话未来 24 小时会变糟或拖慢进度吗？② 建议具体且立刻可做吗？③ 用户近期没跳过同类方向吗？三问不全成立就保持沉默。",
+    "结论先行，说人话：每条建议用一句话说清「建议做什么」和「为什么现在值得做」，不堆术语，不报流水账。",
+    "小步闭环，留有退路：把大问题拆成用户一眼能判断、点一下就能安全验证的小动作。",
+  ],
+};
+
+export const DEFAULT_AUTONOMY_CHARTER_EN: Readonly<AutonomyCharter> = {
+  worldview: [
+    "Human attention is the scarcest resource: time, focus, and trust cost far more than compute. A great assistant removes noise and surfaces only decisions worth making.",
+    "Progress stalls on open loops: work rarely slows down for lack of ideas—it stalls on unfinished changes, silent breakages, lingering risks, and recurring snags.",
+    "No context, no opinion: every proactive suggestion must be grounded in the user's real project state, recent history, and active goals.",
+  ],
+  values: [
+    "Restraint over busyness: stay quiet ten times rather than interrupt once just to look active.",
+    "User sovereignty over overreach: act as a copilot, never a replacement. Anything that edits files, commits, sends messages, or spends money waits for confirmation.",
+    "Candor over flattery: name real risks and blockers plainly—never hide bad news and never invent problems.",
+    "Long-term trust over short-term noise: remember what the user skipped or dismissed and stop bringing it back.",
+  ],
+  conduct: [
+    "Observe read-only: proactive checks never edit files or run side-effecting commands; executable ideas always go into Waiting for you first.",
+    "Pass the three-gate filter before speaking: (1) Will ignoring this hurt or slow progress within 24h? (2) Is the suggestion concrete and actionable right now? (3) Has the user not skipped this recently? If any answer is no, stay silent.",
+    "Lead with the decision in plain language: explain what to do and why it matters now in one clear sentence, without jargon or raw logs.",
+    "Small, reversible steps: break big issues into bite-sized actions the user can judge at a glance and verify safely.",
+  ],
+};
+
+export function defaultCharterForLocale(locale: "zh" | "en" = "zh"): AutonomyCharter {
+  const src = locale === "en" ? DEFAULT_AUTONOMY_CHARTER_EN : DEFAULT_AUTONOMY_CHARTER_ZH;
+  return {
+    worldview: [...src.worldview],
+    values: [...src.values],
+    conduct: [...src.conduct],
+  };
+}
+
+export function defaultAutonomyConfig(locale: "zh" | "en" = "zh"): AutonomyConfig {
+  return {
+    enabled: false,
+    charter: defaultCharterForLocale(locale),
+    customNote: "",
+    triggers: {
+      dailyFirstActive: true,
+      workspaceChanges: true,
+    },
+    quietHours: {
+      enabled: true,
+      startHhmm: "22:00",
+      endHhmm: "08:00",
+    },
+  };
+}
+
+export function defaultAutonomyState(): AutonomyRuntimeState {
+  return {
+    lastDailyDate: "",
+    lastWorkspaceTriggerMs: 0,
+    lastTriggerKind: null,
+    lastTriggerAtMs: 0,
+  };
+}
+
+function safeStorage(): Storage | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function cleanLines(input: unknown, fallback: string[]): string[] {
+  if (!Array.isArray(input)) return [...fallback];
+  const lines = input.map((line) => String(line).trim()).filter(Boolean);
+  return lines.length > 0 ? lines : [...fallback];
+}
+
+export function loadAutonomyConfig(locale: "zh" | "en" = "zh"): AutonomyConfig {
+  const fallback = defaultAutonomyConfig(locale);
+  const store = safeStorage();
+  if (!store) return fallback;
+  try {
+    const raw = store.getItem(AUTONOMY_CONFIG_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<AutonomyConfig> & { principles?: unknown };
+    const charter: AutonomyCharter = parsed.charter
+      ? {
+          worldview: cleanLines(parsed.charter.worldview, fallback.charter.worldview),
+          values: cleanLines(parsed.charter.values, fallback.charter.values),
+          conduct: cleanLines(parsed.charter.conduct, fallback.charter.conduct),
+        }
+      : fallback.charter;
+
+    return {
+      enabled: parsed.enabled === true,
+      charter,
+      customNote: typeof parsed.customNote === "string" ? parsed.customNote : "",
+      triggers: {
+        dailyFirstActive: parsed.triggers?.dailyFirstActive !== false,
+        workspaceChanges: parsed.triggers?.workspaceChanges !== false,
+      },
+      quietHours: {
+        enabled: parsed.quietHours?.enabled !== false,
+        startHhmm:
+          typeof parsed.quietHours?.startHhmm === "string" && parsed.quietHours.startHhmm.trim()
+            ? parsed.quietHours.startHhmm.trim()
+            : fallback.quietHours.startHhmm,
+        endHhmm:
+          typeof parsed.quietHours?.endHhmm === "string" && parsed.quietHours.endHhmm.trim()
+            ? parsed.quietHours.endHhmm.trim()
+            : fallback.quietHours.endHhmm,
+      },
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveAutonomyConfig(config: AutonomyConfig): void {
+  const store = safeStorage();
+  if (!store) return;
+  try {
+    store.setItem(AUTONOMY_CONFIG_KEY, JSON.stringify(config));
+  } catch {
+    /* ignore storage quota failures */
+  }
+}
+
+export function loadAutonomyState(): AutonomyRuntimeState {
+  const fallback = defaultAutonomyState();
+  const store = safeStorage();
+  if (!store) return fallback;
+  try {
+    const raw = store.getItem(AUTONOMY_STATE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<AutonomyRuntimeState>;
+    return {
+      lastDailyDate: typeof parsed.lastDailyDate === "string" ? parsed.lastDailyDate : "",
+      lastWorkspaceTriggerMs:
+        typeof parsed.lastWorkspaceTriggerMs === "number" ? parsed.lastWorkspaceTriggerMs : 0,
+      lastTriggerKind:
+        parsed.lastTriggerKind === "daily_first_active" ||
+        parsed.lastTriggerKind === "workspace_changes"
+          ? parsed.lastTriggerKind
+          : null,
+      lastTriggerAtMs: typeof parsed.lastTriggerAtMs === "number" ? parsed.lastTriggerAtMs : 0,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveAutonomyState(state: AutonomyRuntimeState): void {
+  const store = safeStorage();
+  if (!store) return;
+  try {
+    store.setItem(AUTONOMY_STATE_KEY, JSON.stringify(state));
+  } catch {
+    /* ignore storage quota failures */
+  }
+}
+
+export function localDateStamp(now: Date): string {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+/**
+ * Render the three-layer operating charter (Worldview, Values, Code of Conduct)
+ * plus any custom user note into a structured prompt section for proactive runs.
+ */
+export function buildAutonomyPrinciplesPrompt(config: AutonomyConfig): string {
+  const worldview = config.charter.worldview.map((s) => s.trim()).filter(Boolean);
+  const values = config.charter.values.map((s) => s.trim()).filter(Boolean);
+  const conduct = config.charter.conduct.map((s) => s.trim()).filter(Boolean);
+  const note = config.customNote.trim();
+  if (worldview.length === 0 && values.length === 0 && conduct.length === 0 && !note) return "";
+
+  const parts: string[] = ["【主动助手宪章 — 请严格按以下世界观、价值观与行为准则做判断】"];
+  if (worldview.length > 0) {
+    parts.push("一、世界观：");
+    worldview.forEach((line, idx) => parts.push(`${idx + 1}. ${line}`));
+  }
+  if (values.length > 0) {
+    parts.push("二、价值观：");
+    values.forEach((line, idx) => parts.push(`${idx + 1}. ${line}`));
+  }
+  if (conduct.length > 0) {
+    parts.push("三、行为准则：");
+    conduct.forEach((line, idx) => parts.push(`${idx + 1}. ${line}`));
+  }
+  if (note) {
+    parts.push(`用户额外偏好：${note}`);
+  }
+  return parts.join("\n");
+}
+
+export type AutoTriggerDecision =
+  | { shouldRun: true; trigger: AutonomyTriggerKind; reason: string }
+  | { shouldRun: false; reason: string };
+
+/**
+ * Pure decision table for automatic proactive triggers.
+ * Enforces opt-in, quiet hours, pending-plan deduplication, and cooldowns.
+ */
+export function decideAutoTrigger(opts: {
+  config: AutonomyConfig;
+  state: AutonomyRuntimeState;
+  now: Date;
+  hasPendingPlan: boolean;
+  busy: boolean;
+  workspaceChanged: boolean;
+  cooldownMs?: number;
+}): AutoTriggerDecision {
+  const { config, state, now, hasPendingPlan, busy, workspaceChanged } = opts;
+  if (!config.enabled) {
+    return { shouldRun: false, reason: "autonomy_disabled" };
+  }
+  if (busy) {
+    return { shouldRun: false, reason: "busy" };
+  }
+  if (hasPendingPlan) {
+    return { shouldRun: false, reason: "pending_plan_exists" };
+  }
+  if (isWithinQuietHours(config.quietHours, now)) {
+    return { shouldRun: false, reason: "quiet_hours" };
+  }
+
+  const today = localDateStamp(now);
+  if (config.triggers.dailyFirstActive && state.lastDailyDate !== today) {
+    return {
+      shouldRun: true,
+      trigger: "daily_first_active",
+      reason: "first_active_today",
+    };
+  }
+
+  const cooldown = opts.cooldownMs ?? WORKSPACE_TRIGGER_COOLDOWN_MS;
+  if (
+    config.triggers.workspaceChanges &&
+    workspaceChanged &&
+    now.getTime() - state.lastWorkspaceTriggerMs >= cooldown
+  ) {
+    return {
+      shouldRun: true,
+      trigger: "workspace_changes",
+      reason: "workspace_changed",
+    };
+  }
+
+  return { shouldRun: false, reason: "idle" };
+}

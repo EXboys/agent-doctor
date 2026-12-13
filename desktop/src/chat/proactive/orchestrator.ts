@@ -4,6 +4,7 @@
  */
 
 import { proactiveGateCheck, type ProactiveGateSignal } from "../../ipc";
+import { buildAutonomyPrinciplesPrompt, loadAutonomyConfig } from "./autonomy";
 import { classifyRunReply, decideDelivery, formatPlanFallbackText } from "./delivery";
 import { proactiveMemoryPromptSection, recentSentHeadlines } from "./memory";
 import { commitProactiveOutcome, commitRejectedProposals, readProactiveLog } from "./memory-store";
@@ -113,6 +114,7 @@ export type ProactivePrepareDeps = {
     workspacePath?: string | null;
   }) => Promise<ProactiveGateSignal>;
   readLog?: (projectPath: string | null) => Promise<string>;
+  readPrinciples?: () => string;
 };
 
 /**
@@ -129,6 +131,8 @@ export async function prepareProactiveTurn(
   const { spec, projectPath } = opts;
   const gateCheck = deps.gateCheck ?? proactiveGateCheck;
   const readLog = deps.readLog ?? readProactiveLog;
+  const readPrinciples =
+    deps.readPrinciples ?? (() => buildAutonomyPrinciplesPrompt(loadAutonomyConfig()));
 
   let signal: ChangeSignal | undefined;
   if (spec.gate.kind !== "none") {
@@ -151,7 +155,8 @@ export async function prepareProactiveTurn(
 
   const logMarkdown = await readLog(projectPath).catch(() => "");
   const memorySection = proactiveMemoryPromptSection(logMarkdown);
-  const prompt = buildProactivePrompt({ spec, signal, memorySection });
+  const principlesSection = readPrinciples();
+  const prompt = buildProactivePrompt({ spec, signal, memorySection, principlesSection });
 
   return {
     skip: false,

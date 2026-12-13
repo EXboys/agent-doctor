@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  buildAutonomyPrinciplesPrompt,
+  decideAutoTrigger,
+  defaultAutonomyConfig,
+  defaultAutonomyState,
+  localDateStamp,
+} from "../src/chat/proactive/autonomy";
+import { buildProactivePrompt } from "../src/chat/proactive/runner";
+import type { TaskSpec } from "../src/chat/proactive/types";
+
+test("default autonomy config is opt-in (disabled) with 3-layer charter", () => {
+  const zh = defaultAutonomyConfig("zh");
+  const en = defaultAutonomyConfig("en");
+  assert.equal(zh.enabled, false);
+  assert.equal(en.enabled, false);
+  assert.equal(zh.charter.worldview.length, 3);
+  assert.equal(zh.charter.values.length, 4);
+  assert.equal(zh.charter.conduct.length, 4);
+  assert.equal(en.charter.worldview.length, 3);
+  assert.equal(en.charter.values.length, 4);
+  assert.equal(en.charter.conduct.length, 4);
+  assert.equal(zh.quietHours.enabled, true);
+  assert.equal(zh.triggers.dailyFirstActive, true);
+  assert.equal(zh.triggers.workspaceChanges, true);
+});
+
+test("buildAutonomyPrinciplesPrompt formats worldview, values, conduct, and custom note", () => {
+  const cfg = defaultAutonomyConfig("zh");
+  cfg.customNote = "周末不要打扰我，只盯发布前风险";
+  const text = buildAutonomyPrinciplesPrompt(cfg);
+  assert.match(text, /主动助手宪章/);
+  assert.match(text, /一、世界观/);
+  assert.match(text, /二、价值观/);
+  assert.match(text, /三、行为准则/);
+  assert.match(text, /用户额外偏好：周末不要打扰我，只盯发布前风险/);
+});
+
+test("decideAutoTrigger blocks when disabled, quiet hours, or pending plan exists", () => {
+  const nowDay = new Date("2026-12-13T10:30:00");
+  const nowNight = new Date("2026-12-13T23:15:00");
+  const cfg = defaultAutonomyConfig("zh");
+  const state = defaultAutonomyState();
+
+  assert.equal(
+    decideAutoTrigger({
+      config: cfg,
+      state,
+      now: nowDay,
+      hasPendingPlan: false,
+      busy: false,
+      workspaceChanged: true,
+    }).shouldRun,
+    false,
+  );
+
+  cfg.enabled = true;
+  const quiet = decideAutoTrigger({
+    config: cfg,
+    state,
+    now: nowNight,
+    hasPendingPlan: false,
+    busy: false,
+    workspaceChanged: true,
+  });
+  assert.equal(quiet.shouldRun, false);
+  assert.equal(quiet.reason, "quiet_hours");
+
+  const pending = decideAutoTrigger({
+    config: cfg,
+    state,
+    now: nowDay,
+    hasPendingPlan: true,
+    busy: false,
+    workspaceChanged: true,
+  });
+  assert.equal(pending.shouldRun, false);
+  assert.equal(pending.reason, "pending_plan_exists");
+});
+
+test("decideAutoTrigger fires daily_first_active once per day and workspace_changes after cooldown", () => {
+  const now = new Date("2026-12-13T10:30:00");
+  const cfg = defaultAutonomyConfig("zh");
+  cfg.enabled = true;
+  const state = defaultAutonomyState();
+
+  const first = decideAutoTrigger({
+    config: cfg,
+    state,
+    now,
+    hasPendingPlan: false,
+    busy: false,
+    workspaceChanged: false,
+  });
+  assert.equal(first.shouldRun, true);
+  if (first.shouldRun) assert.equal(first.trigger, "daily_first_active");
+
+  state.lastDailyDate = localDateStamp(now);
+  const idle = decideAutoTrigger({
+    config: cfg,
+    state,
+    now,
+    hasPendingPlan: false,
+    busy: false,
+    workspaceChanged: false,
+  });
+  assert.equal(idle.shouldRun, false);
+
+  const wsHit = decideAutoTrigger({
+    config: cfg,
+    state,
+    now,
+    hasPendingPlan: false,
+    busy: false,
+    workspaceChanged: true,
+  });
+  assert.equal(wsHit.shouldRun, true);
+  if (wsHit.shouldRun) assert.equal(wsHit.trigger, "workspace_changes");
+
+  state.lastWorkspaceTriggerMs = now.getTime() - 10 * 60_000;
+  const cooling = decideAutoTrigger({
+    config: cfg,
+    state,
+    now,
+    hasPendingPlan: false,
+    busy: false,
+    workspaceChanged: true,
+  });
+  assert.equal(cooling.shouldRun, false);
+});
+
+test("buildProactivePrompt injects operating principles when provided", () => {
+  const spec: TaskSpec = {
+    id: "sched-daily",
+    title: "今日计划",
+    mode: "plan",
+    prompt: "检查项目状态",
+    schedule: { kind: "recurring", freq: "daily", hhmm: "09:00", weekdays: "", tz: "Asia/Shanghai" },
+    target: { clientId: "c1", projectName: "desktop", runtime: null },
+    gate: { kind: "none" },
+    permission: "readonly",
+    notify: { enabled: false, channel: "none", respectQuietHours: true },
+  };
+  const prompt = buildProactivePrompt({
+    spec,
+    principlesSection: buildAutonomyPrinciplesPrompt(defaultAutonomyConfig("zh")),
+  });
+  assert.match(prompt, /主动助手宪章/);
+  assert.match(prompt, /一、世界观/);
+  assert.match(prompt, /克制 > 勤快/);
+  assert.match(prompt, /检查项目状态/);
+});

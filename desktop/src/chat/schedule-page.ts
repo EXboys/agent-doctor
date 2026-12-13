@@ -1,10 +1,13 @@
 import { listen } from "@tauri-apps/api/event";
+import { setAgentBrandIcon } from "../agent-brand";
 import type { WorkspaceDoc } from "../ask-resources";
 import { teamupsLoginFailure } from "../friendly-error";
 import { getLocale, t, type MessageKey } from "../i18n";
 import {
+  listInstalledAskAgents,
   openBrowserUrl,
   polishSchedulePrompt,
+  proactiveGateCheck,
   startTeamupsLogin,
   teamupsChannelClientId,
   teamupsChannelPref,
@@ -44,6 +47,20 @@ import {
   sortSchedulesForFlow,
   summarizeSchedulePrompt,
 } from "./schedule-flow";
+import {
+  decideAutoTrigger,
+  defaultCharterForLocale,
+  loadAutonomyConfig,
+  loadAutonomyState,
+  localDateStamp,
+  saveAutonomyConfig,
+  saveAutonomyState,
+} from "./proactive/autonomy";
+import {
+  deleteScheduleBinding,
+  getScheduleBinding,
+  saveScheduleBinding,
+} from "./proactive/schedule-bindings";
 import { applyPlanDecision, approvedProposalsToTasks, parseDailyPlanReply } from "./proactive/plan";
 import { clearPendingPlan, listPendingPlans, savePendingPlan } from "./proactive/plan-store";
 import type { DailyPlan, TaskProposal } from "./proactive/types";
@@ -63,6 +80,12 @@ type Deps = {
     providerId: string | null;
     model: string | null;
   };
+  sendFollowUp?: (sessionId: string, text: string) => Promise<boolean>;
+  dispatchOneShotTask?: (opts: {
+    prompt: string;
+    projectName: string;
+    runtime: string;
+  }) => Promise<string | null>;
 };
 
 const SELF_PLACEHOLDER = "__self__";
@@ -117,10 +140,14 @@ const drawerBackdropEl = () =>
 
 type DrawerSelection =
   | { kind: "schedule"; scheduleId: string }
+  | { kind: "session"; sessionId: string }
   | { kind: "proposal"; plan: DailyPlan; proposal: TaskProposal }
   | null;
 
 let drawerSelection: DrawerSelection = null;
+let formMode: "schedule" | "oneshot" = "schedule";
+let filterProject = "";
+let filterRuntime = "";
 
 const SCHEDULE_VIEW_KEY = "agent-doctor.schedule.view.v1";
 let scheduleView: "board" | "list" = (() => {
@@ -301,13 +328,30 @@ function paintSchedules(): void {
   }
 
   const formOpen = Boolean(form && !form.hidden);
+  paintFilterBar();
+
+  const activeOneShots = oneShotTaskSessions().filter(
+    (s) =>
+      isChatRunning(s.id) &&
+      matchesActiveFilter(s.workspaceName?.trim() || "", s.runtime || ""),
+  );
+  const filteredSchedules = schedulesCache.filter((s) => {
+    const b = getScheduleBinding(s.id, s.chat);
+    const m = findScheduleSession(s);
+    return matchesActiveFilter(
+      b?.projectName || m?.workspaceName?.trim() || "",
+      b?.runtime || m?.runtime || "",
+    );
+  });
+
+  const activeTotal = filteredSchedules.length + activeOneShots.length;
   const count = countEl();
   if (count) {
-    count.textContent = String(schedulesCache.length);
-    count.hidden = schedulesCache.length === 0;
+    count.textContent = String(activeTotal);
+    count.hidden = activeTotal === 0;
   }
 
-  if (schedulesLoading && !schedulesLoaded) {
+  if (schedulesLoading && !schedulesLoaded && activeOneShots.length === 0) {
     list.hidden = true;
     empty.hidden = formOpen;
     if (emptyText) emptyText.textContent = t("chat.schedulesLoading");
@@ -317,7 +361,7 @@ function paintSchedules(): void {
     return;
   }
 
-  if (schedulesCache.length === 0) {
+  if (activeTotal === 0) {
     list.hidden = true;
     empty.hidden = formOpen;
     if (emptyText) emptyText.textContent = t("chat.schedulesEmpty");
@@ -330,12 +374,45 @@ function paintSchedules(): void {
   empty.hidden = true;
   if (createBtn) createBtn.hidden = formOpen;
   list.hidden = false;
-  const ordered = sortSchedulesForFlow(schedulesCache, (schedule) => {
+  for (const session of activeOneShots) {
+    const row = document.createElement("div");
+    row.className = "chat-schedules-row is-running";
+    if (drawerSelection?.kind === "session" && drawerSelection.sessionId === session.id) {
+      row.classList.add("is-selected");
+    }
+    row.addEventListener("click", () => selectSessionCard(session.id));
+    const copy = document.createElement("div");
+    copy.className = "chat-schedules-copy";
+    const metaTop = document.createElement("div");
+    metaTop.className = "chat-schedules-card-meta-top";
+    const tag = document.createElement("span");
+    tag.className = "chat-schedules-card-tag";
+    tag.textContent = session.workspaceName?.trim() || t("chat.scheduleModeOnce");
+    const status = document.createElement("span");
+    status.className = "chat-schedules-status is-running";
+    status.textContent = t("chat.schedulesRunningNow");
+    metaTop.append(tag, status);
+    const title = document.createElement("strong");
+    title.textContent = session.title || t("chat.scheduleModeOnce");
+    const foot = document.createElement("div");
+    foot.className = "chat-schedules-card-foot";
+    const owner = document.createElement("span");
+    owner.className = "chat-schedules-card-owner";
+    if (session.runtime) {
+      owner.append(makeAgentBadge(session.runtime, runtimeDisplayLabel(session.runtime)));
+    }
+    foot.append(owner);
+    copy.append(metaTop, title, foot);
+    row.append(copy);
+    list.append(row);
+  }
+  const ordered = sortSchedulesForFlow(filteredSchedules, (schedule) => {
     const matched = findScheduleSession(schedule);
     return Boolean(matched && isChatRunning(matched.id));
   });
   for (const schedule of ordered) list.append(scheduleRow(schedule));
   paintFlowSections();
+  syncScenesSection();
 }
 
 function scheduleRow(schedule: TeamupsSchedule): HTMLElement {
@@ -361,8 +438,10 @@ function scheduleRow(schedule: TeamupsSchedule): HTMLElement {
   const copy = document.createElement("div");
   copy.className = "chat-schedules-copy";
 
-  const runtimeTag = matchedSession?.runtime ? runtimeDisplayLabel(matchedSession.runtime) : "";
-  const workspaceTag = matchedSession?.workspaceName?.trim() || "";
+  const binding = getScheduleBinding(schedule.id, schedule.chat);
+  const runtimeId = binding?.runtime || matchedSession?.runtime || "";
+  const runtimeTag = runtimeId ? runtimeDisplayLabel(runtimeId) : "";
+  const workspaceTag = binding?.projectName || matchedSession?.workspaceName?.trim() || "";
 
   const metaTop = document.createElement("div");
   metaTop.className = "chat-schedules-card-meta-top";
@@ -405,7 +484,11 @@ function scheduleRow(schedule: TeamupsSchedule): HTMLElement {
   cardFoot.className = "chat-schedules-card-foot";
   const owner = document.createElement("span");
   owner.className = "chat-schedules-card-owner";
-  owner.textContent = runtimeTag || computerName(schedule.client_id, schedule.client_name);
+  if (runtimeId) {
+    owner.append(makeAgentBadge(runtimeId, runtimeTag));
+  } else {
+    owner.textContent = computerName(schedule.client_id, schedule.client_name);
+  }
   const when = document.createElement("span");
   when.className = "chat-schedules-card-when";
   when.textContent = nextRunText(schedule.next_run_at);
@@ -684,6 +767,7 @@ async function removeSchedule(schedule: TeamupsSchedule): Promise<void> {
   if (!window.confirm(t("chat.schedulesDeleteConfirm"))) return;
   try {
     await teamupsDeleteSchedule(schedule.id);
+    deleteScheduleBinding(schedule.id, schedule.chat);
     schedulesCache = schedulesCache.filter((item) => item.id !== schedule.id);
     if (editingSchedule?.id === schedule.id) closeForm();
     paintSchedules();
@@ -1041,19 +1125,150 @@ function undoPolishDraft(): void {
   deps.setStatus(t("chat.schedulesPolishRestored"), "muted");
 }
 
+function applyFormMode(mode: "schedule" | "oneshot"): void {
+  formMode = editingSchedule ? "schedule" : mode;
+  const toggle = document.querySelector<HTMLElement>("#chat-schedules-mode-toggle");
+  if (toggle) {
+    toggle.hidden = Boolean(editingSchedule);
+    toggle.querySelectorAll<HTMLButtonElement>("[data-form-mode]").forEach((btn) => {
+      const on = btn.dataset.formMode === formMode;
+      btn.classList.toggle("is-on", on);
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+    });
+  }
+  const whenField = document.querySelector<HTMLElement>("#chat-schedules-when-field");
+  const clientField = document.querySelector<HTMLElement>("#chat-schedules-client-field");
+  const days = daysEl();
+  const isOnce = formMode === "oneshot";
+  if (whenField) whenField.hidden = isOnce;
+  if (clientField) clientField.hidden = isOnce;
+  if (days) days.hidden = isOnce || (freqEl()?.value || "daily") !== "weekly";
+  syncFormHeaderAndSave();
+}
+
 function syncFormHeaderAndSave(): void {
   const title = formTitleEl();
   if (title) {
     title.textContent = editingSchedule
       ? t("chat.schedulesFormEditTitle")
-      : t("chat.schedulesFormNewTitle");
+      : formMode === "oneshot"
+        ? t("chat.scheduleModeOnce")
+        : t("chat.schedulesFormNewTitle");
   }
   const save = saveEl();
   if (save) {
     save.disabled = formSaving || polishing;
-    save.textContent = formSaving ? t("chat.schedulesSaving") : t("chat.schedulesSave");
+    save.textContent = formSaving
+      ? t("chat.schedulesSaving")
+      : formMode === "oneshot"
+        ? t("chat.scheduleOneShotSubmit")
+        : t("chat.schedulesSave");
   }
   syncPolishControls();
+}
+
+const projectSelectEl = () =>
+  document.querySelector<HTMLSelectElement>("#chat-schedules-project");
+const runtimeInputEl = () =>
+  document.querySelector<HTMLInputElement>("#chat-schedules-runtime");
+const runtimeChipsEl = () =>
+  document.querySelector<HTMLElement>("#chat-schedules-runtime-chips");
+
+let installedAgentsCache: Array<{ id: string; label: string }> = [];
+let installedAgentsLoaded = false;
+
+async function ensureInstalledAgents(): Promise<void> {
+  if (installedAgentsLoaded) return;
+  installedAgentsLoaded = true;
+  try {
+    installedAgentsCache = await listInstalledAskAgents();
+  } catch {
+    installedAgentsCache = [];
+  }
+}
+
+function makeAgentBadge(runtimeId: string, label: string): HTMLElement {
+  const wrap = document.createElement("span");
+  wrap.className = "chat-schedules-agent-badge";
+  if (runtimeId) {
+    const icon = document.createElement("span");
+    icon.className = "chat-schedules-agent-icon";
+    setAgentBrandIcon(icon, runtimeId);
+    wrap.append(icon);
+  }
+  const text = document.createElement("span");
+  text.textContent = label;
+  wrap.append(text);
+  return wrap;
+}
+
+function paintBindingSelects(selectedProject: string, selectedRuntime: string): void {
+  const projEl = projectSelectEl();
+  if (projEl) {
+    projEl.replaceChildren();
+    const defOpt = document.createElement("option");
+    defOpt.value = "";
+    defOpt.textContent = t("chat.schedulesProjectFollowDefault");
+    projEl.append(defOpt);
+    const names = Object.keys(deps.workspaceDoc()?.workspaces ?? {}).sort((a, b) =>
+      a.localeCompare(b),
+    );
+    for (const name of names) {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      projEl.append(opt);
+    }
+    if (selectedProject && !names.includes(selectedProject)) {
+      const extra = document.createElement("option");
+      extra.value = selectedProject;
+      extra.textContent = selectedProject;
+      projEl.append(extra);
+    }
+    projEl.value = selectedProject;
+  }
+
+  const hiddenInput = runtimeInputEl();
+  if (hiddenInput) hiddenInput.value = selectedRuntime;
+  const chipsHost = runtimeChipsEl();
+  if (chipsHost) {
+    chipsHost.replaceChildren();
+    const seen = new Set<string>();
+    const choices: Array<{ id: string; label: string }> = [
+      { id: "", label: t("chat.schedulesRuntimeFollowDefault") },
+      ...installedAgentsCache,
+    ];
+    if (!choices.some((c) => c.id === "doctor")) {
+      choices.push({ id: "doctor", label: runtimeDisplayLabel("doctor") });
+    }
+    if (selectedRuntime && !choices.some((c) => c.id === selectedRuntime)) {
+      choices.push({ id: selectedRuntime, label: runtimeDisplayLabel(selectedRuntime) });
+    }
+    for (const item of choices) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chat-schedules-runtime-chip";
+      const active = item.id === selectedRuntime;
+      chip.classList.toggle("is-on", active);
+      chip.setAttribute("role", "radio");
+      chip.setAttribute("aria-checked", active ? "true" : "false");
+      if (item.id) {
+        const icon = document.createElement("span");
+        icon.className = "chat-schedules-agent-icon";
+        setAgentBrandIcon(icon, item.id);
+        chip.append(icon);
+      }
+      const text = document.createElement("span");
+      text.textContent = item.label || runtimeDisplayLabel(item.id);
+      chip.append(text);
+      chip.addEventListener("click", () => {
+        paintBindingSelects(projectSelectEl()?.value ?? "", item.id);
+      });
+      chipsHost.append(chip);
+    }
+  }
 }
 
 function openForm(schedule?: TeamupsSchedule, preset?: ScheduleScenePreset): void {
@@ -1094,9 +1309,27 @@ function openForm(schedule?: TeamupsSchedule, preset?: ScheduleScenePreset): voi
   if (days) {
     days.hidden = (freq?.value || "daily") !== "weekly";
   }
-  syncFormHeaderAndSave();
+  applyFormMode("schedule");
   paintDays();
   paintClientSelect();
+
+  const existingBinding = schedule ? getScheduleBinding(schedule.id, schedule.chat) : null;
+  const matchedForForm = schedule ? findScheduleSession(schedule) : undefined;
+  const initialProject = schedule
+    ? (existingBinding?.projectName ?? matchedForForm?.workspaceName?.trim() ?? "")
+    : (sessionWorkspaceName(deps.activeSession(), deps.workspaceDoc()) ?? "");
+  const initialRuntime = schedule
+    ? (existingBinding?.runtime ?? matchedForForm?.runtime ?? "")
+    : (deps.activeSession().runtime ?? "");
+  paintBindingSelects(initialProject, initialRuntime);
+  if (!installedAgentsLoaded) {
+    void ensureInstalledAgents().then(() => {
+      paintBindingSelects(
+        projectSelectEl()?.value ?? initialProject,
+        runtimeInputEl()?.value ?? initialRuntime,
+      );
+    });
+  }
 
   formEl()?.removeAttribute("hidden");
   paintSchedules();
@@ -1136,6 +1369,32 @@ async function submitForm(event: Event): Promise<void> {
     promptEl()?.focus();
     return;
   }
+
+  if (!editingSchedule && formMode === "oneshot") {
+    const boundProject = (projectSelectEl()?.value || "").trim();
+    const boundRuntime = (runtimeInputEl()?.value || "").trim();
+    formSaving = true;
+    syncFormHeaderAndSave();
+    try {
+      const sessionId = await deps.dispatchOneShotTask?.({
+        prompt,
+        projectName: boundProject,
+        runtime: boundRuntime,
+      });
+      closeForm();
+      if (sessionId) {
+        deps.setStatus(t("chat.scheduleOneShotStarted"), "ok");
+        selectSessionCard(sessionId);
+      }
+    } catch (error) {
+      deps.setStatus(friendlyScheduleError(error, "chat.schedulesSaveFailed"), "error");
+    } finally {
+      formSaving = false;
+      syncFormHeaderAndSave();
+    }
+    return;
+  }
+
   const freq = freqEl()?.value || "daily";
   if (freq === "weekly" && pickedDays.size === 0) {
     deps.setStatus(t("chat.schedulesNeedDay"), "warn");
@@ -1160,6 +1419,9 @@ async function submitForm(event: Event): Promise<void> {
         ? editingSchedule.client_name
         : "");
 
+    const boundProject = (projectSelectEl()?.value || "").trim();
+    const boundRuntime = (runtimeInputEl()?.value || "").trim();
+
     if (editingSchedule) {
       const updated = await teamupsUpdateSchedule(editingSchedule.id, {
         prompt,
@@ -1170,11 +1432,16 @@ async function submitForm(event: Event): Promise<void> {
         clientId,
         ...(clientId && clientName ? { clientName } : {}),
       });
+      saveScheduleBinding(
+        updated.id,
+        { projectName: boundProject, runtime: boundRuntime },
+        updated.chat,
+      );
       schedulesCache = schedulesCache.map((item) => (item.id === updated.id ? updated : item));
       closeForm();
       deps.setStatus(t("chat.schedulesUpdated"), "ok");
     } else {
-      await teamupsCreateSchedule({
+      const created = await teamupsCreateSchedule({
         prompt,
         freq,
         hhmm,
@@ -1183,6 +1450,11 @@ async function submitForm(event: Event): Promise<void> {
         client_id: clientId,
         ...(clientId && clientName ? { client_name: clientName } : {}),
       });
+      saveScheduleBinding(
+        created.id,
+        { projectName: boundProject, runtime: boundRuntime },
+        created.chat,
+      );
       closeForm();
       deps.setStatus(t("chat.schedulesSaved"), "ok");
     }
@@ -1238,6 +1510,19 @@ function paint(): void {
     button.append(when, title, intro);
     grid.append(button);
   }
+  const customBtn = document.createElement("button");
+  customBtn.type = "button";
+  customBtn.className = "chat-schedule-card is-custom";
+  customBtn.addEventListener("click", () => openForm());
+  const customWhen = document.createElement("span");
+  customWhen.className = "chat-schedule-card-when";
+  customWhen.textContent = t("chat.scheduleCustomWhen");
+  const customTitle = document.createElement("strong");
+  customTitle.textContent = t("chat.scheduleCustom");
+  const customIntro = document.createElement("span");
+  customIntro.textContent = t("chat.scheduleCustomIntro");
+  customBtn.append(customWhen, customTitle, customIntro);
+  grid.append(customBtn);
 }
 
 function isDailyPlanSchedule(item: TeamupsSchedule): boolean {
@@ -1515,21 +1800,86 @@ function paintFlowSections(): void {
     }
   }
 
+  const filteredDoneRuns = doneRuns.filter((run) =>
+    matchesActiveFilter(run.session.workspaceName?.trim() || "", run.session.runtime || ""),
+  );
+  const doneOneShots = oneShotTaskSessions().filter(
+    (s) =>
+      !isChatRunning(s.id) &&
+      s.messages.some((m) => m.role === "assistant" && m.content.trim().length > 0) &&
+      matchesActiveFilter(s.workspaceName?.trim() || "", s.runtime || ""),
+  );
+  const totalDone = filteredDoneRuns.length + doneOneShots.length;
+
   const doneStage = doneStageEl();
   const doneList = doneListEl();
   const doneCount = doneCountEl();
   const doneEmpty = doneEmptyEl();
   if (doneStage && doneList) {
     doneList.replaceChildren();
-    const showEmptyInBoard = scheduleView === "board" && doneRuns.length === 0;
-    doneStage.hidden = scheduleView === "list" && doneRuns.length === 0;
-    doneList.hidden = doneRuns.length === 0;
+    const showEmptyInBoard = scheduleView === "board" && totalDone === 0;
+    doneStage.hidden = scheduleView === "list" && totalDone === 0;
+    doneList.hidden = totalDone === 0;
     if (doneEmpty) doneEmpty.hidden = !showEmptyInBoard;
     if (doneCount) {
-      doneCount.textContent = String(doneRuns.length);
-      doneCount.hidden = doneRuns.length === 0;
+      doneCount.textContent = String(totalDone);
+      doneCount.hidden = totalDone === 0;
     }
-    for (const run of doneRuns) {
+    for (const session of doneOneShots) {
+      const row = document.createElement("div");
+      row.className = "chat-schedules-done-row";
+      if (drawerSelection?.kind === "session" && drawerSelection.sessionId === session.id) {
+        row.classList.add("is-selected");
+      }
+      row.addEventListener("click", (event) => {
+        if ((event.target as HTMLElement).closest("button")) return;
+        selectSessionCard(session.id);
+      });
+      const copy = document.createElement("div");
+      copy.className = "chat-schedules-done-copy";
+      const metaTop = document.createElement("div");
+      metaTop.className = "chat-schedules-card-meta-top";
+      const tag = document.createElement("span");
+      tag.className = "chat-schedules-card-tag";
+      tag.textContent = session.workspaceName?.trim() || t("chat.scheduleModeOnce");
+      const badge = document.createElement("span");
+      badge.className = "chat-schedules-status is-done";
+      badge.textContent = t("chat.schedulesDoneOk");
+      metaTop.append(tag, badge);
+
+      const top = document.createElement("div");
+      top.className = "chat-schedules-topline";
+      const titleBtn = document.createElement("button");
+      titleBtn.type = "button";
+      titleBtn.className = "chat-schedules-title-btn";
+      titleBtn.textContent = session.title || t("chat.scheduleModeOnce");
+      titleBtn.addEventListener("click", () => selectSessionCard(session.id));
+      top.append(titleBtn);
+
+      const lastReply = [...session.messages]
+        .reverse()
+        .find((m) => m.role === "assistant" && m.content.trim().length > 0);
+      const summary = document.createElement("p");
+      summary.className = "chat-schedules-done-summary";
+      summary.textContent = (lastReply?.content || "").replace(/\s+/g, " ").trim().slice(0, 120);
+
+      const cardFoot = document.createElement("div");
+      cardFoot.className = "chat-schedules-card-foot";
+      const owner = document.createElement("span");
+      owner.className = "chat-schedules-card-owner";
+      if (session.runtime) {
+        owner.append(makeAgentBadge(session.runtime, runtimeDisplayLabel(session.runtime)));
+      }
+      const time = document.createElement("span");
+      time.className = "chat-schedules-card-when";
+      time.textContent = formatDoneTime(lastReply?.at ?? session.updatedAt);
+      cardFoot.append(owner, time);
+
+      copy.append(metaTop, top, summary, cardFoot);
+      row.append(copy);
+      doneList.append(row);
+    }
+    for (const run of filteredDoneRuns) {
       const row = document.createElement("div");
       row.className = "chat-schedules-done-row";
       if (drawerSelection?.kind === "schedule" && drawerSelection.scheduleId === run.schedule.id) {
@@ -1575,9 +1925,12 @@ function paintFlowSections(): void {
       cardFoot.className = "chat-schedules-card-foot";
       const owner = document.createElement("span");
       owner.className = "chat-schedules-card-owner";
-      owner.textContent =
-        (run.session.runtime ? runtimeDisplayLabel(run.session.runtime) : "") ||
-        computerName(run.schedule.client_id, run.schedule.client_name);
+      const doneRuntimeId = run.session.runtime || "";
+      if (doneRuntimeId) {
+        owner.append(makeAgentBadge(doneRuntimeId, runtimeDisplayLabel(doneRuntimeId)));
+      } else {
+        owner.textContent = computerName(run.schedule.client_id, run.schedule.client_name);
+      }
       const time = document.createElement("span");
       time.className = "chat-schedules-card-when";
       time.textContent = formatDoneTime(run.completedAt);
@@ -1606,6 +1959,7 @@ function paintFlowSections(): void {
     pendingColCount.hidden = pendingItemCount === 0;
   }
   paintScheduleDrawer();
+  syncScenesSection();
 }
 
 function syncProposalSelectionHighlight(): void {
@@ -1625,6 +1979,15 @@ function selectScheduleCard(scheduleId: string): void {
   paintSchedules();
 }
 
+function selectSessionCard(sessionId: string): void {
+  drawerSelection =
+    drawerSelection?.kind === "session" && drawerSelection.sessionId === sessionId
+      ? null
+      : { kind: "session", sessionId };
+  syncProposalSelectionHighlight();
+  paintSchedules();
+}
+
 function selectProposalCard(proposal: TaskProposal, plan: DailyPlan): void {
   drawerSelection =
     drawerSelection?.kind === "proposal" &&
@@ -1640,6 +2003,271 @@ function closeScheduleDrawer(): void {
   drawerSelection = null;
   syncProposalSelectionHighlight();
   paintSchedules();
+}
+
+function oneShotTaskSessions(): ChatSession[] {
+  return deps
+    .sessions()
+    .filter((s) => (s.channelKey?.trim() ?? "").startsWith("phone:task-"))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+function matchesActiveFilter(projectName: string, runtimeId: string): boolean {
+  if (filterProject && projectName !== filterProject) return false;
+  if (filterRuntime && runtimeId !== filterRuntime) return false;
+  return true;
+}
+
+let openFilterMenu: "project" | "runtime" | null = null;
+
+function makeFolderIcon(): HTMLElement {
+  const span = document.createElement("span");
+  span.className = "chat-schedule-filter-icon";
+  span.setAttribute("aria-hidden", "true");
+  span.innerHTML =
+    '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2 4.25A1.25 1.25 0 0 1 3.25 3h3.1c.36 0 .7.16.94.44l.9 1.06h4.56A1.25 1.25 0 0 1 14 5.75v6A1.25 1.25 0 0 1 12.75 13h-9.5A1.25 1.25 0 0 1 2 11.75v-7.5Z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/></svg>';
+  return span;
+}
+
+function makeBotIcon(): HTMLElement {
+  const span = document.createElement("span");
+  span.className = "chat-schedule-filter-icon";
+  span.setAttribute("aria-hidden", "true");
+  span.innerHTML =
+    '<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><rect x="2.5" y="4.5" width="11" height="8.5" rx="2.2" stroke="currentColor" stroke-width="1.25"/><path d="M8 2v2.5M5.75 8.5h.01M10.25 8.5h.01" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+  return span;
+}
+
+function makeChevronIcon(): HTMLElement {
+  const span = document.createElement("span");
+  span.className = "chat-schedule-filter-chevron";
+  span.setAttribute("aria-hidden", "true");
+  span.innerHTML =
+    '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2.5 4.5L6 8l3.5-3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  return span;
+}
+
+function paintFilterBar(): void {
+  const host = document.querySelector<HTMLElement>("#chat-schedule-filters");
+  if (!host) return;
+  const projects = new Set<string>(Object.keys(deps.workspaceDoc()?.workspaces ?? {}));
+  const runtimes = new Set<string>(installedAgentsCache.map((a) => a.id).filter(Boolean));
+  for (const s of schedulesCache) {
+    const b = getScheduleBinding(s.id, s.chat);
+    const m = findScheduleSession(s);
+    const p = b?.projectName || m?.workspaceName?.trim() || "";
+    const r = b?.runtime || m?.runtime || "";
+    if (p) projects.add(p);
+    if (r) runtimes.add(r);
+  }
+  for (const s of oneShotTaskSessions()) {
+    const p = s.workspaceName?.trim() || "";
+    const r = s.runtime || "";
+    if (p) projects.add(p);
+    if (r) runtimes.add(r);
+  }
+
+  if (projects.size === 0 && runtimes.size === 0) {
+    filterProject = "";
+    filterRuntime = "";
+    openFilterMenu = null;
+    host.hidden = true;
+    host.replaceChildren();
+    return;
+  }
+
+  if (filterProject && !projects.has(filterProject)) filterProject = "";
+  if (filterRuntime && !runtimes.has(filterRuntime)) filterRuntime = "";
+
+  const zh = getLocale() !== "en";
+  host.hidden = false;
+  host.replaceChildren();
+
+  const buildDropdown = (opts: {
+    kind: "project" | "runtime";
+    activeValue: string;
+    triggerIcon: HTMLElement;
+    triggerLabel: string;
+    items: Array<{ value: string; label: string; runtimeId?: string }>;
+    onPick: (value: string) => void;
+  }) => {
+    const wrap = document.createElement("div");
+    wrap.className = "chat-schedule-filter-dropdown";
+    const isOpen = openFilterMenu === opts.kind;
+
+    const trigger = document.createElement("button");
+    trigger.type = "button";
+    trigger.className = "chat-schedule-filter-trigger";
+    trigger.classList.toggle("is-active", Boolean(opts.activeValue));
+    trigger.setAttribute("aria-expanded", isOpen ? "true" : "false");
+    const labelSpan = document.createElement("span");
+    labelSpan.textContent = opts.triggerLabel;
+    trigger.append(opts.triggerIcon, labelSpan, makeChevronIcon());
+    trigger.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openFilterMenu = isOpen ? null : opts.kind;
+      paintFilterBar();
+    });
+    wrap.append(trigger);
+
+    if (isOpen) {
+      const menu = document.createElement("div");
+      menu.className = "chat-schedule-filter-menu";
+      menu.setAttribute("role", "listbox");
+      for (const item of opts.items) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "chat-schedule-filter-option";
+        const selected = item.value === opts.activeValue;
+        btn.classList.toggle("is-selected", selected);
+        const left = document.createElement("span");
+        left.className = "chat-schedule-filter-option-left";
+        if (item.runtimeId) {
+          const ic = document.createElement("span");
+          ic.className = "chat-schedules-agent-icon";
+          setAgentBrandIcon(ic, item.runtimeId);
+          left.append(ic);
+        } else if (opts.kind === "project" && item.value) {
+          left.append(makeFolderIcon());
+        } else if (opts.kind === "runtime") {
+          left.append(makeBotIcon());
+        } else {
+          left.append(makeFolderIcon());
+        }
+        const txt = document.createElement("span");
+        txt.textContent = item.label;
+        left.append(txt);
+        btn.append(left);
+        if (selected) {
+          const check = document.createElement("span");
+          check.className = "chat-schedule-filter-check";
+          check.textContent = "✓";
+          btn.append(check);
+        }
+        btn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          openFilterMenu = null;
+          opts.onPick(item.value);
+        });
+        menu.append(btn);
+      }
+      wrap.append(menu);
+    }
+
+    return wrap;
+  };
+
+  if (projects.size > 0) {
+    host.append(
+      buildDropdown({
+        kind: "project",
+        activeValue: filterProject,
+        triggerIcon: makeFolderIcon(),
+        triggerLabel: filterProject
+          ? `${zh ? "项目：" : "Project: "}${filterProject}`
+          : zh
+            ? "项目：全部"
+            : "Project: All",
+        items: [
+          { value: "", label: zh ? "全部项目" : "All projects" },
+          ...[...projects].sort().map((p) => ({ value: p, label: p })),
+        ],
+        onPick: (val) => {
+          filterProject = val;
+          paintSchedules();
+        },
+      }),
+    );
+  }
+
+  if (runtimes.size > 0) {
+    let rtIcon: HTMLElement;
+    if (filterRuntime) {
+      rtIcon = document.createElement("span");
+      rtIcon.className = "chat-schedules-agent-icon";
+      setAgentBrandIcon(rtIcon, filterRuntime);
+    } else {
+      rtIcon = makeBotIcon();
+    }
+    host.append(
+      buildDropdown({
+        kind: "runtime",
+        activeValue: filterRuntime,
+        triggerIcon: rtIcon,
+        triggerLabel: filterRuntime
+          ? `${zh ? "助手：" : "Agent: "}${runtimeDisplayLabel(filterRuntime)}`
+          : zh
+            ? "助手：全部"
+            : "Agent: All",
+        items: [
+          { value: "", label: zh ? "全部助手" : "All agents" },
+          ...[...runtimes]
+            .sort()
+            .map((rt) => ({ value: rt, label: runtimeDisplayLabel(rt), runtimeId: rt })),
+        ],
+        onPick: (val) => {
+          filterRuntime = val;
+          paintSchedules();
+        },
+      }),
+    );
+  }
+
+  if (filterProject || filterRuntime) {
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "chat-schedule-filter-clear";
+    clearBtn.textContent = zh ? "清除筛选" : "Clear";
+    clearBtn.addEventListener("click", () => {
+      filterProject = "";
+      filterRuntime = "";
+      openFilterMenu = null;
+      paintSchedules();
+    });
+    host.append(clearBtn);
+  }
+}
+
+function buildDrawerFollowUpBar(sessionId: string, running: boolean): HTMLElement {
+  const form = document.createElement("form");
+  form.className = "chat-schedule-drawer-followup";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "chat-schedule-drawer-followup-input";
+  input.placeholder = t("chat.scheduleDrawerFollowPlaceholder");
+  input.disabled = running;
+  const sendBtn = document.createElement("button");
+  sendBtn.type = "submit";
+  sendBtn.className = "chat-schedules-primary";
+  sendBtn.textContent = t("chat.scheduleDrawerFollowSend");
+  sendBtn.disabled = running;
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const text = input.value.trim();
+    if (!text || running) return;
+    input.disabled = true;
+    sendBtn.disabled = true;
+    void deps
+      .sendFollowUp?.(sessionId, text)
+      .then((ok) => {
+        if (ok) {
+          input.value = "";
+          deps.setStatus(t("chat.scheduleDrawerFollowSent"), "ok");
+          paintSchedules();
+        } else {
+          input.disabled = false;
+          sendBtn.disabled = false;
+        }
+      })
+      .catch(() => {
+        input.disabled = false;
+        sendBtn.disabled = false;
+      });
+  });
+
+  form.append(input, sendBtn);
+  return form;
 }
 
 function paintScheduleDrawer(): void {
@@ -1760,6 +2388,121 @@ function paintScheduleDrawer(): void {
     return;
   }
 
+  if (drawerSelection.kind === "session") {
+    const targetSessionId = drawerSelection.sessionId;
+    const session = deps.sessions().find((item) => item.id === targetSessionId);
+    if (!session) {
+      drawerSelection = null;
+      box.hidden = true;
+      if (backdrop) backdrop.hidden = true;
+      box.replaceChildren();
+      return;
+    }
+    const running = isChatRunning(session.id);
+    const workspaceTag = session.workspaceName?.trim() || "";
+    const runtimeId = session.runtime || "";
+    const runtimeTag = runtimeId ? runtimeDisplayLabel(runtimeId) : "";
+    const titleText = session.title || t("chat.scheduleModeOnce");
+
+    box.hidden = false;
+    if (backdrop) backdrop.hidden = false;
+    box.replaceChildren();
+
+    const head = document.createElement("div");
+    head.className = "chat-schedule-drawer-head";
+    const crumb = document.createElement("span");
+    crumb.className = "chat-schedule-drawer-crumb";
+    crumb.textContent = workspaceTag ? `${workspaceTag} › ${titleText}` : titleText;
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "chat-schedule-drawer-close";
+    closeBtn.setAttribute("aria-label", zh ? "关闭详情" : "Close details");
+    closeBtn.textContent = "×";
+    closeBtn.addEventListener("click", () => closeScheduleDrawer());
+    head.append(crumb, closeBtn);
+
+    const body = document.createElement("div");
+    body.className = "chat-schedule-drawer-body";
+    const heading = document.createElement("h3");
+    heading.className = "chat-schedule-drawer-title";
+    heading.textContent = titleText;
+
+    const chips = document.createElement("div");
+    chips.className = "chat-schedule-drawer-chips";
+    const statusChip = document.createElement("span");
+    statusChip.className = running
+      ? "chat-schedules-status is-running"
+      : "chat-schedules-status is-done";
+    statusChip.textContent = running ? t("chat.schedulesRunningNow") : t("chat.schedulesDoneOk");
+    chips.append(statusChip);
+    if (runtimeId) {
+      const rtChip = document.createElement("span");
+      rtChip.className = "chat-schedule-drawer-chip";
+      rtChip.append(makeAgentBadge(runtimeId, runtimeTag));
+      chips.append(rtChip);
+    }
+    if (workspaceTag) {
+      const wsChip = document.createElement("span");
+      wsChip.className = "chat-schedule-drawer-chip";
+      wsChip.textContent = workspaceTag;
+      chips.append(wsChip);
+    }
+    body.append(heading, chips);
+
+    const firstUser = session.messages.find((m) => m.role === "user" && m.content.trim());
+    if (firstUser) {
+      const promptBlock = document.createElement("p");
+      promptBlock.className = "chat-schedule-drawer-prompt";
+      promptBlock.textContent = firstUser.content.trim();
+      body.append(promptBlock);
+    }
+
+    const replies = session.messages
+      .filter((m) => m.role === "assistant" && m.content.trim().length > 0)
+      .slice(-2)
+      .reverse();
+    if (replies.length > 0) {
+      const actHead = document.createElement("h4");
+      actHead.className = "chat-schedule-drawer-section";
+      actHead.textContent = running
+        ? zh
+          ? "实时进展"
+          : "Live progress"
+        : zh
+          ? "执行结果"
+          : "Result";
+      body.append(actHead);
+      for (const reply of replies) {
+        const card = document.createElement("div");
+        card.className = "chat-schedule-drawer-activity";
+        const meta = document.createElement("div");
+        meta.className = "chat-schedule-drawer-activity-meta";
+        const who = document.createElement("strong");
+        who.textContent = runtimeTag || "Agent";
+        const at = document.createElement("span");
+        at.textContent = formatDoneTime(reply.at);
+        meta.append(who, at);
+        const text = document.createElement("p");
+        text.className = "chat-schedule-drawer-activity-text";
+        text.textContent = reply.content.trim().slice(0, 600);
+        card.append(meta, text);
+        body.append(card);
+      }
+    }
+
+    const foot = document.createElement("div");
+    foot.className = "chat-schedule-drawer-foot";
+    const openChatBtn = document.createElement("button");
+    openChatBtn.type = "button";
+    openChatBtn.className = "chat-schedules-primary";
+    openChatBtn.textContent = zh ? "打开完整对话" : "Open full chat";
+    openChatBtn.addEventListener("click", () => openScheduleSession(session));
+    foot.append(openChatBtn);
+
+    box.append(head, body, buildDrawerFollowUpBar(session.id, running), foot);
+    return;
+  }
+
   const targetId = drawerSelection.kind === "schedule" ? drawerSelection.scheduleId : null;
   const schedule = schedulesCache.find((item) => item.id === targetId);
   if (!schedule) {
@@ -1775,8 +2518,10 @@ function paintScheduleDrawer(): void {
   const titleText = isDailyPlanSchedule(schedule)
     ? t("chat.proactivePlanEmptyTitle")
     : schedule.title || schedule.prompt.slice(0, 40);
-  const workspaceTag = matchedSession?.workspaceName?.trim() || "";
-  const runtimeTag = matchedSession?.runtime ? runtimeDisplayLabel(matchedSession.runtime) : "";
+  const binding = getScheduleBinding(schedule.id, schedule.chat);
+  const workspaceTag = binding?.projectName || matchedSession?.workspaceName?.trim() || "";
+  const effectiveRuntime = binding?.runtime || matchedSession?.runtime || "";
+  const runtimeTag = effectiveRuntime ? runtimeDisplayLabel(effectiveRuntime) : "";
 
   box.hidden = false;
   if (backdrop) backdrop.hidden = false;
@@ -1816,7 +2561,6 @@ function paintScheduleDrawer(): void {
   for (const label of [
     freqSummary(schedule),
     `${t("chat.schedulesNext")} ${nextRunText(schedule.next_run_at)}`,
-    runtimeTag,
     computerName(schedule.client_id, schedule.client_name),
   ].filter(Boolean)) {
     const chip = document.createElement("span");
@@ -1824,12 +2568,38 @@ function paintScheduleDrawer(): void {
     chip.textContent = label;
     chips.append(chip);
   }
+  if (effectiveRuntime) {
+    const rtChip = document.createElement("span");
+    rtChip.className = "chat-schedule-drawer-chip";
+    rtChip.append(makeAgentBadge(effectiveRuntime, runtimeTag));
+    chips.append(rtChip);
+  }
+
+  body.append(heading, chips);
+
+  if (schedule.last_status === "failed" && !running) {
+    const failBox = document.createElement("div");
+    failBox.className = "chat-schedule-drawer-failed";
+    const failMsg = document.createElement("p");
+    failMsg.textContent = t("chat.scheduleDrawerFailedHint");
+    const switchBtn = document.createElement("button");
+    switchBtn.type = "button";
+    switchBtn.className = "chat-schedules-mini";
+    switchBtn.textContent = t("chat.scheduleDrawerSwitchRetry");
+    switchBtn.addEventListener("click", () => {
+      closeScheduleDrawer();
+      openForm(schedule);
+      runtimeChipsEl()?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+    failBox.append(failMsg, switchBtn);
+    body.append(failBox);
+  }
 
   const promptBlock = document.createElement("p");
   promptBlock.className = "chat-schedule-drawer-prompt";
   promptBlock.textContent = schedule.prompt;
 
-  body.append(heading, chips, promptBlock);
+  body.append(promptBlock);
 
   if (matchedSession) {
     const replies = matchedSession.messages
@@ -1899,7 +2669,11 @@ function paintScheduleDrawer(): void {
   });
   foot.append(runBtn, editBtn, toggleBtn, delBtn);
 
-  box.append(head, body, foot);
+  if (matchedSession && deps.sendFollowUp) {
+    box.append(head, body, buildDrawerFollowUpBar(matchedSession.id, running), foot);
+  } else {
+    box.append(head, body, foot);
+  }
 }
 
 function paintPlans(): void {
@@ -1989,6 +2763,281 @@ async function askTodayPlan(): Promise<void> {
   }
 }
 
+const SCENES_OPEN_KEY = "agent-doctor.schedule.scenes-open.v1";
+
+function loadScenesPref(): boolean | null {
+  try {
+    const raw = localStorage.getItem(SCENES_OPEN_KEY);
+    if (raw === "1") return true;
+    if (raw === "0") return false;
+  } catch {
+    /* ignore storage errors */
+  }
+  return null;
+}
+
+function saveScenesPref(open: boolean): void {
+  try {
+    localStorage.setItem(SCENES_OPEN_KEY, open ? "1" : "0");
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+let autonomyEvaluating = false;
+let scenesManualOpen: boolean | null = loadScenesPref();
+let scenesSessionDefault: boolean | null = null;
+
+function syncScenesSection(): void {
+  const wrap = document.querySelector<HTMLElement>("#chat-schedules-scenes");
+  const toggle = document.querySelector<HTMLButtonElement>("#chat-schedules-scenes-toggle");
+  const grid = gridEl();
+  const label = document.querySelector<HTMLElement>("#chat-schedules-scenes-toggle-label");
+  if (!wrap || !toggle || !grid) return;
+
+  if (scenesManualOpen === null && scenesSessionDefault === null && schedulesLoaded) {
+    scenesSessionDefault = schedulesCache.length === 0;
+  }
+  const shouldOpen =
+    scenesManualOpen !== null
+      ? scenesManualOpen
+      : (scenesSessionDefault ?? schedulesCache.length === 0);
+  wrap.classList.toggle("is-collapsed", !shouldOpen);
+  grid.hidden = !shouldOpen;
+  toggle.setAttribute("aria-expanded", shouldOpen ? "true" : "false");
+  if (label) {
+    const zh = getLocale() !== "en";
+    label.textContent = shouldOpen ? (zh ? "收起" : "Hide") : zh ? "展开模板" : "Templates";
+  }
+}
+
+function activeWorkspacePath(): string | null {
+  try {
+    const active = deps.activeSession();
+    const doc = deps.workspaceDoc();
+    const name = sessionWorkspaceName(active, doc);
+    if (!name || !doc) return null;
+    return doc.workspaces[name]?.path?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+function fitAutonomyTextareas(): void {
+  for (const id of [
+    "#chat-autonomy-worldview",
+    "#chat-autonomy-values",
+    "#chat-autonomy-conduct",
+  ]) {
+    const el = document.querySelector<HTMLTextAreaElement>(id);
+    if (!el) continue;
+    el.style.height = "auto";
+    if (el.scrollHeight > 0) {
+      el.style.height = `${el.scrollHeight + 2}px`;
+    }
+  }
+}
+
+function paintAutonomyCard(): void {
+  const card = document.querySelector<HTMLElement>("#chat-autonomy-card");
+  if (!card) return;
+  const locale = getLocale() === "en" ? "en" : "zh";
+  const cfg = loadAutonomyConfig(locale);
+  card.classList.toggle("is-on", cfg.enabled);
+
+  const badge = document.querySelector<HTMLElement>("#chat-autonomy-badge");
+  if (badge) {
+    badge.textContent = cfg.enabled ? t("chat.autonomyOnBadge") : t("chat.autonomyOffBadge");
+  }
+  const summary = document.querySelector<HTMLElement>("#chat-autonomy-summary");
+  if (summary) {
+    summary.textContent = cfg.enabled ? t("chat.autonomyOnSummary") : t("chat.autonomyOffSummary");
+  }
+  const toggle = document.querySelector<HTMLButtonElement>("#chat-autonomy-toggle");
+  if (toggle) {
+    toggle.setAttribute("aria-checked", cfg.enabled ? "true" : "false");
+  }
+
+  const dailyBox = document.querySelector<HTMLInputElement>("#chat-autonomy-trigger-daily");
+  if (dailyBox) dailyBox.checked = cfg.triggers.dailyFirstActive;
+  const wsBox = document.querySelector<HTMLInputElement>("#chat-autonomy-trigger-workspace");
+  if (wsBox) wsBox.checked = cfg.triggers.workspaceChanges;
+  const quietBox = document.querySelector<HTMLInputElement>("#chat-autonomy-quiet");
+  if (quietBox) quietBox.checked = cfg.quietHours.enabled;
+  const worldviewEl = document.querySelector<HTMLTextAreaElement>("#chat-autonomy-worldview");
+  if (worldviewEl && document.activeElement !== worldviewEl) {
+    worldviewEl.value = cfg.charter.worldview.join("\n");
+  }
+  const valuesEl = document.querySelector<HTMLTextAreaElement>("#chat-autonomy-values");
+  if (valuesEl && document.activeElement !== valuesEl) {
+    valuesEl.value = cfg.charter.values.join("\n");
+  }
+  const conductEl = document.querySelector<HTMLTextAreaElement>("#chat-autonomy-conduct");
+  if (conductEl && document.activeElement !== conductEl) {
+    conductEl.value = cfg.charter.conduct.join("\n");
+  }
+  const noteEl = document.querySelector<HTMLInputElement>("#chat-autonomy-note");
+  if (noteEl && document.activeElement !== noteEl) {
+    noteEl.value = cfg.customNote;
+  }
+  fitAutonomyTextareas();
+}
+
+function bindAutonomyControls(): void {
+  const toggle = document.querySelector<HTMLButtonElement>("#chat-autonomy-toggle");
+  const configBtn = document.querySelector<HTMLButtonElement>("#chat-autonomy-config-btn");
+  const panel = document.querySelector<HTMLElement>("#chat-autonomy-panel");
+  const saveBtn = document.querySelector<HTMLButtonElement>("#chat-autonomy-save");
+  const resetBtn = document.querySelector<HTMLButtonElement>("#chat-autonomy-reset");
+
+  for (const id of [
+    "#chat-autonomy-worldview",
+    "#chat-autonomy-values",
+    "#chat-autonomy-conduct",
+  ]) {
+    document.querySelector<HTMLTextAreaElement>(id)?.addEventListener("input", () => {
+      fitAutonomyTextareas();
+    });
+  }
+
+  toggle?.addEventListener("click", () => {
+    const locale = getLocale() === "en" ? "en" : "zh";
+    const cfg = loadAutonomyConfig(locale);
+    cfg.enabled = !cfg.enabled;
+    saveAutonomyConfig(cfg);
+    paintAutonomyCard();
+    deps.setStatus(
+      cfg.enabled ? t("chat.autonomyTurnedOn") : t("chat.autonomyTurnedOff"),
+      cfg.enabled ? "ok" : "muted",
+    );
+    if (cfg.enabled) {
+      void evaluateAutonomyTriggers();
+    }
+  });
+
+  configBtn?.addEventListener("click", () => {
+    if (!panel) return;
+    const nextOpen = panel.hidden;
+    panel.hidden = !nextOpen;
+    configBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+    if (nextOpen) {
+      paintAutonomyCard();
+      window.requestAnimationFrame(() => fitAutonomyTextareas());
+    }
+  });
+
+  resetBtn?.addEventListener("click", () => {
+    const locale = getLocale() === "en" ? "en" : "zh";
+    const fresh = defaultCharterForLocale(locale);
+    const worldviewEl = document.querySelector<HTMLTextAreaElement>("#chat-autonomy-worldview");
+    const valuesEl = document.querySelector<HTMLTextAreaElement>("#chat-autonomy-values");
+    const conductEl = document.querySelector<HTMLTextAreaElement>("#chat-autonomy-conduct");
+    if (worldviewEl) worldviewEl.value = fresh.worldview.join("\n");
+    if (valuesEl) valuesEl.value = fresh.values.join("\n");
+    if (conductEl) conductEl.value = fresh.conduct.join("\n");
+    fitAutonomyTextareas();
+  });
+
+  saveBtn?.addEventListener("click", () => {
+    const locale = getLocale() === "en" ? "en" : "zh";
+    const cfg = loadAutonomyConfig(locale);
+    const fresh = defaultCharterForLocale(locale);
+    const dailyBox = document.querySelector<HTMLInputElement>("#chat-autonomy-trigger-daily");
+    const wsBox = document.querySelector<HTMLInputElement>("#chat-autonomy-trigger-workspace");
+    const quietBox = document.querySelector<HTMLInputElement>("#chat-autonomy-quiet");
+    const worldviewEl = document.querySelector<HTMLTextAreaElement>("#chat-autonomy-worldview");
+    const valuesEl = document.querySelector<HTMLTextAreaElement>("#chat-autonomy-values");
+    const conductEl = document.querySelector<HTMLTextAreaElement>("#chat-autonomy-conduct");
+    const noteEl = document.querySelector<HTMLInputElement>("#chat-autonomy-note");
+
+    const splitLines = (raw: string | undefined, fallback: string[]) => {
+      const list = (raw || "")
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      return list.length > 0 ? list : fallback;
+    };
+
+    cfg.triggers.dailyFirstActive = dailyBox ? dailyBox.checked : cfg.triggers.dailyFirstActive;
+    cfg.triggers.workspaceChanges = wsBox ? wsBox.checked : cfg.triggers.workspaceChanges;
+    cfg.quietHours.enabled = quietBox ? quietBox.checked : cfg.quietHours.enabled;
+    cfg.charter = {
+      worldview: splitLines(worldviewEl?.value, fresh.worldview),
+      values: splitLines(valuesEl?.value, fresh.values),
+      conduct: splitLines(conductEl?.value, fresh.conduct),
+    };
+    cfg.customNote = (noteEl?.value || "").trim();
+    saveAutonomyConfig(cfg);
+    paintAutonomyCard();
+    if (panel) panel.hidden = true;
+    configBtn?.setAttribute("aria-expanded", "false");
+    deps.setStatus(t("chat.autonomySaved"), "ok");
+    if (cfg.enabled) {
+      void evaluateAutonomyTriggers();
+    }
+  });
+}
+
+async function evaluateAutonomyTriggers(): Promise<void> {
+  if (autonomyEvaluating || planAskBusy) return;
+  const locale = getLocale() === "en" ? "en" : "zh";
+  const cfg = loadAutonomyConfig(locale);
+  if (!cfg.enabled) return;
+  if (channelSignedIn === false) return;
+
+  autonomyEvaluating = true;
+  try {
+    const now = new Date();
+    const state = loadAutonomyState();
+    const hasPendingPlan = listPendingPlans().length > 0;
+
+    let decision = decideAutoTrigger({
+      config: cfg,
+      state,
+      now,
+      hasPendingPlan,
+      busy: planAskBusy,
+      workspaceChanged: false,
+    });
+
+    if (!decision.shouldRun && decision.reason === "idle" && cfg.triggers.workspaceChanges) {
+      const wsPath = activeWorkspacePath();
+      if (wsPath) {
+        const signal = await proactiveGateCheck({
+          taskId: "autonomy-workspace-watch",
+          kind: "git_diff",
+          workspacePath: wsPath,
+        }).catch(() => null);
+        if (signal?.changed) {
+          decision = decideAutoTrigger({
+            config: cfg,
+            state,
+            now,
+            hasPendingPlan,
+            busy: planAskBusy,
+            workspaceChanged: true,
+          });
+        }
+      }
+    }
+
+    if (!decision.shouldRun) return;
+
+    const nextState = {
+      ...state,
+      lastTriggerKind: decision.trigger,
+      lastTriggerAtMs: now.getTime(),
+      ...(decision.trigger === "daily_first_active"
+        ? { lastDailyDate: localDateStamp(now) }
+        : { lastWorkspaceTriggerMs: now.getTime() }),
+    };
+    saveAutonomyState(nextState);
+    await askTodayPlan();
+  } finally {
+    autonomyEvaluating = false;
+  }
+}
+
 function startPlanWatch(): void {
   if (planWatchStarted) return;
   planWatchStarted = true;
@@ -2012,6 +3061,13 @@ function startPlanWatch(): void {
     paintPlans();
     if (isSchedulePageOpen()) paintSchedules();
   }, 1200);
+
+  window.setTimeout(() => {
+    void evaluateAutonomyTriggers();
+  }, 8000);
+  window.setInterval(() => {
+    void evaluateAutonomyTriggers();
+  }, 60_000);
 }
 
 function openSchedule(): void {
@@ -2029,6 +3085,8 @@ function openSchedule(): void {
   openEl()?.setAttribute("aria-pressed", "true");
   syncWorkspaceModeTabs();
   paint();
+  paintAutonomyCard();
+  paintFilterBar();
   paintPlans();
   paintManageChrome();
   paintSchedules();
@@ -2071,6 +3129,7 @@ function useScene(scene: ScheduleScene): void {
 }
 
 export function syncScheduleLabels(): void {
+  paintAutonomyCard();
   paintPlans();
   if (isSchedulePageOpen()) {
     paint();
@@ -2085,6 +3144,9 @@ export function bindSchedule(next: Deps): void {
   void ensureOwnClientInfo().then(() => {
     paintClientSelect();
   });
+  void ensureInstalledAgents().then(() => {
+    if (isSchedulePageOpen()) paintFilterBar();
+  });
   document.querySelector<HTMLButtonElement>("#chat-mode-chat")?.addEventListener("click", () => {
     leaveChatOverlayPages();
     syncWorkspaceModeTabs();
@@ -2096,6 +3158,13 @@ export function bindSchedule(next: Deps): void {
     });
   openEl()?.addEventListener("click", () => {
     if (!isSchedulePageOpen()) openSchedule();
+  });
+  document.querySelector<HTMLElement>("#chat-schedules-mode-toggle")?.addEventListener("click", (event) => {
+    const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-form-mode]");
+    const next = btn?.dataset.formMode;
+    if (next === "schedule" || next === "oneshot") {
+      applyFormMode(next);
+    }
   });
   document
     .querySelector<HTMLButtonElement>("#chat-schedules-col-add")
@@ -2197,7 +3266,25 @@ export function bindSchedule(next: Deps): void {
     schedulesLoaded = false;
     if (isSchedulePageOpen()) void loadSchedules();
   });
+  document.querySelector<HTMLButtonElement>("#chat-schedules-scenes-toggle")?.addEventListener("click", () => {
+    const currentlyOpen =
+      scenesManualOpen !== null
+        ? scenesManualOpen
+        : (scenesSessionDefault ?? schedulesCache.length === 0);
+    scenesManualOpen = !currentlyOpen;
+    saveScenesPref(scenesManualOpen);
+    syncScenesSection();
+  });
+  document.addEventListener("click", () => {
+    if (openFilterMenu !== null) {
+      openFilterMenu = null;
+      paintFilterBar();
+    }
+  });
   document.addEventListener("ad-sidebar-collapsed", () => paintPlans());
+  bindAutonomyControls();
+  paintAutonomyCard();
+  syncScenesSection();
   paintPlans();
   startPlanWatch();
   void loadSchedules({ silent: true });

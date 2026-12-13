@@ -113,6 +113,7 @@ import {
   prepareProactiveTurn,
   tryInterceptFeishuPlanReply,
 } from "./chat/proactive/orchestrator";
+import { getScheduleBindingForChat } from "./chat/proactive/schedule-bindings";
 import {
   cancelPromptSession,
   type ChannelReplyImage,
@@ -301,6 +302,48 @@ export function bootChat(): void {
         providerId: session.providerId?.trim() || fallback?.providerId || null,
         model: session.model?.trim() || fallback?.model || null,
       };
+    },
+    sendFollowUp: async (sessionId, text) => {
+      const clean = text.trim();
+      if (!clean) return false;
+      const result = await chatState.send.sendAsk({
+        lane: "channel",
+        draft: {
+          id: crypto.randomUUID(),
+          sessionId,
+          text: clean,
+          attachments: [],
+          mentions: [],
+        },
+      });
+      return result === "started" || result === "queued";
+    },
+    dispatchOneShotTask: async ({ prompt, projectName, runtime }) => {
+      const store = chatState.store;
+      if (!store) return null;
+      const doc = chatState.workspaceDoc;
+      const pinned =
+        projectName && doc?.workspaces[projectName]
+          ? projectName
+          : defaultWorkspaceName(doc);
+      const named = isAskRuntime(runtime) ? runtime : selectedRuntime();
+      const session = createEmptySession(named, pinned);
+      session.title = prompt.replace(/\s+/g, " ").trim().slice(0, 28) || t("chat.scheduleModeOnce");
+      session.channelKey = `phone:task-${session.id.slice(0, 8)}`;
+      store.sessions = [session, ...store.sessions].slice(0, MAX_SESSIONS);
+      saveStore();
+      renderSessionList();
+      const result = await chatState.send.sendAsk({
+        lane: "channel",
+        draft: {
+          id: crypto.randomUUID(),
+          sessionId: session.id,
+          text: prompt,
+          attachments: [],
+          mentions: [],
+        },
+      });
+      return result === "started" || result === "queued" ? session.id : null;
     },
   });
   bindResourcesPage({
@@ -1081,18 +1124,35 @@ function bootChatTail(): void {
   function sessionForChannel(chat: string, text: string, project = "", runtime = ""): string {
     const store = chatState.store;
     const doc = chatState.workspaceDoc;
-    const pinned = project && doc?.workspaces[project] ? project : defaultWorkspaceName(doc);
-    const named = isAskRuntime(runtime) ? runtime : "";
+    const binding = isScheduleChannel(chat) ? getScheduleBindingForChat(chat) : null;
+    const effectiveProject = project.trim() || binding?.projectName || "";
+    const effectiveRuntime = runtime.trim() || binding?.runtime || "";
+    const pinned =
+      effectiveProject && doc?.workspaces[effectiveProject]
+        ? effectiveProject
+        : defaultWorkspaceName(doc);
+    const named = isAskRuntime(effectiveRuntime) ? effectiveRuntime : "";
     const placed = placeChannelSession(store.sessions, chat, () => {
       const session = createEmptySession(named || selectedRuntime(), pinned);
       session.title = channelSessionTitle(text);
       return session;
     });
-    if (!placed.created && named && placed.session.runtime !== named && !isChatRunning(placed.session.id)) {
-      placed.session.runtime = named;
-      placed.session.runtimeThreadId = null;
-      placed.session.updatedAt = Date.now();
-      saveStore();
+    if (!placed.created && !isChatRunning(placed.session.id)) {
+      let changed = false;
+      if (named && placed.session.runtime !== named) {
+        placed.session.runtime = named;
+        placed.session.runtimeThreadId = null;
+        changed = true;
+      }
+      if (effectiveProject && doc?.workspaces[effectiveProject] && placed.session.workspaceName !== effectiveProject) {
+        placed.session.workspaceName = effectiveProject;
+        placed.session.runtimeThreadId = null;
+        changed = true;
+      }
+      if (changed) {
+        placed.session.updatedAt = Date.now();
+        saveStore();
+      }
     }
     if (placed.created) {
       store.sessions = placed.sessions.slice(0, MAX_SESSIONS);
@@ -1111,7 +1171,9 @@ function bootChatTail(): void {
     void teamupsChannelReply(job.id, t("chat.channelQueued"), true, false, undefined, job.chat).catch(() => {});
   }
   async function runChannelTurn(job: ChannelQueued): Promise<void> {
-    if (job.project) pinChannelWorkspace(job.sessionId, job.project);
+    const binding = isScheduleChannel(job.chat) ? getScheduleBindingForChat(job.chat) : null;
+    const pinnedProject = job.project || binding?.projectName || "";
+    if (pinnedProject) pinChannelWorkspace(job.sessionId, pinnedProject);
     if (phoneStops.has(job.id)) {
       finishChannel(job.id, t("chat.channelStopped"), true, job.chat);
       return;
