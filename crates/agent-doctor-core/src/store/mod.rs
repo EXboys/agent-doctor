@@ -13,8 +13,8 @@ pub use db::{
     agent_doctor_config_dir, default_skills_cache_dir, default_skills_lock_path,
     default_teamups_base_url, legacy_evotown_skills_dir, open_settings_store,
     open_settings_store_at, require_team_credentials, settings_db_path, team_configured,
-    PersonalProviderRecord, SettingsStore, SkillsSourceKind, SkillsSourceSettings, TeamSettings,
-    SCHEMA_VERSION,
+    PersonalProviderRecord, ProactiveGateState, SettingsStore, SkillsSourceKind,
+    SkillsSourceSettings, TeamSettings, SCHEMA_VERSION,
 };
 pub use secrets::{
     default_secret_backend, personal_api_key_account, platform_secret_store_name,

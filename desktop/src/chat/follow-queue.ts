@@ -1,5 +1,6 @@
 import type { MentionRef } from "../ask-resources";
 import { t } from "../i18n";
+import type { TaskPermission } from "./proactive/types";
 import type { ChatAttachment } from "./types";
 
 export type FollowDraft = {
@@ -14,6 +15,8 @@ export type FollowDraft = {
   channelJobId?: string;
   /** Phone conversation id. The result has to go back to this chat, not the one on screen. */
   channelChat?: string;
+  /** Set for unattended proactive turns so permission never inherits interactive autoApprove. */
+  proactivePermission?: TaskPermission;
 };
 
 const queues = new Map<string, FollowDraft[]>();

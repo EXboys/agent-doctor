@@ -1,0 +1,162 @@
+/**
+ * Proactive Layer 0 (DailyPlan state machine + Feishu reply parser) tests.
+ *
+ * Run from desktop/:
+ *   node_modules/.bin/tsx tests/proactive-plan.test.ts
+ */
+
+import {
+  applyPlanDecision,
+  approvedProposalsToTasks,
+  expirePlanIfNeeded,
+  formatPlanFallbackText,
+  parseDailyPlanReply,
+  parseFeishuPlanReply,
+} from "../src/chat/proactive/index.ts";
+
+let failures = 0;
+
+function check(name: string, fn: () => void): void {
+  try {
+    fn();
+    console.log(`  ok   ${name}`);
+  } catch (error) {
+    failures += 1;
+    console.log(`  FAIL ${name}\n         ${(error as Error).message}`);
+  }
+}
+
+function ok(condition: boolean, what: string): void {
+  if (!condition) throw new Error(what);
+}
+
+const morning = new Date(2026, 11, 12, 9, 0, 0);
+
+function samplePlan() {
+  const raw = [
+    "下面是今天建议：",
+    "```json",
+    JSON.stringify({
+      proposals: [
+        {
+          title: "汇总昨晚改动的 5 个文档",
+          reason: "昨晚有 5 处更新未整理",
+          permission: "readonly",
+          prompt: "把昨晚改动的 5 个文档整理成 3 条摘要",
+        },
+        {
+          title: "清理过期临时笔记",
+          reason: "有 2 份一周前的草稿",
+          permission: "write_with_backup",
+          prompt: "清理超过 7 天的临时草稿并说明清理清单",
+        },
+        {
+          title: "检查依赖安全告警",
+          reason: "本周还未查过",
+          permission: "readonly",
+          prompt: "检查当前项目依赖是否有高危告警",
+        },
+        {
+          title: "第四条会被截断",
+          reason: "最多只保留 3 条",
+          permission: "readonly",
+          prompt: "忽略",
+        },
+      ],
+    }),
+    "```",
+  ].join("\n");
+  const plan = parseDailyPlanReply({
+    rawReply: raw,
+    planId: "plan-20261212",
+    clientId: "mac-1",
+    computerName: "工作 Mac",
+    projectName: "agent-doctor",
+    runtime: "claude-code",
+    now: morning,
+  });
+  ok(plan !== null, "parsed plan");
+  return plan!;
+}
+
+check("parseDailyPlanReply parses fenced JSON and caps proposals to 3", () => {
+  const plan = samplePlan();
+  ok(plan.status === "pending", "starts pending");
+  ok(plan.date === "2026-12-12", `date=${plan.date}`);
+  ok(plan.proposals.length === 3, `expected 3 proposals, got ${plan.proposals.length}`);
+  ok(plan.proposals[1]!.permission === "write_with_backup", "keeps write_with_backup");
+  const fallback = formatPlanFallbackText(plan);
+  ok(fallback.includes("[agent-doctor · 工作 Mac] 今日建议"), "includes context");
+  ok(fallback.includes("（会改文件，先备份）"), "marks write permission clearly");
+});
+
+check("parseDailyPlanReply returns null on plain prose so caller degrades safely", () => {
+  const res = parseDailyPlanReply({
+    rawReply: "今天项目很安静，没什么需要特别做的。",
+    planId: "plan-empty",
+    clientId: "mac-1",
+    computerName: "工作 Mac",
+    projectName: null,
+    runtime: null,
+    now: morning,
+  });
+  ok(res === null, "non-JSON prose returns null");
+});
+
+check("Feishu reply parser handles numbers, all, skip, and ignores normal chat", () => {
+  const plan = samplePlan();
+  const at10 = new Date(2026, 11, 12, 10, 0, 0).getTime();
+
+  const d1 = parseFeishuPlanReply("1 3", plan, at10);
+  ok(d1 !== null && d1.approvedIds.join(",") === "p1,p3" && d1.rejectedIds.join(",") === "p2", "1 3");
+
+  const d2 = parseFeishuPlanReply("做 2", plan, at10);
+  ok(d2 !== null && d2.approvedIds.join(",") === "p2", "做 2");
+
+  const d3 = parseFeishuPlanReply("1、2", plan, at10);
+  ok(d3 !== null && d3.approvedIds.join(",") === "p1,p2", "1、2");
+
+  const all = parseFeishuPlanReply("全做", plan, at10);
+  ok(all !== null && all.approvedIds.length === 3 && all.rejectedIds.length === 0, "全做");
+
+  const skip = parseFeishuPlanReply("不用了", plan, at10);
+  ok(skip !== null && skip.approvedIds.length === 0 && skip.rejectedIds.length === 3, "不用了");
+
+  const chat = parseFeishuPlanReply("帮我看看昨天的报错日志", plan, at10);
+  ok(chat === null, "normal chat is not hijacked");
+
+  const outOfRange = parseFeishuPlanReply("1 5", plan, at10);
+  ok(outOfRange === null, "out-of-range index is ignored");
+});
+
+check("applyPlanDecision promotes only approved proposals to one-shot TaskSpecs", () => {
+  const plan = samplePlan();
+  const at10 = new Date(2026, 11, 12, 10, 0, 0).getTime();
+  const decision = parseFeishuPlanReply("1,2", plan, at10)!;
+  const applied = applyPlanDecision(plan, decision);
+  ok(applied.accepted, "first decision accepted");
+  ok(applied.plan.status === "decided", "marked decided");
+
+  const second = applyPlanDecision(applied.plan, decision);
+  ok(!second.accepted, "duplicate decision is idempotently rejected");
+
+  const tasks = approvedProposalsToTasks(applied.plan, "Asia/Shanghai", "10:00");
+  ok(tasks.length === 2, `expected 2 tasks, got ${tasks.length}`);
+  ok(tasks[0]!.schedule.kind === "once" && tasks[0]!.sourcePlanId === "plan-20261212", "one-shot task");
+  ok(tasks[1]!.permission === "write_with_backup", "preserves proposal permission");
+});
+
+check("expired plan never accepts late decisions or auto-executes", () => {
+  const plan = samplePlan();
+  const nextDay = new Date(2026, 11, 13, 0, 5, 0).getTime();
+  const expired = expirePlanIfNeeded(plan, nextDay);
+  ok(expired.status === "expired", "expired after midnight");
+  ok(parseFeishuPlanReply("1", plan, nextDay) === null, "late Feishu reply ignored");
+  ok(approvedProposalsToTasks(expired, "Asia/Shanghai", "00:05").length === 0, "zero tasks");
+});
+
+if (failures > 0) {
+  console.error(`\n${failures} failure(s)`);
+  process.exit(1);
+}
+console.log("\nAll proactive-plan checks passed.");

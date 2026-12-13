@@ -42,6 +42,7 @@ import {
 } from "../ipc";
 import { markTurnStarted, noteTurnUserAt } from "./activity";
 import { beginChannelJob, endChannelJob } from "./channel-ask";
+import { effectiveTurnAutoApprove } from "./proactive/runner";
 import { publishPhoneChats } from "./phone-chats";
 import { handsBlockForText, promptRequestsComputerUse } from "./hands-intent";
 import { hideHandsNotice, showHandsNotice } from "./hands-notice";
@@ -375,7 +376,11 @@ export function createSendController(deps: SendDeps) {
     const foreground = chatSessionId === deps.getStore().activeId;
     const here = () => deps.getStore().activeId === chatSessionId;
     const sendSessionEarly = deps.sessionById(chatSessionId) ?? deps.activeSession();
-    const elevated = sendSessionEarly.autoApprove === true;
+    const elevated = effectiveTurnAutoApprove({
+      isProactiveRun: draft.proactivePermission !== undefined,
+      sessionAutoApprove: sendSessionEarly.autoApprove === true,
+      taskPermission: draft.proactivePermission,
+    });
     const runtimeForTurn = foreground ? deps.selectedRuntime() : sendSessionEarly.runtime;
     const providerTag = deps.providerTag?.(sendSessionEarly) ?? "";
     if (

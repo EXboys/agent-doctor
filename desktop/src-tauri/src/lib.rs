@@ -1133,6 +1133,7 @@ pub fn run() {
             teamups_toggle_schedule_command,
             teamups_delete_schedule_command,
             teamups_run_schedule_command,
+            proactive_gate_check_command,
             teamups_computers_command,
             teamups_channel_client_id_command,
             polish_schedule_prompt_command,

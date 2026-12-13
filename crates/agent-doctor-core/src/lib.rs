@@ -18,6 +18,7 @@ pub mod lifecycle;
 /// Secret vault and masking helpers for presenting config to the LLM.
 pub mod mask;
 pub mod presets;
+pub mod proactive;
 pub mod probe;
 pub mod profile;
 /// Proxy variables every agent CLI child gets; applied in `exec::command_for_path`.
@@ -184,6 +185,7 @@ pub use mask::{
     load_masked_config_snippets, mask_config_file, mask_env_file_content, mask_secret_value,
     merge_env_with_vault, unmask_file_content, MaskedFileSnippet, SecretVault,
 };
+pub use proactive::{check_and_record_gate, evaluate_gate, ChangeSignal, GateKind};
 pub use repair_types::{
     backups_root, build_repair_preview, build_repair_preview_from_bundle, fallback_explain,
     probe_health_summary, probe_issue_score, AuditReport, BackupSnapshot, CheckChange, CheckDiff,
@@ -253,7 +255,8 @@ pub use skills::{
 };
 pub use store::{
     default_skills_cache_dir, default_teamups_base_url, open_settings_store, settings_db_path,
-    PersonalProviderRecord, SettingsStore, SkillsSourceKind, SkillsSourceSettings, TeamSettings,
+    PersonalProviderRecord, ProactiveGateState, SettingsStore, SkillsSourceKind,
+    SkillsSourceSettings, TeamSettings,
 };
 pub use subagents::{
     delete_project_subagent, list_project_subagents, save_project_subagent, SubagentError,

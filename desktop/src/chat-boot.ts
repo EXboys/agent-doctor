@@ -107,6 +107,13 @@ import { bindSidebarCollapse } from "./chat/session-sidebar";
 import { bindAccountBar } from "./chat/account-bar";
 import { bindFeedbackLaunchers } from "./chat/feedback";
 import {
+  finalizeProactiveTurn,
+  inferTaskSpecFromScheduleJob,
+  isScheduleChannel,
+  prepareProactiveTurn,
+  tryInterceptFeishuPlanReply,
+} from "./chat/proactive/orchestrator";
+import {
   cancelPromptSession,
   type ChannelReplyImage,
   listInstalledAskAgents,
@@ -1109,12 +1116,41 @@ function bootChatTail(): void {
       finishChannel(job.id, t("chat.channelStopped"), true, job.chat);
       return;
     }
+    const targetSession = chatState.store.sessions.find((item) => item.id === job.sessionId);
+    const targetWorkspace = targetSession ? resolveSendWorkspace(targetSession) : null;
+    const projectPath = targetWorkspace?.cwd?.trim() || null;
+    const projectName = targetSession?.workspaceName?.trim() || job.project?.trim() || null;
+    const proactiveSpec = isScheduleChannel(job.chat)
+      ? inferTaskSpecFromScheduleJob({
+          chat: job.chat,
+          prompt: job.text,
+          projectName,
+          runtime: targetSession?.runtime ?? (job.runtime || null),
+        })
+      : null;
+
+    let turnPrompt = job.text;
+    let proactiveRecentHeadlines: string[] = [];
+    if (proactiveSpec) {
+      const prepared = await prepareProactiveTurn({
+        spec: proactiveSpec,
+        projectPath,
+      });
+      if (prepared.skip) {
+        teamupsChannelNote(job.id, `proactive gate skipped (${prepared.reason})`);
+        finishChannel(job.id, "", true, job.chat);
+        return;
+      }
+      turnPrompt = prepared.prompt;
+      proactiveRecentHeadlines = prepared.recentHeadlines;
+    }
+
     teamupsChannelNote(job.id, `start in ${job.sessionId}`);
     void teamupsChannelReply(job.id, t("chat.channelStarted"), true, false, undefined, job.chat).catch(() => {});
     const started = Date.now();
     const replyText = () => {
       const session = chatState.store.sessions.find((item) => item.id === job.sessionId);
-      return assistantForChannelTurn(session?.messages ?? [], started, job.text);
+      return assistantForChannelTurn(session?.messages ?? [], started, turnPrompt);
     };
     let cursor = {
       text: "",
@@ -1127,9 +1163,9 @@ function bootChatTail(): void {
     const pump = window.setInterval(() => {
       const session = chatState.store.sessions.find((item) => item.id === job.sessionId);
       const messages = session?.messages ?? [];
-      const text = assistantForChannelTurn(messages, started, job.text);
-      const trace = channelTurnTrace(messages, started, job.text);
-      const steps = channelTurnSteps(messages, started, job.text);
+      const text = assistantForChannelTurn(messages, started, turnPrompt);
+      const trace = channelTurnTrace(messages, started, turnPrompt);
+      const steps = channelTurnSteps(messages, started, turnPrompt);
       const delta = channelDelta(cursor, {
         text,
         thinking: trace.thinking,
@@ -1159,7 +1195,7 @@ function bootChatTail(): void {
         draft: {
           id: crypto.randomUUID(),
           sessionId: job.sessionId,
-          text: job.text,
+          text: turnPrompt,
           attachments: (job.files ?? []).map((file) => ({
             id: crypto.randomUUID(),
             path: file.path,
@@ -1169,6 +1205,7 @@ function bootChatTail(): void {
           mentions: [],
           channelJobId: job.id,
           channelChat: job.chat,
+          ...(proactiveSpec ? { proactivePermission: proactiveSpec.permission } : {}),
         },
       });
     } catch (error) {
@@ -1200,12 +1237,31 @@ function bootChatTail(): void {
       Boolean(session?.interrupted && session.interrupted.at >= started);
     const stopped = halted || Boolean(session?.interrupted && session.interrupted.at >= started);
     teamupsChannelNote(job.id, stopped ? "stopped" : `done chars=${answer.length}`);
-    const final = halted
+    let final = halted
       ? answer
         ? `${t("chat.channelStopped")}\n\n${answer}`
         : t("chat.channelStopped")
       : answer || (stopped ? t("chat.channelFailed") : t("chat.channelDone"));
-    const trace = channelTurnTrace(session?.messages ?? [], started, job.text);
+    if (proactiveSpec && !stopped && answer) {
+      const finalized = await finalizeProactiveTurn({
+        spec: proactiveSpec,
+        jobId: job.id,
+        channelKey: job.chat,
+        computerName: "",
+        projectPath,
+        rawReply: answer,
+        recentHeadlines: proactiveRecentHeadlines,
+      });
+      if (finalized.decision.action === "suppress") {
+        teamupsChannelNote(job.id, `proactive delivery suppressed (${finalized.decision.reason})`);
+        finishChannel(job.id, "", true, job.chat);
+        return;
+      }
+      if (finalized.channelText) {
+        final = finalized.channelText;
+      }
+    }
+    const trace = channelTurnTrace(session?.messages ?? [], started, turnPrompt);
     const shown = trace.files.filter((file) => file.addedLines.length + file.deletedLines.length > 0);
     teamupsChannelNote(
       job.id,
@@ -1220,7 +1276,7 @@ function bootChatTail(): void {
           limit: contextLimitForModel(session.model),
         }
       : undefined;
-    const steps = channelTurnSteps(session?.messages ?? [], started, job.text);
+    const steps = channelTurnSteps(session?.messages ?? [], started, turnPrompt);
     const sessionCwd = session ? resolveSendWorkspace(session).cwd : "";
     const images = halted
       ? []
@@ -1353,6 +1409,27 @@ function bootChatTail(): void {
       if (action === "repeat") {
         finishChannel(id, t("chat.channelAlreadyConfirmed"), true, chat);
         return;
+      }
+      if (!busy && text.trim()) {
+        const planSession = chatState.store?.sessions.find((item) => item.id === sessionId);
+        const planProjectPath = planSession ? resolveSendWorkspace(planSession).cwd?.trim() || null : null;
+        const intercepted = await tryInterceptFeishuPlanReply({
+          channelKey: chat,
+          text,
+          projectPath: planProjectPath,
+        });
+        if (intercepted) {
+          if (intercepted.approvedTasks.length === 0) {
+            finishChannel(id, intercepted.ackText, true, chat);
+            return;
+          }
+          // Promote approved proposals into one clear execution turn for this job.
+          const combined = intercepted.approvedTasks
+            .map((task, idx) => `${idx + 1}. ${task.title}：${task.prompt}`)
+            .join("\n");
+          job.text = `用户已确认执行今日计划里的以下任务，请按顺序完成并给出简要结果：\n${combined}`;
+          void teamupsChannelReply(id, intercepted.ackText, true, false, undefined, chat).catch(() => {});
+        }
       }
       if (action === "queue") {
         tellChannelQueued(job);

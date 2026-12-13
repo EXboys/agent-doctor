@@ -2,9 +2,10 @@
 //! 手机端管理的是同一批数据；谁改都互通。
 
 use agent_doctor_core::{
-    teamups_computers, teamups_create_schedule, teamups_delete_schedule, teamups_run_schedule,
-    teamups_schedules, teamups_update_schedule, TeamupsComputer, TeamupsRunOutcome,
-    TeamupsSchedule, TeamupsScheduleInput,
+    check_and_record_gate, open_settings_store, teamups_computers, teamups_create_schedule,
+    teamups_delete_schedule, teamups_run_schedule, teamups_schedules, teamups_update_schedule,
+    ChangeSignal, GateKind, TeamupsComputer, TeamupsRunOutcome, TeamupsSchedule,
+    TeamupsScheduleInput,
 };
 
 #[tauri::command]
@@ -77,6 +78,26 @@ pub async fn teamups_toggle_schedule_command(
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())
+}
+
+/// Layer 2 (Gate): zero-token local workspace/git fingerprint check before running a schedule.
+#[tauri::command]
+pub async fn proactive_gate_check_command(
+    task_id: String,
+    kind: GateKind,
+    workspace_path: Option<String>,
+) -> Result<ChangeSignal, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = open_settings_store().map_err(|e| e.to_string())?;
+        let path = workspace_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(std::path::PathBuf::from);
+        check_and_record_gate(&store, &task_id, kind, path.as_deref()).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn clean_polished_text(raw: &str) -> String {

@@ -375,6 +375,25 @@ export function teamupsRunSchedule(id: string): Promise<{ sent: boolean; job_id:
   return invoke("teamups_run_schedule_command", { id });
 }
 
+export type ProactiveGateSignal = {
+  changed: boolean;
+  fingerprint: string;
+  reason: string;
+  deltaSummary: string;
+};
+
+export function proactiveGateCheck(args: {
+  taskId: string;
+  kind: "none" | "workspace_mtime" | "git_diff";
+  workspacePath?: string | null;
+}): Promise<ProactiveGateSignal> {
+  return invoke("proactive_gate_check_command", {
+    taskId: args.taskId,
+    kind: args.kind,
+    workspacePath: args.workspacePath ?? null,
+  });
+}
+
 export function teamupsComputers(): Promise<TeamupsComputer[]> {
   return invoke("teamups_computers_command");
 }

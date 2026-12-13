@@ -27,11 +27,13 @@ import {
 import { closeChatSettings } from "./settings-page";
 import {
   SCHEDULE_SCENES,
-  schedulePrompt,
   scheduleSceneIntro,
+  scheduleScenePreset,
   scheduleSceneTitle,
   type ScheduleScene,
+  type ScheduleScenePreset,
 } from "./schedule-prompts";
+import { paintPendingPlans } from "./proactive/ui-plan-card";
 import { sessionWorkspaceName } from "./session-workspace";
 import type { ChatSession } from "./types";
 
@@ -926,7 +928,7 @@ function syncFormHeaderAndSave(): void {
   syncPolishControls();
 }
 
-function openForm(schedule?: TeamupsSchedule): void {
+function openForm(schedule?: TeamupsSchedule, preset?: ScheduleScenePreset): void {
   editingSchedule = schedule ?? null;
   pickedClientId = schedule ? schedule.client_id : null;
   prePolishDraft = null;
@@ -945,6 +947,14 @@ function openForm(schedule?: TeamupsSchedule): void {
       .map((part) => Number(part.trim()))
       .filter((day) => day >= 1 && day <= 7);
     for (const day of parsed.length > 0 ? parsed : [1, 2, 3, 4, 5]) pickedDays.add(day);
+  } else if (preset) {
+    if (prompt) prompt.value = preset.prompt;
+    if (freq) freq.value = preset.freq;
+    setScheduleTime(preset.hhmm);
+    pickedDays.clear();
+    for (const day of preset.weekdays.length > 0 ? preset.weekdays : [1, 2, 3, 4, 5]) {
+      pickedDays.add(day);
+    }
   } else {
     if (prompt) prompt.value = "";
     if (freq) freq.value = "daily";
@@ -1087,6 +1097,30 @@ function paint(): void {
   }
 }
 
+function paintPlans(): void {
+  paintPendingPlans({
+    projectPathFor: (projectName) => {
+      if (!projectName) return null;
+      return deps.workspaceDoc()?.workspaces[projectName]?.path?.trim() || null;
+    },
+    onApproved: (tasks) => {
+      if (tasks.length === 0) return;
+      const target = latestSessionInSelectedProject(
+        deps.activeSession(),
+        deps.sessions(),
+        deps.workspaceDoc(),
+      );
+      const combined = tasks
+        .map((task, idx) => `${idx + 1}. ${task.title}：${task.prompt}`)
+        .join("\n");
+      closeSchedulePage();
+      deps.switchSession(target.id);
+      deps.fillPrompt(`请按顺序完成我确认的今日计划，并在结束后简要汇报结果：\n${combined}`);
+    },
+    setStatus: (text, tone) => deps.setStatus(text, tone),
+  });
+}
+
 function openSchedule(): void {
   closeKnowledgePage();
   closeResourcesMainPage();
@@ -1101,6 +1135,7 @@ function openSchedule(): void {
   openEl()?.classList.add("is-on");
   openEl()?.setAttribute("aria-pressed", "true");
   paint();
+  paintPlans();
   paintManageChrome();
   paintSchedules();
   void loadSchedules({ silent: schedulesLoaded });
@@ -1119,14 +1154,14 @@ export function latestSessionInSelectedProject(
 }
 
 function useScene(scene: ScheduleScene): void {
-  const target = latestSessionInSelectedProject(
-    deps.activeSession(),
-    deps.sessions(),
-    deps.workspaceDoc(),
-  );
-  const prompt = schedulePrompt(scene, target.runtime);
-  deps.switchSession(target.id);
-  deps.fillPrompt(prompt);
+  const preset = scheduleScenePreset(scene);
+  if (channelSignedIn === false) {
+    paintGuard();
+    guardEl()?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    deps.setStatus(t("chat.schedulesGuardSignIn"), "warn");
+    return;
+  }
+  openForm(undefined, preset);
   deps.setStatus(t("chat.scheduleFilled"), "ok");
 }
 
@@ -1139,6 +1174,7 @@ export function syncScheduleLabels(): void {
   }
   if (isSchedulePageOpen()) {
     paint();
+    paintPlans();
     paintManageChrome();
     paintSchedules();
     if (daysEl() && !daysEl()!.hidden) paintDays();

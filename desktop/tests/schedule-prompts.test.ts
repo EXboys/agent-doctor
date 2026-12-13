@@ -25,7 +25,7 @@ Object.defineProperty(globalThis, "navigator", {
   value: { language: "zh-CN" },
 });
 
-const { schedulePrompt } = await import("../src/chat/schedule-prompts.ts");
+const { schedulePrompt, scheduleScenePreset } = await import("../src/chat/schedule-prompts.ts");
 const { buildScheduleClientOptions, latestSessionInSelectedProject, normalizeScheduleHhmm } =
   await import("../src/chat/schedule-page.ts");
 import type { ChatSession } from "../src/chat/types.ts";
@@ -153,6 +153,18 @@ check("time picker normalizes HH:MM, single-digit hour, full-width colon, and 4-
   ok(normalizeScheduleHhmm("23:59") === "23:59", "max valid");
   ok(normalizeScheduleHhmm("24:00") === null, "rejects hour 24");
   ok(normalizeScheduleHhmm("12:60") === null, "rejects minute 60");
+});
+
+check("scheduleScenePreset provides unified schedule presets without runtime-specific cron syntax", () => {
+  const plan = scheduleScenePreset("plan");
+  ok(plan.mode === "plan", `plan mode=${plan.mode}`);
+  ok(plan.freq === "weekly" && plan.hhmm === "09:00", "weekday 09:00");
+  ok(plan.weekdays.join(",") === "1,2,3,4,5", "weekdays 1..5");
+  ok(!plan.prompt.includes("/cron") && !plan.prompt.includes("/schedule"), "no runtime cron slash");
+
+  const watch = scheduleScenePreset("watch");
+  ok(watch.mode === "watch", `watch mode=${watch.mode}`);
+  ok(watch.prompt.includes("没有变化"), "mentions quiet when unchanged");
 });
 
 if (failures > 0) {

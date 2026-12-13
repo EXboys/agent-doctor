@@ -97,6 +97,14 @@ pub struct SkillsSourceSettings {
     pub pack_slug: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProactiveGateState {
+    pub task_id: String,
+    pub fingerprint: String,
+    pub last_checked_ms: u64,
+    pub last_changed_ms: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersonalProviderRecord {
     pub id: String,
@@ -174,6 +182,12 @@ impl SettingsStore {
                 model TEXT NOT NULL,
                 protocol TEXT NOT NULL,
                 active INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS proactive_state (
+                task_id TEXT PRIMARY KEY NOT NULL,
+                fingerprint TEXT NOT NULL,
+                last_checked_ms INTEGER NOT NULL,
+                last_changed_ms INTEGER NOT NULL
             );
             "#,
         )?;
@@ -257,6 +271,45 @@ impl SettingsStore {
             "INSERT INTO meta(key, value) VALUES(?1, ?2)
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             params![key, value],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_proactive_gate_state(&self, task_id: &str) -> Result<Option<ProactiveGateState>> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT task_id, fingerprint, last_checked_ms, last_changed_ms
+                 FROM proactive_state WHERE task_id = ?1",
+                params![task_id],
+                |row| {
+                    Ok(ProactiveGateState {
+                        task_id: row.get(0)?,
+                        fingerprint: row.get(1)?,
+                        last_checked_ms: row.get::<_, i64>(2)?.max(0) as u64,
+                        last_changed_ms: row.get::<_, i64>(3)?.max(0) as u64,
+                    })
+                },
+            )
+            .optional()
+            .context("read proactive gate state")?;
+        Ok(row)
+    }
+
+    pub fn set_proactive_gate_state(&self, state: &ProactiveGateState) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO proactive_state(task_id, fingerprint, last_checked_ms, last_changed_ms)
+             VALUES(?1, ?2, ?3, ?4)
+             ON CONFLICT(task_id) DO UPDATE SET
+               fingerprint = excluded.fingerprint,
+               last_checked_ms = excluded.last_checked_ms,
+               last_changed_ms = excluded.last_changed_ms",
+            params![
+                state.task_id,
+                state.fingerprint,
+                state.last_checked_ms as i64,
+                state.last_changed_ms as i64,
+            ],
         )?;
         Ok(())
     }
