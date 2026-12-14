@@ -141,27 +141,19 @@ function renderWorkspaceManageList(doc: WorkspacesDocument): void {
       const entry = doc.workspaces[name];
       const path = entry?.path ?? "";
       const isActive = name === doc.active;
-      const right = isActive
-        ? `
-          <div class="ws-manage-right">
-            <span class="badge ok">${escapeHtml(t("agents.wsActiveBadge"))}</span>
-            <div class="ws-manage-actions">
-              <button type="button" class="btn-ghost btn-compact" data-workspace-action="diagnose" data-workspace="${escapeHtml(name)}">${escapeHtml(t("runtime.diagnose"))}</button>
-            </div>
-          </div>
-        `
-        : `
-          <div class="ws-manage-right">
-            <button type="button" class="btn-secondary btn-compact" data-workspace-action="use" data-workspace="${escapeHtml(name)}" ${appState.workspaceBusy ? "disabled" : ""}>${escapeHtml(t("agents.wsUse"))}</button>
-          </div>
-        `;
+      const action = isActive
+        ? `<button type="button" class="btn-ghost btn-compact" data-workspace-action="diagnose" data-workspace="${escapeHtml(name)}">${escapeHtml(t("runtime.diagnose"))}</button>`
+        : `<button type="button" class="btn-secondary btn-compact" data-workspace-action="use" data-workspace="${escapeHtml(name)}" ${appState.workspaceBusy ? "disabled" : ""}>${escapeHtml(t("agents.wsUse"))}</button>`;
       return `
         <li class="ws-manage-item ${isActive ? "is-active" : ""}">
           <div class="ws-manage-main">
-            <strong>${escapeHtml(name)}</strong>
+            <div class="ws-manage-title">
+              <strong>${escapeHtml(name)}</strong>
+              ${isActive ? `<span class="badge ok">${escapeHtml(t("agents.wsActiveBadge"))}</span>` : ""}
+            </div>
             ${path ? `<span>${escapeHtml(path)}</span>` : ""}
           </div>
-          ${right}
+          <div class="ws-manage-right">${action}</div>
         </li>
       `;
     })
