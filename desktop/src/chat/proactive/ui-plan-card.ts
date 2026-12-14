@@ -130,10 +130,7 @@ function renderOnePlan(plan: DailyPlan, deps: PlanCardDeps, repaint: () => void)
     const risk = resolveProposalRisk(proposal, zh);
     const badges = document.createElement("span");
     badges.className = "chat-proactive-plan-badges";
-    const riskBadge = document.createElement("span");
-    riskBadge.className = `chat-proactive-plan-risk is-${risk.level}`;
-    riskBadge.textContent = risk.label;
-    badges.append(riskBadge, perm);
+    badges.append(perm);
     if (proposal.draftContent || proposal.draftSummary) {
       const draftPill = document.createElement("span");
       draftPill.className = "chat-proactive-plan-draft-badge";
@@ -143,25 +140,34 @@ function renderOnePlan(plan: DailyPlan, deps: PlanCardDeps, repaint: () => void)
     top.append(name, badges);
     copy.append(top);
 
+    const reasonIsValue = Boolean(detail) && !proposal.expectedValue?.trim() && !proposal.draftSummary?.trim();
     const valueText =
       proposal.expectedValue?.trim() ||
-      (proposal.draftSummary?.trim()
-        ? proposal.draftSummary.trim()
-        : detail
-          ? zh
-            ? `解决「${displayTitle}」，减少后续返工与排查成本`
-            : `Resolves "${displayTitle}" and prevents follow-up rework`
-          : zh
-            ? "推进当前项目里的未闭环事项"
-            : "Closes an open loop in this project");
-    const val = document.createElement("span");
+      proposal.draftSummary?.trim() ||
+      (reasonIsValue
+        ? detail
+        : zh
+          ? "推进当前项目里还没收尾的事项"
+          : "Closes an open loop in this project");
+    const val = document.createElement("div");
     val.className = "chat-proactive-plan-value";
     const valTag = document.createElement("strong");
     valTag.textContent = zh ? "价值" : "Value";
-    val.append(valTag, document.createTextNode(valueText));
+    const valText = document.createElement("span");
+    valText.textContent = valueText;
+    val.append(valTag, valText);
     copy.append(val);
 
-    if (detail) {
+    const riskRow = document.createElement("div");
+    riskRow.className = `chat-proactive-plan-risk-row is-${risk.level}`;
+    const riskTag = document.createElement("strong");
+    riskTag.textContent = zh ? "风险" : "Risk";
+    const riskText = document.createElement("span");
+    riskText.textContent = `${risk.label} · ${risk.note}`;
+    riskRow.append(riskTag, riskText);
+    copy.append(riskRow);
+
+    if (detail && !reasonIsValue) {
       const reason = document.createElement("span");
       reason.className = "chat-proactive-plan-reason";
       reason.textContent = detail;

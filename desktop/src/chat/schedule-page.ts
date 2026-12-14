@@ -2815,18 +2815,19 @@ function paintScheduleDrawer(): void {
     const valueRow = document.createElement("div");
     valueRow.className = "chat-schedule-drawer-assess-row";
     const valueKey = document.createElement("strong");
-    valueKey.textContent = zh ? "预期价值" : "Value";
+    valueKey.textContent = zh ? "价值" : "Value";
     const valueVal = document.createElement("span");
     valueVal.textContent =
       proposal.expectedValue?.trim() ||
+      proposal.draftSummary?.trim() ||
       proposal.reason?.trim() ||
-      (zh ? "帮助推进当前项目里的未闭环事项。" : "Helps close an open loop in this project.");
+      (zh ? "推进当前项目里还没收尾的事项" : "Closes an open loop in this project");
     valueRow.append(valueKey, valueVal);
 
     const riskRow = document.createElement("div");
-    riskRow.className = "chat-schedule-drawer-assess-row";
+    riskRow.className = `chat-schedule-drawer-assess-row is-risk is-${risk.level}`;
     const riskKey = document.createElement("strong");
-    riskKey.textContent = zh ? "风险与退路" : "Risk & rollback";
+    riskKey.textContent = zh ? "风险" : "Risk";
     const riskVal = document.createElement("span");
     riskVal.textContent = `${risk.label} · ${risk.note}`;
     riskRow.append(riskKey, riskVal);

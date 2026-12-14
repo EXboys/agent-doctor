@@ -2395,34 +2395,77 @@ html[data-theme="dark"] .chat-schedule-view-btn.is-on {
   color: var(--danger);
 }
 
-.chat-proactive-plan-value {
+.chat-proactive-plan-value,
+.chat-proactive-plan-risk-row {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 0.75rem;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 0.82rem;
   line-height: 1.45;
   color: var(--text);
-  margin-top: 3px;
+}
+
+.chat-proactive-plan-value {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.chat-proactive-plan-risk-row.is-low {
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ok) 28%, transparent);
+}
+
+.chat-proactive-plan-risk-row.is-medium {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent);
+}
+
+.chat-proactive-plan-risk-row.is-high {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--danger) 32%, transparent);
+}
+
+.chat-proactive-plan-value strong,
+.chat-proactive-plan-risk-row strong {
+  flex-shrink: 0;
+  min-width: 2.2em;
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 
 .chat-proactive-plan-value strong {
-  flex-shrink: 0;
-  padding: 1px 6px;
-  border-radius: 5px;
-  font-size: 0.68rem;
-  font-weight: 600;
-  background: color-mix(in srgb, var(--accent) 13%, transparent);
   color: var(--accent);
+}
+
+.chat-proactive-plan-risk-row.is-low strong {
+  color: var(--ok);
+}
+
+.chat-proactive-plan-risk-row.is-medium strong {
+  color: var(--warn);
+}
+
+.chat-proactive-plan-risk-row.is-high strong {
+  color: var(--danger);
+}
+
+.chat-proactive-plan-value span,
+.chat-proactive-plan-risk-row span {
+  min-width: 0;
 }
 
 .chat-schedule-drawer-assess {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px;
+  gap: 8px;
+  padding: 12px;
   border-radius: 10px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--text) 3%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 .chat-schedule-drawer-assess.is-medium {
@@ -2437,16 +2480,32 @@ html[data-theme="dark"] .chat-schedule-view-btn.is-on {
 
 .chat-schedule-drawer-assess-row {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 0.76rem;
-  line-height: 1.45;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 0.86rem;
+  line-height: 1.5;
 }
 
 .chat-schedule-drawer-assess-row strong {
   flex-shrink: 0;
-  color: var(--text-muted);
-  font-weight: 600;
+  min-width: 2.2em;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.chat-schedule-drawer-assess-row.is-risk.is-low strong {
+  color: var(--ok);
+}
+
+.chat-schedule-drawer-assess-row.is-risk.is-medium strong {
+  color: var(--warn);
+}
+
+.chat-schedule-drawer-assess-row.is-risk.is-high strong {
+  color: var(--danger);
 }
 
 .chat-schedule-drawer-assess-row span {
