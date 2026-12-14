@@ -18,7 +18,7 @@ import {
   toolSignature,
 } from "./format";
 import { liveRun, type LiveRun } from "./live-runs";
-import { appendRunLogMessage, storeToolStep } from "./tool-records";
+import { appendRunLogMessage, hasTurnToolStep, storeToolStep } from "./tool-records";
 import { uid } from "./store";
 import type { ChatMessage, ChatSession, PendingPermission, PromptSessionEvent } from "./types";
 
@@ -119,15 +119,19 @@ export function applyBackgroundEvent(ctx: BackgroundRunCtx, chatId: string, payl
       ctx.scheduleStorePersist();
       ctx.scheduleSessionListRender();
       return;
-    case "tool":
-      run.thinkingMessageId = null;
-      run.thinkingText = "";
-      sealBackgroundAssistant(session, run);
+    case "tool": {
+      const isNewStep = Boolean(payload.step.kind) && !hasTurnToolStep(session.messages, payload.step.id);
+      if (isNewStep) {
+        run.thinkingMessageId = null;
+        run.thinkingText = "";
+        sealBackgroundAssistant(session, run);
+      }
       if (storeToolStep(session.messages, payload.step, run.assistantMessageId, uid)) {
         ctx.touchSession(session);
         ctx.scheduleStorePersist();
       }
       return;
+    }
     case "plan":
       ctx.onPlan(chatId, payload);
       return;

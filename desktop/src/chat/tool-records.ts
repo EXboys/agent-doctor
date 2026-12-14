@@ -150,6 +150,17 @@ export function appendRunLogMessage(messages: ChatMessage[], text: string, newId
 
 const SAVED_LOG_CHARS = 64_000;
 
+/** True when this turn already has a tool message recorded for `stepId`. */
+export function hasTurnToolStep(messages: ChatMessage[], stepId: string): boolean {
+  if (!stepId) return false;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (message?.role === "user") break;
+    if (message?.role === "tool" && message.step?.id === stepId) return true;
+  }
+  return false;
+}
+
 /**
  * Put a step on this turn's tool messages. A result merges into the message with the
  * same id; a new step takes over the plain status message just saved for it.

@@ -1107,10 +1107,9 @@ export function createActivityController(deps: ActivityDeps) {
   function pushToolStep(step: ToolStep): void {
     deps.rememberToolStep(step);
     if (!deps.isViewingRunningSession()) return;
-    dismissLifecycleActivity();
-    deps.flushPendingTextSync();
-    deps.sealAssistantBubble();
 
+    // An in-place update for an existing tool (e.g. late completion output)
+    // must NOT flush/seal the currently streaming assistant bubble.
     const known = [...deps.logEl.querySelectorAll<HTMLElement>(".chat-tool-row")].find(
       (row) => row.dataset.toolId === step.id,
     );
@@ -1138,6 +1137,10 @@ export function createActivityController(deps: ActivityDeps) {
       deps.syncReplyChangeCard?.();
       return;
     }
+
+    dismissLifecycleActivity();
+    deps.flushPendingTextSync();
+    deps.sealAssistantBubble();
 
     const stream = processStreamEl();
     const stepFace = toolFaceKey(step.name || "");
@@ -1272,6 +1275,12 @@ export function createActivityController(deps: ActivityDeps) {
   }
 
   function appendActivityRow(phase: string, kind: string, text: string): void {
+    // Transient lifecycle statuses (e.g. a late `Status(thinking)` from an
+    // assistant envelope) are never persisted messages and must not slice an
+    // actively streaming assistant reply into fragments.
+    if (kind !== "error" && deps.logEl.querySelector(".chat-bubble.assistant.is-streaming")) {
+      return;
+    }
     const softPhase = kind === "write";
     const activity = deps.getActivityEl();
     const shouldAppend =
@@ -1279,8 +1288,6 @@ export function createActivityController(deps: ActivityDeps) {
       (!softPhase && (activity.dataset.kind === "tool" || activity.dataset.phase !== phase));
 
     if (shouldAppend) {
-      deps.flushPendingTextSync();
-      deps.sealAssistantBubble();
       // Settle the current mid-turn segment in place without folding the whole turn yet.
       if (processStream?.isConnected) {
         settleProcessSegment(processStream);

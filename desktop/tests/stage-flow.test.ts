@@ -30,6 +30,9 @@ Object.defineProperty(globalThis, "navigator", {
   writable: true,
   value: { language: "zh-CN" },
 });
+if (!(globalThis as any).CSS) {
+  (globalThis as any).CSS = { escape: (s: string) => s };
+}
 for (const key of [
   "HTMLElement",
   "HTMLDetailsElement",
@@ -296,7 +299,8 @@ function check(name: string, ok: boolean, detail?: unknown): void {
     liveKids.map((k) => k.className),
   );
 
-  // Final result arrives and turn completes -> entire pre-result process folds into one `.chat-work`
+  // Final result arrives and turn completes -> each contiguous process segment folds into its own closed `.chat-work`,
+  // while intermediate stage prose stays visible in chronological order.
   const finalAnswer = document.createElement("div");
   finalAnswer.className = "chat-msg chat-msg-assistant";
   finalAnswer.textContent = "结论：计划任务触发器导致 mihomo 重启。";
@@ -304,27 +308,32 @@ function check(name: string, ok: boolean, detail?: unknown): void {
   ctrl.sealProcessStream();
 
   const settledKids = Array.from(logEl.children);
-  const workModule = settledKids[0] as HTMLDetailsElement | undefined;
+  const firstWork = settledKids[0] as HTMLDetailsElement | undefined;
+  const secondWork = settledKids[2] as HTMLDetailsElement | undefined;
   check(
-    "after result returns, all execution stages + intermediate prose collapse into one closed .chat-work module",
-    settledKids.length === 2 &&
-      Boolean(workModule?.classList.contains("chat-work")) &&
-      workModule?.open === false &&
-      settledKids[1] === finalAnswer,
+    "after result returns, each contiguous tool segment folds into a closed .chat-work while stage prose stays visible",
+    settledKids.length === 4 &&
+      Boolean(firstWork?.classList.contains("chat-work")) &&
+      firstWork?.open === false &&
+      settledKids[1] === prose &&
+      Boolean(secondWork?.classList.contains("chat-work")) &&
+      secondWork?.open === false &&
+      settledKids[3] === finalAnswer,
     settledKids.map((k) => k.className),
   );
-  const workBodyKids = Array.from(workModule?.querySelector(".chat-work-body")?.children ?? []);
+  const firstBodyKids = Array.from(firstWork?.querySelector(".chat-work-body")?.children ?? []);
+  const secondBodyKids = Array.from(secondWork?.querySelector(".chat-work-body")?.children ?? []);
   check(
-    "expanding .chat-work reveals chronological stage groups interleaved with stage summary prose",
-    workBodyKids.length === 3 &&
-      workBodyKids[0]!.classList.contains("chat-stage-group") &&
-      workBodyKids[1]!.classList.contains("chat-work-prose") &&
-      workBodyKids[2]!.classList.contains("chat-stage-group"),
-    workBodyKids.map((k) => k.className),
+    "each folded .chat-work holds only its segment's tool rows",
+    firstBodyKids.length === 2 &&
+      firstBodyKids.every((n) => n.classList.contains("chat-tool-row")) &&
+      secondBodyKids.length === 2 &&
+      secondBodyKids.every((n) => n.classList.contains("chat-tool-row")),
+    [firstBodyKids.map((k) => k.className), secondBodyKids.map((k) => k.className)],
   );
 }
 
-// 7. Completed repaint via createBubblesController: single tool & multi-stage turns fold into .chat-work
+// 7. Completed repaint via createBubblesController: process segments fold into .chat-work while stage prose stays visible
 {
   const logEl = document.createElement("div");
   logEl.className = "chat-log";
@@ -445,31 +454,168 @@ function check(name: string, ok: boolean, detail?: unknown): void {
   completing = false;
 
   const kids = Array.from(logEl.children);
-  const fold = kids[1] as HTMLDetailsElement | undefined;
-  const label = fold?.querySelector(".chat-work-label")?.textContent ?? "";
+  const fold1 = kids[1] as HTMLDetailsElement | undefined;
+  const fold2 = kids[3] as HTMLDetailsElement | undefined;
+  const label1 = fold1?.querySelector(".chat-work-label")?.textContent ?? "";
+  const label2 = fold2?.querySelector(".chat-work-label")?.textContent ?? "";
   check(
-    "completed repaint renders [user, closed .chat-work, final assistant]",
-    kids.length === 3 &&
+    "completed repaint renders [user, closed .chat-work, stage assistant, closed .chat-work, final assistant]",
+    kids.length === 5 &&
       kids[0]!.classList.contains("chat-msg-user") &&
-      Boolean(fold?.classList.contains("chat-work")) &&
-      fold?.open === false &&
-      kids[2]!.classList.contains("chat-msg-assistant"),
+      Boolean(fold1?.classList.contains("chat-work")) &&
+      fold1?.open === false &&
+      kids[2]!.classList.contains("chat-msg-assistant") &&
+      (kids[2]!.textContent ?? "").includes("已读完配置") &&
+      Boolean(fold2?.classList.contains("chat-work")) &&
+      fold2?.open === false &&
+      kids[4]!.classList.contains("chat-msg-assistant") &&
+      (kids[4]!.textContent ?? "").includes("检查完成"),
     kids.map((k) => k.className),
   );
   check(
-    "collapsed .chat-work header summarizes read and terminal counts",
-    label.includes("查阅 1 个文件") && label.includes("执行 2 条命令"),
-    label,
+    "each collapsed .chat-work header summarizes its own segment",
+    label1.includes("查阅 1 个文件") && label2.includes("执行 2 条命令"),
+    { label1, label2 },
   );
-  const inner = Array.from(fold?.querySelector(".chat-work-body")?.children ?? []);
+  const inner1 = Array.from(fold1?.querySelector(".chat-work-body")?.children ?? []);
+  const inner2 = Array.from(fold2?.querySelector(".chat-work-body")?.children ?? []);
   check(
-    "inside .chat-work-body: thinking, single read row, stage summary prose, and grouped terminal stage",
-    inner.length === 4 &&
-      inner[0]!.classList.contains("chat-thinking") &&
-      inner[1]!.classList.contains("chat-tool-row") &&
-      inner[2]!.classList.contains("chat-work-prose") &&
-      inner[3]!.classList.contains("chat-stage-group"),
-    inner.map((n) => n.className),
+    "inside .chat-work-body: first segment has thinking + read row; second segment unwraps its 2 terminal rows",
+    inner1.length === 2 &&
+      inner1[0]!.classList.contains("chat-thinking") &&
+      inner1[1]!.classList.contains("chat-tool-row") &&
+      inner2.length === 2 &&
+      inner2.every((n) => n.classList.contains("chat-tool-row")),
+    [inner1.map((n) => n.className), inner2.map((n) => n.className)],
+  );
+}
+
+// 8. Transient status & in-place tool updates during streaming must NOT split the reply into [body, "。"]
+{
+  const logEl = document.createElement("div");
+  logEl.className = "chat-log";
+  const titleEl = document.createElement("div");
+  const session: import("../src/chat/types").ChatSession = {
+    id: "s2",
+    title: "防切片",
+    runtime: "claude",
+    createdAt: 1,
+    updatedAt: 10,
+    messages: [{ id: "u1", role: "user", content: "继续干下一波", at: 1 }],
+  };
+  let assistantBubble: HTMLElement | null = null;
+  let assistantMessageId: string | null = null;
+  let assistantRaw = "";
+  let pendingText = "";
+  let turnHadText = false;
+  let activityEl: HTMLElement | null = null;
+  let toolGroupEl: HTMLDetailsElement | null = null;
+  let lifecycleEl: HTMLElement | null = null;
+
+  const bubbles = createBubblesController({
+    logEl,
+    titleEl,
+    getBusy: () => true,
+    getStore: () => ({ activeId: session.id, sessions: [session] }),
+    isViewingRunningSession: () => true,
+    isTurnCompleting: () => false,
+    runTargetSession: () => session,
+    activeSession: () => session,
+    selectedRuntime: () => "claude",
+    sessionTitle: (s) => s.title,
+    touchSession: () => {},
+    saveStore: () => {},
+    flushStorePersist: () => {},
+    scheduleStorePersist: () => {},
+    scheduleSessionListRender: () => {},
+    renderSessionList: () => {},
+    updateContextMeter: () => {},
+    pushActivity: () => {},
+    settleActivity: () => {},
+    finishToolGroup: () => {},
+    dismissLifecycleActivity: () => {},
+    collapseResolvedPermissionsBeforeAssistant: () => {},
+    renderPermissionCard: () => document.createElement("div"),
+    renderPermissionGroup: () => document.createElement("details"),
+    getPendingPermissionBatch: () => [],
+    getAssistantBubble: () => assistantBubble,
+    setAssistantBubble: (el) => {
+      assistantBubble = el;
+    },
+    getAssistantMessageId: () => assistantMessageId,
+    setAssistantMessageId: (id) => {
+      assistantMessageId = id;
+    },
+    getAssistantRaw: () => assistantRaw,
+    setAssistantRaw: (raw) => {
+      assistantRaw = raw;
+    },
+    getPendingText: () => pendingText,
+    setPendingText: (text) => {
+      pendingText = text;
+    },
+    getTurnHadAssistantText: () => turnHadText,
+    setTurnHadAssistantText: (v) => {
+      turnHadText = v;
+    },
+    getActivityEl: () => activityEl,
+    setActivityEl: (el) => {
+      activityEl = el;
+    },
+    getToolGroupEl: () => toolGroupEl,
+    setToolGroupEl: (el) => {
+      toolGroupEl = el;
+    },
+    getLifecycleActivityEl: () => lifecycleEl,
+    setLifecycleActivityEl: (el) => {
+      lifecycleEl = el;
+    },
+    addProject: () => {},
+    openProvider: () => {},
+    draftPrompt: () => {},
+  });
+
+  const activity = createActivityController({
+    logEl,
+    isViewingRunningSession: () => true,
+    flushPendingTextSync: () => bubbles.flushPendingTextSync(),
+    sealAssistantBubble: () => bubbles.sealAssistantBubble(),
+    collapseResolvedPermissionsBeforeAssistant: () => {},
+    getActivityEl: () => activityEl,
+    setActivityEl: (el) => {
+      activityEl = el;
+    },
+    getLifecycleActivityEl: () => lifecycleEl,
+    setLifecycleActivityEl: (el) => {
+      lifecycleEl = el;
+    },
+    getToolGroupEl: () => toolGroupEl,
+    setToolGroupEl: (el) => {
+      toolGroupEl = el;
+    },
+    rememberTool: (text) => bubbles.rememberTool(text),
+    rememberToolStep: (step) => bubbles.rememberToolStep(step),
+    rememberRuntimeLog: () => {},
+    rememberTurnNotice: () => {},
+    toolRecordsForTurn: () => [],
+  });
+
+  // 1. A tool runs first
+  activity.pushToolStep({ id: "t_run", kind: "terminal", name: "Bash", status: "running", command: "python gen_pot_duo.py" });
+  // 2. Assistant starts streaming its final summary
+  bubbles.appendAssistantChunk("已生成 6 张双人镜头首帧，结果保存在 output/duo");
+  // 3. A late `Status(thinking)` from the assistant envelope and a late `Tool(done)` update arrive mid-sentence
+  activity.pushActivity("thinking", "正在思考…");
+  activity.pushToolStep({ id: "t_run", kind: "terminal", name: "Bash", status: "done", output: "ok" });
+  // 4. Final punctuation arrives
+  bubbles.appendAssistantChunk("。");
+  bubbles.sealAssistantBubble();
+
+  const assistantMsgs = session.messages.filter((m) => m.role === "assistant");
+  check(
+    "late thinking status and in-place tool completion keep the streamed reply as ONE intact assistant message",
+    assistantMsgs.length === 1 && assistantMsgs[0]!.content === "已生成 6 张双人镜头首帧，结果保存在 output/duo。",
+    assistantMsgs,
   );
 }
 

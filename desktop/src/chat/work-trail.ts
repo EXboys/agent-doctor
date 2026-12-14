@@ -557,9 +557,10 @@ function foldTurnRangeNodes(nodes: HTMLElement[], includeAssistantProse: boolean
 }
 
 /**
- * Once a turn finishes, fold all of its execution process (thinking, tool
- * stages, and any intermediate stage-commentary bubbles before the final
- * answer) into one collapsed `<details class="chat-work">` module.
+ * Once a turn finishes, fold each contiguous run of execution process
+ * (thinking and tool stages) into a collapsed `<details class="chat-work">`
+ * module while keeping every assistant prose bubble visible in chronological
+ * order so stage progress and conclusions stay readable without expanding.
  */
 export function foldCompletedTurnInLog(logEl: HTMLElement): void {
   const children = Array.from(logEl.children) as HTMLElement[];
@@ -573,27 +574,20 @@ export function foldCompletedTurnInLog(logEl: HTMLElement): void {
   const turnNodes = children.slice(turnStart);
   if (!turnNodes.some(isTurnProcessElement)) return;
 
-  let finalAssistantIdx = -1;
-  for (let i = turnNodes.length - 1; i >= 0; i -= 1) {
-    if (turnNodes[i]?.classList.contains("chat-msg-assistant")) {
-      finalAssistantIdx = i;
-      break;
+  let run: HTMLElement[] = [];
+  const flushRun = () => {
+    if (run.length === 0) return;
+    foldTurnRangeNodes(run, false);
+    run = [];
+  };
+  for (const node of turnNodes) {
+    if (isTurnProcessElement(node)) {
+      run.push(node);
+    } else {
+      flushRun();
     }
   }
-
-  if (finalAssistantIdx >= 0) {
-    const beforeAnswer = turnNodes.slice(0, finalAssistantIdx);
-    if (beforeAnswer.some(isTurnProcessElement)) {
-      foldTurnRangeNodes(beforeAnswer, true);
-    }
-    const afterAnswer = turnNodes.slice(finalAssistantIdx + 1);
-    if (afterAnswer.some(isTurnProcessElement)) {
-      foldTurnRangeNodes(afterAnswer, false);
-    }
-    return;
-  }
-
-  foldTurnRangeNodes(turnNodes, false);
+  flushRun();
 }
 
 /** Restored timelines retain their live marker while thinking continues. */

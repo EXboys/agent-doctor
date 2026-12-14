@@ -24,7 +24,7 @@ import {
 import { followChatLog, noteTurnUserAt, pinChatLog, renderToolHistoryGroup, withoutChatLogJump } from "./activity";
 import { markThinkingLive, renderThinkingBlock } from "./thinking";
 import { linkFileMentions } from "./file-links";
-import { appendRunLogMessage, omitBareToolStarts, storeToolStep } from "./tool-records";
+import { appendRunLogMessage, hasTurnToolStep, omitBareToolStarts, storeToolStep } from "./tool-records";
 import { buildStageFlowNodes, wrapProcessRows } from "./work-trail";
 import { scheduleQuestionRail, syncQuestionRail } from "./question-rail";
 import {
@@ -484,9 +484,10 @@ export function createBubblesController(deps: BubblesDeps) {
   }
   function rememberToolStep(step: ToolStep): void {
     const session = deps.getBusy() ? deps.runTargetSession() : deps.activeSession();
-    // Same segment cut: the step message must follow the text written before
-    // the tool started, and later text opens a fresh segment.
-    if (deps.getAssistantRaw().trim()) sealAssistantBubble();
+    // Only a newly started step opens a segment boundary; in-place completion
+    // updates for an earlier tool must not slice the streaming reply in half.
+    const isNewStep = Boolean(step.kind) && !hasTurnToolStep(session.messages, step.id);
+    if (isNewStep && deps.getAssistantRaw().trim()) sealAssistantBubble();
     if (!storeToolStep(session.messages, step, deps.getAssistantMessageId(), uid)) return;
     deps.touchSession(session);
     deps.scheduleStorePersist();
@@ -1123,19 +1124,6 @@ export function createBubblesController(deps: BubblesDeps) {
     });
     log.prepend(button);
   }
-  function createWorkProseEl(markdown: string): HTMLElement {
-    const prose = document.createElement("div");
-    prose.className = "chat-work-prose chat-md";
-    const source = markdown.trim();
-    if (source) {
-      const { html, truncated } = renderAssistantHtml(source);
-      prose.innerHTML = html;
-      if (truncated) appendFullReplyToggle(prose, source, { deferHighlight: true, skipCopySync: true });
-      enhanceCodeBlocks(prose, { defer: true });
-      linkFileMentions(prose);
-    }
-    return prose;
-  }
   function collectProcessRun(messages: ChatMessage[], startIdx: number, endIdx: number): {
     rows: HTMLElement[];
     nextIndex: number;
@@ -1311,68 +1299,20 @@ export function createBubblesController(deps: BubblesDeps) {
       }
 
       if (!turnLive && turnHasProcess) {
-        let finalAssistantIdx = -1;
-        for (let k = turnEnd - 1; k >= i; k -= 1) {
-          const cur = messages[k]!;
-          if (cur.role === "assistant" && cur.content.trim().length > 0) {
-            finalAssistantIdx = k;
-            break;
-          }
-        }
-        const preEnd = finalAssistantIdx >= 0 ? finalAssistantIdx : turnEnd;
-        const preUnits: HTMLElement[] = [];
-        let preAnchor: Comment | null = null;
-        const ensurePreAnchor = () => {
-          if (!preAnchor) {
-            preAnchor = document.createComment("turn-work");
-            target.appendChild(preAnchor);
-          }
-        };
-
-        for (let k = i; k < preEnd; ) {
+        // Fold each contiguous run of tool/thinking steps into a collapsed
+        // `.chat-work` trail while keeping every assistant prose message
+        // visible in chronological order so stage progress stays readable.
+        for (let k = i; k < turnEnd; ) {
           const cur = messages[k]!;
           if (cur.role === "tool" || cur.role === "thinking") {
-            const { rows, nextIndex } = collectProcessRun(messages, k, preEnd);
+            const { rows, nextIndex } = collectProcessRun(messages, k, turnEnd);
             if (rows.length > 0) {
-              ensurePreAnchor();
-              preUnits.push(...rows);
+              target.appendChild(wrapProcessRows(rows, false));
             }
             k = nextIndex;
             continue;
           }
-          if (finalAssistantIdx >= 0 && cur.role === "assistant") {
-            if (cur.content.trim()) {
-              ensurePreAnchor();
-              preUnits.push(createWorkProseEl(cur.content));
-            }
-            k += 1;
-            continue;
-          }
-          k = renderNonProcessMessage(messages, k, preEnd, target, covered, runtime);
-        }
-
-        if (preAnchor) {
-          if (preUnits.length > 0) {
-            (preAnchor as Comment).replaceWith(wrapProcessRows(preUnits, false));
-          } else {
-            (preAnchor as Comment).remove();
-          }
-        }
-
-        if (finalAssistantIdx >= 0) {
-          renderNonProcessMessage(messages, finalAssistantIdx, turnEnd, target, covered, runtime);
-          for (let k = finalAssistantIdx + 1; k < turnEnd; ) {
-            const cur = messages[k]!;
-            if (cur.role === "tool" || cur.role === "thinking") {
-              const { rows, nextIndex } = collectProcessRun(messages, k, turnEnd);
-              if (rows.length > 0) {
-                target.appendChild(wrapProcessRows(rows, false));
-              }
-              k = nextIndex;
-              continue;
-            }
-            k = renderNonProcessMessage(messages, k, turnEnd, target, covered, runtime);
-          }
+          k = renderNonProcessMessage(messages, k, turnEnd, target, covered, runtime);
         }
 
         i = turnEnd;
