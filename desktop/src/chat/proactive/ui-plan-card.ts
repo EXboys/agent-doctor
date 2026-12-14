@@ -5,7 +5,7 @@
  */
 
 import { getLocale, t } from "../../i18n";
-import { commitRejectedProposals } from "./memory-store";
+import { commitApprovedProposals, commitRejectedProposals } from "./memory-store";
 import { applyPlanDecision, approvedProposalsToTasks, resolveProposalRisk } from "./plan";
 import { clearPendingPlan, listPendingPlans } from "./plan-store";
 import type { DailyPlan, TaskProposal, TaskSpec } from "./types";
@@ -254,6 +254,13 @@ function renderOnePlan(plan: DailyPlan, deps: PlanCardDeps, repaint: () => void)
     if (!applied.accepted) {
       repaint();
       return;
+    }
+    if (applied.plan.approvedIds.length > 0) {
+      void commitApprovedProposals({
+        projectPath: deps.projectPathFor(plan.projectName),
+        plan: applied.plan,
+        now,
+      }).catch(() => {});
     }
     if (applied.plan.rejectedIds.length > 0) {
       void commitRejectedProposals({

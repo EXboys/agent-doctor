@@ -4,7 +4,7 @@ import {
   alignOnceHhmmToServer,
   displayTimeFromServerMs,
   formatRelativeCountdown,
-} from "../src/chat/schedule-clock.ts";
+} from "../src/chat/schedule/clock.ts";
 
 test("alignOnceHhmmToServer leaves hhmm untouched when skew is under 1 minute", () => {
   const localNow = new Date(2026, 11, 13, 17, 35, 0, 0).getTime();

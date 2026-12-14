@@ -1,12 +1,71 @@
 .chat-start {
-  /* Equal thirds on one row; only a very narrow chat wraps a card out. */
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
+  display: grid;
+  gap: 14px;
   width: 100%;
   max-width: 640px;
   margin: 0 auto;
   flex: 0 0 auto;
+}
+
+.chat-start-head {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  padding: 0 2px;
+}
+
+.chat-start-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.chat-start-subtitle {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.chat-start-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 520px) {
+  .chat-start-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.chat-start-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.chat-start-link {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.75rem;
+  padding: 5px 12px;
+  cursor: pointer;
+  transition:
+    border-color 0.16s ease,
+    color 0.16s ease,
+    background-color 0.16s ease;
+}
+
+.chat-start-link:hover {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--accent-soft);
 }
 
 .chat-start-card {

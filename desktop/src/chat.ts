@@ -13,7 +13,7 @@ import { syncTuneLabels } from "./chat/tune-menu";
 import { openKnowledgePage, syncKnowledgeLabels } from "./chat/knowledge-page";
 import { KNOWLEDGE_RUN_PREFIX } from "./chat/knowledge-wiki";
 import { openSkillsManagePage, syncResourcesPageLabels, syncSubagentNames } from "./chat/resources-page";
-import { syncScheduleLabels } from "./chat/schedule-page";
+import { syncScheduleLabels } from "./chat/schedule";
 import type { PromptSessionEvent, ToolStep } from "./chat/types";
 import {
   beginLiveRun,

@@ -2,6 +2,7 @@ import { t } from "../i18n";
 import { reportFeedback } from "../ipc";
 import { clearEmptyChatStart, sessionHasChatContent } from "./empty-start";
 import { doctorStartCards } from "./doctor-start";
+import { beginnerStarterCards } from "./starter-cards";
 import { paintChatPlan, planStepsFromMessages } from "../plan";
 import { markdownCutInfo, renderMarkdown, safeMarkdownCut } from "../markdown";
 import { perfMark } from "./perf-probe";
@@ -902,52 +903,62 @@ export function createBubblesController(deps: BubblesDeps) {
   }
   /** Tools saved after the reply still belong above that reply. */
   function renderEmptyChat(): HTMLElement {
-    if (deps.activeSession().runtime === "doctor") {
-      return renderDoctorStartChat();
-    }
+    const isDoctor = deps.activeSession().runtime === "doctor";
     const wrap = document.createElement("div");
     wrap.className = "chat-start";
-    const project = document.createElement("button");
-    project.type = "button";
-    project.className = "chat-start-card";
-    project.innerHTML = `<strong></strong><span></span>`;
-    project.querySelector("strong")!.textContent = t("chat.emptyProjectsAction");
-    project.querySelector("span")!.textContent = t("chat.emptyProjectsHint");
-    project.addEventListener("click", () => deps.addProject());
-    const provider = document.createElement("button");
-    provider.type = "button";
-    provider.className = "chat-start-card";
-    provider.innerHTML = `<strong></strong><span></span>`;
-    provider.querySelector("strong")!.textContent = t("chat.startProvider");
-    provider.querySelector("span")!.textContent = t("chat.startProviderHint");
-    provider.addEventListener("click", () => deps.openProvider());
-    wrap.append(project, provider);
-    if (deps.openDoctorChat) {
-      const doctor = document.createElement("button");
-      doctor.type = "button";
-      doctor.className = "chat-start-card";
-      doctor.innerHTML = `<strong></strong><span></span>`;
-      doctor.querySelector("strong")!.textContent = t("chat.emptyDoctorAction");
-      doctor.querySelector("span")!.textContent = t("chat.emptyDoctorHint");
-      doctor.addEventListener("click", () => deps.openDoctorChat?.());
-      wrap.append(doctor);
-    }
-    return wrap;
-  }
-  /** A doctor chat greets with its real abilities; a card drafts its question. */
-  function renderDoctorStartChat(): HTMLElement {
-    const wrap = document.createElement("div");
-    wrap.className = "chat-start";
-    for (const card of doctorStartCards()) {
+
+    const head = document.createElement("div");
+    head.className = "chat-start-head";
+    const heading = document.createElement("h2");
+    heading.className = "chat-start-title";
+    heading.textContent = t("chat.starterHeading");
+    const sub = document.createElement("p");
+    sub.className = "chat-start-subtitle";
+    sub.textContent = t("chat.starterSubtitle");
+    head.append(heading, sub);
+    wrap.append(head);
+
+    const grid = document.createElement("div");
+    grid.className = "chat-start-grid";
+    for (const card of beginnerStarterCards()) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "chat-start-card";
-      button.innerHTML = `<strong></strong><span></span>`;
-      button.querySelector("strong")!.textContent = card.title;
-      button.querySelector("span")!.textContent = card.hint;
+      button.dataset.starterId = card.id;
+      const strong = document.createElement("strong");
+      strong.textContent = card.title;
+      const span = document.createElement("span");
+      span.textContent = card.hint;
+      button.append(strong, span);
       button.addEventListener("click", () => deps.draftPrompt(card.prompt));
-      wrap.append(button);
+      grid.append(button);
     }
+    wrap.append(grid);
+
+    const links = document.createElement("div");
+    links.className = "chat-start-links";
+
+    const addLink = (label: string, hint: string, onClick: () => void) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chat-start-link";
+      btn.textContent = label;
+      btn.title = hint;
+      btn.addEventListener("click", onClick);
+      links.append(btn);
+    };
+
+    addLink(t("chat.emptyProjectsAction"), t("chat.emptyProjectsHint"), () => deps.addProject());
+    addLink(t("chat.startProvider"), t("chat.startProviderHint"), () => deps.openProvider());
+    if (isDoctor) {
+      for (const card of doctorStartCards()) {
+        addLink(card.title, card.hint, () => deps.draftPrompt(card.prompt));
+      }
+    } else if (deps.openDoctorChat) {
+      addLink(t("chat.emptyDoctorAction"), t("chat.emptyDoctorHint"), () => deps.openDoctorChat?.());
+    }
+
+    wrap.append(links);
     return wrap;
   }
 

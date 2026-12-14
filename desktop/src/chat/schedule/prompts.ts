@@ -1,5 +1,5 @@
-import { t, type MessageKey } from "../i18n";
-import type { TaskMode } from "./proactive/types";
+import { t, type MessageKey } from "../../i18n";
+import type { TaskMode } from "../proactive/types";
 
 /** Scene cards for the schedule page. Clicking a card pre-fills the unified schedule form. */
 export const SCHEDULE_SCENES = ["plan", "morning", "wrap", "weekly", "watch", "once", "repeat"] as const;

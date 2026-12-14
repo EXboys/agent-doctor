@@ -27,11 +27,13 @@ Object.defineProperty(globalThis, "navigator", {
 
 const {
   finalizeProactiveTurn,
+  flushDueQuietDeliveries,
   inferTaskSpecFromScheduleJob,
   isScheduleChannel,
   prepareProactiveTurn,
   tryInterceptFeishuPlanReply,
 } = await import("../src/chat/proactive/orchestrator.ts");
+const { clearQuietQueue, listQuietQueue } = await import("../src/chat/proactive/quiet-queue.ts");
 const { getPendingPlan } = await import("../src/chat/proactive/plan-store.ts");
 
 let failures = 0;
@@ -131,6 +133,7 @@ await check("finalizeProactiveTurn suppresses NO_REPLY and commits real alerts t
   ok(quiet.decision.action === "suppress" && quiet.channelText === null, "NO_REPLY suppressed");
   ok(committed === 0, "NO_REPLY does not write proactive-log");
 
+  const noon = new Date(2026, 11, 12, 12, 0, 0);
   const alert = await finalizeProactiveTurn(
     {
       spec,
@@ -140,6 +143,7 @@ await check("finalizeProactiveTurn suppresses NO_REPLY and commits real alerts t
       projectPath: "/tmp/demo",
       rawReply: "发现 2 个新错误\n详细日志...",
       recentHeadlines: [],
+      now: noon,
     },
     {
       commitOutcome: async () => {
@@ -151,6 +155,74 @@ await check("finalizeProactiveTurn suppresses NO_REPLY and commits real alerts t
   ok(alert.decision.action === "send_text", "real alert sent");
   ok(alert.channelText === "[demo · Mac] 发现 2 个新错误", `channelText=${alert.channelText}`);
   ok(committed === 1, "real alert committed to memory");
+});
+
+await check("finalizeProactiveTurn queues overnight reminders and flushes morning digest once quiet hours end", async () => {
+  storage.clear();
+  clearQuietQueue();
+  const spec = inferTaskSpecFromScheduleJob({
+    chat: "phone:sched-night",
+    prompt: "有变化才告诉我",
+    projectName: "demo",
+    runtime: "doctor",
+  });
+  ok(spec.notify.respectQuietHours === true, "schedules respect quiet hours by default");
+
+  const late1 = new Date(2026, 11, 12, 23, 10, 0);
+  const late2 = new Date(2026, 11, 13, 1, 20, 0);
+
+  const q1 = await finalizeProactiveTurn(
+    {
+      spec,
+      jobId: "j-night-1",
+      channelKey: "phone:sched-night",
+      computerName: "Mac",
+      projectPath: "/tmp/demo",
+      rawReply: "依赖构建失败",
+      recentHeadlines: [],
+      now: late1,
+    },
+    { commitOutcome: async () => true },
+  );
+  ok(q1.decision.action === "queue_quiet", `expected queue_quiet, got ${q1.decision.action}`);
+  ok(q1.channelText === null, "quiet reminder is deferred, not sent immediately");
+
+  await finalizeProactiveTurn(
+    {
+      spec,
+      jobId: "j-night-2",
+      channelKey: "phone:sched-night",
+      computerName: "Mac",
+      projectPath: "/tmp/demo",
+      rawReply: "有 1 个待合并变更",
+      recentHeadlines: [],
+      now: late2,
+    },
+    { commitOutcome: async () => true },
+  );
+  ok(listQuietQueue().length === 2, `expected 2 queued items, got ${listQuietQueue().length}`);
+
+  // Before 08:00 nothing is flushed yet.
+  const sentBefore: string[] = [];
+  await flushDueQuietDeliveries({
+    now: new Date(2026, 11, 13, 7, 30, 0),
+    send: async (d) => {
+      sentBefore.push(d.text);
+    },
+  });
+  ok(sentBefore.length === 0, "does not flush before quiet window ends");
+
+  // At 08:05 both items are merged into a single morning digest.
+  const sentMorning: string[] = [];
+  await flushDueQuietDeliveries({
+    now: new Date(2026, 11, 13, 8, 5, 0),
+    send: async (d) => {
+      sentMorning.push(d.text);
+    },
+  });
+  ok(sentMorning.length === 1, `expected 1 merged digest, got ${sentMorning.length}`);
+  ok(sentMorning[0]!.includes("早间汇总") && sentMorning[0]!.includes("依赖构建失败") && sentMorning[0]!.includes("待合并变更"), "digest contains both items");
+  ok(listQuietQueue().length === 0, "queue drained after delivery");
 });
 
 await check("DailyPlan round-trip: generate -> store -> Feishu reply '1' -> record rejected & approve task", async () => {
@@ -193,7 +265,8 @@ await check("DailyPlan round-trip: generate -> store -> Feishu reply '1' -> reco
   });
   ok(normal === null, "normal chat passes through");
 
-  // Explicit Feishu reply "1" approves proposal 1 and records proposal 2 as rejected.
+  // Explicit Feishu reply "1" approves proposal 1 and records both approved & rejected to memory.
+  let approvedRecorded = 0;
   let rejectedRecorded = 0;
   const decided = await tryInterceptFeishuPlanReply(
     {
@@ -203,6 +276,10 @@ await check("DailyPlan round-trip: generate -> store -> Feishu reply '1' -> reco
       now: new Date(2026, 11, 12, 9, 15, 0),
     },
     {
+      commitApproved: async (args) => {
+        approvedRecorded = args.plan.approvedIds.length;
+        return true;
+      },
       commitRejected: async (args) => {
         rejectedRecorded = args.plan.rejectedIds.length;
         return true;
@@ -211,6 +288,7 @@ await check("DailyPlan round-trip: generate -> store -> Feishu reply '1' -> reco
   );
   ok(decided !== null, "reply '1' intercepted");
   ok(decided!.approvedTasks.length === 1 && decided!.approvedTasks[0]!.title === "整理发布清单", "task 1 approved");
+  ok(approvedRecorded === 1, "approved item 1 recorded as positive feedback");
   ok(rejectedRecorded === 1, "rejected item 2 recorded to memory");
   ok(getPendingPlan("phone:sched-plan", new Date(2026, 11, 12, 9, 16, 0).getTime()) === null, "cleared after decision");
 });

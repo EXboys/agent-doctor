@@ -87,3 +87,34 @@ export async function commitRejectedProposals(opts: {
   syncKnowledgeFolder(projectPath);
   return true;
 }
+
+export async function commitApprovedProposals(opts: {
+  projectPath: string | null;
+  plan: DailyPlan;
+  now?: Date;
+}): Promise<boolean> {
+  const { projectPath, plan } = opts;
+  if (plan.status !== "decided" || plan.approvedIds.length === 0) return false;
+  const approvedSet = new Set(plan.approvedIds);
+  const now = opts.now ?? new Date();
+  const entries: ProactiveLogEntry[] = plan.proposals
+    .filter((p) => approvedSet.has(p.proposalId))
+    .map((p) => ({
+      date: localDateString(now),
+      time: localTimeString(now),
+      kind: "approved",
+      taskTitle: "今日建议",
+      summary: p.title,
+    }));
+  if (entries.length === 0) return false;
+
+  const existing = await readProactiveLog(projectPath);
+  const next = appendProactiveLog(existing, entries);
+  await knowledgeSavePage({
+    projectPath,
+    path: PROACTIVE_LOG_PATH,
+    content: next,
+  });
+  syncKnowledgeFolder(projectPath);
+  return true;
+}

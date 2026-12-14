@@ -37,6 +37,8 @@ export type AutonomyConfig = {
   enabled: boolean;
   /** Graduated trust level: propose only vs prepare ready-to-adopt drafts. */
   trustLevel: AutonomyTrustLevel;
+  /** Max automatic proactive scans per local day (manual clicks do not count). */
+  dailyScanLimit: number;
   /** Structured three-layer operating charter injected into proactive runs. */
   charter: AutonomyCharter;
   /** Optional plain-language personal preference (e.g. "周末别打扰我"). */
@@ -59,6 +61,10 @@ export type AutonomyRuntimeState = {
   lastTriggerKind: AutonomyTriggerKind | null;
   /** Epoch ms of the last auto trigger. */
   lastTriggerAtMs: number;
+  /** YYYY-MM-DD for `dailyScanCount` budget tracking. */
+  dailyScanDate: string;
+  /** Automatic proactive scans already run on `dailyScanDate`. */
+  dailyScanCount: number;
 };
 
 export const AUTONOMY_CONFIG_KEY = "agent-doctor.proactive.autonomy.v1";
@@ -66,6 +72,7 @@ export const AUTONOMY_STATE_KEY = "agent-doctor.proactive.autonomy-state.v1";
 export const AUTONOMY_LOG_KEY = "agent-doctor.proactive.autonomy-log.v1";
 export const AUTONOMY_LOG_LIMIT = 8;
 export const WORKSPACE_TRIGGER_COOLDOWN_MS = 90 * 60_000;
+export const DEFAULT_DAILY_SCAN_LIMIT = 3;
 
 export type AutonomyCheckEntry = {
   atMs: number;
@@ -128,6 +135,7 @@ export function defaultAutonomyConfig(locale: "zh" | "en" = "zh"): AutonomyConfi
   return {
     enabled: false,
     trustLevel: "propose_only",
+    dailyScanLimit: DEFAULT_DAILY_SCAN_LIMIT,
     charter: defaultCharterForLocale(locale),
     customNote: "",
     triggers: {
@@ -176,6 +184,45 @@ export function defaultAutonomyState(): AutonomyRuntimeState {
     lastWorkspaceTriggerMs: 0,
     lastTriggerKind: null,
     lastTriggerAtMs: 0,
+    dailyScanDate: "",
+    dailyScanCount: 0,
+  };
+}
+
+function clampDailyScanLimit(raw: unknown): number {
+  if (typeof raw !== "number" || !Number.isFinite(raw)) return DEFAULT_DAILY_SCAN_LIMIT;
+  return Math.max(1, Math.min(10, Math.round(raw)));
+}
+
+/** How many automatic scans remain today (manual clicks are never capped). */
+export function remainingDailyScans(
+  config: Pick<AutonomyConfig, "dailyScanLimit">,
+  state: Pick<AutonomyRuntimeState, "dailyScanDate" | "dailyScanCount">,
+  now: Date,
+): number {
+  const limit = clampDailyScanLimit(config.dailyScanLimit);
+  const today = localDateStamp(now);
+  const used = state.dailyScanDate === today ? Math.max(0, state.dailyScanCount) : 0;
+  return Math.max(0, limit - used);
+}
+
+/** Return the next runtime state after an automatic scan trigger fires. */
+export function recordAutonomyScan(
+  state: AutonomyRuntimeState,
+  trigger: AutonomyTriggerKind,
+  now: Date,
+): AutonomyRuntimeState {
+  const today = localDateStamp(now);
+  const used = state.dailyScanDate === today ? Math.max(0, state.dailyScanCount) : 0;
+  return {
+    ...state,
+    lastTriggerKind: trigger,
+    lastTriggerAtMs: now.getTime(),
+    dailyScanDate: today,
+    dailyScanCount: used + 1,
+    ...(trigger === "daily_first_active"
+      ? { lastDailyDate: today }
+      : { lastWorkspaceTriggerMs: now.getTime() }),
   };
 }
 
@@ -212,6 +259,7 @@ export function loadAutonomyConfig(locale: "zh" | "en" = "zh"): AutonomyConfig {
     return {
       enabled: parsed.enabled === true,
       trustLevel: parsed.trustLevel === "draft_ready" ? "draft_ready" : "propose_only",
+      dailyScanLimit: clampDailyScanLimit(parsed.dailyScanLimit),
       charter,
       customNote: typeof parsed.customNote === "string" ? parsed.customNote : "",
       triggers: {
@@ -263,6 +311,8 @@ export function loadAutonomyState(): AutonomyRuntimeState {
           ? parsed.lastTriggerKind
           : null,
       lastTriggerAtMs: typeof parsed.lastTriggerAtMs === "number" ? parsed.lastTriggerAtMs : 0,
+      dailyScanDate: typeof parsed.dailyScanDate === "string" ? parsed.dailyScanDate : "",
+      dailyScanCount: typeof parsed.dailyScanCount === "number" ? Math.max(0, parsed.dailyScanCount) : 0,
     };
   } catch {
     return fallback;
@@ -357,6 +407,8 @@ export function formatAutonomyCheckSentence(entry: AutonomyCheckEntry, zh: boole
         return `${time} 看过，项目有改动，90 分钟后再仔细看。`;
       case "already_today":
         return `${time} 今天已经巡检过。`;
+      case "daily_limit_reached":
+        return `${time} 今日自动巡检次数已用完，明天继续（也可以随时手动点看看）。`;
       case "scan_ok":
         return `${time} 巡检完成，建议已放进「待你确认」。`;
       case "scan_empty":
@@ -388,6 +440,8 @@ export function formatAutonomyCheckSentence(entry: AutonomyCheckEntry, zh: boole
       return `${time} Looked. The project changed; it will look closely again in 90 minutes.`;
     case "already_today":
       return `${time} Already checked today.`;
+    case "daily_limit_reached":
+      return `${time} Daily automatic check limit reached. You can still check manually anytime.`;
     case "scan_ok":
       return `${time} Check finished. Suggestions are in Waiting for you.`;
     case "scan_empty":
@@ -465,6 +519,9 @@ export function decideAutoTrigger(opts: {
   }
   if (isWithinQuietHours(config.quietHours, now)) {
     return { shouldRun: false, reason: "quiet_hours" };
+  }
+  if (remainingDailyScans(config, state, now) <= 0) {
+    return { shouldRun: false, reason: "daily_limit_reached" };
   }
 
   const today = localDateStamp(now);

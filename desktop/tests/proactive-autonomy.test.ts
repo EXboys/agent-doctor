@@ -10,6 +10,8 @@ import {
   detectAutonomyPreset,
   formatAutonomyCheckSentence,
   localDateStamp,
+  recordAutonomyScan,
+  remainingDailyScans,
 } from "../src/chat/proactive/autonomy";
 import { buildProactivePrompt } from "../src/chat/proactive/runner";
 import type { TaskSpec } from "../src/chat/proactive/types";
@@ -199,4 +201,49 @@ test("beginner autonomy presets map cleanly and preserve custom charter and note
   assert.equal(watchful.triggers.dailyFirstActive, true);
   assert.equal(watchful.triggers.workspaceChanges, true);
   assert.equal(detectAutonomyPreset(watchful), "watchful");
+});
+
+test("decideAutoTrigger enforces daily automatic scan limit and resets next day", () => {
+  const cfg = defaultAutonomyConfig("zh");
+  cfg.enabled = true;
+  cfg.dailyScanLimit = 2;
+  let state = defaultAutonomyState();
+
+  const t1 = new Date("2026-12-14T09:00:00");
+  assert.equal(remainingDailyScans(cfg, state, t1), 2);
+  state = recordAutonomyScan(state, "daily_first_active", t1);
+  assert.equal(remainingDailyScans(cfg, state, t1), 1);
+
+  const t2 = new Date("2026-12-14T11:30:00");
+  state = recordAutonomyScan(state, "workspace_changes", t2);
+  assert.equal(remainingDailyScans(cfg, state, t2), 0);
+
+  const t3 = new Date("2026-12-14T15:00:00");
+  const blocked = decideAutoTrigger({
+    config: cfg,
+    state,
+    now: t3,
+    hasPendingPlan: false,
+    busy: false,
+    workspaceChanged: true,
+  });
+  assert.equal(blocked.shouldRun, false);
+  assert.equal(blocked.reason, "daily_limit_reached");
+  assert.match(
+    formatAutonomyCheckSentence({ atMs: t3.getTime(), kind: "look", reason: "daily_limit_reached" }, true),
+    /已用完/,
+  );
+
+  // Next local day resets the budget automatically.
+  const nextMorning = new Date("2026-12-15T09:00:00");
+  assert.equal(remainingDailyScans(cfg, state, nextMorning), 2);
+  const allowed = decideAutoTrigger({
+    config: cfg,
+    state,
+    now: nextMorning,
+    hasPendingPlan: false,
+    busy: false,
+    workspaceChanged: false,
+  });
+  assert.equal(allowed.shouldRun, true);
 });

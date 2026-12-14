@@ -62,6 +62,7 @@ import {
   applyI18n,
   publishActiveRuntime,
   selectedRuntime,
+  setCurrentRuntime,
   activeSession,
   pickAttachments,
   captureScreen,
@@ -198,7 +199,7 @@ import { bindLayoutResize } from "./chat/layout-resize";
 import { bindTuneMenu } from "./chat/tune-menu";
 import { bindKnowledge } from "./chat/knowledge-page";
 import { bindResourcesPage, syncSubagentNames } from "./chat/resources-page";
-import { bindSchedule, refreshProactiveSurfaces } from "./chat/schedule-page";
+import { bindSchedule, refreshProactiveSurfaces } from "./chat/schedule";
 import { orderedProjectNames } from "./chat/project-order";
 import { syncKnowledgeFolder } from "./chat/knowledge-sync";
 import { sessionWorkspaceName } from "./chat/session-workspace";
@@ -393,6 +394,19 @@ export function bootChat(): void {
   }
   renderActiveMessages();
   offerBackupRestoreIfNeeded();
+  // Beginners with no external CLI installed should land directly on the built-in
+  // doctor assistant instead of hitting a "missing runtime" error on their first message.
+  void listInstalledAskAgents()
+    .then((listed) => {
+      const session = activeSession();
+      if (session.messages.length > 0 || session.runtime === "doctor") return;
+      const installed = new Set(listed.map((item) => item.id));
+      if (!installed.has(session.runtime)) {
+        setCurrentRuntime("doctor", { syncSession: true });
+        renderActiveMessages();
+      }
+    })
+    .catch(() => {});
   win.__AD_ASK_BOOTED__ = true;
   try {
     sessionStorage.removeItem("ad-ask-reload");

@@ -5,8 +5,8 @@
  *   3. Recent results (latest finished schedule runs with a 1-line summary)
  */
 
-import type { TeamupsSchedule } from "../ipc";
-import type { ChatMessage, ChatSession } from "./types";
+import type { TeamupsSchedule } from "../../ipc";
+import type { ChatMessage, ChatSession } from "../types";
 
 export interface RecentScheduleRun {
   schedule: TeamupsSchedule;

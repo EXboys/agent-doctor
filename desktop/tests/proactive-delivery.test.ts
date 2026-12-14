@@ -10,6 +10,8 @@ import {
   classifyRunReply,
   decideDelivery,
   effectiveTurnAutoApprove,
+  headlineSimilarity,
+  isDuplicateHeadline,
   isSilentReply,
   isWithinQuietHours,
   type QuietHoursPref,
@@ -118,6 +120,22 @@ check("decideDelivery suppresses no_change, disabled notify, and duplicates", ()
     now: noon,
   });
   ok(d3.action === "suppress" && d3.reason === "duplicate", "duplicate suppressed");
+
+  // Near-duplicate rephrasing is also suppressed via bigram similarity.
+  ok(
+    headlineSimilarity("发现 2 个未提交的文件改动，建议检查", "检测到 2 个未提交的文件改动，建议先检查") >= 0.72,
+    "near-duplicate similarity >= 0.72",
+  );
+  ok(
+    isDuplicateHeadline("发现 2 个未提交的文件改动，建议检查", ["检测到 2 个未提交的文件改动，建议先检查"]),
+    "near-duplicate detected",
+  );
+  ok(
+    !isDuplicateHeadline("依赖版本已过期，需要升级", ["检测到 2 个未提交的文件改动，建议先检查"]),
+    "unrelated headline not suppressed",
+  );
+  // Short headlines require exact match to avoid false positives.
+  ok(!isDuplicateHeadline("构建失败", ["测试失败"]), "short different headlines not suppressed");
 });
 
 check("decideDelivery formats project + computer prefix during daytime", () => {

@@ -10,12 +10,14 @@ const LOG_HEADER = "# 主动记录";
 const MAX_STORED_ENTRIES = 60;
 
 function kindTag(kind: ProactiveLogEntry["kind"]): string {
+  if (kind === "approved") return "已采纳";
   if (kind === "rejected") return "已跳过";
   if (kind === "fact") return "结论";
   return "已提醒";
 }
 
 function parseKindTag(tag: string): ProactiveLogEntry["kind"] {
+  if (tag === "已采纳") return "approved";
   if (tag === "已跳过") return "rejected";
   if (tag === "结论") return "fact";
   return "sent";
@@ -31,7 +33,7 @@ export function formatLogEntry(entry: ProactiveLogEntry): string {
 /** Parse existing entries from `proactive-log.md`. */
 export function parseProactiveLog(markdown: string): ProactiveLogEntry[] {
   const entries: ProactiveLogEntry[] = [];
-  const lineRe = /^-\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})\s+\[(已提醒|已跳过|结论)\]\s+([^：:]+)[：:]\s*(.+)$/;
+  const lineRe = /^-\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})\s+\[(已提醒|已采纳|已跳过|结论)\]\s+([^：:]+)[：:]\s*(.+)$/;
   for (const raw of markdown.split(/\r?\n/)) {
     const match = lineRe.exec(raw.trim());
     if (!match) continue;
@@ -73,17 +75,32 @@ export function recentRejectedTitles(markdown: string, limit = 10): string[] {
     .map((entry) => entry.summary);
 }
 
+/** Recent approved proposal titles (positive feedback so the planner learns what the user values). */
+export function recentApprovedTitles(markdown: string, limit = 10): string[] {
+  return parseProactiveLog(markdown)
+    .filter((entry) => entry.kind === "approved")
+    .slice(-limit)
+    .map((entry) => entry.summary);
+}
+
 /** Build a compact prompt section summarizing recent proactive memory. */
 export function proactiveMemoryPromptSection(markdown: string, limit = 8): string {
   const entries = parseProactiveLog(markdown);
   if (entries.length === 0) return "";
   const sent = entries.filter((e) => e.kind === "sent" || e.kind === "fact").slice(-limit);
+  const approved = entries.filter((e) => e.kind === "approved").slice(-limit);
   const rejected = entries.filter((e) => e.kind === "rejected").slice(-limit);
   const parts: string[] = [];
   if (sent.length > 0) {
     parts.push(
       "最近已经告诉过用户的内容（不要重复提醒同一件事）：\n" +
         sent.map((e) => `- ${e.date} ${e.taskTitle}：${e.summary}`).join("\n"),
+    );
+  }
+  if (approved.length > 0) {
+    parts.push(
+      "用户最近采纳过、觉得有价值的建议方向（同类机会可优先留意）：\n" +
+        approved.map((e) => `- ${e.date} ${e.summary}`).join("\n"),
     );
   }
   if (rejected.length > 0) {

@@ -1,5 +1,6 @@
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { PromptSessionEvent } from "../chat/types";
+import { listPendingPlans } from "../chat/proactive/plan-store";
 import { t } from "../i18n";
 import { normalizePlanItems, type PlanStep } from "../plan";
 import { publishIslandSnapshot } from "../ipc";
@@ -11,6 +12,7 @@ import {
   rememberIslandSent,
   reduceIslandTrack,
   type IslandLabels,
+  type IslandProactiveHint,
   type IslandSessionSource,
   type IslandTrack,
 } from "./track";
@@ -88,7 +90,32 @@ export function startIslandPublisher(
       const row = rows.find((item) => item.id === runningId);
       if (row) row.plan = livePlan.length ? livePlan : undefined;
     }
-    const snap = islandSnapshot(track, labels(), composing, rows);
+    const pendingPlans = listPendingPlans();
+    const topPlan = pendingPlans[0];
+    const totalProposals = pendingPlans.reduce((sum, p) => sum + p.proposals.length, 0);
+    const proactive: IslandProactiveHint | undefined =
+      topPlan && totalProposals > 0
+        ? {
+            count: totalProposals,
+            title: t("island.proactivePill", { count: String(totalProposals) }),
+            plan: {
+              planId: topPlan.planId,
+              date: topPlan.date,
+              projectName: topPlan.projectName,
+              proposals: topPlan.proposals.map((p) => ({
+                proposalId: p.proposalId,
+                title: p.title,
+                reason: p.reason,
+                expectedValue: p.expectedValue,
+                permission: p.permission,
+                riskLevel: p.riskLevel,
+                riskNote: p.riskNote,
+                hasDraft: Boolean(p.draftContent || p.draftSummary),
+              })),
+            },
+          }
+        : undefined;
+    const snap = islandSnapshot(track, labels(), composing, rows, proactive);
     if (lingering && !working) {
       const linger = islandLinger(track, t("island.done"), t("island.turnFailed"), t("island.turnStopped"));
       snap.title = linger.title;

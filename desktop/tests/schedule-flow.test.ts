@@ -10,7 +10,7 @@ import {
   collectWaitingSchedules,
   sortSchedulesForFlow,
   summarizeAssistantReply,
-} from "../src/chat/schedule-flow.ts";
+} from "../src/chat/schedule/flow.ts";
 import type { ChatMessage, ChatSession } from "../src/chat/types.ts";
 import type { TeamupsSchedule } from "../src/ipc.ts";
 

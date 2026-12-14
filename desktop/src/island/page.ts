@@ -32,7 +32,13 @@ import {
   startRegionCapture,
 } from "../ipc";
 import { permissionView } from "./permission";
-import { buildIslandRows, type IslandPending, type IslandRow, type IslandView } from "./track";
+import {
+  buildIslandRows,
+  type IslandPending,
+  type IslandProactivePlan,
+  type IslandRow,
+  type IslandView,
+} from "./track";
 
 if (/\bWindows\b/.test(navigator.userAgent)) {
   document.documentElement.classList.add("is-status-chip");
@@ -77,6 +83,9 @@ let feedSig = "";
 let openRowId = "";
 let lastRows: IslandFeedRow[] = [];
 let activePending: IslandPending | null = null;
+let activeProactivePlan: IslandProactivePlan | null = null;
+let proactiveResult: { planId: string; text: string; ok: boolean; until: number } | null = null;
+let proactiveResultTimer = 0;
 const READ_MESSAGES = 40;
 
 type IslandFeedRow = IslandRow;
@@ -592,16 +601,186 @@ function ago(at: number): string {
   return t("island.daysAgo", { n: String(Math.round(hours / 24)) });
 }
 
-function parseFeed(raw: string): IslandFeedRow[] | null {
+function parseFeedPayload(raw: string): {
+  rows: IslandFeedRow[];
+  proactivePlan: IslandProactivePlan | null;
+} | null {
   const detail = raw.trim();
   if (!detail.startsWith("{")) return null;
   try {
-    const data = JSON.parse(detail) as { v?: number; rows?: IslandFeedRow[] };
+    const data = JSON.parse(detail) as {
+      v?: number;
+      rows?: IslandFeedRow[];
+      proactivePlan?: IslandProactivePlan;
+    };
     if (data.v !== 1 || !Array.isArray(data.rows)) return null;
-    return data.rows;
+    const plan =
+      data.proactivePlan &&
+      typeof data.proactivePlan.planId === "string" &&
+      Array.isArray(data.proactivePlan.proposals) &&
+      data.proactivePlan.proposals.length > 0
+        ? data.proactivePlan
+        : null;
+    return { rows: data.rows, proactivePlan: plan };
   } catch {
     return null;
   }
+}
+
+function sendIslandProactiveDecision(
+  plan: IslandProactivePlan,
+  action: "approve" | "skip",
+  proposalIds: string[],
+): void {
+  const text =
+    action === "approve"
+      ? t("island.proactiveStarted", { count: String(proposalIds.length) })
+      : t("island.proactiveSkipped");
+  proactiveResult = {
+    planId: plan.planId,
+    text,
+    ok: action === "approve",
+    until: Date.now() + RESULT_MS,
+  };
+  window.clearTimeout(proactiveResultTimer);
+  proactiveResultTimer = window.setTimeout(() => {
+    proactiveResult = null;
+    feedSig = "";
+    if (lastView) render(lastView);
+  }, RESULT_MS);
+  void import("@tauri-apps/api/event")
+    .then(({ emit }) =>
+      emit("island-proactive-decision", {
+        planId: plan.planId,
+        action,
+        proposalIds,
+      }),
+    )
+    .catch(() => {});
+  feedSig = "";
+  if (lastView) render(lastView);
+}
+
+function openIslandSchedule(planId: string): void {
+  void import("@tauri-apps/api/event")
+    .then(({ emit }) => emit("island-open-schedule", { planId }))
+    .catch(() => {});
+}
+
+function renderProactivePlanCard(plan: IslandProactivePlan): HTMLElement {
+  const card = document.createElement("section");
+  card.className = "island-proactive-card";
+  card.dataset.planId = plan.planId;
+
+  const head = document.createElement("div");
+  head.className = "island-proactive-head";
+  const kicker = document.createElement("span");
+  kicker.className = "island-proactive-kicker";
+  const dot = document.createElement("span");
+  dot.className = "island-proactive-dot";
+  dot.setAttribute("aria-hidden", "true");
+  kicker.append(dot, t("island.proactiveHeading"));
+  head.append(kicker);
+  const metaParts = [plan.projectName?.trim(), plan.date].filter(Boolean);
+  if (metaParts.length > 0) {
+    const meta = document.createElement("span");
+    meta.className = "island-proactive-meta";
+    meta.textContent = metaParts.join(" · ");
+    head.append(meta);
+  }
+  card.append(head);
+
+  if (proactiveResult && proactiveResult.planId === plan.planId && Date.now() < proactiveResult.until) {
+    const line = document.createElement("p");
+    line.className = "island-result";
+    line.dataset.ok = String(proactiveResult.ok);
+    line.setAttribute("role", "status");
+    line.textContent = proactiveResult.text;
+    card.append(line);
+    return card;
+  }
+
+  const list = document.createElement("div");
+  list.className = "island-proactive-list";
+  const checks = new Map<string, HTMLInputElement>();
+  const startBtn = document.createElement("button");
+  startBtn.type = "button";
+  startBtn.className = "island-proactive-start";
+
+  const syncStart = () => {
+    let n = 0;
+    for (const box of checks.values()) if (box.checked) n += 1;
+    startBtn.disabled = n === 0;
+    startBtn.textContent =
+      n > 0 ? t("island.proactiveStartCount", { count: String(n) }) : t("island.proactiveStart");
+  };
+
+  for (const proposal of plan.proposals) {
+    const row = document.createElement("label");
+    row.className = "island-proactive-item";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.className = "island-proactive-check";
+    box.checked = true;
+    box.addEventListener("change", syncStart);
+    checks.set(proposal.proposalId, box);
+
+    const copy = document.createElement("span");
+    copy.className = "island-proactive-copy";
+    const title = document.createElement("span");
+    title.className = "island-proactive-title";
+    title.textContent = proposal.title;
+    copy.append(title);
+
+    const subParts: string[] = [];
+    if (proposal.hasDraft) subParts.push(t("island.proactiveDraft"));
+    subParts.push(
+      proposal.permission === "write_with_backup"
+        ? t("chat.proactivePlanWriteBackup")
+        : t("chat.proactivePlanReadonly"),
+    );
+    const sub = document.createElement("span");
+    sub.className = "island-proactive-sub";
+    sub.textContent = subParts.join(" · ");
+    copy.append(sub);
+
+    row.append(box, copy);
+    list.append(row);
+  }
+  syncStart();
+  card.append(list);
+
+  const foot = document.createElement("div");
+  foot.className = "island-proactive-foot";
+  const skipBtn = document.createElement("button");
+  skipBtn.type = "button";
+  skipBtn.className = "island-proactive-skip";
+  skipBtn.textContent = t("chat.proactivePlanSkip");
+  skipBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    sendIslandProactiveDecision(plan, "skip", []);
+  });
+
+  const detailBtn = document.createElement("button");
+  detailBtn.type = "button";
+  detailBtn.className = "island-proactive-detail";
+  detailBtn.textContent = t("island.proactiveDetail");
+  detailBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    openIslandSchedule(plan.planId);
+  });
+
+  startBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const picked: string[] = [];
+    for (const [id, box] of checks) if (box.checked) picked.push(id);
+    if (picked.length === 0) return;
+    sendIslandProactiveDecision(plan, "approve", picked);
+  });
+
+  foot.append(skipBtn, detailBtn, startBtn);
+  card.append(foot);
+  return card;
 }
 
 function renderPlain(raw: string): void {
@@ -1090,14 +1269,18 @@ function renderFeed(rows: IslandFeedRow[]): void {
   if (!detailEl) return;
   lastRows = rows;
   if (openRowId && !rows.some((row) => row.id === openRowId)) openRowId = "";
-  detailEl.hidden = rows.length === 0;
+  const showProactive = !openRowId && Boolean(activeProactivePlan);
+  detailEl.hidden = rows.length === 0 && !showProactive;
   const shown = rows;
   const askSig = activePending
     ? `${activePending.requestId}\u0001${activePending.kind}\u0001${activePending.detail}`
     : "";
   const resultSig = lastResult ? `${lastResult.rowId}\u0001${lastResult.text}` : "";
-  const sig = `${openRowId}\u0001${askSig}\u0001${resultSig}\u0001${JSON.stringify(shown)}`;
-  if (sig === feedSig && detailEl.querySelector(".island-row")) return;
+  const proactiveSig = showProactive && activeProactivePlan
+    ? `${activeProactivePlan.planId}\u0001${activeProactivePlan.proposals.map((p) => p.proposalId).join(",")}\u0001${proactiveResult?.text ?? ""}`
+    : "";
+  const sig = `${openRowId}\u0001${askSig}\u0001${resultSig}\u0001${proactiveSig}\u0001${JSON.stringify(shown)}`;
+  if (sig === feedSig && (detailEl.querySelector(".island-row") || detailEl.querySelector(".island-proactive-card"))) return;
   feedSig = sig;
   detailEl.dataset.shown = `feed\u0001${sig}`;
   detailEl.classList.toggle("is-reading", Boolean(openRowId));
@@ -1106,6 +1289,9 @@ function renderFeed(rows: IslandFeedRow[]): void {
   const bodyScroll = oldBody?.scrollTop ?? 0;
   const scroll = detailEl.scrollTop;
   detailEl.replaceChildren();
+  if (showProactive && activeProactivePlan) {
+    detailEl.append(renderProactivePlanCard(activeProactivePlan));
+  }
   const visible = openRowId ? shown.filter((row) => row.id === openRowId) : shown;
   for (const row of visible) {
     const item = document.createElement("article");
@@ -1222,7 +1408,9 @@ function renderFeed(rows: IslandFeedRow[]): void {
 }
 
 function renderDetail(raw: string): void {
-  const fromSnapshot = parseFeed(raw);
+  const parsed = parseFeedPayload(raw);
+  activeProactivePlan = parsed?.proactivePlan ?? null;
+  const fromSnapshot = parsed?.rows ?? null;
   const storeRows = cachedStore || !fromSnapshot?.length ? rowsFromChat() : [];
   let chosen: IslandFeedRow[];
   if (fromSnapshot && fromSnapshot.length > 0) {
@@ -1236,7 +1424,7 @@ function renderDetail(raw: string): void {
   const rows = chosen.map((row) =>
     row.project ? row : { ...row, project: projectForSessionId(row.id) },
   );
-  if (rows.length > 0) renderFeed(rows);
+  if (rows.length > 0 || activeProactivePlan) renderFeed(rows);
   else renderPlain(raw);
 }
 

@@ -149,7 +149,7 @@ export type DeliveryDecision =
 export type ProactiveLogEntry = {
   date: string;
   time: string;
-  kind: "sent" | "rejected" | "fact";
+  kind: "sent" | "approved" | "rejected" | "fact";
   taskTitle: string;
   summary: string;
 };

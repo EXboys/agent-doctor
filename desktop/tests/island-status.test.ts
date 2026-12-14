@@ -154,4 +154,35 @@ assert(bgRows[0]?.spoken === "正在检查依赖配置。", `expected liveSpoken
 assert(bgRows[0]?.project === "后端服务", `expected project 后端服务, got ${bgRows[0]?.project}`);
 assert(bgRows[1]?.id === "active-chat" && bgRows[1]?.current, "active chat keeps current flag");
 
+// Proactive daily plan surfaces on the idle island with waiting tone and embedded payload.
+const proactiveSnap = islandSnapshot(emptyIslandTrack(), labels, false, [], {
+  count: 2,
+  title: "有 2 条今日建议",
+  plan: {
+    planId: "plan-1",
+    date: "2026-12-14",
+    projectName: "前端项目",
+    proposals: [
+      { proposalId: "p1", title: "整理发布清单", reason: "昨晚有更新", permission: "readonly" },
+      { proposalId: "p2", title: "补齐测试", reason: "有新逻辑", permission: "write_with_backup", hasDraft: true },
+    ],
+  },
+});
+assert(proactiveSnap.title === "有 2 条今日建议", `proactive title ${proactiveSnap.title}`);
+assert(proactiveSnap.tone === "waiting", `proactive tone ${proactiveSnap.tone}`);
+const parsedProactive = JSON.parse(proactiveSnap.detail) as {
+  v: number;
+  rows: unknown[];
+  proactivePlan?: { planId: string; proposals: unknown[] };
+};
+assert(parsedProactive.v === 1 && parsedProactive.proactivePlan?.planId === "plan-1", "proactivePlan embedded in detail");
+assert(parsedProactive.proactivePlan?.proposals.length === 2, "both proposals carried");
+
+// Active working turns still take priority over idle proactive hints.
+const busySnap = islandSnapshot(started, labels, false, [], {
+  count: 2,
+  title: "有 2 条今日建议",
+});
+assert(busySnap.title === "正在做" && busySnap.tone === "working", "working turn stays primary");
+
 console.log("island-status ok");

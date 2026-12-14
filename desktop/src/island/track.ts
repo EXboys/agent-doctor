@@ -432,30 +432,64 @@ function visibleDetail(track: IslandTrack): string {
   return spoken || sent || track.detail.trim();
 }
 
+export type IslandProactiveProposal = {
+  proposalId: string;
+  title: string;
+  reason: string;
+  expectedValue?: string;
+  permission: "readonly" | "write_with_backup";
+  riskLevel?: "low" | "medium" | "high";
+  riskNote?: string;
+  hasDraft?: boolean;
+};
+
+export type IslandProactivePlan = {
+  planId: string;
+  date: string;
+  projectName: string | null;
+  proposals: IslandProactiveProposal[];
+};
+
+export type IslandProactiveHint = {
+  count: number;
+  title: string;
+  plan?: IslandProactivePlan;
+};
+
 export function islandSnapshot(
   track: IslandTrack,
   labels: IslandLabels,
   composing: boolean,
   rows: IslandRow[] = [],
+  proactive?: IslandProactiveHint,
 ): IslandSnapshot {
   const status = islandTitle(track, labels);
   const pending = track.pending ? { ...track.pending, title: status } : null;
   const current = rows.find((row) => row.needsYou) ?? rows.find((row) => row.current);
-  const title = chipTitle(track, status, current);
+  const hasProactive = !track.active && !track.pending && Boolean(proactive && proactive.count > 0);
+  const title = hasProactive && proactive ? proactive.title : chipTitle(track, status, current);
   const planned = rows.find((row) => row.working) ?? rows.find((row) => row.needsYou);
   const withPlan =
     track.active && planned?.plan?.length ? `${title} ${planShort(planned.plan)}` : title;
+  const payload =
+    rows.length > 0 || proactive?.plan
+      ? JSON.stringify({
+          v: 1,
+          rows,
+          ...(proactive?.plan ? { proactivePlan: proactive.plan } : {}),
+        })
+      : visibleDetail(track);
   return {
     active: track.active,
     browser: track.browser,
     composing,
     title: withPlan,
-    detail: rows.length > 0 ? JSON.stringify({ v: 1, rows }) : visibleDetail(track),
-    rows: Math.max(1, rows.length),
+    detail: payload,
+    rows: Math.max(1, rows.length + (proactive?.plan ? 1 : 0)),
     pending,
     hideWhenIdle: false,
     lingering: false,
-    tone: islandTone(track),
+    tone: hasProactive ? "waiting" : islandTone(track),
   };
 }
 

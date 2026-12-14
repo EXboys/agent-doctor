@@ -7,14 +7,29 @@ import { proactiveGateCheck, type ProactiveGateSignal } from "../../ipc";
 import { buildAutonomyPrinciplesPrompt, loadAutonomyConfig } from "./autonomy";
 import { classifyRunReply, decideDelivery, formatPlanFallbackText } from "./delivery";
 import { proactiveMemoryPromptSection, recentSentHeadlines } from "./memory";
-import { commitProactiveOutcome, commitRejectedProposals, readProactiveLog } from "./memory-store";
+import {
+  commitApprovedProposals,
+  commitProactiveOutcome,
+  commitRejectedProposals,
+  readProactiveLog,
+} from "./memory-store";
 import {
   applyPlanDecision,
   approvedProposalsToTasks,
   parseDailyPlanReply,
   parseFeishuPlanReply,
 } from "./plan";
-import { clearPendingPlan, getPendingPlan, savePendingPlan } from "./plan-store";
+import {
+  clearPendingPlan,
+  getPendingPlan,
+  savePendingPlan,
+} from "./plan-store";
+import {
+  drainDueQuietDeliveries,
+  enqueueQuietDelivery,
+  groupQuietDigestByChannel,
+  type QuietChannelDigest,
+} from "./quiet-queue";
 import { buildProactivePrompt } from "./runner";
 import type {
   ChangeSignal,
@@ -25,12 +40,6 @@ import type {
   TaskMode,
   TaskSpec,
 } from "./types";
-
-const DEFAULT_QUIET_HOURS: QuietHoursPref = {
-  enabled: false,
-  startHhmm: "22:00",
-  endHhmm: "08:00",
-};
 
 /** True when a channel conversation id belongs to a scheduled task (`sched-...`). */
 export function isScheduleChannel(chat: string): boolean {
@@ -98,7 +107,7 @@ export function inferTaskSpecFromScheduleJob(opts: {
     notify: {
       enabled: true,
       channel: "feishu",
-      respectQuietHours: false,
+      respectQuietHours: true,
     },
   };
 }
@@ -184,6 +193,7 @@ export type ProactiveFinalizeResult = {
 export type ProactiveFinalizeDeps = {
   commitOutcome?: typeof commitProactiveOutcome;
   savePlan?: typeof savePendingPlan;
+  enqueueQuiet?: typeof enqueueQuietDelivery;
 };
 
 /**
@@ -205,9 +215,10 @@ export async function finalizeProactiveTurn(
   deps: ProactiveFinalizeDeps = {},
 ): Promise<ProactiveFinalizeResult> {
   const now = opts.now ?? new Date();
-  const quietHours = opts.quietHours ?? DEFAULT_QUIET_HOURS;
+  const quietHours = opts.quietHours ?? loadAutonomyConfig().quietHours;
   const commitOutcome = deps.commitOutcome ?? commitProactiveOutcome;
   const savePlan = deps.savePlan ?? savePendingPlan;
+  const enqueueQuiet = deps.enqueueQuiet ?? enqueueQuietDelivery;
 
   let outcome: RunOutcome;
   let parsedPlan: DailyPlan | undefined;
@@ -274,6 +285,17 @@ export async function finalizeProactiveTurn(
     }).catch(() => {});
   }
 
+  if (decision.action === "queue_quiet") {
+    enqueueQuiet({
+      channelKey: decision.channelKey,
+      headline: decision.headline,
+      deliverAtMs: decision.deliverAtMs,
+      queuedAtMs: now.getTime(),
+      taskTitle: opts.spec.title,
+      projectName: opts.spec.target.projectName,
+    });
+  }
+
   const channelText =
     decision.action === "send_text"
       ? decision.text
@@ -286,6 +308,41 @@ export async function finalizeProactiveTurn(
   return { outcome, decision, channelText, plan: parsedPlan };
 }
 
+/**
+ * Drain quiet-hours reminders whose `deliverAtMs <= now` and send one merged
+ * morning digest per channel. Failed deliveries are re-queued so nothing is lost.
+ */
+export async function flushDueQuietDeliveries(
+  opts: {
+    now?: Date;
+    zh?: boolean;
+    send: (digest: QuietChannelDigest) => Promise<void>;
+  },
+  deps: {
+    drain?: typeof drainDueQuietDeliveries;
+    requeue?: typeof enqueueQuietDelivery;
+  } = {},
+): Promise<QuietChannelDigest[]> {
+  const nowMs = (opts.now ?? new Date()).getTime();
+  const drain = deps.drain ?? drainDueQuietDeliveries;
+  const requeue = deps.requeue ?? enqueueQuietDelivery;
+  const due = drain(nowMs);
+  if (due.length === 0) return [];
+  const digests = groupQuietDigestByChannel(due, opts.zh ?? true);
+  const sent: QuietChannelDigest[] = [];
+  for (const digest of digests) {
+    try {
+      await opts.send(digest);
+      sent.push(digest);
+    } catch {
+      for (const item of digest.items) {
+        requeue(item);
+      }
+    }
+  }
+  return sent;
+}
+
 export type FeishuPlanInterceptResult = {
   ackText: string;
   approvedTasks: TaskSpec[];
@@ -295,12 +352,13 @@ export type FeishuPlanInterceptResult = {
 export type FeishuPlanInterceptDeps = {
   getPlan?: typeof getPendingPlan;
   clearPlan?: typeof clearPendingPlan;
+  commitApproved?: typeof commitApprovedProposals;
   commitRejected?: typeof commitRejectedProposals;
 };
 
 /**
  * Layer 0 (inbound Feishu confirmation): if `text` answers a pending DailyPlan
- * ("1", "1 2", "全做", "不用"), apply the decision, record skipped items to
+ * ("1", "1 2", "全做", "不用"), apply the decision, record approved/skipped items to
  * memory, and return the approved one-shot TaskSpecs. Returns null for normal chat.
  */
 export async function tryInterceptFeishuPlanReply(
@@ -315,6 +373,7 @@ export async function tryInterceptFeishuPlanReply(
   const now = opts.now ?? new Date();
   const getPlan = deps.getPlan ?? getPendingPlan;
   const clearPlan = deps.clearPlan ?? clearPendingPlan;
+  const commitApproved = deps.commitApproved ?? commitApprovedProposals;
   const commitRejected = deps.commitRejected ?? commitRejectedProposals;
 
   const pending = getPlan(opts.channelKey, now.getTime());
@@ -327,6 +386,13 @@ export async function tryInterceptFeishuPlanReply(
   if (!applied.accepted) return null;
 
   clearPlan(opts.channelKey, pending.planId);
+  if (applied.plan.approvedIds.length > 0) {
+    await commitApproved({
+      projectPath: opts.projectPath,
+      plan: applied.plan,
+      now,
+    }).catch(() => {});
+  }
   if (applied.plan.rejectedIds.length > 0) {
     await commitRejected({
       projectPath: opts.projectPath,

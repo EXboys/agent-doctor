@@ -9,6 +9,7 @@ import {
   appendProactiveLog,
   parseProactiveLog,
   proactiveMemoryPromptSection,
+  recentApprovedTitles,
   recentRejectedTitles,
   recentSentHeadlines,
 } from "../src/chat/proactive/index.ts";
@@ -29,19 +30,22 @@ function ok(condition: boolean, what: string): void {
   if (!condition) throw new Error(what);
 }
 
-check("appendProactiveLog round-trips sent, rejected, and fact entries", () => {
+check("appendProactiveLog round-trips sent, approved, rejected, and fact entries", () => {
   const md1 = appendProactiveLog("", [
     { date: "2026-12-12", time: "09:00", kind: "sent", taskTitle: "早上简报", summary: "昨晚有 2 个提交" },
+    { date: "2026-12-12", time: "09:02", kind: "approved", taskTitle: "今日建议", summary: "整理发布清单" },
     { date: "2026-12-12", time: "09:05", kind: "rejected", taskTitle: "今日建议", summary: "清理旧草稿" },
     { date: "2026-12-12", time: "18:00", kind: "fact", taskTitle: "下班收尾", summary: "发布脚本已通过" },
   ]);
   const parsed = parseProactiveLog(md1);
-  ok(parsed.length === 3, `expected 3 entries, got ${parsed.length}`);
+  ok(parsed.length === 4, `expected 4 entries, got ${parsed.length}`);
   ok(recentSentHeadlines(md1)[0] === "昨晚有 2 个提交", "sent headline extracted");
+  ok(recentApprovedTitles(md1)[0] === "整理发布清单", "approved title extracted");
   ok(recentRejectedTitles(md1)[0] === "清理旧草稿", "rejected title extracted");
 
   const section = proactiveMemoryPromptSection(md1);
   ok(section.includes("昨晚有 2 个提交"), "prompt includes sent");
+  ok(section.includes("整理发布清单"), "prompt includes approved positive feedback");
   ok(section.includes("清理旧草稿"), "prompt includes rejected");
 });
 

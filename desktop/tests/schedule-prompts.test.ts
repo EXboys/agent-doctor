@@ -30,9 +30,9 @@ Object.defineProperty(globalThis, "navigator", {
   value: { language: "zh-CN" },
 });
 
-const { schedulePrompt, scheduleScenePreset } = await import("../src/chat/schedule-prompts.ts");
+const { schedulePrompt, scheduleScenePreset } = await import("../src/chat/schedule/prompts.ts");
 const { buildScheduleClientOptions, latestSessionInSelectedProject, normalizeScheduleHhmm } =
-  await import("../src/chat/schedule-page.ts");
+  await import("../src/chat/schedule/page.ts");
 import type { ChatSession } from "../src/chat/types.ts";
 
 let failures = 0;

@@ -107,6 +107,57 @@ export function normalizeForDedup(text: string): string {
     .trim();
 }
 
+function charBigrams(norm: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (let i = 0; i < norm.length - 1; i += 1) {
+    const gram = norm.slice(i, i + 2);
+    counts.set(gram, (counts.get(gram) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Character-bigram Dice similarity in [0, 1] after normalization.
+ * Works equally well for Chinese and English without external tokenizers.
+ */
+export function headlineSimilarity(a: string, b: string): number {
+  const na = normalizeForDedup(a);
+  const nb = normalizeForDedup(b);
+  if (!na || !nb) return 0;
+  if (na === nb) return 1;
+  if (na.length < 2 || nb.length < 2) return 0;
+  const ga = charBigrams(na);
+  const gb = charBigrams(nb);
+  let overlap = 0;
+  for (const [gram, countA] of ga.entries()) {
+    const countB = gb.get(gram);
+    if (countB) overlap += Math.min(countA, countB);
+  }
+  return (2 * overlap) / (na.length - 1 + (nb.length - 1));
+}
+
+export const DEFAULT_DEDUP_SIMILARITY = 0.72;
+
+/** True when `headline` is identical or semantically near-duplicate to any recent headline. */
+export function isDuplicateHeadline(
+  headline: string,
+  recentHeadlines: readonly string[],
+  threshold = DEFAULT_DEDUP_SIMILARITY,
+): boolean {
+  const norm = normalizeForDedup(headline);
+  if (!norm) return false;
+  for (const item of recentHeadlines) {
+    const prev = normalizeForDedup(item);
+    if (!prev) continue;
+    if (prev === norm) return true;
+    // Short headlines (< 6 chars) require exact match to avoid false positives.
+    if (norm.length >= 6 && prev.length >= 6 && headlineSimilarity(norm, prev) >= threshold) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function formatPhonePrefix(projectName: string | null, computerName: string): string {
   const parts = [projectName?.trim() || "", computerName.trim()].filter(Boolean);
   return parts.length > 0 ? `[${parts.join(" · ")}] ` : "";
@@ -175,8 +226,7 @@ export function decideDelivery(input: DecideDeliveryInput): DeliveryDecision {
     return { action: "suppress", reason: "empty" };
   }
 
-  const norm = normalizeForDedup(headline);
-  if (norm && recentHeadlines.some((item) => normalizeForDedup(item) === norm)) {
+  if (isDuplicateHeadline(headline, recentHeadlines)) {
     return { action: "suppress", reason: "duplicate" };
   }
 
