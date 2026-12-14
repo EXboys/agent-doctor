@@ -436,6 +436,7 @@ export type IslandProactiveProposal = {
   proposalId: string;
   title: string;
   reason: string;
+  category?: "project" | "knowledge" | "memory" | "skill";
   expectedValue?: string;
   permission: "readonly" | "write_with_backup";
   riskLevel?: "low" | "medium" | "high";

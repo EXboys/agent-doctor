@@ -12,6 +12,8 @@ import {
   formatPlanFallbackText,
   parseDailyPlanReply,
   parseFeishuPlanReply,
+  resolveProposalCategory,
+  sanitizeWikiTargetPath,
 } from "../src/chat/proactive/index.ts";
 
 let failures = 0;
@@ -175,6 +177,62 @@ check("expired plan never accepts late decisions or auto-executes", () => {
   ok(expired.status === "expired", "expired after midnight");
   ok(parseFeishuPlanReply("1", plan, nextDay) === null, "late Feishu reply ignored");
   ok(approvedProposalsToTasks(expired, "Asia/Shanghai", "00:05").length === 0, "zero tasks");
+});
+
+check("parseDailyPlanReply preserves category & safe targetPath for knowledge/memory/skill", () => {
+  const raw = [
+    "```json",
+    JSON.stringify({
+      proposals: [
+        {
+          title: "沉淀本周发布排错要点",
+          reason: "你昨晚查了三次打包失败原因，存下来下次直接看",
+          category: "knowledge",
+          targetPath: "notes/release-tips.md",
+          draftContent: "- 记得先升级版本号再推标签",
+          prompt: "把打包排错步骤整理进知识库",
+          permission: "readonly",
+        },
+        {
+          title: "记住周报偏好",
+          reason: "你连续两次要求中文分点输出",
+          category: "memory",
+          targetPath: "../escape.md",
+          draftContent: "- 周报默认中文分点，控制在 5 条以内",
+          prompt: "记住周报偏好",
+          permission: "readonly",
+        },
+        {
+          title: "把整理周报做成固定技能",
+          reason: "这周已经手动让 AI 做过 3 次同类整理",
+          category: "skill",
+          prompt: "把周报整理流程保存为可复用技能",
+          permission: "readonly",
+        },
+      ],
+    }),
+    "```",
+  ].join("\n");
+  const plan = parseDailyPlanReply({
+    rawReply: raw,
+    planId: "plan-cats",
+    clientId: "mac-1",
+    computerName: "工作 Mac",
+    projectName: "agent-doctor",
+    runtime: "doctor",
+    now: morning,
+  });
+  ok(plan !== null && plan.proposals.length === 3, "parsed 3 categorized proposals");
+  ok(plan!.proposals[0]!.category === "knowledge", "keeps knowledge category");
+  ok(plan!.proposals[0]!.targetPath === "notes/release-tips.md", "keeps safe relative targetPath");
+  ok(plan!.proposals[1]!.category === "memory", "keeps memory category");
+  ok(plan!.proposals[1]!.targetPath === undefined, "rejects path traversal targetPath");
+  ok(plan!.proposals[2]!.category === "skill", "keeps skill category");
+  ok(resolveProposalCategory(plan!.proposals[0]!, true).label === "知识库", "zh knowledge label");
+  ok(resolveProposalCategory(plan!.proposals[1]!, true).label === "记忆", "zh memory label");
+  ok(resolveProposalCategory(plan!.proposals[2]!, false).label === "Skill", "en skill label");
+  ok(sanitizeWikiTargetPath("/etc/passwd") === undefined, "rejects absolute path");
+  ok(sanitizeWikiTargetPath("preferences.md") === "preferences.md", "accepts simple md path");
 });
 
 if (failures > 0) {

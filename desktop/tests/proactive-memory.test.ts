@@ -7,11 +7,13 @@
 
 import {
   appendProactiveLog,
+  buildDirectDraftMarkdown,
   parseProactiveLog,
   proactiveMemoryPromptSection,
   recentApprovedTitles,
   recentRejectedTitles,
   recentSentHeadlines,
+  summarizeRecentChatsForProactive,
 } from "../src/chat/proactive/index.ts";
 
 let failures = 0;
@@ -63,6 +65,49 @@ check("appendProactiveLog bounds total entries to avoid unbounded growth", () =>
   ok(parsed.length === 60, `expected 60 entries, got ${parsed.length}`);
   ok(parsed[0]!.summary === "条目 21", `oldest kept should be 21, got ${parsed[0]!.summary}`);
   ok(parsed[59]!.summary === "条目 80", `newest kept should be 80, got ${parsed[59]!.summary}`);
+});
+
+check("summarizeRecentChatsForProactive extracts bounded recent user/assistant highlights", () => {
+  const block = summarizeRecentChatsForProactive([
+    {
+      title: "周报整理",
+      updatedAt: 200,
+      messages: [
+        { role: "user", content: "以后周报都用中文分点写，不要超过 5 条。" },
+        { role: "assistant", content: "好的，已按 5 条中文要点整理好本周进展。" },
+      ],
+    },
+    {
+      title: "空对话",
+      updatedAt: 300,
+      messages: [],
+    },
+  ]);
+  ok(block.includes("最近对话要点"), "includes heading");
+  ok(block.includes("周报整理"), "includes session title");
+  ok(block.includes("中文分点写"), "includes user preference");
+  ok(!block.includes("空对话"), "skips empty sessions");
+});
+
+check("buildDirectDraftMarkdown initializes and appends cleanly", () => {
+  const first = buildDirectDraftMarkdown({
+    existingMarkdown: "",
+    category: "memory",
+    title: "记住周报偏好",
+    draftContent: "- 周报默认中文分点，最多 5 条",
+    date: "2026-12-14",
+  });
+  ok(first.startsWith("# 个人偏好与记忆"), "initializes memory heading");
+  ok(first.includes("## 2026-12-14 · 记住周报偏好"), "includes dated section");
+
+  const second = buildDirectDraftMarkdown({
+    existingMarkdown: first,
+    category: "memory",
+    title: "补充称呼习惯",
+    draftContent: "- 结论放第一行",
+    date: "2026-12-14",
+  });
+  ok(second.includes("记住周报偏好") && second.includes("补充称呼习惯"), "preserves existing content");
 });
 
 if (failures > 0) {

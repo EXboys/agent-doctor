@@ -59,12 +59,18 @@ export type TaskSpec = {
 
 export type ProposalRiskLevel = "low" | "medium" | "high";
 
+export type ProposalCategory = "project" | "knowledge" | "memory" | "skill";
+
 export type TaskProposal = {
   proposalId: string;
   title: string;
   reason: string;
   permission: TaskPermission;
   toTask: Omit<TaskSpec, "id" | "schedule">;
+  /** Action dimension: project work vs knowledge wiki / personal memory / reusable skill. */
+  category?: ProposalCategory;
+  /** Optional relative wiki path (e.g. "notes/release-plan.md" or "preferences.md") for direct save. */
+  targetPath?: string;
   /** Plain-language expected value / benefit if the user approves this action. */
   expectedValue?: string;
   /** Risk tier for fast human judgment (low / medium / high). */

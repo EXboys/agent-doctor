@@ -6,7 +6,12 @@
 
 import { getLocale, t } from "../../i18n";
 import { commitApprovedProposals, commitRejectedProposals } from "./memory-store";
-import { applyPlanDecision, approvedProposalsToTasks, resolveProposalRisk } from "./plan";
+import {
+  applyPlanDecision,
+  approvedProposalsToTasks,
+  resolveProposalCategory,
+  resolveProposalRisk,
+} from "./plan";
 import { clearPendingPlan, listPendingPlans } from "./plan-store";
 import type { DailyPlan, TaskProposal, TaskSpec } from "./types";
 
@@ -148,8 +153,12 @@ function renderOnePlan(plan: DailyPlan, deps: PlanCardDeps, repaint: () => void)
     name.className = "chat-proactive-plan-item-title";
     name.textContent = displayTitle;
     const zh = getLocale() !== "en";
+    const cat = resolveProposalCategory(proposal, zh);
     const risk = resolveProposalRisk(proposal, zh);
-    nameWrap.append(name);
+    const catPill = document.createElement("span");
+    catPill.className = `chat-proactive-plan-cat-badge is-${cat.category}`;
+    catPill.textContent = cat.label;
+    nameWrap.append(catPill, name);
     if (proposal.draftContent || proposal.draftSummary) {
       const draftPill = document.createElement("span");
       draftPill.className = "chat-proactive-plan-draft-badge";

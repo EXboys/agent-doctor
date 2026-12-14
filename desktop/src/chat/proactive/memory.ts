@@ -111,3 +111,91 @@ export function proactiveMemoryPromptSection(markdown: string, limit = 8): strin
   }
   return parts.join("\n\n");
 }
+
+export type ProactiveChatDigestSource = {
+  title: string;
+  projectName?: string | null;
+  updatedAt: number;
+  messages: ReadonlyArray<{ role: string; content: string }>;
+};
+
+function compactSnippet(raw: string, maxChars: number): string {
+  const one = raw.replace(/\s+/g, " ").trim();
+  if (!one) return "";
+  return one.length > maxChars ? `${one.slice(0, maxChars - 1)}…` : one;
+}
+
+/**
+ * Summarize recent conversations into a bounded prompt section so proactive
+ * scans can spot reusable knowledge, repeated user preferences, or skill
+ * candidates even when no code files changed.
+ */
+export function summarizeRecentChatsForProactive(
+  sessions: readonly ProactiveChatDigestSource[],
+  projectName: string | null,
+  maxChats = 5,
+  maxTotalChars = 1200,
+): string {
+  const target = projectName?.trim() || "";
+  const sorted = [...sessions]
+    .filter((s) => s.messages.some((m) => m.role === "user" && (m.content ?? "").trim()))
+    .sort((a, b) => {
+      const aMatch = target && (a.projectName?.trim() || "") === target ? 1 : 0;
+      const bMatch = target && (b.projectName?.trim() || "") === target ? 1 : 0;
+      if (aMatch !== bMatch) return bMatch - aMatch;
+      return b.updatedAt - a.updatedAt;
+    })
+    .slice(0, maxChats);
+
+  if (sorted.length === 0) return "";
+
+  const lines: string[] = ["最近对话要点（可用于发现值得沉淀到知识库、记忆或技能的内容）："];
+  let used = lines[0]!.length;
+
+  for (const session of sorted) {
+    let lastUser = "";
+    let lastAssistant = "";
+    for (let i = session.messages.length - 1; i >= 0; i -= 1) {
+      const msg = session.messages[i]!;
+      const text = (msg.content ?? "").trim();
+      if (!text) continue;
+      if (!lastAssistant && msg.role === "assistant") lastAssistant = text;
+      else if (!lastUser && msg.role === "user") lastUser = text;
+      if (lastUser && lastAssistant) break;
+    }
+    if (!lastUser) continue;
+    const label = compactSnippet(session.title || lastUser, 26);
+    const userPart = compactSnippet(lastUser, 90);
+    const replyPart = lastAssistant ? ` → 结论：${compactSnippet(lastAssistant, 110)}` : "";
+    const row = `- 「${label}」问：${userPart}${replyPart}`;
+    if (used + row.length + 1 > maxTotalChars) break;
+    lines.push(row);
+    used += row.length + 1;
+  }
+
+  return lines.length > 1 ? lines.join("\n") : "";
+}
+
+/** Build a traceable Markdown entry for direct-saving a memory or knowledge draft. */
+export function buildDirectDraftMarkdown(opts: {
+  existingMarkdown: string;
+  category: "knowledge" | "memory";
+  title: string;
+  draftContent: string;
+  date: string;
+}): string {
+  const body = opts.draftContent.trim();
+  const title = opts.title.trim();
+  const existing = opts.existingMarkdown.trim();
+  if (opts.category === "memory") {
+    const header = existing || "# 个人偏好与记忆";
+    const block = `## ${opts.date} · ${title}\n\n${body}`;
+    return `${header}\n\n${block}\n`;
+  }
+  if (!existing) {
+    return body.startsWith("#")
+      ? `${body}\n\n<!-- 来源：主动建议沉淀（${opts.date}） -->\n`
+      : `# ${title}\n\n${body}\n\n<!-- 来源：主动建议沉淀（${opts.date}） -->\n`;
+  }
+  return `${existing}\n\n---\n\n## ${opts.date} · ${title}\n\n${body}\n`;
+}

@@ -2,7 +2,11 @@
 
 import { listen } from "@tauri-apps/api/event";
 import { channelSessionWaiting } from "../channel-ask";
-import { proactiveMemoryPromptSection } from "../proactive/memory";
+import {
+  proactiveMemoryPromptSection,
+  summarizeRecentChatsForProactive,
+} from "../proactive/memory";
+import { knowledgePromptBlock } from "../knowledge-page";
 import { flushDueQuietDeliveries } from "../proactive/orchestrator";
 import { refreshIslandFeed } from "../../island/publish";
 import { buildProactivePrompt } from "../proactive/runner";
@@ -45,8 +49,10 @@ import {
   type AutonomyPreset,
 } from "../proactive/autonomy";
 import {
+  applyDirectKnowledgeDraft,
   commitApprovedProposals,
   commitRejectedProposals,
+  isDirectDraftProposal,
   readProactiveLog,
 } from "../proactive/memory-store";
 import {
@@ -61,7 +67,7 @@ import {
   savePendingPlan,
   syncProposalDecisionToCloud,
 } from "../proactive/plan-store";
-import type { DailyPlan, TaskSpec } from "../proactive/types";
+import type { DailyPlan, TaskProposal, TaskSpec } from "../proactive/types";
 import {
   paintPendingPlans,
   type PlanCardDeps,
@@ -95,14 +101,62 @@ export function planCardDeps(): PlanCardDeps {
     onSelectProposal: (proposal, plan) => {
       selectProposalCard(proposal, plan);
     },
-    onApproved: (tasks) => {
+    onApproved: (tasks, plan) => {
       if (tasks.length === 0) return;
+      const doc = scheduleState.deps.workspaceDoc();
+      const projectPath =
+        plan.projectName && doc ? doc.workspaces[plan.projectName]?.path?.trim() || null : null;
+      const approvedById = new Map(
+        plan.proposals
+          .filter((p) => plan.approvedIds.includes(p.proposalId))
+          .map((p) => [`${plan.planId}:${p.proposalId}`, p]),
+      );
+
+      const directProposals: TaskProposal[] = [];
+      const agentTasks: TaskSpec[] = [];
+      for (const task of tasks) {
+        const proposal = approvedById.get(task.id);
+        if (proposal && isDirectDraftProposal(proposal)) {
+          directProposals.push(proposal);
+        } else {
+          agentTasks.push(task);
+        }
+      }
+
+      if (directProposals.length > 0) {
+        void Promise.all(
+          directProposals.map((proposal) =>
+            applyDirectKnowledgeDraft({ projectPath, proposal }).catch(() => ({
+              saved: false,
+              path: "",
+            })),
+          ),
+        ).then((results) => {
+          const savedCount = results.filter((r) => r.saved).length;
+          if (savedCount > 0 && agentTasks.length === 0) {
+            scheduleState.deps.setStatus(
+              t("chat.proactivePlanSavedDirect", { count: String(savedCount) }),
+              "ok",
+            );
+          } else if (savedCount > 0) {
+            scheduleState.deps.setStatus(
+              t("chat.proactivePlanSavedAndStarted", {
+                saved: String(savedCount),
+                started: String(agentTasks.length),
+              }),
+              "ok",
+            );
+          }
+        });
+      }
+
+      if (agentTasks.length === 0) return;
       const target = latestSessionInSelectedProject(
         scheduleState.deps.activeSession(),
         scheduleState.deps.sessions(),
         scheduleState.deps.workspaceDoc(),
       );
-      const combined = tasks
+      const combined = agentTasks
         .map((task, idx) => `${idx + 1}. ${task.title}：${task.prompt}`)
         .join("\n");
       closeSchedulePage();
@@ -329,8 +383,26 @@ export async function runLocalTodayPlan(): Promise<boolean> {
 
   const logMarkdown = await readProactiveLog(projectPath).catch(() => "");
   const memorySection = proactiveMemoryPromptSection(logMarkdown);
-  const principlesSection = buildAutonomyPrinciplesPrompt(loadAutonomyConfig(locale));
-  const prompt = buildProactivePrompt({ spec, memorySection, principlesSection });
+  const autonomyCfg = loadAutonomyConfig(locale);
+  const principlesSection = buildAutonomyPrinciplesPrompt(autonomyCfg);
+  const recentChatsSection = summarizeRecentChatsForProactive(
+    scheduleState.deps.sessions().map((s) => ({
+      title: s.title,
+      projectName: sessionWorkspaceName(s, doc),
+      updatedAt: s.updatedAt,
+      messages: s.messages,
+    })),
+    projectName || null,
+  );
+  const knowledgeIndex = await knowledgePromptBlock(projectName || null).catch(() => "");
+  const contextSection = [recentChatsSection, knowledgeIndex].filter(Boolean).join("\n\n");
+  const prompt = buildProactivePrompt({
+    spec,
+    memorySection,
+    contextSection,
+    principlesSection,
+    trustLevel: autonomyCfg.trustLevel,
+  });
 
   const sessionId = await scheduleState.deps.dispatchOneShotTask({
     prompt,

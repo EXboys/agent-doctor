@@ -733,6 +733,15 @@ function renderProactivePlanCard(plan: IslandProactivePlan): HTMLElement {
     copy.append(title);
 
     const subParts: string[] = [];
+    if (proposal.category && proposal.category !== "project") {
+      const catLabel =
+        proposal.category === "knowledge"
+          ? t("chat.knowledge")
+          : proposal.category === "memory"
+            ? t("island.proactiveCatMemory")
+            : t("chat.skillsTitle");
+      subParts.push(catLabel);
+    }
     if (proposal.hasDraft) subParts.push(t("island.proactiveDraft"));
     subParts.push(
       proposal.permission === "write_with_backup"

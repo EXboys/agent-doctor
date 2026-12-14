@@ -106,6 +106,7 @@ export function startIslandPublisher(
                 proposalId: p.proposalId,
                 title: p.title,
                 reason: p.reason,
+                category: p.category,
                 expectedValue: p.expectedValue,
                 permission: p.permission,
                 riskLevel: p.riskLevel,

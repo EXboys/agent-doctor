@@ -6,9 +6,13 @@
 
 import { knowledgeReadPage, knowledgeSavePage } from "../../ipc";
 import { syncKnowledgeFolder } from "../knowledge-sync";
-import { appendProactiveLog, PROACTIVE_LOG_PATH } from "./memory";
-import { localDateString } from "./plan";
-import type { DailyPlan, ProactiveLogEntry, RunOutcome, TaskSpec } from "./types";
+import {
+  appendProactiveLog,
+  buildDirectDraftMarkdown,
+  PROACTIVE_LOG_PATH,
+} from "./memory";
+import { localDateString, sanitizeWikiTargetPath } from "./plan";
+import type { DailyPlan, ProactiveLogEntry, RunOutcome, TaskProposal, TaskSpec } from "./types";
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
@@ -117,4 +121,59 @@ export async function commitApprovedProposals(opts: {
   });
   syncKnowledgeFolder(projectPath);
   return true;
+}
+
+function slugForKnowledgeTitle(title: string): string {
+  const ascii = title
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 32);
+  return ascii || "note";
+}
+
+export function isDirectDraftProposal(
+  proposal: Pick<TaskProposal, "category" | "draftContent">,
+): boolean {
+  return (
+    (proposal.category === "knowledge" || proposal.category === "memory") &&
+    Boolean(proposal.draftContent?.trim())
+  );
+}
+
+/**
+ * Directly save a low-risk `knowledge` or `memory` draft into the local wiki
+ * without invoking an extra LLM round-trip.
+ */
+export async function applyDirectKnowledgeDraft(opts: {
+  projectPath: string | null;
+  proposal: TaskProposal;
+  now?: Date;
+}): Promise<{ saved: boolean; path: string }> {
+  const { projectPath, proposal } = opts;
+  if (!isDirectDraftProposal(proposal)) return { saved: false, path: "" };
+  const category = proposal.category as "knowledge" | "memory";
+  const now = opts.now ?? new Date();
+  const date = localDateString(now);
+  const path =
+    sanitizeWikiTargetPath(proposal.targetPath) ??
+    (category === "memory"
+      ? "preferences.md"
+      : `notes/${date}-${slugForKnowledgeTitle(proposal.title)}.md`);
+
+  const existing = await knowledgeReadPage({ projectPath, path }).catch(() => "");
+  const next = buildDirectDraftMarkdown({
+    existingMarkdown: existing,
+    category,
+    title: proposal.title,
+    draftContent: proposal.draftContent!,
+    date,
+  });
+  await knowledgeSavePage({
+    projectPath,
+    path,
+    content: next,
+  });
+  syncKnowledgeFolder(projectPath);
+  return { saved: true, path };
 }

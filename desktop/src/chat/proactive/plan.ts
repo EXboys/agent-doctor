@@ -6,6 +6,7 @@
 import type {
   DailyPlan,
   PlanDecision,
+  ProposalCategory,
   ProposalRiskLevel,
   TaskPermission,
   TaskProposal,
@@ -128,6 +129,56 @@ function normalizeRiskLevel(raw: unknown): ProposalRiskLevel | undefined {
   return undefined;
 }
 
+export function normalizeProposalCategory(raw: unknown): ProposalCategory | undefined {
+  if (typeof raw !== "string") return undefined;
+  const key = raw.trim().toLowerCase();
+  if (key === "project" || key === "task" || key === "code") return "project";
+  if (key === "knowledge" || key === "wiki" || key === "doc" || key === "note") return "knowledge";
+  if (key === "memory" || key === "preference" || key === "habit") return "memory";
+  if (key === "skill" || key === "skills" || key === "workflow") return "skill";
+  return undefined;
+}
+
+/** Keep wiki target paths strictly relative and inside the wiki folder. */
+export function sanitizeWikiTargetPath(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim().replace(/\\/g, "/");
+  if (!trimmed || trimmed.startsWith("/") || /^[a-zA-Z]:/.test(trimmed)) {
+    return undefined;
+  }
+  const parts = trimmed.split("/").filter(Boolean);
+  if (parts.length === 0 || parts.some((seg) => seg === "." || seg === "..")) {
+    return undefined;
+  }
+  const cleaned = parts.join("/");
+  return cleaned.endsWith(".md") ? cleaned : `${cleaned}.md`;
+}
+
+/** Plain-language badge label for a proposal category. */
+export function resolveProposalCategory(
+  proposal: Pick<TaskProposal, "category">,
+  zh = true,
+): { category: ProposalCategory; label: string } {
+  const category: ProposalCategory = proposal.category ?? "project";
+  const label =
+    category === "knowledge"
+      ? zh
+        ? "知识库"
+        : "Knowledge"
+      : category === "memory"
+        ? zh
+          ? "记忆"
+          : "Memory"
+        : category === "skill"
+          ? zh
+            ? "技能"
+            : "Skill"
+          : zh
+            ? "项目"
+            : "Project";
+  return { category, label };
+}
+
 /** Always returns a clear risk tier + plain-language reversibility note for UI display. */
 export function resolveProposalRisk(
   proposal: Pick<TaskProposal, "permission" | "riskLevel" | "riskNote" | "draftContent">,
@@ -179,6 +230,8 @@ function proposalFromParts(
   prompt: string,
   permission: TaskPermission,
   extra?: {
+    category?: ProposalCategory;
+    targetPath?: string;
     expectedValue?: string;
     riskLevel?: ProposalRiskLevel;
     riskNote?: string;
@@ -187,6 +240,8 @@ function proposalFromParts(
     check?: string;
   },
 ): TaskProposal {
+  const category = extra?.category;
+  const targetPath = extra?.targetPath?.trim() || undefined;
   const expectedValue = extra?.expectedValue?.trim() || undefined;
   const riskLevel = extra?.riskLevel;
   const riskNote = extra?.riskNote?.trim() || undefined;
@@ -198,6 +253,8 @@ function proposalFromParts(
     title,
     reason,
     permission,
+    ...(category ? { category } : {}),
+    ...(targetPath ? { targetPath } : {}),
     ...(expectedValue ? { expectedValue } : {}),
     ...(riskLevel ? { riskLevel } : {}),
     ...(riskNote ? { riskNote } : {}),
@@ -253,6 +310,8 @@ function proposalsFromJson(opts: {
     const prompt = typeof row.prompt === "string" ? row.prompt.trim() : title;
     if (!title || !prompt) continue;
     const reason = typeof row.reason === "string" ? row.reason.trim() : "";
+    const category = normalizeProposalCategory(row.category ?? row.kind ?? row.type);
+    const targetPath = sanitizeWikiTargetPath(row.targetPath ?? row.wikiPath);
     const expectedValue =
       typeof row.expectedValue === "string"
         ? row.expectedValue.trim()
@@ -272,8 +331,10 @@ function proposalsFromJson(opts: {
         reason,
         prompt,
         normalizePermission(row.permission),
-        expectedValue || riskLevel || riskNote || draftSummary || draftContent || draftCheck
+        category || targetPath || expectedValue || riskLevel || riskNote || draftSummary || draftContent || draftCheck
           ? {
+              category,
+              targetPath,
               expectedValue,
               riskLevel,
               riskNote,

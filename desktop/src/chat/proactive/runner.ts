@@ -40,10 +40,18 @@ export function buildProactivePrompt(opts: {
   spec: TaskSpec;
   signal?: ChangeSignal;
   memorySection?: string;
+  contextSection?: string;
   principlesSection?: string;
   trustLevel?: "propose_only" | "draft_ready";
 }): string {
-  const { spec, signal, memorySection, principlesSection, trustLevel = "propose_only" } = opts;
+  const {
+    spec,
+    signal,
+    memorySection,
+    contextSection,
+    principlesSection,
+    trustLevel = "propose_only",
+  } = opts;
   const sections: string[] = [];
 
   sections.push(
@@ -64,6 +72,10 @@ export function buildProactivePrompt(opts: {
     sections.push(`本机预检发现的变化：\n${signal.deltaSummary.trim()}`);
   }
 
+  if (contextSection && contextSection.trim()) {
+    sections.push(contextSection.trim());
+  }
+
   if (memorySection && memorySection.trim()) {
     sections.push(memorySection.trim());
   }
@@ -73,19 +85,29 @@ export function buildProactivePrompt(opts: {
       `静默约定：如果没有值得打扰用户的新变化，只回复 ${SILENT_REPLY_TOKEN}（不要加任何其他文字）。有变化时，第一行用一句话说清结论。`,
     );
   } else if (spec.mode === "plan") {
+    const categoryGuide =
+      "建议可以来自以下 4 类中最有价值的维度（总共 1 到 3 条，宁缺毋滥，不要为了凑齐类别而硬凑）：\n" +
+      "- project：当前项目的未收尾事项、潜在风险或汇报清单；\n" +
+      "- knowledge：把近期对话里的关键结论/方案沉淀成知识库页面，或更新过时知识页（可附 targetPath 如 notes/xxx.md）；\n" +
+      "- memory：把用户近期反复强调的风格、格式或工作边界记住为长期偏好（targetPath 可用 preferences.md）；\n" +
+      "- skill：发现用户反复做同一套多步流程时，提议沉淀为可一键复用的技能，或启用已有合适技能。";
     if (trustLevel === "draft_ready") {
       sections.push(
         [
-          "请基于当前项目状态和最近记录，给出今天最值得做的 1 到 3 条建议；每条建议都要写清预期价值（expectedValue）、风险等级（riskLevel: low/medium/high）和风险与退路提示（riskNote）。对低风险、可直接产出成品的事项（例如整理日报/周报、起草文案、补齐测试代码或具体修复草稿），请直接把完整草稿先准备好放进 draftContent（不要直接改动磁盘文件），严格输出 JSON：",
-          '{"proposals":[{"title":"一句话标题","reason":"为什么建议做","expectedValue":"做完能带来什么具体价值或省下什么","riskLevel":"low","riskNote":"是否改文件、有什么风险、能不能撤销","permission":"readonly","prompt":"用户确认后要执行的具体指令","draftSummary":"一句话概括草稿成品（可选）","draftCheck":"你核对过哪些事实或检查项（可选）","draftContent":"完整可直接采纳的草稿正文或补丁方案（可选）"}]}',
+          "请基于当前项目状态、近期对话和已有记录，给出今天最值得做的 1 到 3 条建议；每条建议写清分类（category: project/knowledge/memory/skill）、预期价值（expectedValue）、风险等级（riskLevel: low/medium/high）和风险与退路提示（riskNote）。",
+          categoryGuide,
+          "对低风险、可直接产出成品的事项（例如知识库页面草稿、偏好记忆条目、技能草稿、日报/周报或具体修复草稿），请直接把完整草稿放进 draftContent（不要直接改动磁盘文件），严格输出 JSON：",
+          '{"proposals":[{"category":"project","title":"一句话标题","reason":"为什么建议做","expectedValue":"做完能带来什么具体价值或省下什么","riskLevel":"low","riskNote":"是否改文件、有什么风险、能不能撤销","permission":"readonly","targetPath":"notes/example.md（仅 knowledge/memory 可选）","prompt":"用户确认后要执行的具体指令","draftSummary":"一句话概括草稿成品（可选）","draftCheck":"你核对过哪些事实或检查项（可选）","draftContent":"完整可直接采纳的草稿正文或补丁方案（可选）"}]}',
           "如果今天没有值得主动做的事，只回复 " + SILENT_REPLY_TOKEN + "。",
         ].join("\n"),
       );
     } else {
       sections.push(
         [
-          "请基于当前项目状态和最近记录，给出今天最值得做的 1 到 3 条建议；每条建议都要写清预期价值（expectedValue）、风险等级（riskLevel: low/medium/high）和风险与退路提示（riskNote），严格输出 JSON：",
-          '{"proposals":[{"title":"一句话标题","reason":"为什么建议做","expectedValue":"做完能带来什么具体价值或省下什么","riskLevel":"low","riskNote":"是否改文件、有什么风险、能不能撤销","permission":"readonly","prompt":"用户确认后要执行的具体指令"}]}',
+          "请基于当前项目状态、近期对话和已有记录，给出今天最值得做的 1 到 3 条建议；每条建议写清分类（category: project/knowledge/memory/skill）、预期价值（expectedValue）、风险等级（riskLevel: low/medium/high）和风险与退路提示（riskNote）。",
+          categoryGuide,
+          "如果建议是知识库或记忆沉淀（knowledge/memory），也可以直接附带精简草稿放进 draftContent 方便用户一键保存。严格输出 JSON：",
+          '{"proposals":[{"category":"project","title":"一句话标题","reason":"为什么建议做","expectedValue":"做完能带来什么具体价值或省下什么","riskLevel":"low","riskNote":"是否改文件、有什么风险、能不能撤销","permission":"readonly","targetPath":"notes/example.md（仅 knowledge/memory 可选）","prompt":"用户确认后要执行的具体指令","draftContent":"可直接保存的草稿正文（可选）"}]}',
           "如果今天没有值得主动做的事，只回复 " + SILENT_REPLY_TOKEN + "。",
         ].join("\n"),
       );
