@@ -26,16 +26,41 @@ export type PlanCardDeps = {
 };
 
 function splitDisplayText(title: string, reason: string): { title: string; detail: string } {
-  const cleanTitle = title.trim();
+  const cleanTitle = title
+    .trim()
+    .replace(/[（(]只看[，,]\s*不改文件[）)]/g, "")
+    .replace(/[（(]改文件前会先备份[）)]/g, "")
+    .trim();
   const cleanReason = reason.trim();
-  if (cleanReason) return { title: cleanTitle, detail: cleanReason };
+  if (cleanReason) return { title: cleanTitle || title.trim(), detail: cleanReason };
   const match = /^(.{2,26}?[？?]|.{2,24}?)(?:[：:]\s*|\s+)(.{8,})$/.exec(cleanTitle);
   if (match?.[1] && match[2]) {
     const head = match[1].replace(/[：:]$/, "").trim();
     const tail = match[2].trim();
     if (head && tail) return { title: head, detail: tail };
   }
-  return { title: cleanTitle, detail: "" };
+  return { title: cleanTitle || title.trim(), detail: "" };
+}
+
+function compactLine(text: string, max = 28): string {
+  const first = text.replace(/\s+/g, " ").split(/[。！？\n]/)[0]?.trim() || text.trim();
+  return first.length > max ? `${first.slice(0, max)}…` : first;
+}
+
+function compactRiskLine(
+  proposal: TaskProposal,
+  risk: { level: string; label: string },
+  zh: boolean,
+): string {
+  const shortLevel = zh ? risk.label.replace("风险", "") : risk.label.replace(" risk", "");
+  const note = proposal.riskNote?.trim();
+  if (note) return `${shortLevel} · ${compactLine(note, 16)}`;
+  if (risk.level === "high") return zh ? "高 · 先核对再确认" : "High · review first";
+  if (proposal.permission === "write_with_backup" || risk.level === "medium") {
+    return zh ? "中 · 改前会备份" : "Medium · backup first";
+  }
+  if (proposal.draftContent) return zh ? "低 · 草稿，不改原文件" : "Low · draft only";
+  return zh ? "低 · 不改文件" : "Low · no file edits";
 }
 
 function shortDate(iso: string): string {
@@ -113,42 +138,40 @@ function renderOnePlan(plan: DailyPlan, deps: PlanCardDeps, repaint: () => void)
     const copy = document.createElement("div");
     copy.className = "chat-proactive-plan-copy";
 
-    const { title: displayTitle, detail } = splitDisplayText(proposal.title, proposal.reason);
+    const { title: displayTitle } = splitDisplayText(proposal.title, proposal.reason);
 
     const top = document.createElement("div");
     top.className = "chat-proactive-plan-item-top";
+    const nameWrap = document.createElement("div");
+    nameWrap.className = "chat-proactive-plan-item-name";
     const name = document.createElement("span");
     name.className = "chat-proactive-plan-item-title";
     name.textContent = displayTitle;
-    const perm = document.createElement("span");
-    perm.className = `chat-proactive-plan-perm is-${proposal.permission}`;
-    perm.textContent =
-      proposal.permission === "write_with_backup"
-        ? t("chat.proactivePlanWriteBackup")
-        : t("chat.proactivePlanReadonly");
     const zh = getLocale() !== "en";
     const risk = resolveProposalRisk(proposal, zh);
-    const badges = document.createElement("span");
-    badges.className = "chat-proactive-plan-badges";
-    badges.append(perm);
+    nameWrap.append(name);
     if (proposal.draftContent || proposal.draftSummary) {
       const draftPill = document.createElement("span");
       draftPill.className = "chat-proactive-plan-draft-badge";
-      draftPill.textContent = zh ? "草稿已备好" : "Draft ready";
-      badges.append(draftPill);
+      draftPill.textContent = zh ? "草稿" : "Draft";
+      nameWrap.append(draftPill);
     }
-    top.append(name, badges);
+    top.append(nameWrap);
+    if (deps.onSelectProposal) {
+      const more = document.createElement("span");
+      more.className = "chat-proactive-plan-more";
+      more.textContent = zh ? "看说明" : "Details";
+      top.append(more);
+    }
     copy.append(top);
 
-    const reasonIsValue = Boolean(detail) && !proposal.expectedValue?.trim() && !proposal.draftSummary?.trim();
-    const valueText =
+    const valueText = compactLine(
       proposal.expectedValue?.trim() ||
-      proposal.draftSummary?.trim() ||
-      (reasonIsValue
-        ? detail
-        : zh
-          ? "推进当前项目里还没收尾的事项"
-          : "Closes an open loop in this project");
+        proposal.draftSummary?.trim() ||
+        (zh ? `做完能把「${displayTitle}」收尾` : `Closes "${displayTitle}"`),
+    );
+    const assess = document.createElement("div");
+    assess.className = "chat-proactive-plan-assess";
     const val = document.createElement("div");
     val.className = "chat-proactive-plan-value";
     const valTag = document.createElement("strong");
@@ -156,23 +179,15 @@ function renderOnePlan(plan: DailyPlan, deps: PlanCardDeps, repaint: () => void)
     const valText = document.createElement("span");
     valText.textContent = valueText;
     val.append(valTag, valText);
-    copy.append(val);
-
     const riskRow = document.createElement("div");
     riskRow.className = `chat-proactive-plan-risk-row is-${risk.level}`;
     const riskTag = document.createElement("strong");
     riskTag.textContent = zh ? "风险" : "Risk";
     const riskText = document.createElement("span");
-    riskText.textContent = `${risk.label} · ${risk.note}`;
+    riskText.textContent = compactRiskLine(proposal, risk, zh);
     riskRow.append(riskTag, riskText);
-    copy.append(riskRow);
-
-    if (detail && !reasonIsValue) {
-      const reason = document.createElement("span");
-      reason.className = "chat-proactive-plan-reason";
-      reason.textContent = detail;
-      copy.append(reason);
-    }
+    assess.append(val, riskRow);
+    copy.append(assess);
 
     row.append(box, copy);
     list.append(row);
@@ -185,7 +200,8 @@ function renderOnePlan(plan: DailyPlan, deps: PlanCardDeps, repaint: () => void)
 
   const safety = document.createElement("span");
   safety.className = "chat-proactive-plan-safety";
-  safety.textContent = t("chat.proactivePlanSafety");
+  safety.textContent =
+    getLocale() === "en" ? "Nothing runs until you confirm." : "不点确认不会自己执行";
 
   const actions = document.createElement("div");
   actions.className = "chat-proactive-plan-actions";
