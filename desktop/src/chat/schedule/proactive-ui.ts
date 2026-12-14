@@ -7,7 +7,9 @@ import {
   summarizeRecentChatsForProactive,
 } from "../proactive/memory";
 import { knowledgePromptBlock } from "../knowledge-page";
-import { flushDueQuietDeliveries } from "../proactive/orchestrator";
+import { deliverPendingPlanToPhone, flushDueQuietDeliveries } from "../proactive/orchestrator";
+import { saveApprovedDirectDrafts } from "../proactive/approve";
+import { isDirectDraftProposal } from "../proactive/memory-store";
 import { refreshIslandFeed } from "../../island/publish";
 import { buildProactivePrompt } from "../proactive/runner";
 import { sessionWorkspaceName } from "../session-workspace";
@@ -52,7 +54,6 @@ import {
   applyDirectKnowledgeDraft,
   commitApprovedProposals,
   commitRejectedProposals,
-  isDirectDraftProposal,
   readProactiveLog,
 } from "../proactive/memory-store";
 import {
@@ -103,6 +104,9 @@ export function planCardDeps(): PlanCardDeps {
     },
     onApproved: (tasks, plan) => {
       if (tasks.length === 0) return;
+      for (const id of plan.approvedIds) {
+        scheduleState.dispatchedCloudProposals.add(`${plan.planId}:${id}`);
+      }
       const doc = scheduleState.deps.workspaceDoc();
       const projectPath =
         plan.projectName && doc ? doc.workspaces[plan.projectName]?.path?.trim() || null : null;
@@ -343,6 +347,7 @@ export function paintPlans(): void {
   paintFlowSections();
   paintScheduleHint();
   refreshIslandFeed();
+  void pushPendingPlansToPhone();
 }
 
 export function sleep(ms: number): Promise<void> {
@@ -946,8 +951,32 @@ export async function syncCloudProactivePlans(): Promise<void> {
         scheduleState.dispatchedCloudProposals.add(key);
 
         void teamupsDecideProactivePlan(plan.id, proposal.proposalId, "dispatched").catch(() => {});
+        const localPlan = listPendingPlans().find((item) => item.planId === plan.id);
+        const localProposal = localPlan?.proposals.find((item) => item.proposalId === proposal.proposalId);
         if (removeProposalFromPendingPlan(plan.id, proposal.proposalId)) {
           changed = true;
+        }
+        const projectPath = planCardDeps().projectPathFor(plan.projectName || null);
+        if (localPlan && localProposal && isDirectDraftProposal(localProposal)) {
+          void saveApprovedDirectDrafts({
+            projectPath,
+            plan: {
+              ...localPlan,
+              status: "decided",
+              approvedIds: [localProposal.proposalId],
+              rejectedIds: [],
+            },
+          }).then((savedCount) => {
+            if (savedCount > 0) {
+              scheduleState.deps.setStatus(
+                t("chat.proactivePlanSavedDirect", { count: String(savedCount) }),
+                "ok",
+              );
+            }
+            paintPlans();
+            if (isSchedulePageOpen()) paintSchedules();
+          });
+          continue;
         }
         if (scheduleState.deps.dispatchOneShotTask) {
           const runPrompt = proposal.draftContent
@@ -984,6 +1013,42 @@ export async function syncCloudProactivePlans(): Promise<void> {
   }
 }
 
+async function ensureChannelReady(): Promise<boolean> {
+  if (scheduleState.channelSignedIn === true && scheduleState.channelEnabled) return true;
+  const pref = await teamupsChannelPref().catch(() => null);
+  if (!pref) return scheduleState.channelSignedIn === true && scheduleState.channelEnabled;
+  scheduleState.channelSignedIn = pref.signed_in;
+  scheduleState.channelEnabled = pref.enabled;
+  if (pref.client_id?.trim()) scheduleState.ownClientId = pref.client_id.trim();
+  if (pref.computer_name?.trim()) scheduleState.ownComputerName = pref.computer_name.trim();
+  return pref.signed_in && pref.enabled;
+}
+
+let phonePlanPushBusy = false;
+
+export async function pushPendingPlansToPhone(): Promise<void> {
+  if (phonePlanPushBusy) return;
+  const pending = listPendingPlans();
+  if (pending.length === 0) return;
+  phonePlanPushBusy = true;
+  try {
+    const ready = await ensureChannelReady();
+    if (!ready) return;
+    for (const plan of pending) {
+      await deliverPendingPlanToPhone({
+        plan,
+        sessions: scheduleState.deps.sessions(),
+        channelReady: true,
+        send: async (jobId, text, chat) => {
+          await teamupsChannelReply(jobId, text, true, true, undefined, chat);
+        },
+      });
+    }
+  } finally {
+    phonePlanPushBusy = false;
+  }
+}
+
 export async function flushQuietQueueIfDue(): Promise<void> {
   if (scheduleState.channelSignedIn === false) return;
   const zh = getLocale() !== "en";
@@ -991,7 +1056,8 @@ export async function flushQuietQueueIfDue(): Promise<void> {
     zh,
     send: async (digest) => {
       const jobId = `quiet-${Date.now()}`;
-      await teamupsChannelReply(jobId, digest.text, true, true, undefined, digest.channelKey);
+      const chat = digest.channelKey === "default" ? "" : digest.channelKey;
+      await teamupsChannelReply(jobId, digest.text, true, true, undefined, chat);
     },
   }).catch(() => {});
 }
@@ -1050,6 +1116,12 @@ export function bindIslandProactiveEvents(): void {
       }
       scheduleState.deps.setStatus(t("chat.proactivePlanSkipped"), "muted");
     } else {
+      for (const id of applied.plan.approvedIds) {
+        syncProposalDecisionToCloud(plan.planId, id, "dispatched");
+      }
+      for (const id of applied.plan.rejectedIds) {
+        syncProposalDecisionToCloud(plan.planId, id, "reject");
+      }
       const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
       const tasks = approvedProposalsToTasks(applied.plan, tz, hhmm);

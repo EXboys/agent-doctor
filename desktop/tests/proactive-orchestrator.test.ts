@@ -26,6 +26,7 @@ Object.defineProperty(globalThis, "navigator", {
 });
 
 const {
+  deliverPendingPlanToPhone,
   finalizeProactiveTurn,
   flushDueQuietDeliveries,
   inferTaskSpecFromScheduleJob,
@@ -34,7 +35,8 @@ const {
   tryInterceptFeishuPlanReply,
 } = await import("../src/chat/proactive/orchestrator.ts");
 const { clearQuietQueue, listQuietQueue } = await import("../src/chat/proactive/quiet-queue.ts");
-const { getPendingPlan } = await import("../src/chat/proactive/plan-store.ts");
+const { getPendingPlan, savePendingPlan } = await import("../src/chat/proactive/plan-store.ts");
+const { createDailyPlan } = await import("../src/chat/proactive/plan.ts");
 
 let failures = 0;
 
@@ -253,7 +255,7 @@ await check("DailyPlan round-trip: generate -> store -> Feishu reply '1' -> reco
     now: morning,
   });
   ok(finalized.decision.action === "send_plan_card", "plan card emitted");
-  ok(finalized.channelText?.includes("1. 整理发布清单") === true, "fallback text lists item 1");
+  ok(finalized.channelText?.includes("1. [项目] 整理发布清单") === true, "fallback text lists item 1");
   ok(getPendingPlan("phone:sched-plan", morning.getTime()) !== null, "saved in pending store");
 
   // Normal chat is NOT intercepted.
@@ -264,6 +266,14 @@ await check("DailyPlan round-trip: generate -> store -> Feishu reply '1' -> reco
     now: new Date(2026, 11, 12, 9, 10, 0),
   });
   ok(normal === null, "normal chat passes through");
+
+  const otherChat = await tryInterceptFeishuPlanReply({
+    channelKey: "phone:oc_other",
+    text: "1",
+    projectPath: "/tmp/demo",
+    now: new Date(2026, 11, 12, 9, 12, 0),
+  });
+  ok(otherChat === null, "number reply on an undelivered chat is ignored");
 
   // Explicit Feishu reply "1" approves proposal 1 and records both approved & rejected to memory.
   let approvedRecorded = 0;
@@ -291,6 +301,117 @@ await check("DailyPlan round-trip: generate -> store -> Feishu reply '1' -> reco
   ok(approvedRecorded === 1, "approved item 1 recorded as positive feedback");
   ok(rejectedRecorded === 1, "rejected item 2 recorded to memory");
   ok(getPendingPlan("phone:sched-plan", new Date(2026, 11, 12, 9, 16, 0).getTime()) === null, "cleared after decision");
+});
+
+await check("deliverPendingPlanToPhone sends numbered instructions to the everyday chat and unlocks replies there", async () => {
+  storage.clear();
+  clearQuietQueue();
+  const morning = new Date(2026, 11, 12, 9, 30, 0);
+  const plan = createDailyPlan({
+    planId: "plan-phone",
+    clientId: "mac-1",
+    computerName: "Mac",
+    projectName: "demo",
+    now: morning,
+    proposals: [
+      {
+        proposalId: "p1",
+        title: "整理发布清单",
+        reason: "昨晚有提交",
+        permission: "readonly",
+        toTask: {
+          title: "整理发布清单",
+          mode: "plan",
+          prompt: "整理发布清单",
+          target: { clientId: "mac-1", projectName: "demo", runtime: "doctor" },
+          gate: { kind: "none" },
+          permission: "readonly",
+          notify: { enabled: true, channel: "feishu", respectQuietHours: true },
+        },
+      },
+    ],
+  });
+  savePendingPlan("local-daily-plan", plan);
+
+  const sent: Array<{ text: string; chat: string }> = [];
+  const result = await deliverPendingPlanToPhone({
+    plan,
+    sessions: [
+      { channelKey: "phone:sched-plan", updatedAt: 9 },
+      { channelKey: "phone:oc_daily", updatedAt: 8 },
+    ],
+    channelReady: true,
+    now: morning,
+    send: async (_id, text, chat) => {
+      sent.push({ text, chat });
+    },
+  });
+  ok(result === "sent", `expected sent, got ${result}`);
+  ok(sent.length === 1 && sent[0]!.chat === "oc_daily", "delivered to everyday chat");
+  ok(sent[0]!.text.includes("回数字就会开始"), "includes reply instructions");
+
+  const ignored = await tryInterceptFeishuPlanReply({
+    channelKey: "phone:sched-plan",
+    text: "1",
+    projectPath: "/tmp/demo",
+    now: morning,
+  });
+  ok(ignored === null, "schedule chat cannot confirm a plan that was only sent to the everyday chat");
+
+  const decided = await tryInterceptFeishuPlanReply({
+    channelKey: "phone:oc_daily",
+    text: "1",
+    projectPath: "/tmp/demo",
+    now: morning,
+  });
+  ok(decided !== null && decided.approvedTasks.length === 1, "everyday chat reply confirms the plan");
+});
+
+await check("deliverPendingPlanToPhone queues the full confirmation text during quiet hours", async () => {
+  storage.clear();
+  clearQuietQueue();
+  const night = new Date(2026, 11, 12, 23, 15, 0);
+  const plan = createDailyPlan({
+    planId: "plan-night",
+    clientId: "mac-1",
+    computerName: "Mac",
+    projectName: "demo",
+    now: night,
+    proposals: [
+      {
+        proposalId: "p1",
+        title: "看一下构建",
+        reason: "有失败",
+        permission: "readonly",
+        toTask: {
+          title: "看一下构建",
+          mode: "plan",
+          prompt: "看一下构建",
+          target: { clientId: "mac-1", projectName: "demo", runtime: "doctor" },
+          gate: { kind: "none" },
+          permission: "readonly",
+          notify: { enabled: true, channel: "feishu", respectQuietHours: true },
+        },
+      },
+    ],
+  });
+  savePendingPlan("local-daily-plan", plan);
+  let sends = 0;
+  const result = await deliverPendingPlanToPhone({
+    plan,
+    sessions: [{ channelKey: "phone:oc_daily", updatedAt: 1 }],
+    channelReady: true,
+    now: night,
+    send: async () => {
+      sends += 1;
+    },
+  });
+  ok(result === "queued", `expected queued, got ${result}`);
+  ok(sends === 0, "does not send during quiet hours");
+  const queued = listQuietQueue();
+  ok(queued.length === 1, `expected 1 queued item, got ${queued.length}`);
+  ok(queued[0]!.headline.includes("1. [项目] 看一下构建"), "queued full numbered confirmation");
+  ok(queued[0]!.planId === "plan-night", "queued item keeps plan id");
 });
 
 if (failures > 0) {

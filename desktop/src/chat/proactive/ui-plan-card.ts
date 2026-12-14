@@ -12,7 +12,7 @@ import {
   resolveProposalCategory,
   resolveProposalRisk,
 } from "./plan";
-import { clearPendingPlan, listPendingPlans } from "./plan-store";
+import { clearPendingPlan, listPendingPlans, syncProposalDecisionToCloud } from "./plan-store";
 import type { DailyPlan, TaskProposal, TaskSpec } from "./types";
 
 export type PlanCardDeps = {
@@ -230,6 +230,9 @@ function renderOnePlan(plan: DailyPlan, deps: PlanCardDeps, repaint: () => void)
     });
     clearPendingPlan("", plan.planId);
     if (applied.accepted) {
+      for (const id of applied.plan.rejectedIds) {
+        syncProposalDecisionToCloud(plan.planId, id, "reject");
+      }
       void commitRejectedProposals({
         projectPath: deps.projectPathFor(plan.projectName),
         plan: applied.plan,
@@ -277,6 +280,12 @@ function renderOnePlan(plan: DailyPlan, deps: PlanCardDeps, repaint: () => void)
         plan: applied.plan,
         now,
       }).catch(() => {});
+    }
+    for (const id of applied.plan.approvedIds) {
+      syncProposalDecisionToCloud(plan.planId, id, "dispatched");
+    }
+    for (const id of applied.plan.rejectedIds) {
+      syncProposalDecisionToCloud(plan.planId, id, "reject");
     }
     const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";

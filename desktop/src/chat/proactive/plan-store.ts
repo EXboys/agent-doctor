@@ -11,13 +11,18 @@ import { expirePlanIfNeeded } from "./plan";
 import type { DailyPlan } from "./types";
 
 const STORAGE_KEY = "agent-doctor.proactive.plans.v1";
+const DELIVERY_KEY = "agent-doctor.proactive.plan-delivery.v1";
 
 type StoredPlans = Record<string, DailyPlan>;
+type DeliveryRecord = { chats: string[]; sentAtMs: number };
+type DeliveryMap = Record<string, DeliveryRecord>;
 
 function normalizeKey(channelKey: string): string {
   const trimmed = channelKey.trim();
   if (!trimmed) return "default";
-  return trimmed.replace(/^phone:/, "");
+  const bare = trimmed.replace(/^phone:/, "");
+  if (!bare || bare === "feishu") return "default";
+  return bare;
 }
 
 function readAll(): StoredPlans {
@@ -42,6 +47,61 @@ function writeAll(map: StoredPlans): void {
   } catch {
     /* Non-fatal if storage is full. */
   }
+}
+
+function readDeliveries(): DeliveryMap {
+  try {
+    const raw = localStorage.getItem(DELIVERY_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as DeliveryMap) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeDeliveries(map: DeliveryMap): void {
+  try {
+    if (Object.keys(map).length === 0) {
+      localStorage.removeItem(DELIVERY_KEY);
+      return;
+    }
+    localStorage.setItem(DELIVERY_KEY, JSON.stringify(map));
+  } catch {
+    /* Non-fatal if storage is full. */
+  }
+}
+
+/** Remember that this pending plan was shown in `channelKey`, so a later number reply can confirm it. */
+export function markPlanDelivered(planId: string, channelKey: string, nowMs = Date.now()): void {
+  const id = planId.trim();
+  if (!id) return;
+  const chat = normalizeKey(channelKey);
+  const all = readDeliveries();
+  const prev = all[id];
+  const chats = prev ? [...prev.chats] : [];
+  if (!chats.includes(chat)) chats.push(chat);
+  all[id] = { chats, sentAtMs: nowMs };
+  writeDeliveries(all);
+}
+
+export function planWasDeliveredTo(planId: string, channelKey: string): boolean {
+  const record = readDeliveries()[planId.trim()];
+  if (!record) return false;
+  return record.chats.includes(normalizeKey(channelKey));
+}
+
+export function planDeliveryChats(planId: string): string[] {
+  return [...(readDeliveries()[planId.trim()]?.chats ?? [])];
+}
+
+function clearPlanDelivery(planId: string): void {
+  const id = planId.trim();
+  if (!id) return;
+  const all = readDeliveries();
+  if (!all[id]) return;
+  delete all[id];
+  writeDeliveries(all);
 }
 
 export function savePendingPlan(channelKey: string, plan: DailyPlan): void {
@@ -71,6 +131,8 @@ export function savePendingPlan(channelKey: string, plan: DailyPlan): void {
         ...(p.draftSummary ? { draftSummary: p.draftSummary } : {}),
         ...(p.draftContent ? { draftContent: p.draftContent } : {}),
         ...(p.draftCheck ? { draftCheck: p.draftCheck } : {}),
+        ...(p.category ? { category: p.category } : {}),
+        ...(p.targetPath ? { targetPath: p.targetPath } : {}),
         status: "pending",
       })),
     }).catch(() => {
@@ -108,8 +170,7 @@ export function removeProposalFromPendingPlan(planId: string, proposalId: string
   return changed;
 }
 
-/** Return the active pending plan for `channelKey` (falling back to the latest pending plan). */
-export function getPendingPlan(channelKey: string, nowMs = Date.now()): DailyPlan | null {
+function listActivePlans(nowMs: number): Array<{ key: string; plan: DailyPlan }> {
   const all = readAll();
   let dirty = false;
   const active: Array<{ key: string; plan: DailyPlan }> = [];
@@ -117,19 +178,38 @@ export function getPendingPlan(channelKey: string, nowMs = Date.now()): DailyPla
     const checked = expirePlanIfNeeded(plan, nowMs);
     if (checked.status !== "pending") {
       delete all[key];
+      clearPlanDelivery(plan.planId);
       dirty = true;
     } else {
       active.push({ key, plan: checked });
     }
   }
   if (dirty) writeAll(all);
+  return active;
+}
 
+/** Return the active pending plan for `channelKey` (falling back to the latest pending plan). */
+export function getPendingPlan(channelKey: string, nowMs = Date.now()): DailyPlan | null {
+  const active = listActivePlans(nowMs);
   const exactKey = normalizeKey(channelKey);
   const exact = active.find((item) => item.key === exactKey);
   if (exact) return exact.plan;
   if (active.length === 0) return null;
   active.sort((a, b) => b.plan.createdAtMs - a.plan.createdAtMs);
   return active[0]!.plan;
+}
+
+/**
+ * Pending plan a phone reply may confirm. Only chats that already received
+ * the numbered confirmation text can answer with `1` / `全做` / `不用了`.
+ */
+export function getPendingPlanForReply(channelKey: string, nowMs = Date.now()): DailyPlan | null {
+  const active = listActivePlans(nowMs);
+  const exactKey = normalizeKey(channelKey);
+  for (const item of active) {
+    if (planWasDeliveredTo(item.plan.planId, exactKey)) return item.plan;
+  }
+  return null;
 }
 
 export function clearPendingPlan(channelKey: string, planId?: string): void {
@@ -149,6 +229,8 @@ export function clearPendingPlan(channelKey: string, planId?: string): void {
     }
   }
   if (changed) writeAll(all);
+  const clearedId = planId?.trim() || "";
+  if (clearedId) clearPlanDelivery(clearedId);
 }
 
 export function listPendingPlans(nowMs = Date.now()): DailyPlan[] {

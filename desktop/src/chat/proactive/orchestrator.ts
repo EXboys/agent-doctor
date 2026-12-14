@@ -5,7 +5,13 @@
 
 import { proactiveGateCheck, type ProactiveGateSignal } from "../../ipc";
 import { buildAutonomyPrinciplesPrompt, loadAutonomyConfig } from "./autonomy";
-import { classifyRunReply, decideDelivery, formatPlanFallbackText } from "./delivery";
+import {
+  classifyRunReply,
+  decideDelivery,
+  formatPlanFallbackText,
+  isWithinQuietHours,
+  nextQuietWindowEndMs,
+} from "./delivery";
 import { proactiveMemoryPromptSection, recentSentHeadlines } from "./memory";
 import {
   commitApprovedProposals,
@@ -14,16 +20,24 @@ import {
   readProactiveLog,
 } from "./memory-store";
 import {
+  agentTasksAfterDirectSave,
+  approvalAckText,
+  saveApprovedDirectDrafts,
+} from "./approve";
+import {
   applyPlanDecision,
-  approvedProposalsToTasks,
   parseDailyPlanReply,
   parseFeishuPlanReply,
 } from "./plan";
 import {
   clearPendingPlan,
-  getPendingPlan,
+  getPendingPlanForReply,
+  markPlanDelivered,
+  planWasDeliveredTo,
   savePendingPlan,
+  syncProposalDecisionToCloud,
 } from "./plan-store";
+import { resolveUserPhoneChat, type PhoneChatHint } from "./phone-route";
 import {
   drainDueQuietDeliveries,
   enqueueQuietDelivery,
@@ -293,7 +307,12 @@ export async function finalizeProactiveTurn(
       queuedAtMs: now.getTime(),
       taskTitle: opts.spec.title,
       projectName: opts.spec.target.projectName,
+      ...(parsedPlan ? { planId: parsedPlan.planId } : {}),
     });
+  }
+
+  if (parsedPlan && decision.action === "send_plan_card") {
+    markPlanDelivered(parsedPlan.planId, opts.channelKey, now.getTime());
   }
 
   const channelText =
@@ -333,6 +352,9 @@ export async function flushDueQuietDeliveries(
   for (const digest of digests) {
     try {
       await opts.send(digest);
+      for (const item of digest.items) {
+        if (item.planId) markPlanDelivered(item.planId, digest.channelKey);
+      }
       sent.push(digest);
     } catch {
       for (const item of digest.items) {
@@ -343,6 +365,60 @@ export async function flushDueQuietDeliveries(
   return sent;
 }
 
+export type PendingPlanPhoneDelivery = "sent" | "queued" | "skipped" | "already";
+
+/**
+ * Push a pending plan into the everyday phone chat, with numbered reply
+ * instructions. Quiet hours keep the full text until morning.
+ */
+export async function deliverPendingPlanToPhone(opts: {
+  plan: DailyPlan;
+  sessions: readonly PhoneChatHint[];
+  channelReady: boolean;
+  now?: Date;
+  send: (jobId: string, text: string, chat: string) => Promise<void>;
+}): Promise<PendingPlanPhoneDelivery> {
+  if (!opts.channelReady || opts.plan.status !== "pending" || opts.plan.proposals.length === 0) {
+    return "skipped";
+  }
+  const now = opts.now ?? new Date();
+  const chat = resolveUserPhoneChat(opts.sessions);
+  const storeKey = chat || "default";
+  if (planWasDeliveredTo(opts.plan.planId, storeKey)) return "already";
+
+  const text = formatPlanFallbackText(opts.plan);
+  const quietHours = loadAutonomyConfig().quietHours;
+  if (isWithinQuietHours(quietHours, now)) {
+    enqueueQuietDelivery({
+      channelKey: storeKey,
+      headline: text,
+      deliverAtMs: nextQuietWindowEndMs(quietHours, now),
+      queuedAtMs: now.getTime(),
+      taskTitle: "今日建议",
+      projectName: opts.plan.projectName,
+      planId: opts.plan.planId,
+    });
+    return "queued";
+  }
+
+  try {
+    await opts.send(`proactive-${opts.plan.planId}`, text, chat);
+    markPlanDelivered(opts.plan.planId, storeKey, now.getTime());
+    return "sent";
+  } catch {
+    enqueueQuietDelivery({
+      channelKey: storeKey,
+      headline: text,
+      deliverAtMs: now.getTime(),
+      queuedAtMs: now.getTime(),
+      taskTitle: "今日建议",
+      projectName: opts.plan.projectName,
+      planId: opts.plan.planId,
+    });
+    return "queued";
+  }
+}
+
 export type FeishuPlanInterceptResult = {
   ackText: string;
   approvedTasks: TaskSpec[];
@@ -350,7 +426,7 @@ export type FeishuPlanInterceptResult = {
 };
 
 export type FeishuPlanInterceptDeps = {
-  getPlan?: typeof getPendingPlan;
+  getPlan?: typeof getPendingPlanForReply;
   clearPlan?: typeof clearPendingPlan;
   commitApproved?: typeof commitApprovedProposals;
   commitRejected?: typeof commitRejectedProposals;
@@ -371,7 +447,7 @@ export async function tryInterceptFeishuPlanReply(
   deps: FeishuPlanInterceptDeps = {},
 ): Promise<FeishuPlanInterceptResult | null> {
   const now = opts.now ?? new Date();
-  const getPlan = deps.getPlan ?? getPendingPlan;
+  const getPlan = deps.getPlan ?? getPendingPlanForReply;
   const clearPlan = deps.clearPlan ?? clearPendingPlan;
   const commitApproved = deps.commitApproved ?? commitApprovedProposals;
   const commitRejected = deps.commitRejected ?? commitRejectedProposals;
@@ -386,6 +462,12 @@ export async function tryInterceptFeishuPlanReply(
   if (!applied.accepted) return null;
 
   clearPlan(opts.channelKey, pending.planId);
+  for (const id of applied.plan.approvedIds) {
+    syncProposalDecisionToCloud(pending.planId, id, "dispatched");
+  }
+  for (const id of applied.plan.rejectedIds) {
+    syncProposalDecisionToCloud(pending.planId, id, "reject");
+  }
   if (applied.plan.approvedIds.length > 0) {
     await commitApproved({
       projectPath: opts.projectPath,
@@ -403,15 +485,18 @@ export async function tryInterceptFeishuPlanReply(
 
   const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
-  const approvedTasks = approvedProposalsToTasks(applied.plan, tz, hhmm);
-
-  const ackText =
-    approvedTasks.length === 0
-      ? "好的，今天这几条先不做，后续也不会重复打扰。"
-      : `收到，开始执行你确认的 ${approvedTasks.length} 项：${approvedTasks.map((item) => `「${item.title}」`).join("、")}。`;
+  const savedCount =
+    applied.plan.approvedIds.length > 0
+      ? await saveApprovedDirectDrafts({
+          projectPath: opts.projectPath,
+          plan: applied.plan,
+          now,
+        }).catch(() => 0)
+      : 0;
+  const approvedTasks = agentTasksAfterDirectSave(applied.plan, tz, hhmm);
 
   return {
-    ackText,
+    ackText: approvalAckText({ savedCount, agentTasks: approvedTasks }),
     approvedTasks,
     plan: applied.plan,
   };

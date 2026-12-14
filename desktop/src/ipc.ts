@@ -395,6 +395,8 @@ export type TeamupsProactiveProposal = {
   draftSummary?: string;
   draftContent?: string;
   draftCheck?: string;
+  category?: "project" | "knowledge" | "memory" | "skill";
+  targetPath?: string;
   status: "pending" | "approved" | "rejected" | "dispatched";
   decidedAt?: number;
 };

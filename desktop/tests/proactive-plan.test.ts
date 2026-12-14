@@ -13,6 +13,7 @@ import {
   parseDailyPlanReply,
   parseFeishuPlanReply,
   resolveProposalCategory,
+  resolveUserPhoneChat,
   sanitizeWikiTargetPath,
 } from "../src/chat/proactive/index.ts";
 
@@ -90,6 +91,17 @@ check("parseDailyPlanReply parses fenced JSON and caps proposals to 3", () => {
   const fallback = formatPlanFallbackText(plan);
   ok(fallback.includes("[agent-doctor · 工作 Mac] 今日建议"), "includes context");
   ok(fallback.includes("（会改文件，先备份）"), "marks write permission clearly");
+  ok(fallback.includes("回数字就会开始"), "tells the phone how to reply");
+});
+
+check("resolveUserPhoneChat prefers the everyday phone chat over schedule threads", () => {
+  const chat = resolveUserPhoneChat([
+    { channelKey: "phone:sched-9", updatedAt: 90 },
+    { channelKey: "phone:oc_daily", updatedAt: 40 },
+    { channelKey: "phone:oc_newer", updatedAt: 70 },
+  ]);
+  ok(chat === "oc_newer", `expected oc_newer, got ${chat}`);
+  ok(resolveUserPhoneChat([{ channelKey: "phone:sched-1", updatedAt: 1 }]) === "", "schedule-only falls back to shared chat");
 });
 
 check("parseDailyPlanReply reads numbered headings when the model skips JSON", () => {

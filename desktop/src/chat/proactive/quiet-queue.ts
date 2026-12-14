@@ -19,6 +19,8 @@ export type QueuedQuietItem = {
   queuedAtMs: number;
   taskTitle: string;
   projectName: string | null;
+  /** Pending DailyPlan this reminder is confirming, if any. */
+  planId?: string;
 };
 
 function safeStorage(): Storage | null {
@@ -57,6 +59,9 @@ export function listQuietQueue(): QueuedQuietItem[] {
         queuedAtMs: typeof item.queuedAtMs === "number" ? item.queuedAtMs : item.deliverAtMs,
         taskTitle: typeof item.taskTitle === "string" ? item.taskTitle : "",
         projectName: typeof item.projectName === "string" ? item.projectName : null,
+        ...(typeof item.planId === "string" && item.planId.trim()
+          ? { planId: item.planId.trim() }
+          : {}),
       });
     }
     return out;
@@ -92,8 +97,8 @@ export function enqueueQuietDelivery(item: Omit<QueuedQuietItem, "id" | "queuedA
   queuedAtMs?: number;
 }): QueuedQuietItem[] {
   const headline = item.headline.trim();
-  const channelKey = item.channelKey.trim();
-  if (!headline || !channelKey) return listQuietQueue();
+  const channelKey = item.channelKey.trim() || "default";
+  if (!headline) return listQuietQueue();
 
   const existing = listQuietQueue();
   const norm = normalizeForDedup(headline);
@@ -111,6 +116,7 @@ export function enqueueQuietDelivery(item: Omit<QueuedQuietItem, "id" | "queuedA
     queuedAtMs,
     taskTitle: item.taskTitle.trim(),
     projectName: item.projectName,
+    ...(item.planId?.trim() ? { planId: item.planId.trim() } : {}),
   };
   const next = [...existing, entry].slice(-MAX_QUEUED_ITEMS);
   writeQuietQueue(next);

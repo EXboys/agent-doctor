@@ -1335,6 +1335,12 @@ function bootChatTail(): void {
         finishChannel(job.id, "", true, job.chat);
         return;
       }
+      if (finalized.decision.action === "queue_quiet") {
+        teamupsChannelNote(job.id, "proactive delivery queued for morning");
+        finishChannel(job.id, "", true, job.chat);
+        refreshProactiveSurfaces();
+        return;
+      }
       if (finalized.channelText) {
         final = finalized.channelText;
       }

@@ -494,6 +494,14 @@ pub struct TeamupsProactiveProposal {
         skip_serializing_if = "String::is_empty"
     )]
     pub draft_check: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub category: String,
+    #[serde(
+        default,
+        rename = "targetPath",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub target_path: String,
     #[serde(default)]
     pub status: String,
     #[serde(default, rename = "decidedAt")]

@@ -3,6 +3,7 @@
  * quiet-hours deferral, and concise phone formatting.
  */
 
+import { resolveProposalCategory } from "./plan";
 import type {
   DailyPlan,
   DeliveryDecision,
@@ -167,11 +168,12 @@ export function formatPlanFallbackText(plan: DailyPlan): string {
   const prefix = formatPhonePrefix(plan.projectName, plan.computerName);
   const header = `${prefix}今日建议（${plan.date}）`;
   const lines = plan.proposals.map((item, idx) => {
+    const cat = resolveProposalCategory(item, true);
     const tag = item.permission === "write_with_backup" ? "（会改文件，先备份）" : "（只看，不改文件）";
     const reason = item.reason.trim() ? ` — ${item.reason.trim()}` : "";
-    return `${idx + 1}. ${item.title}${tag}${reason}`;
+    return `${idx + 1}. [${cat.label}] ${item.title}${tag}${reason}`;
   });
-  const footer = "回复数字开始做（例如「1」或「1 2」），今天不做可以回复「不用」或直接忽略。";
+  const footer = "看完后直接回数字就会开始，例如「1」或「1 2」。今天不做就回「不用了」，也可以先不管。";
   return [header, ...lines, "", footer].join("\n");
 }
 
@@ -208,7 +210,7 @@ export function decideDelivery(input: DecideDeliveryInput): DeliveryDecision {
     if (spec.notify.respectQuietHours && isWithinQuietHours(quietHours, now)) {
       return {
         action: "queue_quiet",
-        headline: outcome.headline || `今日建议（${outcome.plan.proposals.length} 条）`,
+        headline: fallbackText,
         deliverAtMs: nextQuietWindowEndMs(quietHours, now),
         channelKey,
       };
