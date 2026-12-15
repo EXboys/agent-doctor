@@ -21,6 +21,7 @@ import {
   SESSIONS_PREVIEW_COUNT,
   shouldUseProjectSidebar,
   sidebarGroupKey,
+  sessionListFooter,
   sidebarSessionRank,
   visibleSessionsForGroup,
 } from "./session-sidebar";
@@ -698,29 +699,33 @@ export function createSessionsController(deps: SessionsDeps) {
         for (const session of visible) {
           list.appendChild(renderSessionRow(session, "compact"));
         }
-        if (hiddenCount > 0) {
-          const more = document.createElement("button");
-          more.type = "button";
-          more.className = "chat-session-group-more";
-          more.textContent = t("chat.sessionShowMore");
-          more.addEventListener("click", () => {
-            expandedSessionLists.set(key, shown + SESSIONS_MORE_STEP);
-            renderSessionList();
-          });
-          list.append(more);
-        } else if (
-          group.sessions.length > SESSIONS_PREVIEW_COUNT &&
-          shown > SESSIONS_PREVIEW_COUNT
-        ) {
-          const less = document.createElement("button");
-          less.type = "button";
-          less.className = "chat-session-group-more";
-          less.textContent = t("chat.sessionShowLess");
-          less.addEventListener("click", () => {
-            expandedSessionLists.delete(key);
-            renderSessionList();
-          });
-          list.append(less);
+        const footer = sessionListFooter(group.sessions.length, shown);
+        if (footer !== "none") {
+          const row = document.createElement("div");
+          row.className = "chat-session-group-more-row";
+          if (footer === "more" || footer === "both") {
+            const more = document.createElement("button");
+            more.type = "button";
+            more.className = "chat-session-group-more";
+            more.textContent = t("chat.sessionShowMore");
+            more.addEventListener("click", () => {
+              expandedSessionLists.set(key, shown + SESSIONS_MORE_STEP);
+              renderSessionList();
+            });
+            row.append(more);
+          }
+          if (footer === "less" || footer === "both") {
+            const less = document.createElement("button");
+            less.type = "button";
+            less.className = "chat-session-group-more";
+            less.textContent = t("chat.sessionShowLess");
+            less.addEventListener("click", () => {
+              expandedSessionLists.delete(key);
+              renderSessionList();
+            });
+            row.append(less);
+          }
+          list.append(row);
         }
         block.append(list);
       }

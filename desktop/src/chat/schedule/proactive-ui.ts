@@ -172,7 +172,9 @@ export function planCardDeps(): PlanCardDeps {
 }
 
 
-export function paintHint(hint: HTMLElement | null, kind: "count" | "text" | "dot" | "", text: string): void {
+export type ScheduleHintKind = "count" | "busy" | "waiting" | "dot" | "";
+
+export function paintHint(hint: HTMLElement | null, kind: ScheduleHintKind, text: string): void {
   if (!hint) return;
   if (!kind) {
     hint.hidden = true;
@@ -182,7 +184,7 @@ export function paintHint(hint: HTMLElement | null, kind: "count" | "text" | "do
   }
   hint.hidden = false;
   hint.dataset.kind = kind;
-  hint.textContent = text;
+  hint.textContent = kind === "count" ? text : "";
 }
 
 
@@ -232,38 +234,24 @@ export function paintScheduleHint(): void {
   const waiting = dailyPlanWaitingChoice();
   const active = count > 0 || scheduleState.planAskBusy || waiting;
   let label = t("chat.schedule");
-  let kind: "count" | "text" | "dot" | "" = "";
+  let kind: ScheduleHintKind = "";
   let text = "";
   if (count > 0) {
     kind = "count";
     text = String(count);
     label = t("chat.proactivePlanNavReady", { count: String(count) });
   } else if (waiting) {
-    kind = "text";
-    text = t("chat.proactivePlanNavChoice");
+    kind = "waiting";
     label = t("chat.proactivePlanAskWaitingChoice");
   } else if (scheduleState.planAskBusy) {
-    kind = "text";
-    text = t("chat.proactivePlanNavLooking");
+    kind = "busy";
     label = t("chat.proactivePlanAsking");
   }
   if (button) {
     button.classList.toggle("has-plan", active);
-    // Words such as 「正在看」 do not fit beside 「计划」 in this tab.
-    // A dot stays on the tab; the words sit on their own line underneath.
-    paintHint(
-      button.querySelector<HTMLElement>(".chat-schedule-hint"),
-      kind === "text" ? "dot" : kind,
-      kind === "text" ? "" : text,
-    );
+    paintHint(button.querySelector<HTMLElement>(".chat-schedule-hint"), kind, text);
     button.title = label;
     button.setAttribute("aria-label", label);
-  }
-  const status = document.querySelector<HTMLElement>("#chat-plan-status");
-  if (status) {
-    const showWords = kind === "text" && text.trim().length > 0;
-    status.hidden = !showWords;
-    status.textContent = showWords ? text : "";
   }
   const collapsed = document.querySelector("#chat-shell")?.classList.contains("is-side-collapsed") ?? false;
   document.querySelectorAll<HTMLButtonElement>(".chat-side-expand").forEach((expand) => {
@@ -280,7 +268,7 @@ export function paintScheduleHint(): void {
       hint.setAttribute("aria-hidden", "true");
       expand.append(hint);
     }
-    paintHint(hint, count > 0 ? "count" : "dot", count > 0 ? String(count) : "");
+    paintHint(hint, kind || "dot", text);
   });
   paintProactiveToast(pending, count);
 }

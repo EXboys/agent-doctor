@@ -89,6 +89,24 @@ export function visibleSessionsForGroup(
   };
 }
 
+/** Which list controls to show under one project. */
+export type SessionListFooter = "more" | "less" | "both" | "none";
+
+/**
+ * Default view only offers expand. Once the list has grown past that and
+ * sessions remain hidden, expand and collapse sit together. Collapse alone
+ * appears after every session is visible.
+ */
+export function sessionListFooter(total: number, shown: number): SessionListFooter {
+  const limit = Math.max(SESSIONS_PREVIEW_COUNT, shown);
+  const hidden = total > limit;
+  const expanded = limit > SESSIONS_PREVIEW_COUNT && total > SESSIONS_PREVIEW_COUNT;
+  if (hidden && expanded) return "both";
+  if (hidden) return "more";
+  if (expanded) return "less";
+  return "none";
+}
+
 /** Folder groups once the app has registered projects (incl. default agent-doctor). */
 export function shouldUseProjectSidebar(workspaceCount: number): boolean {
   return workspaceCount > 0;

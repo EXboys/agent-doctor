@@ -624,6 +624,16 @@ body.chat-project-dragging .chat-session-group-drag-handle {
   padding-right: 26px;
 }
 
+.chat-session-group-more-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.chat-session-group-more-row .chat-session-group-more {
+  width: auto;
+}
+
 .chat-session-group-more {
   display: flex;
   align-items: center;
@@ -639,13 +649,6 @@ body.chat-project-dragging .chat-session-group-drag-handle {
   font-size: 12.5px;
   cursor: pointer;
   text-align: left;
-  border-radius: 8px;
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-
-.chat-session-group-more:hover {
-  color: var(--text);
-  background: var(--fill);
 }
 
 .chat-session.is-compact .chat-session-main {

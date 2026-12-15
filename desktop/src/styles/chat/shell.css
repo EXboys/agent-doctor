@@ -321,7 +321,7 @@ html[data-theme="dark"] .chat-workspace-mode-btn.chat-schedule-open.is-on {
 }
 
 .chat-workspace-mode-btn .chat-schedule-hint {
-  margin-left: 1px;
+  margin-left: 2px;
   min-width: 16px;
   height: 16px;
   padding: 0 4.5px;
@@ -331,21 +331,10 @@ html[data-theme="dark"] .chat-workspace-mode-btn.chat-schedule-open.is-on {
   white-space: nowrap;
 }
 
-.chat-workspace-modes:has(+ .chat-plan-status:not([hidden])) {
-  margin-bottom: 2px;
-}
-
-.chat-plan-status {
-  margin: 0 4px 8px;
-  text-align: right;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--accent);
-}
-
-.chat-plan-status[hidden] {
-  display: none !important;
+.chat-workspace-mode-btn .chat-schedule-hint[data-kind="busy"],
+.chat-workspace-mode-btn .chat-schedule-hint[data-kind="waiting"],
+.chat-workspace-mode-btn .chat-schedule-hint[data-kind="dot"] {
+  padding: 0;
 }
 
 .chat-res-tabs {
