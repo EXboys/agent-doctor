@@ -14,6 +14,7 @@ import { withCatalogInstallState } from "./resources-agents";
 import { canInstallMallItem, filteredMallItems, installMallItem, isMallToolItem, openMallPurchase, renderMallAccount, startMallLogin } from "./resources-mall";
 import { unmountSyncedSkills, mountSyncedSkills, listSkillsInventory, skillMountRuntimeIds as fetchSkillMountRuntimeIds } from "./ipc";
 import { openSkillDetail, refreshOpenSkillDetail } from "./resources-skill-detail";
+import { paintSkillIcon } from "./skill-icon";
 
 export function agentChipLabel(runtime: string): string {
   return runtimeLabel(runtime);
@@ -715,7 +716,7 @@ export function appendUnifiedSkillRow(parent: HTMLElement, entry: UnifiedSkillEn
   icon.classList.add(
     entry.iconKind === "pack" ? "is-pack" : entry.iconKind === "mcp" ? "is-mcp" : "is-skill",
   );
-  icon.textContent = (entry.name.trim().charAt(0) || "?").toUpperCase();
+  paintSkillIcon(icon, { category: entry.category, kind: entry.iconKind });
 
   const body = document.createElement("div");
   body.className = "res-catalog-body";

@@ -11,6 +11,7 @@ import {
   entryFromLocalSkill,
   mallItemPriceMeta,
 } from "./resources-skills";
+import { paintSkillIcon } from "./skill-icon";
 import { paintVideoKeyForm } from "./video-key";
 
 const detailEl = document.querySelector<HTMLElement>("#skill-detail");
@@ -153,7 +154,7 @@ function paintDetail(): void {
     iconEl.classList.add(
       entry.iconKind === "pack" ? "is-pack" : entry.iconKind === "mcp" ? "is-mcp" : "is-skill",
     );
-    iconEl.textContent = (entry.name.trim().charAt(0) || "?").toUpperCase();
+    paintSkillIcon(iconEl, { category: entry.category, kind: entry.iconKind });
   }
 
   nameEl.textContent = entry.name;
