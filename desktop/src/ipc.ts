@@ -236,6 +236,10 @@ export function skillRemove(args: {
   return invoke("skill_remove_command", args);
 }
 
+export function readSkillDoc(installedPath: string): Promise<string> {
+  return invoke("read_skill_doc_command", { installedPath });
+}
+
 export type ProjectSubagent = {
   id: string;
   name: string;

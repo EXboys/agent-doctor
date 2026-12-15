@@ -428,6 +428,7 @@ mallLogoutEl.addEventListener("click", () => {
 });
 
 searchEl.addEventListener("input", () => {
+  if (resourcesState.openSkillKey) closeSkillDetail();
   resourcesState.resourceQuery = searchEl.value.trim().toLowerCase();
   maybeJumpToSearchHits();
   renderSkillsList();

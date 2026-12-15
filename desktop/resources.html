@@ -108,11 +108,47 @@
         </section>
         <section class="resources-panel is-active" id="panel-skills" data-section-panel="skills">
           <section id="skill-detail" class="skill-detail" hidden>
-            <button id="skill-detail-back" type="button" class="btn-ghost btn-compact" data-i18n="resources.skillBack">返回</button>
-            <h2 id="skill-detail-name" class="skill-detail-name"></h2>
-            <p id="skill-detail-desc" class="skill-detail-desc"></p>
-            <p id="skill-detail-agents" class="section-footnote"></p>
-            <div id="skill-detail-video-block" class="skill-detail-video">
+            <div class="skill-detail-nav">
+              <button id="skill-detail-back" type="button" class="btn-ghost btn-compact skill-detail-back">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true">
+                  <path d="M15 6l-6 6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span data-i18n="resources.skillBack">返回技能列表</span>
+              </button>
+            </div>
+
+            <header class="skill-detail-hero">
+              <div id="skill-detail-icon" class="res-catalog-icon is-skill skill-detail-icon" aria-hidden="true"></div>
+              <div class="skill-detail-hero-main">
+                <div class="skill-detail-title-row">
+                  <h2 id="skill-detail-name" class="skill-detail-name"></h2>
+                  <span id="skill-detail-badge" class="res-catalog-badge"></span>
+                  <span id="skill-detail-version" class="skill-detail-version" hidden></span>
+                </div>
+                <p id="skill-detail-sub" class="skill-detail-sub" hidden></p>
+                <p id="skill-detail-desc" class="skill-detail-desc"></p>
+                <div id="skill-detail-meta" class="skill-detail-meta" hidden></div>
+              </div>
+              <div id="skill-detail-actions" class="skill-detail-actions"></div>
+            </header>
+
+            <section id="skill-detail-ask-block" class="skill-detail-card skill-detail-ask" hidden>
+              <div class="skill-detail-card-head">
+                <h3 data-i18n="resources.detailAskTitle">这样问就能用</h3>
+                <button id="skill-detail-ask-copy" type="button" class="btn-secondary btn-compact" data-i18n="resources.detailAskCopy">复制这句话</button>
+              </div>
+              <p id="skill-detail-ask-text" class="skill-detail-ask-bubble"></p>
+            </section>
+
+            <section id="skill-detail-agents-block" class="skill-detail-card" hidden>
+              <div class="skill-detail-card-head">
+                <h3 data-i18n="resources.detailAgentsTitle">可用 Agent</h3>
+                <span id="skill-detail-agents" class="skill-detail-agents-summary"></span>
+              </div>
+              <div id="skill-detail-agents-chips"></div>
+            </section>
+
+            <section id="skill-detail-video-block" class="skill-detail-card skill-detail-video" hidden>
               <div class="section-label provider-kind-toolbar video-key-head">
                 <span class="video-key-mark" aria-hidden="true">
                   <svg viewBox="0 0 24 24" width="14" height="14" fill="none">
@@ -123,7 +159,14 @@
                 <h3 data-i18n="resources.videoTitle">做视频</h3>
               </div>
               <div id="skill-detail-video"></div>
-            </div>
+            </section>
+
+            <section id="skill-detail-doc-block" class="skill-detail-card skill-detail-doc" hidden>
+              <div class="skill-detail-card-head">
+                <h3 data-i18n="resources.detailDocTitle">技能说明</h3>
+              </div>
+              <div id="skill-detail-doc" class="skill-detail-prose"></div>
+            </section>
           </section>
           <div id="resources-list" class="res-catalog-list" aria-live="polite"></div>
           <p id="resources-empty" class="section-hint" hidden data-i18n="resources.emptySkills">还没有技能</p>

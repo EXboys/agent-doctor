@@ -1214,6 +1214,7 @@ pub fn run() {
             knowledge_import_command,
             skill_install_command,
             skill_remove_command,
+            read_skill_doc_command,
             list_project_subagents_command,
             save_project_subagent_command,
             delete_project_subagent_command,

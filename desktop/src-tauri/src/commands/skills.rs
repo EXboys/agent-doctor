@@ -56,6 +56,27 @@ pub async fn skill_remove_command(
     .map_err(|_| "删除被打断了，请再试一次。".to_string())?
 }
 
+const MAX_SKILL_DOC_BYTES: u64 = 256 * 1024;
+
+#[tauri::command]
+pub async fn read_skill_doc_command(installed_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = PathBuf::from(installed_path.trim());
+        let doc = dir.join("SKILL.md");
+        if !doc.is_file() {
+            return Ok(String::new());
+        }
+        let file = File::open(&doc).map_err(|err| err.to_string())?;
+        let mut buf = Vec::new();
+        file.take(MAX_SKILL_DOC_BYTES)
+            .read_to_end(&mut buf)
+            .map_err(|err| err.to_string())?;
+        Ok(String::from_utf8_lossy(&buf).into_owned())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
 fn install(
     scope: String,
     project_name: Option<String>,
