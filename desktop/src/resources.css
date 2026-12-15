@@ -1034,7 +1034,8 @@ html[data-os="windows"] .resources-section-tab {
   display: none;
 }
 
-.skill-detail-video h3 {
-  margin: 8px 0 4px;
-  font-size: 0.95rem;
+.skill-detail-video {
+  align-self: stretch;
+  width: 100%;
+  margin-top: 8px;
 }

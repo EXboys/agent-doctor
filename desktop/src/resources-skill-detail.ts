@@ -11,7 +11,6 @@ const descEl = document.querySelector<HTMLElement>("#skill-detail-desc");
 const agentsEl = document.querySelector<HTMLElement>("#skill-detail-agents");
 const videoBlockEl = document.querySelector<HTMLElement>("#skill-detail-video-block");
 const videoEl = document.querySelector<HTMLElement>("#skill-detail-video");
-const videoLeadEl = document.querySelector<HTMLElement>("#skill-detail-video-lead");
 
 let openEntry: UnifiedSkillEntry | null = null;
 
@@ -48,7 +47,7 @@ export function refreshOpenSkillDetail(): void {
 
 function paintDetail(): void {
   const entry = openEntry;
-  if (!entry || !nameEl || !descEl || !agentsEl || !videoEl || !videoLeadEl || !videoBlockEl) return;
+  if (!entry || !nameEl || !descEl || !agentsEl || !videoEl || !videoBlockEl) return;
   nameEl.textContent = entry.name;
   descEl.textContent = entry.description;
   descEl.hidden = !entry.description;
@@ -72,8 +71,7 @@ function paintDetail(): void {
   const needsVideo = Boolean(skill?.needs_video);
   videoBlockEl.hidden = !needsVideo;
   if (needsVideo) {
-    videoLeadEl.textContent = t("resources.videoLead");
-    void paintVideoKeyForm(videoEl, { goProvider: true });
+    void paintVideoKeyForm(videoEl, {});
   } else {
     videoEl.replaceChildren();
   }

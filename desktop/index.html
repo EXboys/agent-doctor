@@ -194,8 +194,15 @@
                 <div id="personal-connected" class="evotown-connected" hidden></div>
                 <ul id="personal-list" class="provider-list" aria-live="polite"></ul>
                 <section id="video-key-card" class="video-key-card" aria-labelledby="video-key-title">
-                  <h3 id="video-key-title" data-i18n="resources.videoTitle">做视频</h3>
-                  <p class="section-sub" data-i18n="resources.videoProviderHint">通义千问的钥匙给 HappyWan 用，火山方舟的钥匙给 Seedance 用。要换钥匙，改上面对应的服务商。</p>
+                  <div class="section-label provider-kind-toolbar video-key-head">
+                    <span class="video-key-mark" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" width="14" height="14" fill="none">
+                        <rect x="3" y="5" width="18" height="14" rx="3" stroke="currentColor" stroke-width="1.8"/>
+                        <path d="M10.2 9.2v5.6l4.8-2.8-4.8-2.8z" fill="currentColor"/>
+                      </svg>
+                    </span>
+                    <h3 id="video-key-title" data-i18n="resources.videoTitle">做视频</h3>
+                  </div>
                   <div id="video-key-body"></div>
                 </section>
               </div>
@@ -382,7 +389,7 @@
                   <span class="field-label" data-i18n="personal.apiKey">API Key</span>
                   <input id="personal-key" class="field-input" type="password" placeholder="sk-…" autocomplete="off" />
                 </label>
-                <label class="field-row field-row-inline">
+                <label class="field-row field-row-inline" id="personal-model-row">
                   <span class="field-label" data-i18n="personal.model">模型</span>
                   <select id="personal-model-select" class="field-input field-select"></select>
                   <input id="personal-model" class="field-input" type="text" list="personal-model-suggestions" placeholder="deepseek-flash" hidden />
@@ -417,6 +424,69 @@
                 </div>
               </form>
               <p id="personal-hint" class="wiring-result" role="status" aria-live="polite" hidden></p>
+            </div>
+
+            <div id="video-form-view" hidden>
+              <div class="section-label">
+                <button id="video-form-back" type="button" class="btn-ghost btn-compact" data-i18n="personal.back">返回</button>
+                <h2 data-i18n="resources.videoTitle">做视频</h2>
+              </div>
+              <form id="video-form" class="video-form" autocomplete="off">
+                <div class="video-vendor-grid" role="listbox" aria-label="做视频">
+                  <button type="button" class="video-vendor-card is-active" data-video-vendor="happywan" aria-selected="true">
+                    <span class="video-vendor-top">
+                      <span class="video-vendor-icon"><span class="provider-avatar" data-video-icon="qwen" aria-hidden="true"></span></span>
+                      <span class="video-vendor-check" aria-hidden="true"></span>
+                    </span>
+                    <span class="video-vendor-meta">
+                      <span class="video-vendor-name" data-i18n="resources.videoHappyWanName">HappyWan</span>
+                      <span class="video-vendor-sub" data-video-note="happywan">官网或百炼</span>
+                    </span>
+                  </button>
+                  <button type="button" class="video-vendor-card" data-video-vendor="seedance" aria-selected="false">
+                    <span class="video-vendor-top">
+                      <span class="video-vendor-icon"><span class="provider-avatar" data-video-icon="volcengine" aria-hidden="true"></span></span>
+                      <span class="video-vendor-check" aria-hidden="true"></span>
+                    </span>
+                    <span class="video-vendor-meta">
+                      <span class="video-vendor-name" data-i18n="resources.videoSeedanceName">Seedance</span>
+                      <span class="video-vendor-sub" data-video-note="seedance">官网或火山方舟</span>
+                    </span>
+                  </button>
+                </div>
+
+                <div class="video-field">
+                  <div class="video-field-head">
+                    <label class="field-label" for="video-form-key" data-i18n="personal.apiKey">API Key</label>
+                    <span id="video-form-status" class="video-saved-pill" hidden></span>
+                  </div>
+                  <input id="video-form-key" class="field-input video-field-input" type="password" autocomplete="off" data-i18n-placeholder="resources.videoPasteHappyWan" placeholder="贴 HappyWan 密钥" />
+                </div>
+
+                <div id="video-form-speed" class="video-field">
+                  <span class="field-label" data-i18n="resources.videoSpeed">速度</span>
+                  <div class="video-speed-track" role="group">
+                    <button type="button" class="video-speed-seg is-on" data-video-speed="happywan" aria-pressed="true" data-i18n="resources.videoSpeedStandard">标准</button>
+                    <button type="button" class="video-speed-seg" data-video-speed="happywan-prime" aria-pressed="false" data-i18n="resources.videoSpeedFast">更快</button>
+                  </div>
+                </div>
+
+                <details class="remote-add personal-advanced" id="video-form-advanced">
+                  <summary data-i18n="personal.advanced">高级</summary>
+                  <label class="video-field" for="video-form-url">
+                    <span class="field-label" data-i18n="personal.url">地址</span>
+                    <input id="video-form-url" class="field-input video-field-input" type="url" autocomplete="off" placeholder="https://…" />
+                  </label>
+                </details>
+
+                <p class="video-form-note" data-i18n="resources.videoFormHint">保存后，写代码还是用现在的服务商。</p>
+
+                <div class="video-form-actions">
+                  <button id="video-form-verify" type="button" class="btn-secondary" data-i18n="personal.verify">验证</button>
+                  <button id="video-form-save" type="submit" class="btn-primary" data-i18n="personal.save">保存</button>
+                </div>
+              </form>
+              <p id="video-form-hint" class="wiring-result" role="status" aria-live="polite" hidden></p>
             </div>
 
             <div id="personal-usage-view" hidden>

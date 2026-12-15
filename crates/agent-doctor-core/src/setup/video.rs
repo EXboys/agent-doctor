@@ -1,4 +1,5 @@
-//! One saved choice for video: reuse a Qwen key (HappyWan) or a Volcengine key (Seedance).
+//! One saved choice for video: a Bailian key (HappyWan) or a Volcengine key (Seedance).
+//! A coding-plan address stays for writing code, so both can be set at once.
 //! The key stays on that provider. This module only remembers which one, and whether it verified.
 
 use anyhow::{Context, Result};
@@ -158,13 +159,21 @@ pub fn verify_video_key_in(store: &SettingsStore) -> Result<VideoConfigDocument>
 
 pub fn video_vendor_for_url(url: &str) -> Option<&'static str> {
     let url = url.trim().to_ascii_lowercase();
-    if url.contains("dashscope.aliyuncs.com")
+    // Coding-plan hosts are for writing code. Video uses its own key.
+    if url.contains("coding.dashscope.")
+        || url.contains("coding-intl.dashscope.")
+        || url.contains("/api/coding")
+    {
+        return None;
+    }
+    if url.contains("happywan")
+        || url.contains("dashscope.aliyuncs.com")
         || url.contains("dashscope-intl.")
         || url.contains("dashscope-us.")
     {
         return Some("happywan");
     }
-    if url.contains("volces.com") || url.contains("volcengine.com") {
+    if url.contains("seedance") || url.contains("volces.com") || url.contains("volcengine.com") {
         return Some("seedance");
     }
     None
@@ -197,7 +206,24 @@ pub fn skill_markdown_needs_video(raw: &str) -> bool {
 }
 
 fn video_vendor_for_provider(record: &PersonalProviderRecord) -> Option<&'static str> {
-    video_vendor_for_url(&record.url)
+    if let Some(vendor) = video_vendor_for_url(&record.url) {
+        return Some(vendor);
+    }
+    let url = record.url.trim().to_ascii_lowercase();
+    if url.contains("coding.dashscope.")
+        || url.contains("coding-intl.dashscope.")
+        || url.contains("/api/coding")
+    {
+        return None;
+    }
+    let name = record.name.trim();
+    if name.eq_ignore_ascii_case("happywan") {
+        return Some("happywan");
+    }
+    if name.eq_ignore_ascii_case("seedance") {
+        return Some("seedance");
+    }
+    None
 }
 
 fn provider_has_key(store: &SettingsStore, provider_id: &str) -> bool {
@@ -428,5 +454,45 @@ mod tests {
             Some("seedance")
         );
         assert_eq!(video_vendor_for_url("https://api.deepseek.com/v1"), None);
+        assert_eq!(
+            video_vendor_for_url("https://coding.dashscope.aliyuncs.com/v1"),
+            None
+        );
+        assert_eq!(
+            video_vendor_for_url("https://ark.cn-beijing.volces.com/api/coding/v3"),
+            None
+        );
+    }
+
+    #[test]
+    fn qwen_coding_stays_for_code_while_seedance_is_the_video_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store_at(dir.path());
+        provider(
+            &store,
+            "qwen-coding",
+            "通义千问",
+            "https://coding.dashscope.aliyuncs.com/v1",
+            "sk-coding-1234",
+        );
+        provider(
+            &store,
+            "ark",
+            "火山方舟",
+            "https://ark.cn-beijing.volces.com/api/v3",
+            "ark-key-9876",
+        );
+
+        let doc = video_config_from_store(&store).unwrap();
+        assert_eq!(
+            doc.choices
+                .iter()
+                .map(|choice| choice.provider_id.as_str())
+                .collect::<Vec<_>>(),
+            ["ark"]
+        );
+        let picked = select_video_provider_in(&store, "ark").unwrap();
+        assert_eq!(picked.vendor.as_deref(), Some("seedance"));
+        assert!(select_video_provider_in(&store, "qwen-coding").is_err());
     }
 }

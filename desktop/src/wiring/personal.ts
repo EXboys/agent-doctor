@@ -17,6 +17,7 @@ import type {
   NativeAccountSwitch,
   ProviderProtocol,
   TeamupsAccountStatus,
+  VideoConfigDocument,
 } from "../types";
 import type { PresetsApi } from "./presets";
 import {
@@ -31,12 +32,21 @@ import {
   signOutTeamups,
   startTeamupsLogin,
   teamupsAccountStatus,
+  getVideoConfig,
+  selectVideoProvider,
+  setVideoModel,
   upsertPersonalProvider as upsertPersonalProviderCommand,
   useCurrentService,
   useNativeSubscription,
   verifyPersonalProvider as verifyPersonalProviderCommand,
+  verifyVideoKey,
 } from "../ipc";
-import { paintVideoKeyForm } from "../video-key";
+import {
+  isCodingPlanUrl,
+  paintVideoKeyForm,
+  videoProviderDraft,
+  videoProviderMatches,
+} from "../video-key";
 import {
   formatOfficialTokens,
   OFFICIAL_PROVIDER_ID,
@@ -48,6 +58,15 @@ import {
 const personalSectionEl = document.querySelector<HTMLElement>("#personal-section")!;
 const personalListViewEl = document.querySelector<HTMLElement>("#personal-list-view")!;
 const personalFormViewEl = document.querySelector<HTMLElement>("#personal-form-view")!;
+const videoFormViewEl = document.querySelector<HTMLElement>("#video-form-view")!;
+const videoFormEl = document.querySelector<HTMLFormElement>("#video-form")!;
+const videoKeyEl = document.querySelector<HTMLInputElement>("#video-form-key")!;
+const videoUrlEl = document.querySelector<HTMLInputElement>("#video-form-url")!;
+const videoAdvancedEl = document.querySelector<HTMLDetailsElement>("#video-form-advanced");
+const videoHintEl = document.querySelector<HTMLElement>("#video-form-hint")!;
+const videoSaveEl = document.querySelector<HTMLButtonElement>("#video-form-save")!;
+const videoVerifyEl = document.querySelector<HTMLButtonElement>("#video-form-verify")!;
+const videoBackEl = document.querySelector<HTMLButtonElement>("#video-form-back")!;
 const personalUsageViewEl = document.querySelector<HTMLElement>("#personal-usage-view");
 const personalStatusEl = document.querySelector<HTMLElement>("#personal-status")!;
 const personalConnectedEl = document.querySelector<HTMLElement>("#personal-connected")!;
@@ -148,7 +167,12 @@ export function createPersonalController(deps: PersonalDeps) {
 
   function renderPersonalProviderList(doc: PersonalProvidersDocument) {
     const videoBody = document.querySelector<HTMLElement>("#video-key-body");
-    if (videoBody) void paintVideoKeyForm(videoBody, { goProvider: false });
+    if (videoBody) {
+      void paintVideoKeyForm(videoBody, {
+        onSaved: () => void loadPersonalProviderList(),
+        onEdit: (vendor, providerId) => openVideoProviderForm(vendor, providerId),
+      });
+    }
     personalListEl.innerHTML = "";
     const providers = providersForDisplay(doc);
     const officialSaved = doc.providers.some((item) => item.id === OFFICIAL_PROVIDER_ID);
@@ -769,12 +793,14 @@ export function createPersonalController(deps: PersonalDeps) {
   function showPersonalListView() {
     personalListViewEl.hidden = false;
     personalFormViewEl.hidden = true;
+    videoFormViewEl.hidden = true;
     if (personalUsageViewEl) personalUsageViewEl.hidden = true;
   }
 
   function showPersonalFormView(mode: "add" | "edit") {
     personalListViewEl.hidden = true;
     personalFormViewEl.hidden = false;
+    videoFormViewEl.hidden = true;
     if (personalUsageViewEl) personalUsageViewEl.hidden = true;
     personalFormTitleEl.textContent =
       mode === "edit" ? t("personal.formEdit") : t("personal.formAdd");
@@ -810,6 +836,216 @@ export function createPersonalController(deps: PersonalDeps) {
     personalProtocolEl.value = "openai";
     personalKeyEl.placeholder = "sk-…";
     presets.applyProviderPreset("deepseek");
+  }
+
+  let videoDraftVendor: "happywan" | "seedance" = "happywan";
+  let videoDraftId: string | null = null;
+  let videoDraftModel: "happywan" | "happywan-prime" = "happywan";
+  let videoFormDoc: VideoConfigDocument | null = null;
+
+  function dedicatedVideoProvider(vendor: "happywan" | "seedance", providerId: string | null) {
+    if (!providerId) return undefined;
+    const item = appState.personalProvidersDoc?.providers.find((provider) => provider.id === providerId);
+    if (!item || item.active || isCodingPlanUrl(item.url) || !videoProviderMatches(item.url, vendor, item.name)) {
+      return undefined;
+    }
+    return item;
+  }
+
+  function paintVideoChoiceIcons() {
+    videoFormViewEl.querySelectorAll<HTMLElement>("[data-video-icon]").forEach((el) => {
+      if (el.dataset.brand) return;
+      const preset = el.dataset.videoIcon ?? "";
+      if (!setProviderBrandIcon(el, preset)) return;
+      let html = el.innerHTML;
+      for (const match of html.matchAll(/\bid="([^"]+)"/g)) {
+        const id = match[1];
+        const next = `${id}-form-${preset}`;
+        html = html.split(`id="${id}"`).join(`id="${next}"`).split(`url(#${id})`).join(`url(#${next})`);
+      }
+      el.innerHTML = html;
+    });
+  }
+
+  function markVideoVendor(vendor: "happywan" | "seedance") {
+    videoFormViewEl.querySelectorAll<HTMLButtonElement>("[data-video-vendor]").forEach((button) => {
+      const on = button.dataset.videoVendor === vendor;
+      button.classList.toggle("is-active", on);
+      button.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    videoFormViewEl.querySelectorAll<HTMLElement>("[data-video-note]").forEach((note) => {
+      const id = note.dataset.videoNote ?? "";
+      const source = id === "seedance" ? t("resources.videoSeedanceSource") : t("resources.videoHappyWanSource");
+      const choice = videoFormDoc?.choices.find((item) => item.vendor === id);
+      note.textContent = choice?.api_key_hint ? `${source} · ${choice.api_key_hint}` : source;
+    });
+    const speed = document.getElementById("video-form-speed");
+    if (speed) speed.hidden = vendor !== "happywan";
+    videoFormViewEl.querySelectorAll<HTMLButtonElement>("[data-video-speed]").forEach((button) => {
+      const on = button.dataset.videoSpeed === videoDraftModel;
+      button.classList.toggle("is-on", on);
+      button.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    const existing = dedicatedVideoProvider(vendor, videoDraftId);
+    const draft = videoProviderDraft(vendor);
+    videoUrlEl.placeholder = draft.url;
+    if (!videoUrlEl.value.trim()) videoUrlEl.value = existing?.url || draft.url;
+    videoKeyEl.placeholder = existing
+      ? t("personal.keyKeepHint")
+      : vendor === "seedance"
+        ? t("resources.videoPasteSeedance")
+        : t("resources.videoPasteHappyWan");
+    const status = document.getElementById("video-form-status");
+    if (status) {
+      const hint = existing?.api_key_hint ?? "";
+      status.hidden = hint.length === 0;
+      status.textContent = hint ? t("resources.videoSavedLine", { hint }) : "";
+    }
+  }
+
+  function rememberVideoVendor(vendor: "happywan" | "seedance") {
+    videoDraftVendor = vendor;
+    const choice = videoFormDoc?.choices.find((item) => item.vendor === vendor);
+    const existing = dedicatedVideoProvider(vendor, choice?.provider_id ?? null);
+    videoDraftId = existing?.id ?? null;
+    videoKeyEl.value = "";
+    videoUrlEl.value = existing?.url || videoProviderDraft(vendor).url;
+    markVideoVendor(vendor);
+  }
+
+  async function loadVideoFormDoc() {
+    try {
+      videoFormDoc = await getVideoConfig();
+      videoDraftModel = videoFormDoc.model === "happywan-prime" ? "happywan-prime" : "happywan";
+      const choice = videoFormDoc.choices.find((item) => item.vendor === videoDraftVendor);
+      const existing = dedicatedVideoProvider(videoDraftVendor, choice?.provider_id ?? videoDraftId);
+      if (existing) videoDraftId = existing.id;
+    } catch {
+      videoFormDoc = null;
+    }
+    markVideoVendor(videoDraftVendor);
+  }
+
+  function setVideoHint(tone: "ok" | "error" | "busy" | "hide", message = "") {
+    videoHintEl.classList.remove("is-ok", "is-error", "is-busy", "is-info");
+    if (tone === "hide" || !message) {
+      videoHintEl.hidden = true;
+      videoHintEl.textContent = "";
+      return;
+    }
+    videoHintEl.hidden = false;
+    videoHintEl.textContent = message;
+    videoHintEl.classList.add(`is-${tone}`);
+  }
+
+  function openVideoProviderForm(vendor: "happywan" | "seedance", providerId: string | null) {
+    const existing = dedicatedVideoProvider(vendor, providerId);
+    videoDraftVendor = vendor;
+    videoDraftId = existing?.id ?? null;
+    videoKeyEl.value = "";
+    videoUrlEl.value = existing?.url || videoProviderDraft(vendor).url;
+    if (videoAdvancedEl) videoAdvancedEl.open = false;
+    paintVideoChoiceIcons();
+    markVideoVendor(vendor);
+    setVideoHint("hide");
+    void loadVideoFormDoc();
+    personalListViewEl.hidden = true;
+    personalFormViewEl.hidden = true;
+    videoFormViewEl.hidden = false;
+    if (personalUsageViewEl) personalUsageViewEl.hidden = true;
+    videoKeyEl.focus();
+  }
+
+  function setVideoBusy(busy: boolean) {
+    videoSaveEl.disabled = busy;
+    videoVerifyEl.disabled = busy;
+    videoBackEl.disabled = busy;
+  }
+
+  async function verifyVideoForm() {
+    const key = videoKeyEl.value.trim();
+    if (!key) {
+      setVideoHint("error", t("resources.videoNeedKey"));
+      videoKeyEl.focus();
+      return;
+    }
+    const draft = videoProviderDraft(videoDraftVendor);
+    const url = videoUrlEl.value.trim() || draft.url;
+    setVideoBusy(true);
+    setVideoHint("busy", t("personal.verifying"));
+    try {
+      const report = await verifyPersonalProviderCommand({
+        url,
+        key,
+        protocol: "openai",
+      });
+      if (report.ok && !report.resolved_url) {
+        setVideoHint("ok", t("personal.verifyOk"));
+      } else if (report.resolved_url) {
+        setVideoHint("error", t("resources.videoCodingKey"));
+      } else {
+        setVideoHint(
+          "error",
+          formatProviderFailure(report.message, {
+            statusCode: report.status_code,
+            regionsProbed: true,
+          }),
+        );
+      }
+    } catch (error) {
+      setVideoHint("error", withProviderFailure("personal.verifyFailed", error));
+    } finally {
+      setVideoBusy(false);
+    }
+  }
+
+  async function saveVideoForm() {
+    const draft = videoProviderDraft(videoDraftVendor);
+    const existing = dedicatedVideoProvider(videoDraftVendor, videoDraftId);
+    const key = videoKeyEl.value.trim();
+    if (!existing && !key) {
+      setVideoHint("error", t("resources.videoNeedKey"));
+      videoKeyEl.focus();
+      return;
+    }
+    setVideoBusy(true);
+    setVideoHint("busy", t("personal.saving"));
+    try {
+      const url = videoUrlEl.value.trim() || existing?.url || draft.url;
+      const doc = await upsertPersonalProviderCommand({
+        id: existing?.id ?? null,
+        name: existing?.name || draft.name,
+        url,
+        key,
+        model: existing?.model || draft.model,
+        protocol: existing?.protocol === "anthropic" ? "anthropic" : "openai",
+        activate: false,
+      });
+      const targetId =
+        existing?.id ??
+        doc.providers[doc.providers.length - 1]?.id;
+      if (!targetId) throw new Error("saved provider id missing");
+      await selectVideoProvider(targetId);
+      if (videoDraftVendor === "happywan") await setVideoModel(videoDraftModel);
+      const checked = await verifyVideoKey();
+      if (checked.status !== "ok" && !checked.verified) {
+        videoDraftId = targetId;
+        setVideoHint(
+          "error",
+          checked.status === "bad_key" ? t("resources.videoBadKey") : t("resources.videoUnreachable"),
+        );
+        await loadPersonalProviderList();
+        return;
+      }
+      videoKeyEl.value = "";
+      await loadPersonalProviderList();
+      setVideoHint("hide");
+      showPersonalListView();
+    } catch (error) {
+      setVideoHint("error", withProviderFailure("personal.applyFailed", error));
+    } finally {
+      setVideoBusy(false);
+    }
   }
 
   function fillPersonalForm(item: PersonalProviderListItem) {
@@ -979,11 +1215,12 @@ export function createPersonalController(deps: PersonalDeps) {
           protocol: values.protocol,
           activate: false,
         });
+        const savedText = t("personal.saveOk", { name: values.name });
         personalKeyEl.value = "";
         await loadPersonalProviderStatus();
         await deps.loadModeStatus();
         personalListHintEl.hidden = false;
-        personalListHintEl.textContent = t("personal.saveOk", { name: values.name });
+        personalListHintEl.textContent = savedText;
         resetPersonalForm();
         setPersonalHint("hide");
         showPersonalListView();
@@ -1059,6 +1296,40 @@ export function createPersonalController(deps: PersonalDeps) {
     personalFormEl.addEventListener("submit", (event) => {
       event.preventDefault();
       void upsertPersonalProvider(true);
+    });
+
+    videoBackEl.addEventListener("click", () => {
+      setVideoHint("hide");
+      showPersonalListView();
+    });
+
+    videoFormEl.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void saveVideoForm();
+    });
+
+    videoVerifyEl.addEventListener("click", () => {
+      void verifyVideoForm();
+    });
+
+    videoFormViewEl.addEventListener("click", (event) => {
+      const speed = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-video-speed]");
+      const nextSpeed = speed?.dataset.videoSpeed;
+      if (nextSpeed === "happywan" || nextSpeed === "happywan-prime") {
+        if (nextSpeed === videoDraftModel) return;
+        videoDraftModel = nextSpeed;
+        markVideoVendor(videoDraftVendor);
+        void setVideoModel(nextSpeed).catch(() => {
+          setVideoHint("error", t("resources.videoReadFailed"));
+        });
+        return;
+      }
+      const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-video-vendor]");
+      const vendor = button?.dataset.videoVendor;
+      if (vendor !== "happywan" && vendor !== "seedance") return;
+      if (vendor === videoDraftVendor) return;
+      rememberVideoVendor(vendor);
+      setVideoHint("hide");
     });
 
     personalSaveEl.addEventListener("click", () => {

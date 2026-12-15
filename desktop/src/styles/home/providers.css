@@ -263,6 +263,12 @@
   box-sizing: border-box;
 }
 
+#personal-model-row[hidden],
+.evotown-actions > button[hidden],
+.provider-picker-group[hidden] {
+  display: none !important;
+}
+
 .evotown-connected-line {
   margin: 0 0 4px;
   font-size: 0.74rem;
