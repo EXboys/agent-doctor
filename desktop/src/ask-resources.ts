@@ -11,6 +11,7 @@ import {
   SKILL_CATEGORY_ORDER,
   type SkillCategoryId,
 } from "./skill-categories";
+import { paintSkillIcon } from "./skill-icon";
 import { skillDisplayDesc, skillDisplayName } from "./skill-title-zh";
 import {
   loadSkillCategoryOverrides,
@@ -779,6 +780,7 @@ export class AskResourcesController {
         badge: t("chat.resBadgeSkill"),
         meta,
         tone: "skill",
+        category: skillCategory(skill, categoryOverrides),
         active: this.hasMention("skill", skill.skill_id),
         onClick: () =>
           this.toggleMention({
@@ -888,6 +890,7 @@ export class AskResourcesController {
       paintResourceEmpty(this.dom.mcpEmptyEl, t("chat.mcpEmpty"), "tool");
     }
 
+    const categoryOverrides = loadSkillCategoryOverrides();
     for (const skill of skills) {
       const card = skillCard(skill);
       const title = card.title;
@@ -901,6 +904,7 @@ export class AskResourcesController {
           badge: t("chat.resBadgeSkill"),
           meta,
           tone: "skill",
+          category: skillCategory(skill, categoryOverrides),
           active: this.hasMention("skill", skill.skill_id),
           onClick: () =>
             this.toggleMention({
@@ -950,6 +954,7 @@ export class AskResourcesController {
     badge: string;
     meta: string;
     tone: "skill" | "mcp" | "browser";
+    category?: SkillCategoryId;
     active: boolean;
     warn?: boolean;
     onClick: () => void;
@@ -975,8 +980,12 @@ export class AskResourcesController {
     const icon = document.createElement("span");
     icon.className = "chat-res-icon";
     icon.dataset.tone = opts.tone;
-    icon.textContent = (opts.title.trim().charAt(0) || "?").toUpperCase();
     icon.setAttribute("aria-hidden", "true");
+    if (opts.kind === "skill") {
+      paintSkillIcon(icon, { category: opts.category ?? "other", kind: "skill" });
+    } else {
+      icon.textContent = (opts.title.trim().charAt(0) || "?").toUpperCase();
+    }
 
     const body = document.createElement("span");
     body.className = "chat-res-body";

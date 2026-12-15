@@ -765,6 +765,22 @@ body.chat-skill-dragging .chat-res-grip {
   background: #d97706;
 }
 
+.chat-res-icon.has-glyph svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.chat-res-icon.has-glyph[data-skill-tone="web"] { background: linear-gradient(145deg, #60a5fa, #2563eb); }
+.chat-res-icon.has-glyph[data-skill-tone="data"] { background: linear-gradient(145deg, #34d399, #059669); }
+.chat-res-icon.has-glyph[data-skill-tone="docs"] { background: linear-gradient(145deg, #fbbf24, #d97706); }
+.chat-res-icon.has-glyph[data-skill-tone="office"] { background: linear-gradient(145deg, #a78bfa, #7c3aed); }
+.chat-res-icon.has-glyph[data-skill-tone="design"] { background: linear-gradient(145deg, #f472b6, #db2777); }
+.chat-res-icon.has-glyph[data-skill-tone="ops"] { background: linear-gradient(145deg, #2dd4bf, #0f766e); }
+.chat-res-icon.has-glyph[data-skill-tone="ai"] { background: linear-gradient(145deg, #818cf8, #4f46e5); }
+.chat-res-icon.has-glyph[data-skill-tone="dev"] { background: linear-gradient(145deg, #38bdf8, #0284c7); }
+.chat-res-icon.has-glyph[data-skill-tone="other"] { background: linear-gradient(145deg, #94a3b8, #64748b); }
+
 .chat-res-body {
   display: grid;
   gap: 3px;
