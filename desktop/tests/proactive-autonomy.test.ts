@@ -12,6 +12,7 @@ import {
   localDateStamp,
   recordAutonomyScan,
   remainingDailyScans,
+  workspaceWatchShouldScan,
 } from "../src/chat/proactive/autonomy";
 import { buildProactivePrompt } from "../src/chat/proactive/runner";
 import type { TaskSpec } from "../src/chat/proactive/types";
@@ -102,10 +103,10 @@ test("decideAutoTrigger fires daily_first_active once per day and workspace_chan
   assert.equal(first.shouldRun, true);
   if (first.shouldRun) assert.equal(first.trigger, "daily_first_active");
 
-  state.lastDailyDate = localDateStamp(now);
+  const afterDaily = recordAutonomyScan(state, "daily_first_active", now);
   const idle = decideAutoTrigger({
     config: cfg,
-    state,
+    state: afterDaily,
     now,
     hasPendingPlan: false,
     busy: false,
@@ -113,18 +114,32 @@ test("decideAutoTrigger fires daily_first_active once per day and workspace_chan
   });
   assert.equal(idle.shouldRun, false);
 
-  const wsHit = decideAutoTrigger({
+  const wsSoon = decideAutoTrigger({
     config: cfg,
-    state,
+    state: afterDaily,
     now,
     hasPendingPlan: false,
     busy: false,
     workspaceChanged: true,
   });
-  assert.equal(wsHit.shouldRun, true);
-  if (wsHit.shouldRun) assert.equal(wsHit.trigger, "workspace_changes");
+  assert.equal(wsSoon.shouldRun, false);
+  assert.equal(wsSoon.reason, "workspace_cooldown");
 
+  const later = new Date(now.getTime() + 91 * 60_000);
+  const wsLater = decideAutoTrigger({
+    config: cfg,
+    state: afterDaily,
+    now: later,
+    hasPendingPlan: false,
+    busy: false,
+    workspaceChanged: true,
+  });
+  assert.equal(wsLater.shouldRun, true);
+  if (wsLater.shouldRun) assert.equal(wsLater.trigger, "workspace_changes");
+
+  state.lastDailyDate = localDateStamp(now);
   state.lastWorkspaceTriggerMs = now.getTime() - 10 * 60_000;
+  state.lastTriggerAtMs = now.getTime() - 10 * 60_000;
   const cooling = decideAutoTrigger({
     config: cfg,
     state,
@@ -135,6 +150,12 @@ test("decideAutoTrigger fires daily_first_active once per day and workspace_chan
   });
   assert.equal(cooling.shouldRun, false);
   assert.equal(cooling.reason, "workspace_cooldown");
+});
+
+test("remembering the project for the first time does not start a scan", () => {
+  assert.equal(workspaceWatchShouldScan({ changed: true, reason: "first_run" }), false);
+  assert.equal(workspaceWatchShouldScan({ changed: false, reason: "unchanged" }), false);
+  assert.equal(workspaceWatchShouldScan({ changed: true, reason: "changed" }), true);
 });
 
 test("appendAutonomyCheck keeps one line for a repeated look and formats a plain sentence", () => {

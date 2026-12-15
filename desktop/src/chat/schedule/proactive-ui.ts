@@ -37,6 +37,7 @@ import {
   applyAutonomyPreset,
   buildAutonomyPrinciplesPrompt,
   decideAutoTrigger,
+  workspaceWatchShouldScan,
   defaultCharterForLocale,
   detectAutonomyPreset,
   formatAutonomyCheckSentence,
@@ -867,7 +868,7 @@ export async function evaluateAutonomyTriggers(): Promise<void> {
         kind: "git_diff",
         workspacePath: wsPath,
       }).catch(() => null);
-      if (signal?.changed) {
+      if (signal && workspaceWatchShouldScan(signal)) {
         decision = decideAutoTrigger({
           config: cfg,
           state,
@@ -877,7 +878,11 @@ export async function evaluateAutonomyTriggers(): Promise<void> {
           workspaceChanged: true,
         });
       } else {
-        noteAutonomyCheck({ atMs: now.getTime(), kind: "look", reason: "unchanged" });
+        noteAutonomyCheck({
+          atMs: now.getTime(),
+          kind: "look",
+          reason: signal?.reason === "first_run" ? "baseline" : "unchanged",
+        });
         return;
       }
     }
@@ -906,6 +911,18 @@ export async function evaluateAutonomyTriggers(): Promise<void> {
     });
     const nextState = recordAutonomyScan(state, decision.trigger, now);
     saveAutonomyState(nextState);
+    if (decision.trigger === "daily_first_active") {
+      const wsPath = activeWorkspacePath();
+      if (wsPath) {
+        // Remember the project as it looks during the morning look, so the
+        // same uncommitted work is not treated as a new change a minute later.
+        await proactiveGateCheck({
+          taskId: "autonomy-workspace-watch",
+          kind: "git_diff",
+          workspacePath: wsPath,
+        }).catch(() => null);
+      }
+    }
     await askTodayPlan();
     const finishedAt = Date.now();
     if (listPendingPlans().length > 0) {

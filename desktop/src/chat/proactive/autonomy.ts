@@ -220,9 +220,10 @@ export function recordAutonomyScan(
     lastTriggerAtMs: now.getTime(),
     dailyScanDate: today,
     dailyScanCount: used + 1,
-    ...(trigger === "daily_first_active"
-      ? { lastDailyDate: today }
-      : { lastWorkspaceTriggerMs: now.getTime() }),
+    // The morning look already saw the project. A workspace scan must wait
+    // out the same quiet period, or the two fire one after the other.
+    lastWorkspaceTriggerMs: now.getTime(),
+    ...(trigger === "daily_first_active" ? { lastDailyDate: today } : {}),
   };
 }
 
@@ -401,6 +402,8 @@ export function formatAutonomyCheckSentence(entry: AutonomyCheckEntry, zh: boole
         return `${time} 正在看今天该做什么。`;
       case "unchanged":
         return `${time} 看过，项目没有新改动。`;
+      case "baseline":
+        return `${time} 看过，先记住现在的样子。有新改动再仔细看。`;
       case "no_project":
         return `${time} 看过，还没有打开的项目。`;
       case "workspace_cooldown":
@@ -434,6 +437,8 @@ export function formatAutonomyCheckSentence(entry: AutonomyCheckEntry, zh: boole
       return `${time} Looking at what is worth doing today.`;
     case "unchanged":
       return `${time} Looked. This project has no new changes.`;
+    case "baseline":
+      return `${time} Looked. Remembered how the project looks now. It will look closely when something new changes.`;
     case "no_project":
       return `${time} Looked. No project is open.`;
     case "workspace_cooldown":
@@ -535,7 +540,8 @@ export function decideAutoTrigger(opts: {
 
   const cooldown = opts.cooldownMs ?? WORKSPACE_TRIGGER_COOLDOWN_MS;
   if (config.triggers.workspaceChanges && workspaceChanged) {
-    if (now.getTime() - state.lastWorkspaceTriggerMs >= cooldown) {
+    const lastLookMs = Math.max(state.lastWorkspaceTriggerMs, state.lastTriggerAtMs);
+    if (now.getTime() - lastLookMs >= cooldown) {
       return {
         shouldRun: true,
         trigger: "workspace_changes",
@@ -546,4 +552,13 @@ export function decideAutoTrigger(opts: {
   }
 
   return { shouldRun: false, reason: "idle" };
+}
+
+/**
+ * A first look only remembers the project. It is not a change, so it must
+ * not start another assistant run.
+ */
+export function workspaceWatchShouldScan(signal: { changed: boolean; reason: string }): boolean {
+  if (signal.reason === "first_run") return false;
+  return signal.changed;
 }
