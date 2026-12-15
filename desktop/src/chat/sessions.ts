@@ -692,7 +692,7 @@ export function createSessionsController(deps: SessionsDeps) {
 
       {
         const shown = expandedSessionLists.get(key) ?? SESSIONS_PREVIEW_COUNT;
-        const { visible, hiddenCount } = visibleSessionsForGroup(group.sessions, shown);
+        const { visible } = visibleSessionsForGroup(group.sessions, shown);
         const list = document.createElement("div");
         list.className = "chat-session-group-list";
         list.setAttribute("role", "list");
