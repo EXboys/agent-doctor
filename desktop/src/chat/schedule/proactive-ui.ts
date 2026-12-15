@@ -249,9 +249,21 @@ export function paintScheduleHint(): void {
   }
   if (button) {
     button.classList.toggle("has-plan", active);
-    paintHint(button.querySelector<HTMLElement>(".chat-schedule-hint"), kind, text);
+    // Words such as 「正在看」 do not fit beside 「计划」 in this tab.
+    // A dot stays on the tab; the words sit on their own line underneath.
+    paintHint(
+      button.querySelector<HTMLElement>(".chat-schedule-hint"),
+      kind === "text" ? "dot" : kind,
+      kind === "text" ? "" : text,
+    );
     button.title = label;
     button.setAttribute("aria-label", label);
+  }
+  const status = document.querySelector<HTMLElement>("#chat-plan-status");
+  if (status) {
+    const showWords = kind === "text" && text.trim().length > 0;
+    status.hidden = !showWords;
+    status.textContent = showWords ? text : "";
   }
   const collapsed = document.querySelector("#chat-shell")?.classList.contains("is-side-collapsed") ?? false;
   document.querySelectorAll<HTMLButtonElement>(".chat-side-expand").forEach((expand) => {
