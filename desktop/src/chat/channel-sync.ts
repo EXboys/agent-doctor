@@ -40,6 +40,7 @@ type SyncedConversation = {
   title: string;
   updatedAt: number;
   rows: SyncedRow[];
+  computerId?: string;
 };
 
 export function readSyncedConversation(value: unknown): SyncedConversation | null {
@@ -51,7 +52,15 @@ export function readSyncedConversation(value: unknown): SyncedConversation | nul
   const rows = readRows(record.rows);
   if (rows.length === 0) return null;
   const title = typeof record.title === "string" ? record.title.trim().slice(0, 80) : "";
-  return { chat: chat.slice(0, 80), title, updatedAt, rows };
+  const computerId =
+    typeof record.computerId === "string" ? record.computerId.trim().slice(0, 64) : "";
+  return {
+    chat: chat.slice(0, 80),
+    title,
+    updatedAt,
+    rows,
+    ...(computerId ? { computerId } : {}),
+  };
 }
 
 function readRows(value: unknown): SyncedRow[] {
@@ -126,6 +135,8 @@ type ChannelSyncDeps = {
   createSession: () => ChatSession;
   /** Persist, repaint and re-publish after a chat took rows in. */
   applied: (session: ChatSession) => void;
+  /** This computer's channel client id; replays bound to another computer are ignored. */
+  ownClientId?: () => string;
 };
 
 let syncDeps: ChannelSyncDeps | null = null;
@@ -181,6 +192,10 @@ function applyChannelSyncNow(payload: unknown): void {
   const conversation = readSyncedConversation(payload);
   const store = deps.store();
   if (!conversation || !store) return;
+  const ownId = deps.ownClientId?.().trim() ?? "";
+  if (conversation.computerId && ownId && conversation.computerId !== ownId) {
+    return;
+  }
   const key = conversation.chat.startsWith(CHANNEL_PREFIX)
     ? conversation.chat
     : `${CHANNEL_PREFIX}${conversation.chat}`;

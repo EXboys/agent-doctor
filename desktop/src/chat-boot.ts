@@ -745,11 +745,13 @@ function bootChatTail(): void {
     else el.textContent = channelOn ? t("chat.settingsChannelOn") : t("chat.settingsChannelOff");
     paintTranscript();
   };
+  let channelClientId = "";
   const loadChannelPref = () => {
     void teamupsChannelPref()
       .then((pref) => {
         channelEnabled = pref.enabled;
         channelSignedIn = pref.signed_in;
+        channelClientId = pref.client_id?.trim() ?? "";
         transcriptEnabled = pref.transcript_enabled === true;
         setDeskTranscriptEnabled(transcriptEnabled);
         paintChannel();
@@ -1077,6 +1079,7 @@ function bootChatTail(): void {
   bindChannelSync({
     store: () => chatState.store,
     createSession: () => createEmptySession(selectedRuntime()),
+    ownClientId: () => channelClientId,
     // A live phone run fires replays continuously; without coalescing, each
     // one paid a full save + session-list render + chat re-render per event
     // and buried the main thread (the freeze on the 16G M1). One pass per

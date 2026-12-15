@@ -189,4 +189,46 @@ assert(
   "the richer local reply stays",
 );
 
+// Computer isolation: a replay tagged with another computer's id must never
+// create or pollute a local session, while own-computer and legacy (untagged)
+// replays still land normally.
+const isolatedStore: SessionStore = { activeId: "", sessions: [] };
+let isolatedSeq = 0;
+let isolatedApplied = 0;
+bindChannelSync({
+  store: () => isolatedStore,
+  createSession: () => makeSession(`iso-${++isolatedSeq}`),
+  ownClientId: () => "pc-b",
+  applied: () => {
+    isolatedApplied += 1;
+  },
+});
+applyChannelSync({
+  chat: "conv-from-a",
+  title: "电脑 A 的对话",
+  updatedAt: 2_000_000,
+  computerId: "pc-a",
+  rows: [{ key: "m:a1", kind: "me", text: "只在 A 上做" }],
+});
+assert(isolatedStore.sessions.length === 0, "replay owned by another computer is ignored");
+assert(isolatedApplied === 0, "ignored replay triggers no apply");
+
+applyChannelSync({
+  chat: "conv-from-b",
+  title: "电脑 B 的对话",
+  updatedAt: 2_000_001,
+  computerId: "pc-b",
+  rows: [{ key: "m:b1", kind: "me", text: "在 B 上做" }],
+});
+assert(isolatedStore.sessions.length === 1, "replay owned by this computer lands");
+assert(isolatedStore.sessions[0].channelKey === "phone:conv-from-b", "own replay keeps its key");
+
+applyChannelSync({
+  chat: "conv-legacy",
+  title: "历史老会话",
+  updatedAt: 2_000_002,
+  rows: [{ key: "m:old", kind: "me", text: "没有 computerId 的老存档" }],
+});
+assert(isolatedStore.sessions.length === 2, "legacy untagged replay still lands for compatibility");
+
 console.log("channel-sync: ok");
