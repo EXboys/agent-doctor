@@ -29,7 +29,7 @@ import { createAgentsPresets } from "./agents-presets";
 import { createAgentsSessions } from "./agents-sessions";
 import { createAgentsWorkspaceChip } from "./agents-workspace-chip";
 import { agentCatalogRank } from "./agent-catalog-groups";
-import { DOCTOR_RUNTIME_ID, planAgentTiles } from "./agent-tiles";
+import { agentTileShouldSwitchChat, DOCTOR_RUNTIME_ID, planAgentTiles } from "./agent-tiles";
 import { resetHomeHero, syncHomeHero } from "./home-hero";
 import type {
   DoctorReport,
@@ -46,6 +46,7 @@ import {
   ASK_ACTIVE_RUNTIME_EVENT,
   ASK_RUNTIME_QUERY_EVENT,
   ASK_SELECT_RUNTIME_EVENT,
+  isAskRuntime,
 } from "./chat/runtime";
 
 export interface AgentsPanelDeps {
@@ -744,11 +745,18 @@ export function initAgentsPanel(d: AgentsPanelDeps): AgentsPanelApi {
     }
     const tab = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-runtime-tab]");
     const runtimeId = tab?.dataset.runtimeTab;
-    if (!runtimeId || runtimeId === appState.activeRuntimeId) {
+    if (!runtimeId) return;
+    // The tile can already be the home selection while the chat is still on
+    // another agent. Skipping that click left the two windows stuck apart.
+    if (
+      !agentTileShouldSwitchChat(runtimeId, appState.activeRuntimeId, readActiveSessionRuntime())
+    ) {
       return;
     }
-    showInstalledRuntime(runtimeId);
-    if (isAskRuntimeId(runtimeId)) {
+    if (runtimeId !== appState.activeRuntimeId) {
+      showInstalledRuntime(runtimeId);
+    }
+    if (isAskRuntime(runtimeId)) {
       void emit(ASK_SELECT_RUNTIME_EVENT, { runtime: runtimeId }).catch(() => {});
     }
   });

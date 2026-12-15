@@ -7,7 +7,8 @@
 
 import assert from "node:assert/strict";
 
-const { planAgentTiles, HOME_AGENT_VISIBLE, DOCTOR_RUNTIME_ID } = await import("../src/agent-tiles");
+const { planAgentTiles, agentTileShouldSwitchChat, HOME_AGENT_VISIBLE, DOCTOR_RUNTIME_ID } =
+  await import("../src/agent-tiles");
 
 // Solo machine: one CLI installed.
 const solo = planAgentTiles(["claude-code"], "claude-code", false);
@@ -58,5 +59,27 @@ assert.equal(opened.expandForSelection, false, "opening the list is not a select
 const doctorSelected = planAgentTiles(many, DOCTOR_RUNTIME_ID, false);
 assert.equal(doctorSelected.expandForSelection, false, "the doctor is not a hidden CLI");
 assert.equal(doctorSelected.visibleCount, HOME_AGENT_VISIBLE - 1, "the list stays packed");
+
+// The home tile can look selected while the chat is still on another agent.
+assert.equal(
+  agentTileShouldSwitchChat("openclaw", "openclaw", "claude-code"),
+  true,
+  "a selected tile still switches a chat that is on another agent",
+);
+assert.equal(
+  agentTileShouldSwitchChat("claude-code", "openclaw", "claude-code"),
+  true,
+  "picking a different tile switches the chat",
+);
+assert.equal(
+  agentTileShouldSwitchChat("openclaw", "openclaw", "openclaw"),
+  false,
+  "tile and chat already on the same agent is a no-op",
+);
+assert.equal(
+  agentTileShouldSwitchChat("openclaw", "openclaw", null),
+  true,
+  "an unknown open chat still follows the tile",
+);
 
 console.log("agent tiles ok");

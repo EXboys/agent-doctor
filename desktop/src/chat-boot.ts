@@ -427,6 +427,30 @@ export function bootChat(): void {
  * the transcript down with it, and never leaves the phone lane half wired.
  */
 function bootChatTail(): void {
+  // Bind this before the rest of the tail. A missing node later in boot used
+  // to abort the function, and the chat then never heard a tile click.
+  void listen(ASK_RUNTIME_QUERY_EVENT, () => {
+    publishActiveRuntime();
+  });
+  void listen<{ runtime?: string }>(ASK_SELECT_RUNTIME_EVENT, (event) => {
+    const runtime = event.payload?.runtime;
+    if (isAskRuntime(runtime)) {
+      ensureRuntimeSession(runtime);
+    }
+  });
+  void listen<{ runtime?: string }>("ask-window-focus", (event) => {
+    const runtime = event.payload?.runtime;
+    if (isAskRuntime(runtime)) {
+      ensureRuntimeSession(runtime);
+    }
+    void (async () => {
+      await refreshWiredProvider();
+      await loadAskResources();
+      applyVerifyDraftIfAny();
+    })();
+    promptEl.focus();
+  });
+
   window.addEventListener("beforeunload", () => {
     flushStorePersist();
   });
@@ -642,30 +666,6 @@ function bootChatTail(): void {
   window.addEventListener("resize", () => {
     if (chatState.modelMenuOpen) positionModelMenu();
     if (contextPopoverEl && !contextPopoverEl.hidden) positionContextPopover();
-  });
-
-  void listen(ASK_RUNTIME_QUERY_EVENT, () => {
-    publishActiveRuntime();
-  });
-
-  void listen<{ runtime?: string }>(ASK_SELECT_RUNTIME_EVENT, (event) => {
-    const runtime = event.payload?.runtime;
-    if (isAskRuntime(runtime)) {
-      ensureRuntimeSession(runtime);
-    }
-  });
-
-  void listen<{ runtime?: string }>("ask-window-focus", (event) => {
-    const runtime = event.payload?.runtime;
-    if (isAskRuntime(runtime)) {
-      ensureRuntimeSession(runtime);
-    }
-    void (async () => {
-      await refreshWiredProvider();
-      await loadAskResources();
-      applyVerifyDraftIfAny();
-    })();
-    promptEl.focus();
   });
 
   void listen<{ failover?: boolean }>("personal-provider-changed", (event) => {

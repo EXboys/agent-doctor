@@ -86,3 +86,17 @@ export function planAgentTiles(
     hiddenCount: Math.max(0, installedIds.length - count),
   };
 }
+
+/**
+ * Whether a tile click should move the open conversation.
+ * The home tile can already look selected while the chat is still on another
+ * agent. That click still has to switch. A click is a no-op only when the
+ * tile and the open conversation already name the same agent.
+ */
+export function agentTileShouldSwitchChat(
+  clickedId: string,
+  homeSelectedId: string | null,
+  openChatRuntime: string | null,
+): boolean {
+  return !(clickedId === homeSelectedId && openChatRuntime === clickedId);
+}
