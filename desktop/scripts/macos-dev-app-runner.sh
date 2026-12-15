@@ -178,11 +178,15 @@ if command -v xattr >/dev/null 2>&1; then
 fi
 
 entitlements="$SRC_TAURI/Entitlements.plist"
-# Ad-hoc signing (`-`) changes every rebuild, so macOS forgets Accessibility.
-# A stable Apple Development identity keeps that allow across relaunches.
+# Ad-hoc signing changes every rebuild, so Screen Recording stays on in Settings
+# while the new copy is still denied. Apple Development keeps the allow.
+# Developer ID is the fallback when that cert is not on this Mac.
 sign_identity="-"
 if command -v security >/dev/null 2>&1; then
   found=$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ { print $2; exit }')
+  if [ -z "${found:-}" ]; then
+    found=$(security find-identity -v -p codesigning 2>/dev/null | awk '/Developer ID Application/ { print $2; exit }')
+  fi
   if [ -n "${found:-}" ]; then
     sign_identity="$found"
   fi
