@@ -1,16 +1,18 @@
 use agent_doctor_core::{
     activate_personal_provider, browser_mcp_wire_options_for_active_workspace,
-    delete_personal_provider, execute_personal_provider_setup, list_personal_providers,
-    list_subscription_pool, load_mode_status, load_personal_provider_status, native_account_status,
-    reclaim_subscription, refresh_account_models, resign_native_subscription,
-    resolve_agent_doctor_binary, save_gemini_key, set_subscription_cap, set_subscription_disabled,
-    set_subscription_proxy, sign_out_native_subscription, start_subscription_login,
-    switch_to_personal_mode, switch_to_team_mode, upsert_personal_provider, use_current_service,
-    use_native_subscription, verify_personal_provider_with_protocol, wire_browser_mcp_installed,
+    delete_personal_provider, execute_personal_provider_setup, get_video_config,
+    list_personal_providers, list_subscription_pool, load_mode_status,
+    load_personal_provider_status, native_account_status, reclaim_subscription,
+    refresh_account_models, resign_native_subscription, resolve_agent_doctor_binary,
+    save_gemini_key, select_video_provider, set_subscription_cap, set_subscription_disabled,
+    set_subscription_proxy, set_video_model, sign_out_native_subscription,
+    start_subscription_login, switch_to_personal_mode, switch_to_team_mode,
+    upsert_personal_provider, use_current_service, use_native_subscription,
+    verify_personal_provider_with_protocol, verify_video_key, wire_browser_mcp_installed,
     ModeStatus, ModeSwitchReport, NativeAccountStatus, NativeAccountSwitch,
     PersonalProviderOptions, PersonalProviderSetupReport, PersonalProviderStatus,
     PersonalProviderVerifyReport, PersonalProvidersDocument, SubscriptionPoolRow,
-    UpsertPersonalProviderOptions,
+    UpsertPersonalProviderOptions, VideoConfigDocument,
 };
 use agent_doctor_mcp::BrowserMcpWireReport;
 use serde::{Deserialize, Serialize};
@@ -397,6 +399,40 @@ pub async fn use_current_service_command(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn get_video_config_command() -> Result<VideoConfigDocument, String> {
+    tauri::async_runtime::spawn_blocking(get_video_config)
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn select_video_provider_command(
+    provider_id: String,
+) -> Result<VideoConfigDocument, String> {
+    tauri::async_runtime::spawn_blocking(move || select_video_provider(&provider_id))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn set_video_model_command(model: String) -> Result<VideoConfigDocument, String> {
+    tauri::async_runtime::spawn_blocking(move || set_video_model(&model))
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn verify_video_key_command() -> Result<VideoConfigDocument, String> {
+    tauri::async_runtime::spawn_blocking(verify_video_key)
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

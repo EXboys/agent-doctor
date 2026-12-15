@@ -36,6 +36,7 @@ import {
   useNativeSubscription,
   verifyPersonalProvider as verifyPersonalProviderCommand,
 } from "../ipc";
+import { paintVideoKeyForm } from "../video-key";
 import {
   formatOfficialTokens,
   OFFICIAL_PROVIDER_ID,
@@ -146,6 +147,8 @@ export function createPersonalController(deps: PersonalDeps) {
   }
 
   function renderPersonalProviderList(doc: PersonalProvidersDocument) {
+    const videoBody = document.querySelector<HTMLElement>("#video-key-body");
+    if (videoBody) void paintVideoKeyForm(videoBody, { goProvider: false });
     personalListEl.innerHTML = "";
     const providers = providersForDisplay(doc);
     const officialSaved = doc.providers.some((item) => item.id === OFFICIAL_PROVIDER_ID);

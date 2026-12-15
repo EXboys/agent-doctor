@@ -990,3 +990,51 @@ html[data-os="windows"] .resources-section-tab {
 .mcp-target-row.tone-warn .mcp-target-status { color: #b45309; }
 .mcp-target-row.tone-bad .mcp-target-status { color: #b42318; }
 .mcp-target-row.tone-muted .mcp-target-status { color: var(--muted, #667085); }
+
+.resources-main-head.is-skill-detail .resources-skills-sticky,
+.resources-main-head.is-skill-detail .resources-search,
+.resources-main-head.is-skill-detail .resources-scope-hint {
+  display: none;
+}
+
+#panel-skills .res-catalog-item {
+  cursor: pointer;
+}
+
+#panel-skills.is-detail #resources-list,
+#panel-skills.is-detail #resources-empty,
+#panel-skills.is-detail #resources-footnote {
+  display: none;
+}
+
+.skill-detail[hidden] {
+  display: none;
+}
+
+.skill-detail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 4px 2px 28px;
+}
+
+.skill-detail-name {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.skill-detail-desc {
+  margin: 0;
+  color: var(--text-soft, #475467);
+  line-height: 1.45;
+}
+
+.skill-detail-video[hidden] {
+  display: none;
+}
+
+.skill-detail-video h3 {
+  margin: 8px 0 4px;
+  font-size: 0.95rem;
+}

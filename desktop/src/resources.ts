@@ -11,6 +11,7 @@ import { countAgentMatches, loadDoctor, renderAgentCatalog, stableCatalogNeedsIn
 import { filteredMallItems, filteredMallToolItems, loadMall, mallToolPool, noteMallLoginFinished, refreshMallAccount, renderMallAccount, renderToolsList, signOutMallAccount, startMallLogin } from "./resources-mall";
 import { browserStatusIsFresh, buildMcpRows, diagnoseAndWireBrowserMcp, loadMcpStatus, persistProfileDirectory, persistShowBrowserUi, persistUserDataDir, refreshMcpSnippet, renderMcpBrowserStatus, selectedProfileDirectory, selectedUserDataDir, syncProfileModeButtons } from "./resources-browser";
 import { buildLocalSkillEntries, entryMatchesQuery, isStoreScope, loadSkills, onSkillsPanelScroll, renderSkillsList } from "./resources-skills";
+import { closeSkillDetail } from "./resources-skill-detail";
 import { loadRuntimeCatalog } from "./runtime-catalog";
 
 declare global {
@@ -164,6 +165,9 @@ function resourcesBootDeferred(): boolean {
 let resourcesBootScanDeferred = resourcesBootDeferred();
 
 export function setSection(section: ResourcesSection | "mall"): void {
+  if (resourcesState.openSkillKey) {
+    closeSkillDetail();
+  }
   if (section === "mall") {
     paintSection("skills");
     if (

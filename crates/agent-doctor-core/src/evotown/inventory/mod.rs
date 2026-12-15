@@ -47,6 +47,9 @@ pub struct SkillInventoryItem {
     pub first_success_rate: Option<f64>,
     pub download_count: Option<u64>,
     pub metrics_source: String,
+    /// The skill's SKILL.md asks for the shared video key.
+    #[serde(default)]
+    pub needs_video: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -216,7 +219,7 @@ fn build_skill_items(
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        let (name, description) = read_skill_frontmatter(&installed_path);
+        let (name, description, needs_video) = read_skill_frontmatter(&installed_path);
         let local_metrics = read_local_metrics(&installed_path);
         let remote_item = remote
             .as_ref()
@@ -268,6 +271,7 @@ fn build_skill_items(
             first_success_rate,
             download_count,
             metrics_source,
+            needs_video,
         });
     }
 
@@ -392,11 +396,12 @@ fn load_lock(path: &Path) -> Result<Value> {
     Ok(serde_json::from_str(&raw).unwrap_or(Value::Null))
 }
 
-fn read_skill_frontmatter(dir: &Path) -> (Option<String>, Option<String>) {
+fn read_skill_frontmatter(dir: &Path) -> (Option<String>, Option<String>, bool) {
     let path = dir.join("SKILL.md");
     let Ok(raw) = fs::read_to_string(path) else {
-        return (None, None);
+        return (None, None, false);
     };
+    let needs_video = crate::setup::skill_markdown_needs_video(&raw);
     let mut name = None;
     let mut description = None;
     if let Some(fm) = raw.strip_prefix("---") {
@@ -421,7 +426,7 @@ fn read_skill_frontmatter(dir: &Path) -> (Option<String>, Option<String>) {
             break;
         }
     }
-    (name, description)
+    (name, description, needs_video)
 }
 
 fn read_local_metrics(dir: &Path) -> LocalMetrics {
@@ -487,7 +492,8 @@ mod tests {
         )
         .unwrap();
 
-        let (name, desc) = read_skill_frontmatter(&skill);
+        let (name, desc, needs_video) = read_skill_frontmatter(&skill);
+        assert!(!needs_video);
         assert_eq!(name.as_deref(), Some("calculator"));
         assert_eq!(desc.as_deref(), Some("Math helper"));
         let m = read_local_metrics(&skill);

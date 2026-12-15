@@ -390,6 +390,24 @@ export interface SkillInventoryItem {
   first_success_rate: number | null;
   download_count: number | null;
   metrics_source: string;
+  needs_video?: boolean;
+}
+
+export interface VideoKeyChoice {
+  provider_id: string;
+  name: string;
+  vendor: string;
+  api_key_hint: string;
+  selected: boolean;
+}
+
+export interface VideoConfigDocument {
+  choices: VideoKeyChoice[];
+  vendor: string | null;
+  selected_provider_id: string | null;
+  model: string;
+  verified: boolean;
+  status: string;
 }
 
 export interface SkillsInventoryReport {

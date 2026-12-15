@@ -955,7 +955,12 @@ fn save_store(path: &Path, store: &PersonalProvidersStore) -> Result<()> {
                     active: store.active_id.as_deref() == Some(entry.id.as_str()),
                 });
                 if !entry.api_key.trim().is_empty() {
-                    let _ = settings.set_personal_api_key(&entry.id, entry.api_key.trim());
+                    let next = entry.api_key.trim();
+                    let previous = settings.get_personal_api_key(&entry.id).ok().flatten();
+                    if previous.as_deref().map(str::trim) != Some(next) {
+                        super::video::invalidate_video_verification(&settings, &entry.id);
+                    }
+                    let _ = settings.set_personal_api_key(&entry.id, next);
                 }
             }
             // Remove deleted providers from settings store.

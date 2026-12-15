@@ -107,6 +107,17 @@
           <p id="resources-agents-empty" class="section-hint" hidden data-i18n="resources.emptyAgents">都能用的都已经装上了。回首页就能检查。</p>
         </section>
         <section class="resources-panel is-active" id="panel-skills" data-section-panel="skills">
+          <section id="skill-detail" class="skill-detail" hidden>
+            <button id="skill-detail-back" type="button" class="btn-ghost btn-compact" data-i18n="resources.skillBack">返回</button>
+            <h2 id="skill-detail-name" class="skill-detail-name"></h2>
+            <p id="skill-detail-desc" class="skill-detail-desc"></p>
+            <p id="skill-detail-agents" class="section-footnote"></p>
+            <div id="skill-detail-video-block" class="skill-detail-video">
+              <h3 data-i18n="resources.videoTitle">做视频</h3>
+              <p id="skill-detail-video-lead" class="section-sub"></p>
+              <div id="skill-detail-video"></div>
+            </div>
+          </section>
           <div id="resources-list" class="res-catalog-list" aria-live="polite"></div>
           <p id="resources-empty" class="section-hint" hidden data-i18n="resources.emptySkills">还没有技能</p>
           <p id="resources-footnote" class="section-footnote"></p>

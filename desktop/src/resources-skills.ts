@@ -13,6 +13,7 @@ import { renderResourcesList, setSection, setSkillsFootnote, skillsPanelActive, 
 import { withCatalogInstallState } from "./resources-agents";
 import { canInstallMallItem, filteredMallItems, installMallItem, isMallToolItem, openMallPurchase, renderMallAccount, startMallLogin } from "./resources-mall";
 import { unmountSyncedSkills, mountSyncedSkills, listSkillsInventory, skillMountRuntimeIds as fetchSkillMountRuntimeIds } from "./ipc";
+import { openSkillDetail, refreshOpenSkillDetail } from "./resources-skill-detail";
 
 export function agentChipLabel(runtime: string): string {
   return runtimeLabel(runtime);
@@ -745,11 +746,11 @@ export function appendUnifiedSkillRow(parent: HTMLElement, entry: UnifiedSkillEn
   appendUnifiedSkillActions(metaWrap, entry);
 
   li.append(icon, body, metaWrap);
-  bindCollapsibleRow(li, desc);
+  bindCollapsibleRow(li, desc, () => openSkillDetail(entry));
   parent.appendChild(li);
 }
 
-export function bindCollapsibleRow(li: HTMLElement, desc: HTMLElement): void {
+export function bindCollapsibleRow(li: HTMLElement, desc: HTMLElement, onOpen?: () => void): void {
   li.classList.add("is-collapsible");
   const more = document.createElement("button");
   more.type = "button";
@@ -783,7 +784,11 @@ export function bindCollapsibleRow(li: HTMLElement, desc: HTMLElement): void {
     toggle();
   });
   li.addEventListener("click", (event) => {
-    if ((event.target as HTMLElement).closest("button")) return;
+    if ((event.target as HTMLElement).closest("button, a")) return;
+    if (onOpen) {
+      onOpen();
+      return;
+    }
     if (more.hidden && !li.classList.contains("is-expanded")) return;
     toggle();
   });
@@ -905,6 +910,7 @@ export function renderSkillsList(): void {
 
   bindSkillGroupSpy();
   syncSkillsFootnote();
+  if (resourcesState.openSkillKey) refreshOpenSkillDetail();
 }
 
 export async function mountSkill(skillId: string, runtimes?: string[]): Promise<void> {

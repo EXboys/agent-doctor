@@ -116,6 +116,7 @@ export const resourcesState = {
   mallLoginInFlight: false,
   skillsStatusMessage: null as string | null,
   highlightSkillKey: null as string | null,
+  openSkillKey: null as string | null,
   skillNavActive: "all" as SkillFilter,
   agentFilter: "all" as string,
   skillScrollLock: false,

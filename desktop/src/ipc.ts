@@ -32,6 +32,7 @@ import type {
   NativeAccountSwitch,
   UsageDayRow,
   PersonalProvidersDocument,
+  VideoConfigDocument,
   ProfilesDocument,
   RegisterReport,
   RemoteDoctorReport,
@@ -694,6 +695,22 @@ export function getPersonalProviderStatus(): Promise<PersonalProviderStatus> {
 
 export function listPersonalProviders(): Promise<PersonalProvidersDocument> {
   return invoke("list_personal_providers_command");
+}
+
+export function getVideoConfig(): Promise<VideoConfigDocument> {
+  return invoke("get_video_config_command");
+}
+
+export function selectVideoProvider(providerId: string): Promise<VideoConfigDocument> {
+  return invoke("select_video_provider_command", { providerId });
+}
+
+export function setVideoModel(model: string): Promise<VideoConfigDocument> {
+  return invoke("set_video_model_command", { model });
+}
+
+export function verifyVideoKey(): Promise<VideoConfigDocument> {
+  return invoke("verify_video_key_command");
 }
 
 export function nativeAccountStatus(probe: boolean): Promise<NativeAccountStatus> {

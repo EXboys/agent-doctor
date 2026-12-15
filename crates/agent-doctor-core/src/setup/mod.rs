@@ -7,6 +7,7 @@ mod native_login;
 mod personal;
 mod pipeline;
 mod provider_failover;
+mod video;
 mod zhipu;
 
 pub use account_models::{
@@ -64,6 +65,10 @@ pub use pipeline::{
 pub use provider_failover::{
     clear_provider_cooldown, failover_after_outage, failover_while_cooling,
     failure_needs_a_form_fix, remember_provider_outage, FailoverSwitch,
+};
+pub use video::{
+    get_video_config, invalidate_video_verification, select_video_provider, set_video_model,
+    skill_markdown_needs_video, verify_video_key, VideoConfigDocument, VideoKeyChoice,
 };
 
 use std::fs;
