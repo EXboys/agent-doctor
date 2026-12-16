@@ -53,7 +53,7 @@ Before `./scripts/release.sh`:
 
 1. Bump and commit on `main`: `Cargo.toml`, `desktop/package.json`, `desktop/src-tauri/tauri.conf.json`, lockfiles.
 2. Working tree clean; on `main`.
-3. Run release script (local gate + tag + push).
+3. Run release script (local gate + tag + push). Frontend tests include `ui-custom-defaults` — if you change chat palette CSS (`desktop/src/styles/chat/base.css`), keep `officialUiDefaults` in sync or the gate fails.
 4. Watch the **Release** workflow until assets appear.
 
 ## Stable and beta channels

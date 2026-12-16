@@ -143,3 +143,26 @@ export function visibleSettingsNavIds(custom?: UiCustomization | null): Settings
   const shell = resolveSettingsShell(custom?.settings);
   return SETTINGS_NAV_IDS.filter((id) => shell.nav[id]?.visible !== false);
 }
+
+/**
+ * Search text for one settings section, ignoring rows/nav the customization layer hid.
+ * Hidden DOM still has textContent; scanning it would resurface buried entries.
+ */
+export function collectVisibleSettingsSearchText(
+  nav: HTMLElement | null,
+  panel: HTMLElement | null,
+): string {
+  if (!nav || nav.hidden || nav.dataset.settingsNavHidden === "1") return "";
+  const parts: string[] = [nav.textContent ?? ""];
+  if (!panel) return parts.join(" ");
+  const items = [...panel.querySelectorAll<HTMLElement>("[data-settings-item]")];
+  if (items.length === 0) {
+    if (!panel.hidden) parts.push(panel.textContent ?? "");
+    return parts.join(" ");
+  }
+  for (const item of items) {
+    if (item.hidden || item.dataset.settingsItemHidden === "1") continue;
+    parts.push(item.textContent ?? "");
+  }
+  return parts.join(" ");
+}

@@ -42,7 +42,11 @@ import {
   currentUiCustomization,
   setOnUiCustomizationApplied,
 } from "./ui-custom";
-import { visibleSettingsNavIds, type SettingsNavId } from "./settings-shell";
+import {
+  collectVisibleSettingsSearchText,
+  visibleSettingsNavIds,
+  type SettingsNavId,
+} from "./settings-shell";
 
 const shellEl = () => document.querySelector<HTMLElement>("#chat-shell");
 const mainEl = () => document.querySelector<HTMLElement>("#chat-main");
@@ -128,8 +132,7 @@ function sectionMatches(section: SettingsSection, query: string): boolean {
   if (!query) return true;
   const nav = document.querySelector<HTMLElement>(`[data-settings-nav="${section}"]`);
   const panel = document.querySelector<HTMLElement>(`[data-settings-panel="${section}"]`);
-  const blob = `${nav?.textContent ?? ""} ${panel?.textContent ?? ""}`.toLowerCase();
-  return blob.includes(query);
+  return collectVisibleSettingsSearchText(nav, panel).toLowerCase().includes(query);
 }
 
 function showSection(section: SettingsSection): void {
