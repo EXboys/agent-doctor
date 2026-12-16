@@ -1,4 +1,4 @@
-import { getLocale, setCustomCopyOverrides, t } from "../i18n";
+import { getLocale, setCustomCopyOverrides, t, type MessageKey } from "../i18n";
 import {
   type PendingUiUpdate,
   type UiCustomization,
@@ -23,7 +23,7 @@ export function setOnUiCustomizationApplied(cb: (() => void) | null): void {
   onUiCustomizationApplied = cb;
 }
 
-const SETTINGS_NAV_I18N: Record<string, string> = {
+const SETTINGS_NAV_I18N: Record<string, MessageKey> = {
   appearance: "chat.settingsAppearance",
   conversation: "chat.settingsConversation",
   control: "chat.settingsControl",
@@ -33,7 +33,7 @@ const SETTINGS_NAV_I18N: Record<string, string> = {
   about: "chat.settingsAbout",
 };
 
-const SETTINGS_ITEM_I18N: Record<string, string> = {
+const SETTINGS_ITEM_I18N: Record<string, MessageKey> = {
   theme: "chat.settingsTheme",
   island: "chat.settingsIsland",
   island_idle: "chat.settingsHideIdle",
