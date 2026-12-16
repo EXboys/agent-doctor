@@ -79,6 +79,10 @@ impl proto::Hand for MacHand {
         click_at(x, y)
     }
 
+    fn point_at(&self, x: f64, y: f64, hint: &str, duration_sec: f64) -> Result<()> {
+        point_at(x, y, hint, duration_sec)
+    }
+
     fn press_key(&self, key: &str) -> Result<()> {
         press_key(key)
     }
@@ -1506,6 +1510,12 @@ fn click_at(x: f64, y: f64) -> Result<()> {
     {
         bail!("clicking runs on macOS");
     }
+}
+
+fn point_at(x: f64, y: f64, hint: &str, duration_sec: f64) -> Result<()> {
+    require_point(x, y)?;
+    let (origin_x, origin_y) = last_origin();
+    crate::computer_point_overlay::show_point(x + origin_x, y + origin_y, hint, duration_sec)
 }
 
 fn press_key(key: &str) -> Result<()> {

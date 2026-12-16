@@ -52,6 +52,11 @@ pub(crate) trait Hand {
     }
 
     fn click_at(&self, x: f64, y: f64) -> Result<()>;
+    /// Draw a click-through guide ring without clicking or stealing focus.
+    fn point_at(&self, x: f64, y: f64, hint: &str, duration_sec: f64) -> Result<()> {
+        let _ = (x, y, hint, duration_sec);
+        Ok(())
+    }
     fn press_key(&self, key: &str) -> Result<()>;
     /// The point guard, the wheel event, and the reply.
     fn scroll_view(&self, args: &Value) -> Result<Value>;
@@ -73,6 +78,19 @@ pub(crate) fn handle_line(hand: &dyn Hand, line: &str) -> Result<Value> {
     let req: Value = serde_json::from_str(line).context("bad request")?;
     let tool = req.get("tool").and_then(Value::as_str).unwrap_or("");
     let args = req.get("args").cloned().unwrap_or(json!({}));
+    crate::computer_esc_stop::note_computer_tool(tool, &args)?;
+    if tool == "screen_point" {
+        let x = args.get("x").and_then(Value::as_f64).context("missing x")?;
+        let y = args.get("y").and_then(Value::as_f64).context("missing y")?;
+        let hint = args.get("hint").and_then(Value::as_str).unwrap_or("");
+        let duration_sec = args
+            .get("duration_sec")
+            .and_then(Value::as_f64)
+            .unwrap_or(6.0)
+            .clamp(2.0, 15.0);
+        hand.point_at(x, y, hint, duration_sec)?;
+        return Ok(json!({ "pointed": "point", "x": x, "y": y, "hint": hint }));
+    }
     if let Some(done) = try_cua(hand, tool, &args) {
         return Ok(done);
     }

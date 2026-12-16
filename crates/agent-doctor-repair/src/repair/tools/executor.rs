@@ -527,7 +527,7 @@ impl RepairToolExecutor {
         };
         let read_only_screen = matches!(
             computer.tool.as_str(),
-            "screen_snapshot" | "screen_apps" | "screen_windows" | "screen_state"
+            "screen_snapshot" | "screen_apps" | "screen_windows" | "screen_state" | "screen_point"
         );
         if !browser_tools_allowed() {
             return Ok(failed(
@@ -811,9 +811,9 @@ pub fn parse_tool_call(name: &str, arguments: &str) -> Result<RepairToolCall> {
         "browser_find" => RepairToolKind::BrowserFind,
         "browser_screenshot" => RepairToolKind::BrowserScreenshot,
         "browser_get_text" => RepairToolKind::BrowserGetText,
-        "screen_apps" | "screen_open" | "screen_snapshot" | "screen_click" | "screen_type"
-        | "screen_press" | "screen_scroll" | "screen_windows" | "screen_state" | "screen_set"
-        | "screen_menu" => RepairToolKind::Screen,
+        "screen_apps" | "screen_open" | "screen_snapshot" | "screen_click" | "screen_point"
+        | "screen_type" | "screen_press" | "screen_scroll" | "screen_windows" | "screen_state"
+        | "screen_set" | "screen_menu" => RepairToolKind::Screen,
         other => bail!("unknown tool: {other}"),
     };
 

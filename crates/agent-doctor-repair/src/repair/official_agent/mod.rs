@@ -1137,7 +1137,7 @@ fn is_image_rejected_error(message: &str) -> bool {
 fn screen_tool_needs_approval(tool: &str) -> bool {
     !matches!(
         tool,
-        "screen_snapshot" | "screen_apps" | "screen_windows" | "screen_state"
+        "screen_snapshot" | "screen_apps" | "screen_windows" | "screen_state" | "screen_point"
     )
 }
 
@@ -1219,11 +1219,11 @@ fn system_prompt(
     if computer_enabled {
         if zh {
             prompt.push_str(
-                "\n- 你可以操作这台电脑上的软件（用户已打开「操作这台电脑」开关）。一件事只问一次：打开、点击、输入、发送都算同一件事。换了软件或换了要输入的内容，才再问。screen_open 用软件全名打开或切换（微信不是微信开发者工具；不要点 Dock、Spotlight、启动台）。screen_snapshot 会返回当前窗口截图和编号好的控件（@e1、@e2…，含按钮、输入框、列表行），点击和输入前必须先看，界面变化后再看。优先用 @eN 或控件名点击，只有清单里没列出的自绘控件才按截图坐标点。给某人发消息时，用这个软件的搜索对上对方名字，核对截图里已经切到对方聊天框后再输入并发送。只看窗口用 screen_snapshot / screen_state / screen_apps / screen_windows，不要为了看而点击。",
+                "\n- 你可以操作这台电脑上的软件（用户已打开「操作这台电脑」开关）。一件事只问一次：打开、点击、输入、发送都算同一件事。换了软件或换了要输入的内容，才再问。screen_open 用软件全名打开或切换（微信不是微信开发者工具；不要点 Dock、Spotlight、启动台）。screen_snapshot 会返回当前窗口截图和编号好的控件（@e1、@e2…，含按钮、输入框、列表行），点击和输入前必须先看，界面变化后再看。优先用 @eN 或控件名点击，只有清单里没列出的自绘控件才按截图坐标点。如果用户问「某个按钮在哪」「怎么开」「指给我看」，先用 screen_point 在屏幕上圈出来并附一句简短提示，不要直接替他点。给某人发消息时，用这个软件的搜索对上对方名字，核对截图里已经切到对方聊天框后再输入并发送。只看窗口用 screen_snapshot / screen_state / screen_apps / screen_windows，不要为了看而点击。",
             );
         } else {
             prompt.push_str(
-                "\n- You can operate apps on this computer (the person turned Use this computer on). One task asks once: opening, clicking, typing, and sending are the same task. Ask again only for a different app or different words. screen_open uses the app's exact name (WeChat is not WeChat DevTools; never the Dock, Spotlight, or Launchpad). screen_snapshot returns the window screenshot plus numbered controls (@e1, @e2…, including buttons, fields, and rows); look before clicking or typing, and look again after the window changes. Prefer @eN or control name; use screenshot x,y only for custom controls not listed. To message someone, search and match their name, confirm in the screenshot that their chat is active, then type and send. Looking uses screen_snapshot / screen_state / screen_apps / screen_windows and does not click.",
+                "\n- You can operate apps on this computer (the person turned Use this computer on). One task asks once: opening, clicking, typing, and sending are the same task. Ask again only for a different app or different words. screen_open uses the app's exact name (WeChat is not WeChat DevTools; never the Dock, Spotlight, or Launchpad). screen_snapshot returns the window screenshot plus numbered controls (@e1, @e2…, including buttons, fields, and rows); look before clicking or typing, and look again after the window changes. Prefer @eN or control name; use screenshot x,y only for custom controls not listed. When the person asks where a button or setting is or asks you to show them how, call screen_point to circle it on screen with a short hint instead of clicking for them. To message someone, search and match their name, confirm in the screenshot that their chat is active, then type and send. Looking uses screen_snapshot / screen_state / screen_apps / screen_windows and does not click.",
             );
         }
     }
@@ -1462,6 +1462,7 @@ mod tests {
         assert!(!screen_tool_needs_approval("screen_apps"));
         assert!(!screen_tool_needs_approval("screen_windows"));
         assert!(!screen_tool_needs_approval("screen_state"));
+        assert!(!screen_tool_needs_approval("screen_point"));
         assert!(screen_tool_needs_approval("screen_click"));
         assert!(screen_tool_needs_approval("screen_open"));
         assert!(screen_tool_needs_approval("screen_type"));

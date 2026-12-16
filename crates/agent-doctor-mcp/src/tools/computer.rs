@@ -175,6 +175,20 @@ fn tool_definitions() -> Vec<ToolDefinition> {
             }),
         },
         ToolDefinition {
+            name: "screen_point".into(),
+            description: "Draw a click-through guide ring and short hint on the screen without clicking. Use this when the person asks where a button or setting is or wants to be shown what to click next. Prefer ref (@eN from screen_snapshot); use x,y only when the control is not listed.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "ref": { "type": "string", "description": "@eN from screen_snapshot" },
+                    "x": { "type": "number" },
+                    "y": { "type": "number" },
+                    "hint": { "type": "string", "description": "Short plain-language label shown next to the ring." },
+                    "duration_sec": { "type": "number", "description": "Seconds to keep the ring visible (2-15, default 6)." }
+                }
+            }),
+        },
+        ToolDefinition {
             name: "screen_type".into(),
             description: "Type text into the focused control. Pass ref to click that field first.".into(),
             input_schema: json!({
@@ -277,6 +291,7 @@ fn execute(name: &str, args: &Value) -> Result<Value> {
         "screen_open" => screen_open(args.get("app").and_then(Value::as_str).unwrap_or("")),
         "screen_snapshot" => screen_snapshot(args.get("app").and_then(Value::as_str).unwrap_or("")),
         "screen_click" => screen_click(args),
+        "screen_point" => screen_point(args),
         "screen_type" => screen_type(args),
         "screen_press" => screen_press(args.get("key").and_then(Value::as_str).unwrap_or("")),
         "screen_scroll" => screen_scroll(args),
@@ -558,6 +573,41 @@ fn screen_click(args: &Value) -> Result<Value> {
     let (x, y, label) = lookup(refer)?;
     ask_hand("screen_click", &json!({ "x": x, "y": y }))?;
     Ok(json!({ "clicked": refer, "label": label }))
+}
+
+fn screen_point(args: &Value) -> Result<Value> {
+    let hint = args
+        .get("hint")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let duration_sec = args
+        .get("duration_sec")
+        .and_then(Value::as_f64)
+        .unwrap_or(6.0)
+        .clamp(2.0, 15.0);
+    if let (Some(x), Some(y)) = (
+        args.get("x").and_then(Value::as_f64),
+        args.get("y").and_then(Value::as_f64),
+    ) {
+        ask_hand(
+            "screen_point",
+            &json!({ "x": x, "y": y, "hint": hint, "duration_sec": duration_sec }),
+        )?;
+        return Ok(json!({ "pointed": "point", "x": x, "y": y, "hint": hint }));
+    }
+    let refer = args.get("ref").and_then(Value::as_str).unwrap_or("");
+    let (x, y, label) = lookup(refer)?;
+    let shown_hint = if hint.is_empty() {
+        label.as_str()
+    } else {
+        hint
+    };
+    ask_hand(
+        "screen_point",
+        &json!({ "x": x, "y": y, "hint": shown_hint, "duration_sec": duration_sec }),
+    )?;
+    Ok(json!({ "pointed": refer, "label": label, "hint": shown_hint }))
 }
 
 fn screen_type(args: &Value) -> Result<Value> {

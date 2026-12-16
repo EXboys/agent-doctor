@@ -31,10 +31,23 @@ export function permissionHoldKind(message: string): "allow" | "answer" {
 }
 
 const allowStops = new Set<string>();
+const computerEscStops = new Set<string>();
 
 /** This chat is about to be stopped because an automatic allow did not go through. */
 export function requestAllowStop(chatId: string): void {
   if (chatId.trim()) allowStops.add(chatId);
+}
+
+/** This chat was stopped by pressing Esc twice during a desktop computer-use turn. */
+export function markComputerEscStop(chatId: string): void {
+  if (chatId.trim()) computerEscStops.add(chatId);
+}
+
+export function consumeComputerEscStop(chatId: string | null | undefined): boolean {
+  const key = chatId?.trim() ?? "";
+  if (!key || !computerEscStops.has(key)) return false;
+  computerEscStops.delete(key);
+  return true;
 }
 
 export function consumeAllowStop(chatId: string): boolean {

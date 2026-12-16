@@ -308,6 +308,23 @@ pub fn computer_tool_definitions() -> Value {
         {
             "type": "function",
             "function": {
+                "name": "screen_point",
+                "description": "Draw a click-through guide ring and short hint on the screen without clicking. Use this when the person asks where a button or setting is or wants to be guided rather than having you click for them. Prefer @eN ref from screen_snapshot; use x,y only when the control is not listed.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "ref": { "type": "string", "description": "@eN from screen_snapshot" },
+                        "x": { "type": "number" },
+                        "y": { "type": "number" },
+                        "hint": { "type": "string", "description": "Short plain-language label shown beside the ring." },
+                        "duration_sec": { "type": "number", "description": "Seconds to keep the ring visible (2-15, default 6)." }
+                    }
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "screen_type",
                 "description": "Type text into the focused control. Pass ref to click that field first.",
                 "parameters": {
@@ -792,6 +809,7 @@ mod tests {
                 "screen_apps",
                 "screen_snapshot",
                 "screen_click",
+                "screen_point",
                 "screen_type",
                 "screen_open",
                 "screen_scroll",

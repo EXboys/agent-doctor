@@ -835,6 +835,7 @@ export const en = {
     "chat.cancelling": "Stopping…",
     "chat.cancelFailed": "Could not stop. Try again.",
     "chat.forceStopped": "Stopped. You can send again.",
+    "chat.computerEscStopped": "Stopped after pressing Esc twice. You have control now.",
     "chat.otherWindowRunning": "Another window is still answering. Send again when it finishes — your text is back in the box.",
     "chat.resumedRun": "This chat is still working. Keep watching here.",
     "chat.resumedRunBusy": "The last message is still being worked on. Send again when it finishes — your text is back in the box.",

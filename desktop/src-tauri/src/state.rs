@@ -13,6 +13,10 @@ pub struct ActivePromptRun {
     /// Questions still waiting for an answer. A reloaded page has lost its cards
     /// and the turn would wait on them forever.
     pub asks: Vec<PromptSessionEvent>,
+    /// Whether this run was started with desktop computer-use enabled.
+    pub computer_use: bool,
+    /// Whether this run has actually invoked a `screen_*` desktop tool.
+    pub computer_active: bool,
 }
 
 impl ActivePromptRun {
@@ -22,7 +26,14 @@ impl ActivePromptRun {
             control,
             owner,
             asks: Vec::new(),
+            computer_use: false,
+            computer_active: false,
         }
+    }
+
+    pub fn with_computer_use(mut self, enabled: bool) -> Self {
+        self.computer_use = enabled;
+        self
     }
 }
 
@@ -186,6 +197,49 @@ impl PromptSessionState {
         Ok(true)
     }
 
+    /// Mark active computer-use run(s) as having touched the desktop so the
+    /// double-Esc emergency stop watcher arms only for turns driving the screen.
+    pub fn mark_computer_active(&self) -> bool {
+        let Ok(mut runs) = self.runs.lock() else {
+            return false;
+        };
+        if runs.is_empty() {
+            return false;
+        }
+        let has_explicit = runs.values().any(|run| run.computer_use);
+        let mut marked = false;
+        for run in runs.values_mut() {
+            if run.computer_use || !has_explicit {
+                run.computer_active = true;
+                marked = true;
+            }
+        }
+        marked
+    }
+
+    pub fn has_computer_active(&self) -> bool {
+        self.runs
+            .lock()
+            .map(|runs| runs.values().any(|run| run.computer_active))
+            .unwrap_or(false)
+    }
+
+    /// Cancel every run currently operating the desktop and return `(owner, client_run_id)`.
+    pub fn cancel_computer_runs(&self) -> Vec<(String, String)> {
+        let Ok(runs) = self.runs.lock() else {
+            return Vec::new();
+        };
+        let mut cancelled = Vec::new();
+        for (client_key, run) in runs.iter() {
+            if run.computer_active {
+                run.control.close();
+                run.cancel.request();
+                cancelled.push((run.owner.clone(), client_key.clone()));
+            }
+        }
+        cancelled
+    }
+
     /// Cancel every in-flight prompt session and wait briefly for its worker
     /// loop (`40ms` cadence) to reap its process tree before the app exits.
     pub fn shutdown(&self, budget: std::time::Duration) {
@@ -266,5 +320,48 @@ mod tests {
 
         state.release("chat-1");
         assert!(state.live_runs("ask").is_empty());
+    }
+
+    #[test]
+    fn double_esc_cancel_targets_only_computer_active_runs() {
+        let state = PromptSessionState::default();
+        let normal_cancel = PromptSessionCancel::new();
+        let computer_cancel = PromptSessionCancel::new();
+        state
+            .try_insert(
+                "chat-normal".into(),
+                ActivePromptRun::new(
+                    normal_cancel.clone(),
+                    PromptSessionControl::new(),
+                    "ask".into(),
+                ),
+            )
+            .unwrap();
+        state
+            .try_insert(
+                "chat-screen".into(),
+                ActivePromptRun::new(
+                    computer_cancel.clone(),
+                    PromptSessionControl::new(),
+                    "ask".into(),
+                )
+                .with_computer_use(true),
+            )
+            .unwrap();
+
+        assert!(!state.has_computer_active());
+        assert!(state.mark_computer_active());
+        assert!(state.has_computer_active());
+
+        let stopped = state.cancel_computer_runs();
+        assert_eq!(
+            stopped,
+            vec![("ask".to_string(), "chat-screen".to_string())]
+        );
+        assert!(computer_cancel.is_requested());
+        assert!(!normal_cancel.is_requested());
+
+        state.release("chat-screen");
+        assert!(!state.has_computer_active());
     }
 }

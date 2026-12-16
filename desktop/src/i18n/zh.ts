@@ -835,6 +835,7 @@ export const zh = {
     "chat.cancelling": "正在停止…",
     "chat.cancelFailed": "没能停止，请再试一次。",
     "chat.forceStopped": "已停止，可以继续提问。",
+    "chat.computerEscStopped": "已连按两次 Esc 停下，现在由你操作。",
     "chat.otherWindowRunning": "另一个窗口的对话还在回答。等它说完再发，你的话已放回输入框。",
     "chat.resumedRun": "这段对话还在做，接着往下看就行。",
     "chat.resumedRunBusy": "上一句还在做。等它做完再发，你的话已放回输入框。",

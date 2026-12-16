@@ -2,7 +2,13 @@ import { appState } from "../app-state";
 import { explainChatFailure, formatChatFailureLine, phraseDesktopLoginFailure } from "../friendly-error";
 import { t } from "../i18n";
 import { cancelPromptSession, resolvePermissionSession } from "../ipc";
-import { consumeAllowStop, requestAllowStop, resolveChoiceAllow, shareAllow } from "./permission-allow";
+import {
+  consumeAllowStop,
+  consumeComputerEscStop,
+  requestAllowStop,
+  resolveChoiceAllow,
+  shareAllow,
+} from "./permission-allow";
 import { noteChannelAsk } from "./channel-ask";
 import {
   activityKind,
@@ -170,12 +176,18 @@ export function applyBackgroundEvent(ctx: BackgroundRunCtx, chatId: string, payl
           }
         }
       }
-      const allowStopped = payload.status === "cancelled" && consumeAllowStop(chatId);
-      if (allowStopped) {
+      const escStopped = payload.status === "cancelled" && consumeComputerEscStop(chatId);
+      const allowStopped = !escStopped && payload.status === "cancelled" && consumeAllowStop(chatId);
+      const stopNotice = escStopped
+        ? t("chat.computerEscStopped")
+        : allowStopped
+          ? t("chat.permissionAllowStopped")
+          : null;
+      if (stopNotice) {
         session.messages.push({
           id: uid(),
           role: "meta",
-          content: t("chat.permissionAllowStopped"),
+          content: stopNotice,
           at: Date.now(),
         });
       }
@@ -184,8 +196,8 @@ export function applyBackgroundEvent(ctx: BackgroundRunCtx, chatId: string, payl
       if (ctx.getActiveId() !== chatId) ctx.noteUnseen(chatId);
       ctx.endRun(chatId);
       ctx.setStatus(
-        allowStopped ? t("chat.permissionAllowStopped") : t("chat.doneElsewhere"),
-        payload.status === "succeeded" || !allowStopped ? "ok" : "warn",
+        stopNotice ?? t("chat.doneElsewhere"),
+        payload.status === "succeeded" || !stopNotice ? "ok" : "warn",
       );
       ctx.scheduleSessionListRender();
       return;

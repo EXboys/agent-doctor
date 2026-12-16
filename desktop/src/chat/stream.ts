@@ -5,7 +5,7 @@ import { formatChatFailureLine, phraseDesktopLoginFailure, type ChatFailureExpla
 import { getLocale, t } from "../i18n";
 import type { PlanStep } from "../plan";
 import { markModelRequest, markTurnStarted } from "./activity";
-import { consumeAllowStop } from "./permission-allow";
+import { consumeAllowStop, consumeComputerEscStop, markComputerEscStop } from "./permission-allow";
 import { preferPlainSummary } from "./format";
 import {
   chatFailureBubbleAlreadyShown,
@@ -101,7 +101,7 @@ export type StreamDeps = {
 
 export type StreamApi = ReturnType<typeof createStreamController>;
 
-type ListenerHolder = { __adPromptSessionUnlisten?: UnlistenFn };
+type ListenerHolder = { __adPromptSessionUnlisten?: UnlistenFn; __adComputerEscStopUnlisten?: UnlistenFn };
 
 export function createStreamController(deps: StreamDeps) {
   let listening: Promise<void> | null = null;
@@ -120,6 +120,16 @@ export function createStreamController(deps: StreamDeps) {
     const holder = window as unknown as ListenerHolder;
     holder.__adPromptSessionUnlisten?.();
     holder.__adPromptSessionUnlisten = undefined;
+    holder.__adComputerEscStopUnlisten?.();
+    holder.__adComputerEscStopUnlisten = undefined;
+    const escUnlisten = await getCurrentWebviewWindow().listen<{ client_run_id?: string }>(
+      "computer-esc-stopped",
+      (event) => {
+        const runId = event.payload?.client_run_id?.trim();
+        if (runId) markComputerEscStop(runId);
+      },
+    );
+    holder.__adComputerEscStopUnlisten = escUnlisten;
     const unlisten = await getCurrentWebviewWindow().listen<PromptSessionEvent>("prompt-session-event", (event) => {
       const payload = event.payload;
       const chatId = deps.resolveEventChatId(payload);
@@ -312,7 +322,11 @@ export function createStreamController(deps: StreamDeps) {
             deps.getUnseenCompletedSessionIds().add(completedSessionId);
           }
           if (payload.status === "cancelled") {
-            if (consumeAllowStop(completedSessionId)) {
+            if (consumeComputerEscStop(completedSessionId)) {
+              const notice = t("chat.computerEscStopped");
+              if (viewing) deps.appendBubble("meta", notice, { persist: true });
+              deps.setStatus(notice, "warn");
+            } else if (consumeAllowStop(completedSessionId)) {
               const notice = t("chat.permissionAllowStopped");
               if (viewing) deps.appendBubble("meta", notice, { persist: true });
               deps.setStatus(notice, "warn");

@@ -29,6 +29,7 @@ mod channel_link;
 mod commands;
 #[cfg_attr(windows, allow(dead_code, unused_imports))]
 mod computer_contrl;
+mod computer_esc_stop;
 mod computer_geom;
 #[cfg(unix)]
 mod computer_hand;
@@ -36,6 +37,7 @@ mod computer_hand;
 #[path = "computer_hand_win.rs"]
 mod computer_hand;
 mod computer_hand_common;
+mod computer_point_overlay;
 #[cfg(target_os = "macos")]
 mod drag_pasteboard;
 mod island;
@@ -606,10 +608,13 @@ async fn start_prompt_session_command(
 
     let cancel = PromptSessionCancel::new();
     let control = PromptSessionControl::new();
+    let computer_use_active = computer_use_enabled == Some(true);
     state.try_insert(
         client_key.clone(),
-        ActivePromptRun::new(cancel.clone(), control.clone(), owner_label.clone()),
+        ActivePromptRun::new(cancel.clone(), control.clone(), owner_label.clone())
+            .with_computer_use(computer_use_active),
     )?;
+    computer_esc_stop::on_run_started(computer_use_active);
 
     let options = PromptSessionOptions {
         runtime,
@@ -723,6 +728,7 @@ async fn start_prompt_session_command(
     .await;
 
     state.release(&client_key);
+    computer_esc_stop::on_run_finished(state.has_computer_active());
 
     let report = result
         .map_err(|e| e.to_string())
@@ -1042,6 +1048,7 @@ pub fn run() {
             agent_doctor_prompt::enable_warm_sessions();
             #[cfg(any(unix, windows))]
             computer_hand::spawn();
+            computer_esc_stop::spawn(app.handle().clone());
             app.manage(DeepDiagnoseState::default());
             app.manage(IslandHost::default());
             // Paint the main window first. Seeding a workspace can hit macOS
