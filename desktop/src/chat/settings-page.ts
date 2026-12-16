@@ -37,6 +37,8 @@ import {
   readThemePreference,
   type ChatThemePreference,
 } from "./theme";
+import { bindUiCustomSettings, currentUiCustomization } from "./ui-custom";
+import { visibleSettingsNavIds, type SettingsNavId } from "./settings-shell";
 
 const shellEl = () => document.querySelector<HTMLElement>("#chat-shell");
 const mainEl = () => document.querySelector<HTMLElement>("#chat-main");
@@ -129,10 +131,16 @@ function sectionMatches(section: SettingsSection, query: string): boolean {
 function showSection(section: SettingsSection): void {
   activeSection = section;
   const query = searchEl()?.value.trim().toLowerCase() ?? "";
-  const visible = SECTIONS.filter((id) => sectionMatches(id, query));
+  const allowed = new Set(
+    visibleSettingsNavIds(currentUiCustomization()) as readonly SettingsNavId[],
+  );
+  const visible = SECTIONS.filter(
+    (id) => allowed.has(id) && sectionMatches(id, query),
+  );
   document.querySelectorAll<HTMLButtonElement>("[data-settings-nav]").forEach((button) => {
     const id = button.dataset.settingsNav as SettingsSection | undefined;
-    const shown = id ? visible.includes(id) : false;
+    const customizationHidden = button.dataset.settingsNavHidden === "1";
+    const shown = Boolean(id && visible.includes(id) && !customizationHidden);
     button.hidden = !shown;
     const on = shown && id === activeSection;
     button.classList.toggle("is-on", on);
@@ -152,7 +160,7 @@ function showSection(section: SettingsSection): void {
     return;
   }
   if (!visible.includes(activeSection)) {
-    showSection(visible[0]);
+    showSection(visible[0]!);
     return;
   }
   if (heading) {
@@ -383,7 +391,13 @@ function syncChatSettings(): void {
 }
 
 export function bindChatSettings(applyI18n: () => void): void {
-  openEl()?.addEventListener("click", () => {
+  const open = openEl();
+  if (open?.dataset.settingsBound === "1") {
+    syncChatSettings();
+    return;
+  }
+  if (open) open.dataset.settingsBound = "1";
+  open?.addEventListener("click", () => {
     if (isChatSettingsOpen()) closeChatSettings();
     else openChatSettings();
   });
@@ -480,5 +494,6 @@ export function bindChatSettings(applyI18n: () => void): void {
       });
     }
   });
+  bindUiCustomSettings();
   syncChatSettings();
 }

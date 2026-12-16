@@ -154,6 +154,11 @@
   height: 100%;
 }
 
+.chat-settings-row[hidden],
+[data-settings-item][hidden] {
+  display: none !important;
+}
+
 .chat-settings-row {
   display: flex;
   align-items: center;

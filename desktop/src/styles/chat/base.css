@@ -90,6 +90,18 @@ html, body {
   background: var(--bg);
 }
 
+html[data-density="compact"] .chat-turn,
+html[data-density="compact"] .chat-settings-row {
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+html[data-density="spacious"] .chat-turn,
+html[data-density="spacious"] .chat-settings-row {
+  padding-top: 14px;
+  padding-bottom: 14px;
+}
+
 /* Windows WebView2 has no PingFang / SF Pro. Asking for them first makes
    Chinese fall back late and the project list looks cramped or clipped. */
 html[data-os="windows"] {

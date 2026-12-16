@@ -103,6 +103,7 @@ import {
 } from "./chat/runtime";
 import { getLocale, t } from "./i18n";
 import { applyThemePreference, readThemePreference, watchSystemTheme } from "./chat/theme";
+import { bootUiCustomization } from "./chat/ui-custom";
 import { bindChatSettings, refreshConfirmCopy } from "./chat/settings-page";
 import { bindSidebarCollapse } from "./chat/session-sidebar";
 import { bindAccountBar } from "./chat/account-bar";
@@ -223,17 +224,19 @@ function pushChannelSince(): void {
 }
 
 export function bootChat(): void {
-  setFollowQueueInsertHandler(() => {
-    void cancelAsk();
-  });
-  wireChatControllers();
   const win = window as Window & {
     __AD_ASK_APPLY_RUNTIME__?: (runtime: string) => void;
     __AD_ASK_BOOTED__?: boolean;
     __AD_DUMP?: () => Promise<string>;
   };
+  if (win.__AD_ASK_BOOTED__) return;
+  setFollowQueueInsertHandler(() => {
+    void cancelAsk();
+  });
+  wireChatControllers();
   applyThemePreference(readThemePreference(), false);
   watchSystemTheme();
+  void bootUiCustomization(() => applyI18n());
   // Count >50ms main-thread gaps instead of trusting feel; a bad minute is
   // echoed into the runtime debug log, and window.__AD_PERF.report() reads
   // the full ring in the console.

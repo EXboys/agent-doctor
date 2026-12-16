@@ -253,6 +253,26 @@ fn sync_via_generic(
                         continue;
                     }
                 }
+                let prev_file_hashes = prev.get("file_hashes").and_then(Value::as_object);
+                if target.is_dir() && has_local_skill_edits(&target, prev_file_hashes) {
+                    let incoming_dir = layout.skills_dir.join(format!(".incoming-{skill_id}"));
+                    if incoming_dir.exists() {
+                        let _ = fs::remove_dir_all(&incoming_dir);
+                    }
+                    let _ = extract_zip_bytes(&blob, &incoming_dir)
+                        .and_then(|_| normalize_skill_extract_dir(&incoming_dir));
+                    skipped += 1;
+                    outcomes.push(crate::evotown::SkillSyncOutcome {
+                        skill_id,
+                        version,
+                        outcome: "preserved".into(),
+                        detail: Some(
+                            "local edits detected; kept your copy and saved incoming version beside it"
+                                .into(),
+                        ),
+                    });
+                    continue;
+                }
                 if target.exists() {
                     let _ = fs::remove_dir_all(&target);
                 }
@@ -268,11 +288,13 @@ fn sync_via_generic(
                     });
                     continue;
                 }
+                let file_hashes = collect_skill_file_hashes(&target);
                 lock_map.insert(
                     skill_id.clone(),
                     json!({
                         "version": version,
                         "sha256": digest,
+                        "file_hashes": file_hashes,
                         "installed_at": utc_now(),
                     }),
                 );
@@ -388,6 +410,68 @@ fn hex_sha256(bytes: &[u8]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Compute relative-path -> sha256 hashes for all regular files inside a skill folder.
+pub(crate) fn collect_skill_file_hashes(root: &Path) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with('.') {
+                continue;
+            }
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            if meta.is_dir() {
+                stack.push(path);
+            } else if meta.is_file() {
+                if let (Ok(rel), Ok(bytes)) = (path.strip_prefix(root), fs::read(&path)) {
+                    let rel_key = rel
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy().to_string())
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    out.insert(rel_key, hex_sha256(&bytes));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// True when any previously installed file inside `skill_dir` differs from the
+/// recorded lock baseline hashes (meaning the user customized this skill locally).
+pub(crate) fn has_local_skill_edits(
+    skill_dir: &Path,
+    recorded_hashes: Option<&serde_json::Map<String, Value>>,
+) -> bool {
+    let Some(recorded) = recorded_hashes else {
+        return false;
+    };
+    if recorded.is_empty() {
+        return false;
+    }
+    let current = collect_skill_file_hashes(skill_dir);
+    for (rel, expected_val) in recorded {
+        let Some(expected) = expected_val.as_str() else {
+            continue;
+        };
+        match current.get(rel) {
+            Some(actual) if actual == expected => {}
+            _ => return true,
+        }
+    }
+    false
+}
+
 pub(crate) fn utc_now() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let secs = SystemTime::now()
@@ -449,5 +533,24 @@ mod tests {
             execute_skills_sync_with_store(&store, &SkillsSyncOptions::default()).unwrap_err();
         assert!(err.to_string().contains("local"));
         let _ = crate::skills::local::LocalSkillsSource;
+    }
+
+    #[test]
+    fn detects_local_skill_edits_against_recorded_file_hashes() {
+        let dir = tempdir().unwrap();
+        let skill_dir = dir.path().join("my-skill");
+        fs::create_dir_all(&skill_dir).unwrap();
+        fs::write(skill_dir.join("SKILL.md"), "# Original\n").unwrap();
+
+        let hashes = collect_skill_file_hashes(&skill_dir);
+        let map: serde_json::Map<String, Value> = hashes
+            .into_iter()
+            .map(|(k, v)| (k, Value::String(v)))
+            .collect();
+        assert!(!has_local_skill_edits(&skill_dir, Some(&map)));
+
+        // User customizes SKILL.md locally.
+        fs::write(skill_dir.join("SKILL.md"), "# Original\n\nCustom rule\n").unwrap();
+        assert!(has_local_skill_edits(&skill_dir, Some(&map)));
     }
 }

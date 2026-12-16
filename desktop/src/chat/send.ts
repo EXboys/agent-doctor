@@ -48,6 +48,12 @@ import { handsBlockForText, promptRequestsComputerUse } from "./hands-intent";
 import { hideHandsNotice, showHandsNotice } from "./hands-notice";
 import { readBrowserToolsEnabled, readComputerUseEnabled } from "./hands-pref";
 import { notifyChannelSessionIdle } from "./channel-lane";
+import { detectChatUiCustomIntent } from "./ui-custom-chat";
+import {
+  applyUiCustomFromChat,
+  resetUiCustomFromChat,
+  undoUiCustomFromChat,
+} from "./ui-custom";
 import { bindBackendSession, MAX_PARALLEL_RUNS } from "./live-runs";
 import { planPictures, type PictureInput, type PictureTurn } from "./picture-route";
 import {
@@ -493,6 +499,78 @@ export function createSendController(deps: SendDeps) {
       deps.saveStore();
     }
     if (!opts?.draft && foreground) clearComposer();
+
+    // Direct in-chat UI customization: apply immediately without leaving the chat
+    // and attach a one-click "Undo" button right below the assistant's reply.
+    const uiCustomIntent =
+      foreground && !channel && draft.proactivePermission === undefined
+        ? detectChatUiCustomIntent(intentText, {
+            hasAttachments: attachments.length > 0,
+            hasMentions: mentions.length > 0,
+          })
+        : null;
+    if (uiCustomIntent) {
+      deps.setStatus(t("chat.customPromptWorking"), "muted");
+      try {
+        let replyText = "";
+        let attachUndo = false;
+        if (uiCustomIntent.kind === "undo") {
+          await undoUiCustomFromChat();
+          replyText = t("chat.customUndoDone");
+        } else if (uiCustomIntent.kind === "reset") {
+          await resetUiCustomFromChat();
+          replyText = t("chat.customResetDone");
+          attachUndo = true;
+        } else {
+          const res = await applyUiCustomFromChat(uiCustomIntent.prompt);
+          replyText = t("chat.customChatApplied", { summary: res.summary });
+          attachUndo = true;
+        }
+        const assistantMessage = deps.persistMessage("assistant", replyText);
+        const bubble = deps.appendBubble("assistant", replyText, {
+          id: assistantMessage?.id,
+          persist: false,
+        });
+        if (attachUndo && bubble?.parentElement) {
+          const bar = document.createElement("div");
+          bar.className = "chat-custom-reply-bar";
+          const undoBtn = document.createElement("button");
+          undoBtn.type = "button";
+          undoBtn.className = "chat-custom-btn is-subtle";
+          undoBtn.textContent = t("chat.customChatUndo");
+          const note = document.createElement("span");
+          note.className = "chat-custom-reply-note";
+          undoBtn.addEventListener("click", () => {
+            undoBtn.disabled = true;
+            void undoUiCustomFromChat()
+              .then(() => {
+                undoBtn.textContent = t("chat.customChatUndone");
+                note.textContent = t("chat.customUndoDone");
+              })
+              .catch((error) => {
+                undoBtn.disabled = false;
+                note.textContent = String(error instanceof Error ? error.message : error);
+              });
+          });
+          bar.append(undoBtn, note);
+          bubble.parentElement.appendChild(bar);
+        }
+        deps.setStatus("", "muted");
+      } catch (error) {
+        const msg = String(error instanceof Error ? error.message : error);
+        const assistantMessage = deps.persistMessage("assistant", msg);
+        deps.appendBubble("assistant", msg, {
+          id: assistantMessage?.id,
+          persist: false,
+        });
+        deps.setStatus("", "muted");
+      } finally {
+        deps.setBusy(false, chatSessionId);
+        deps.refreshComposer();
+      }
+      return "started";
+    }
+
     if (here()) deps.setStatus(t("chat.running", { runtime: runtimeForTurn }), "muted");
     if (foreground) deps.pushActivity("think", t("chat.waitingModel"));
 

@@ -15,6 +15,20 @@ const bootLocale = locale;
 /** Only the active locale is fetched per window; the other stays a lazy chunk. */
 const loaded: Partial<Record<Locale, Dict>> = {};
 
+/** User-owned copy overrides from `~/.agent-doctor/custom/manifest.json`. */
+const customOverrides: Record<Locale, Record<string, string>> = {
+  zh: {},
+  en: {},
+};
+
+export function setCustomCopyOverrides(
+  zh: Record<string, string>,
+  en: Record<string, string>,
+): void {
+  customOverrides.zh = { ...zh };
+  customOverrides.en = { ...en };
+}
+
 function detectLocale(): Locale {
   const saved = localStorage.getItem(STORAGE_KEY);
   if (saved === "en" || saved === "zh") {
@@ -56,8 +70,12 @@ export async function setLocale(next: Locale): Promise<void> {
 }
 
 export function t(key: MessageKey, params?: Record<string, string>): string {
+  const custom = customOverrides[locale]?.[key];
   let text: string =
-    loaded[locale]?.[key] ?? loaded[bootLocale]![key] ?? key;
+    (custom && custom.trim() ? custom : undefined) ??
+    loaded[locale]?.[key] ??
+    loaded[bootLocale]![key] ??
+    key;
   if (params) {
     for (const [name, value] of Object.entries(params)) {
       text = text.split(`{${name}}`).join(value);

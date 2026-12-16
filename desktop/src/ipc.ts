@@ -1797,3 +1797,143 @@ export function setClusterModelSource(
 ): Promise<import("./types").ClusterStatus> {
   return invoke("set_cluster_model_source_command", { source });
 }
+
+export interface UiThemePalette {
+  bg?: string | null;
+  panel?: string | null;
+  side_bg?: string | null;
+  composer_bg?: string | null;
+  text?: string | null;
+  muted?: string | null;
+  accent?: string | null;
+  user_bubble?: string | null;
+}
+
+export interface UiAppearanceTokens {
+  light: UiThemePalette;
+  dark: UiThemePalette;
+  radius_px?: number | null;
+  font_scale?: number | null;
+}
+
+export interface UiLayoutPrefs {
+  side_width_px?: number | null;
+  content_width_px?: number | null;
+  density?: "compact" | "comfortable" | "spacious" | null;
+}
+
+export interface UiSettingsNavEntry {
+  visible: boolean;
+  order: number;
+}
+
+export interface UiSettingsItemEntry {
+  visible: boolean;
+  order: number;
+}
+
+export interface UiSettingsShell {
+  nav: Record<string, UiSettingsNavEntry>;
+  items: Record<string, UiSettingsItemEntry>;
+}
+
+export interface UiCustomization {
+  schema_version: number;
+  base_app_version: string;
+  appearance: UiAppearanceTokens;
+  layout: UiLayoutPrefs;
+  settings: UiSettingsShell;
+  copy_zh: Record<string, string>;
+  copy_en: Record<string, string>;
+}
+
+export interface UiCustomIntent {
+  timestamp_ms: number;
+  app_version: string;
+  user_prompt: string;
+  summary: string;
+  changed_fields: string[];
+}
+
+export interface UiFieldConflict {
+  field: string;
+  base_value: string;
+  user_value: string;
+  incoming_value: string;
+}
+
+export interface PendingUiUpdate {
+  from_version: string;
+  to_version: string;
+  baseline: UiCustomization;
+  user: UiCustomization;
+  incoming: UiCustomization;
+  auto_merged: UiCustomization;
+  conflicts: UiFieldConflict[];
+  agent_draft?: UiCustomization | null;
+  agent_summary?: string | null;
+}
+
+export interface UiCustomState {
+  active: UiCustomization;
+  has_customization: boolean;
+  intents: UiCustomIntent[];
+  undo_count: number;
+  pending_update?: PendingUiUpdate | null;
+  recovery_notice?: string | null;
+}
+
+export interface AgentCustomizeResult {
+  state: UiCustomState;
+  summary: string;
+}
+
+export function uiCustomLoad(official: UiCustomization): Promise<UiCustomState> {
+  return invoke("ui_custom_load_command", { official });
+}
+
+export function uiCustomSave(
+  official: UiCustomization,
+  next: UiCustomization,
+  userPrompt?: string | null,
+  summary?: string | null,
+): Promise<UiCustomState> {
+  return invoke("ui_custom_save_command", {
+    official,
+    next,
+    userPrompt: userPrompt ?? null,
+    summary: summary ?? null,
+  });
+}
+
+export function uiCustomApplyPrompt(
+  official: UiCustomization,
+  current: UiCustomization,
+  prompt: string,
+  locale?: string | null,
+): Promise<AgentCustomizeResult> {
+  return invoke("ui_custom_apply_prompt_command", {
+    official,
+    current,
+    prompt,
+    locale: locale ?? null,
+  });
+}
+
+export function uiCustomAgentMerge(locale?: string | null): Promise<PendingUiUpdate> {
+  return invoke("ui_custom_agent_merge_command", { locale: locale ?? null });
+}
+
+export function uiCustomResolveUpdate(
+  choice: "keep_user" | "use_incoming" | "apply_draft",
+): Promise<UiCustomState> {
+  return invoke("ui_custom_resolve_update_command", { choice });
+}
+
+export function uiCustomUndo(official: UiCustomization): Promise<UiCustomState> {
+  return invoke("ui_custom_undo_command", { official });
+}
+
+export function uiCustomReset(official: UiCustomization): Promise<UiCustomState> {
+  return invoke("ui_custom_reset_command", { official });
+}

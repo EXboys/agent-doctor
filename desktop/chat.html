@@ -343,7 +343,7 @@
             <p id="chat-settings-empty" class="chat-settings-empty" hidden data-i18n="chat.settingsSearchEmpty">没有找到这项设置。</p>
             <section class="chat-settings-panel" data-settings-panel="appearance">
               <div class="chat-settings-card">
-                <div class="chat-settings-row">
+                <div class="chat-settings-row" data-settings-item="theme">
                   <div class="chat-settings-copy">
                     <strong data-i18n="chat.settingsTheme">颜色</strong>
                     <span data-i18n="chat.settingsThemeHint">问答页面的明暗</span>
@@ -354,7 +354,7 @@
                     <button type="button" class="chat-mode-btn is-on" role="tab" data-settings-theme="system" aria-selected="true" data-i18n="chat.settingsThemeSystem">跟随系统</button>
                   </div>
                 </div>
-                <div class="chat-settings-row">
+                <div class="chat-settings-row" data-settings-item="island">
                   <div class="chat-settings-copy">
                     <strong data-i18n="chat.settingsIsland">灵动岛</strong>
                     <span data-i18n="chat.settingsIslandHint">屏幕最上方的黑条。关掉后，对话进行时也不再出现。</span>
@@ -368,7 +368,7 @@
                     aria-label="灵动岛"
                   />
                 </div>
-                <div class="chat-settings-row">
+                <div class="chat-settings-row" data-settings-item="island_idle">
                   <div class="chat-settings-copy">
                     <strong data-i18n="chat.settingsHideIdle">空闲时隐藏</strong>
                     <span data-i18n="chat.settingsHideIdleHint">没有对话在进行时，顶部黑条会消失。</span>
@@ -382,10 +382,85 @@
                   />
                 </div>
               </div>
+              <div class="chat-settings-card chat-custom-card" data-settings-item="custom_shell">
+                <div id="chat-custom-update" class="chat-custom-update" hidden>
+                  <div class="chat-custom-update-copy">
+                    <strong data-i18n="chat.customUpdateTitle">新版本外观有改动，你的定制已保留</strong>
+                    <p id="chat-custom-update-hint" class="chat-custom-update-hint"></p>
+                  </div>
+                  <div class="chat-custom-actions">
+                    <button id="chat-custom-update-agent" type="button" class="chat-custom-btn is-primary" data-i18n="chat.customUpdateAgent">让助手按我的习惯合入新版</button>
+                    <button id="chat-custom-update-keep" type="button" class="chat-custom-btn" data-i18n="chat.customUpdateKeep">直接保留我的</button>
+                    <button id="chat-custom-update-incoming" type="button" class="chat-custom-btn" data-i18n="chat.customUpdateIncoming">换成新版默认</button>
+                  </div>
+                  <div id="chat-custom-update-draft" class="chat-custom-draft" hidden>
+                    <p id="chat-custom-update-draft-summary"></p>
+                    <button id="chat-custom-update-apply-draft" type="button" class="chat-custom-btn is-primary" data-i18n="chat.customUpdateApplyDraft">就用这份合并结果</button>
+                  </div>
+                </div>
+                <div class="chat-settings-row chat-custom-head-row">
+                  <div class="chat-settings-copy">
+                    <strong data-i18n="chat.customTitle">界面定制（更新不覆盖）</strong>
+                    <span data-i18n="chat.customHint">你的定制存在本机目录里，客户端升级会自动保留，不会覆盖。</span>
+                  </div>
+                  <div class="chat-custom-head-actions">
+                    <button id="chat-custom-undo" type="button" class="chat-custom-btn is-subtle" disabled data-i18n="chat.customUndo">撤回上一步</button>
+                    <button id="chat-custom-reset" type="button" class="chat-custom-btn is-subtle" disabled data-i18n="chat.customReset">恢复默认</button>
+                  </div>
+                </div>
+                <div class="chat-settings-row chat-custom-prompt-row">
+                  <div class="chat-custom-prompt-bar">
+                    <input
+                      id="chat-custom-prompt"
+                      type="text"
+                      class="chat-custom-input"
+                      data-i18n-placeholder="chat.customPromptPlaceholder"
+                      placeholder="一句话让助手改界面，例如：柔和护眼绿、侧栏窄一点"
+                    />
+                    <button id="chat-custom-prompt-apply" type="button" class="chat-custom-btn is-primary" data-i18n="chat.customPromptApply">让助手调整</button>
+                  </div>
+                  <p id="chat-custom-status" class="chat-custom-status" hidden></p>
+                </div>
+                <div class="chat-settings-row">
+                  <div class="chat-settings-copy">
+                    <strong data-i18n="chat.customAccent">主题强调色</strong>
+                  </div>
+                  <div class="chat-custom-swatches" role="radiogroup" aria-label="主题强调色">
+                    <button type="button" class="chat-custom-swatch" data-custom-swatch="#2f6fed" style="--swatch:#2f6fed" title="官方蓝" aria-label="官方蓝"></button>
+                    <button type="button" class="chat-custom-swatch" data-custom-swatch="#1f8a5b" style="--swatch:#1f8a5b" title="护眼绿" aria-label="护眼绿"></button>
+                    <button type="button" class="chat-custom-swatch" data-custom-swatch="#d97706" style="--swatch:#d97706" title="暖琥珀" aria-label="暖琥珀"></button>
+                    <button type="button" class="chat-custom-swatch" data-custom-swatch="#e11d48" style="--swatch:#e11d48" title="珊瑚粉" aria-label="珊瑚粉"></button>
+                    <button type="button" class="chat-custom-swatch" data-custom-swatch="#7c3aed" style="--swatch:#7c3aed" title="极客紫" aria-label="极客紫"></button>
+                    <button type="button" class="chat-custom-swatch" data-custom-swatch="#404040" style="--swatch:#404040" title="石墨灰" aria-label="石墨灰"></button>
+                    <label class="chat-custom-color-wrap" title="自定义颜色">
+                      <input id="chat-custom-accent" type="color" class="chat-custom-color" value="#2f6fed" aria-label="自定义颜色" />
+                    </label>
+                  </div>
+                </div>
+                <div class="chat-settings-row">
+                  <div class="chat-settings-copy">
+                    <strong data-i18n="chat.customDensity">界面松紧</strong>
+                  </div>
+                  <div class="chat-mode chat-settings-tabs" role="tablist" aria-label="界面松紧">
+                    <button type="button" class="chat-mode-btn" role="tab" data-custom-density="compact" data-i18n="chat.customDensityCompact">紧凑</button>
+                    <button type="button" class="chat-mode-btn is-on" role="tab" data-custom-density="comfortable" aria-selected="true" data-i18n="chat.customDensityComfortable">适中</button>
+                    <button type="button" class="chat-mode-btn" role="tab" data-custom-density="spacious" data-i18n="chat.customDensitySpacious">宽松</button>
+                  </div>
+                </div>
+                <div class="chat-settings-row">
+                  <div class="chat-settings-copy">
+                    <strong data-i18n="chat.customSideWidth">侧栏宽度</strong>
+                  </div>
+                  <div class="chat-custom-range-wrap">
+                    <input id="chat-custom-side-width" class="chat-custom-range" type="range" min="180" max="340" step="5" value="250" aria-label="侧栏宽度" />
+                    <span id="chat-custom-side-width-val" class="chat-custom-range-val">250px</span>
+                  </div>
+                </div>
+              </div>
             </section>
             <section class="chat-settings-panel" data-settings-panel="conversation" hidden>
               <div class="chat-settings-card">
-                <div class="chat-settings-row">
+                <div class="chat-settings-row" data-settings-item="voice">
                   <div class="chat-settings-copy">
                     <strong data-i18n="chat.settingsVoice">语音</strong>
                     <span id="chat-settings-voice-hint">在这台电脑上听和读。</span>
@@ -395,7 +470,7 @@
                     <button type="button" class="chat-mode-btn" role="tab" data-settings-voice="cloud" aria-selected="false">云端（更准）</button>
                   </div>
                 </div>
-                <div class="chat-settings-row">
+                <div class="chat-settings-row" data-settings-item="read_image">
                   <div class="chat-settings-copy">
                     <strong data-i18n="chat.readImageText">图中文字</strong>
                     <span data-i18n="chat.readImageTextHint">打开后，先在这台电脑上认图里的字。字认得很清楚，就只把字发给助手，少花额度。认不准，就直接把图发出去。</span>
@@ -409,7 +484,7 @@
                     aria-label="图中文字"
                   />
                 </div>
-                <div class="chat-settings-row">
+                <div class="chat-settings-row" data-settings-item="auto_approve">
                   <div class="chat-settings-copy">
                     <strong data-i18n="chat.settingsAutoApprove">自动审批</strong>
                     <span data-i18n="chat.settingsAutoApproveHint">新建对话时默认关闭。打开后，以后新建的对话会开着。已经有的对话不变。</span>
@@ -422,7 +497,7 @@
                     aria-label="新建对话默认开启自动审批"
                   />
                 </div>
-                <div class="chat-settings-row" id="chat-settings-knowledge-sync-row">
+                <div class="chat-settings-row" id="chat-settings-knowledge-sync-row" data-settings-item="knowledge_sync">
                   <div class="chat-settings-copy">
                     <strong data-i18n="chat.settingsKnowledgeSync">同步到账号</strong>
                     <span data-i18n="chat.settingsKnowledgeSyncHint">打开后，知识库会跟着账号到别的电脑。关掉后，这台电脑不再同步。已经在账号里的还会留着。</span>
@@ -440,7 +515,7 @@
             </section>
             <section class="chat-settings-panel" data-settings-panel="control" hidden>
               <div class="chat-settings-card">
-                <div class="chat-settings-row">
+                <div class="chat-settings-row" data-settings-item="computer">
                   <div class="chat-settings-channel-id">
                     <svg class="chat-settings-mark" viewBox="0 0 36 36" aria-hidden="true">
                       <rect width="36" height="36" rx="10" fill="#5C6F86"/>
@@ -462,7 +537,7 @@
                     aria-label="操作这台电脑"
                   />
                 </div>
-                <div class="chat-settings-row">
+                <div class="chat-settings-row" data-settings-item="browser">
                   <div class="chat-settings-channel-id">
                     <svg class="chat-settings-mark" viewBox="0 0 36 36" aria-hidden="true">
                       <rect width="36" height="36" rx="10" fill="#3E7C78"/>
@@ -489,7 +564,7 @@
               </div>
             </section>
             <section class="chat-settings-panel" data-settings-panel="phone" hidden>
-              <div class="chat-settings-card chat-settings-phone-card">
+              <div class="chat-settings-card chat-settings-phone-card" data-settings-item="phone_qr">
                 <div id="chat-settings-phone-qr" class="chat-settings-phone-qr" role="img" aria-label="下载手机 App">
                   <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 31 31" shape-rendering="crispEdges" aria-hidden="true">
                     <path stroke="#111111" d="M1 1.5h7m2 0h2m3 0h1m2 0h4m1 0h7M1 2.5h1m5 0h1m1 0h1m2 0h3m4 0h2m2 0h1m5 0h1M1 3.5h1m1 0h3m1 0h1m3 0h1m1 0h1m2 0h1m3 0h1m2 0h1m1 0h3m1 0h1M1 4.5h1m1 0h3m1 0h1m3 0h2m1 0h1m2 0h1m1 0h1m3 0h1m1 0h3m1 0h1M1 5.5h1m1 0h3m1 0h1m1 0h2m1 0h1m1 0h1m2 0h1m1 0h2m2 0h1m1 0h3m1 0h1M1 6.5h1m5 0h1m2 0h4m1 0h7m1 0h1m5 0h1M1 7.5h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7M16 8.5h1m1 0h1M1 9.5h1m1 0h1m1 0h1m1 0h1m2 0h1m2 0h1m3 0h2m2 0h1m3 0h1m2 0h1M2 10.5h2m1 0h2m1 0h2m1 0h1m2 0h1m1 0h2m3 0h1m1 0h1m2 0h1m2 0h1M7 11.5h1m4 0h1m2 0h4m2 0h3m3 0h3M5 12.5h2m1 0h2m1 0h1m2 0h2m1 0h3m1 0h2m2 0h1m2 0h1M3 13.5h1m2 0h5m1 0h2m1 0h2m1 0h1m1 0h4m2 0h1m1 0h2M1 14.5h3m1 0h2m3 0h2m3 0h2m1 0h2m2 0h2m2 0h1m2 0h1M4 15.5h5m1 0h1m1 0h3m3 0h1m2 0h6m1 0h2M1 16.5h2m2 0h1m4 0h1m1 0h2m2 0h1m1 0h2m2 0h1m3 0h1m1 0h1M2 17.5h1m1 0h1m1 0h4m1 0h1m1 0h1m3 0h2m3 0h2m2 0h1m1 0h2M3 18.5h2m3 0h1m3 0h3m1 0h2m3 0h3m2 0h2m1 0h1M1 19.5h1m2 0h1m2 0h5m3 0h4m3 0h1m1 0h1m3 0h2M2 20.5h5m4 0h5m1 0h2m2 0h1m1 0h1m2 0h1m1 0h1M1 21.5h1m2 0h1m2 0h1m1 0h2m2 0h1m1 0h4m1 0h6M9 22.5h1m5 0h2m3 0h2m3 0h1m1 0h3M1 23.5h7m2 0h1m2 0h2m2 0h1m2 0h2m1 0h1m1 0h2m1 0h2M1 24.5h1m5 0h1m5 0h1m2 0h3m2 0h1m3 0h2m2 0h1M1 25.5h1m1 0h3m1 0h1m1 0h3m1 0h1m3 0h2m2 0h5m2 0h1M1 26.5h1m1 0h3m1 0h1m2 0h1m2 0h2m2 0h1m2 0h1m3 0h2m1 0h1M1 27.5h1m1 0h3m1 0h1m1 0h1m1 0h2m5 0h1m1 0h2m2 0h3m2 0h1M1 28.5h1m5 0h1m2 0h1m3 0h1m1 0h1m1 0h2m1 0h2m5 0h1M1 29.5h7m1 0h2m2 0h2m2 0h2m1 0h3m2 0h1m2 0h2"/>
@@ -501,7 +576,7 @@
                 </div>
               </div>
               <div class="chat-settings-card">
-                <div class="chat-settings-row chat-settings-channel-row">
+                <div class="chat-settings-row chat-settings-channel-row" data-settings-item="phone_channel">
                   <div class="chat-settings-channel-id">
                     <svg class="chat-settings-feishu" viewBox="0 0 36 36" aria-hidden="true">
                       <rect width="36" height="36" rx="10" fill="#8A8F98"/>
@@ -528,7 +603,7 @@
                     />
                   </div>
                 </div>
-                <div class="chat-settings-row chat-settings-channel-row">
+                <div class="chat-settings-row chat-settings-channel-row" data-settings-item="phone_transcript">
                   <div class="chat-settings-channel-id">
                     <svg class="chat-settings-feishu" viewBox="0 0 36 36" aria-hidden="true">
                       <rect width="36" height="36" rx="10" fill="#3370FF"/>
@@ -558,7 +633,7 @@
             </section>
             <section class="chat-settings-panel" data-settings-panel="language" hidden>
               <div class="chat-settings-card">
-                <div class="chat-settings-row">
+                <div class="chat-settings-row" data-settings-item="language">
                   <div class="chat-settings-copy">
                     <strong data-i18n="chat.settingsLanguageLabel">界面文字</strong>
                     <span data-i18n="chat.settingsLanguageHint">按钮和说明用哪种文字</span>
@@ -572,7 +647,7 @@
             </section>
             <section class="chat-settings-panel" data-settings-panel="about" hidden>
               <div class="chat-settings-card">
-                <div class="chat-settings-row">
+                <div class="chat-settings-row" data-settings-item="about_version">
                   <div class="chat-settings-copy">
                     <strong data-i18n="chat.settingsVersion">当前版本</strong>
                     <span id="chat-settings-version">v—</span>
@@ -583,7 +658,7 @@
             </section>
             <section class="chat-settings-panel" data-settings-panel="feedback" hidden>
               <div class="chat-settings-card">
-                <div class="chat-settings-row">
+                <div class="chat-settings-row" data-settings-item="feedback">
                   <div class="chat-settings-copy">
                     <strong data-i18n="chat.feedbackTitle">反馈问题</strong>
                     <span data-i18n="chat.feedbackPrivacyNote">匿名提交，不含对话内容</span>
