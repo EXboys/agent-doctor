@@ -1407,6 +1407,98 @@ mod tests {
     }
 
     #[test]
+    fn settings_shell_upgrade_keeps_hidden_item_and_adopts_new_official_order() {
+        let dir = tempdir().unwrap();
+        let v1 = official_v1();
+        let _ = load_and_reconcile(dir.path(), &v1).unwrap();
+
+        let mut user = v1.clone();
+        user.settings.items.insert(
+            "island".into(),
+            SettingsItemEntry {
+                visible: false,
+                order: 20,
+            },
+        );
+        save_customization(dir.path(), &v1, &user, Some("藏起灵动岛"), None).unwrap();
+
+        // v2 only reshuffles an unrelated official item; island visibility stays user-owned.
+        let mut v2 = official_v2();
+        v2.settings.items.insert(
+            "theme".into(),
+            SettingsItemEntry {
+                visible: true,
+                order: 3,
+            },
+        );
+        let state = load_and_reconcile(dir.path(), &v2).unwrap();
+        assert!(state.pending_update.is_none());
+        assert_eq!(
+            state.active.settings.items.get("island").map(|e| e.visible),
+            Some(false),
+            "user-hidden island survives upgrade"
+        );
+        assert_eq!(
+            state.active.settings.items.get("theme").map(|e| e.order),
+            Some(3),
+            "non-overlapping official order is adopted"
+        );
+    }
+
+    #[test]
+    fn settings_shell_order_conflict_keep_user_then_use_incoming() {
+        let dir = tempdir().unwrap();
+        let v1 = official_v1();
+        let _ = load_and_reconcile(dir.path(), &v1).unwrap();
+
+        let mut user = v1.clone();
+        user.settings.nav.insert(
+            "phone".into(),
+            SettingsNavEntry {
+                visible: true,
+                order: 5, // user moved phone to the top
+            },
+        );
+        save_customization(dir.path(), &v1, &user, Some("手机栏目排最前"), None).unwrap();
+
+        let mut v2 = official_v2();
+        v2.settings.nav.insert(
+            "phone".into(),
+            SettingsNavEntry {
+                visible: true,
+                order: 90, // official moved phone near the bottom
+            },
+        );
+        let state = load_and_reconcile(dir.path(), &v2).unwrap();
+        assert_eq!(
+            state.active.settings.nav.get("phone").map(|e| e.order),
+            Some(5),
+            "user order stays active while conflict is staged"
+        );
+        let pending = state.pending_update.expect("order conflict staged");
+        assert!(pending
+            .conflicts
+            .iter()
+            .any(|c| c.field == "settings.nav.phone.order"));
+
+        let kept = resolve_pending_update(dir.path(), UpdateResolution::KeepUser).unwrap();
+        assert!(kept.pending_update.is_none());
+        assert_eq!(
+            kept.active.settings.nav.get("phone").map(|e| e.order),
+            Some(5)
+        );
+
+        // Re-stage the same conflict and pick the new official value.
+        write_json_atomic(&pending_path(dir.path()), &pending).unwrap();
+        let adopted = resolve_pending_update(dir.path(), UpdateResolution::UseIncoming).unwrap();
+        assert_eq!(
+            adopted.active.settings.nav.get("phone").map(|e| e.order),
+            Some(90)
+        );
+        assert!(!adopted.has_customization);
+    }
+
+    #[test]
     fn corrupted_manifest_recovers_safely_and_undo_restores_previous() {
         let dir = tempdir().unwrap();
         let v1 = official_v1();
