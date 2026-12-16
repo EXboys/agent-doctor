@@ -5,22 +5,35 @@
 //! automatically after `duration_sec`.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::thread;
-use std::time::Duration;
 
 use anyhow::Result;
 
+#[cfg(target_os = "macos")]
+use std::thread;
+#[cfg(target_os = "macos")]
+use std::time::Duration;
+
+// Layout helpers are exercised on every OS in unit tests; the live overlay
+// window is macOS-only, so non-macOS lib builds would otherwise flag them dead.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 const RING_SIZE: f64 = 48.0;
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 const RING_PAD: f64 = 10.0;
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 const HINT_HEIGHT: f64 = 28.0;
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 const HINT_GAP: f64 = 8.0;
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 const HINT_MIN_WIDTH: f64 = 84.0;
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 const HINT_MAX_WIDTH: f64 = 280.0;
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 const MAX_HINT_CHARS: usize = 32;
 
 static OVERLAY_GEN: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub struct Rect {
     pub x: f64,
     pub y: f64,
@@ -29,6 +42,7 @@ pub struct Rect {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub struct OverlayLayout {
     /// Window frame in AppKit bottom-left screen coordinates.
     pub panel: Rect,
@@ -41,6 +55,7 @@ pub struct OverlayLayout {
 }
 
 /// Clean and bound the hint label so the pill stays a compact single line.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub fn clean_hint(raw: &str) -> String {
     let joined: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut chars = joined.chars();
@@ -53,6 +68,7 @@ pub fn clean_hint(raw: &str) -> String {
 }
 
 /// Compute panel and subview frames from top-left Quartz global coordinates.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub fn compute_overlay_layout(
     global_x: f64,
     global_y: f64,
@@ -133,6 +149,7 @@ pub fn compute_overlay_layout(
 }
 
 /// Show a click-through guide ring at global top-left coordinates `(global_x, global_y)`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn show_point(global_x: f64, global_y: f64, hint: &str, duration_sec: f64) -> Result<()> {
     let duration_sec = duration_sec.clamp(2.0, 15.0);
     let gen = OVERLAY_GEN.fetch_add(1, Ordering::SeqCst) + 1;

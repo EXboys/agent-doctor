@@ -894,12 +894,15 @@ fn list_snapshot_files(root: &Path) -> Vec<PathBuf> {
 fn push_snapshot(root: &Path, current: &UiCustomization) -> Result<()> {
     let dir = snapshots_dir(root);
     fs::create_dir_all(&dir)?;
-    let name = format!("{:020}.json", now_ms());
-    let mut target = dir.join(&name);
-    let mut seq = 1u32;
+    // Always use `{ms}-{seq}.json` so same-millisecond saves sort in write order.
+    // A bare `{ms}.json` next to `{ms}-01.json` sorts *after* the suffix ('.' > '-'),
+    // which made rapid undo restore the wrong snapshot on fast CI hosts.
+    let ms = now_ms();
+    let mut seq = list_snapshot_files(root).len() as u32;
+    let mut target = dir.join(format!("{ms:020}-{seq:04}.json"));
     while target.exists() {
-        target = dir.join(format!("{:020}-{seq:02}.json", now_ms()));
-        seq += 1;
+        seq = seq.saturating_add(1);
+        target = dir.join(format!("{ms:020}-{seq:04}.json"));
     }
     write_json_atomic(&target, current)?;
     let mut files = list_snapshot_files(root);
@@ -1518,5 +1521,25 @@ mod tests {
 
         let undone = undo_customization(dir.path(), &v1).unwrap();
         assert_eq!(undone.active.layout.side_width_px, Some(220));
+    }
+
+    #[test]
+    fn rapid_saves_keep_snapshot_order_for_undo() {
+        let dir = tempdir().unwrap();
+        let v1 = official_v1();
+        let _ = load_and_reconcile(dir.path(), &v1).unwrap();
+
+        // Burst saves in the same millisecond must still undo newest-first.
+        for width in [210u16, 200, 190, 180] {
+            let mut next = v1.clone();
+            next.layout.side_width_px = Some(width);
+            save_customization(dir.path(), &v1, &next, None, None).unwrap();
+        }
+        let undone = undo_customization(dir.path(), &v1).unwrap();
+        assert_eq!(
+            undone.active.layout.side_width_px,
+            Some(190),
+            "undo must restore the previous save, not an older same-ms snapshot"
+        );
     }
 }
