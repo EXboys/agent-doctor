@@ -539,6 +539,37 @@ export function createSessionsController(deps: SessionsDeps) {
   let projectRowFoldKey = "";
   let projectRowFoldAt = 0;
 
+  /**
+   * Folding a project forgets how far its chat list was opened.
+   * The head stays put (double-click rename); only the rows go back to the preview.
+   */
+  function trimGroupToPreview(key: string, block: HTMLElement): void {
+    expandedSessionLists.delete(key);
+    const list = block.querySelector<HTMLElement>(".chat-session-group-list");
+    if (!list) return;
+    const rows = [...list.children].filter(
+      (el): el is HTMLElement => el instanceof HTMLElement && el.classList.contains("chat-session"),
+    );
+    const hadHidden = [...list.querySelectorAll("button")].some(
+      (button) => button.textContent === t("chat.sessionShowMore"),
+    );
+    for (const row of rows.slice(SESSIONS_PREVIEW_COUNT)) row.remove();
+    list.querySelector(".chat-session-group-more-row")?.remove();
+    if (!hadHidden && rows.length <= SESSIONS_PREVIEW_COUNT) return;
+    const row = document.createElement("div");
+    row.className = "chat-session-group-more-row";
+    const more = document.createElement("button");
+    more.type = "button";
+    more.className = "chat-session-group-more";
+    more.textContent = t("chat.sessionShowMore");
+    more.addEventListener("click", () => {
+      expandedSessionLists.set(key, SESSIONS_PREVIEW_COUNT + SESSIONS_MORE_STEP);
+      renderSessionList();
+    });
+    row.append(more);
+    list.append(row);
+  }
+
   function toggleProjectCollapsed(key: string): void {
     const collapsed = !collapsedProjects.has(key);
     if (collapsed) collapsedProjects.add(key);
@@ -547,8 +578,15 @@ export function createSessionsController(deps: SessionsDeps) {
       `.chat-session-group[data-group-key="${CSS.escape(key)}"]`,
     );
     if (!block) {
+      expandedSessionLists.delete(key);
       renderSessionList();
       return;
+    }
+    // Opening a project always starts at the 3-row preview, even after「展开」.
+    if (collapsed) {
+      if (expandedSessionLists.has(key)) trimGroupToPreview(key, block);
+    } else {
+      trimGroupToPreview(key, block);
     }
     block.classList.toggle("is-collapsed", collapsed);
     const fold = block.querySelector<HTMLButtonElement>(".chat-session-group-fold");
