@@ -16,6 +16,88 @@ import { readAppVersion } from "../updater";
 import { applySettingsShellToDom, officialSettingsShell } from "./settings-shell";
 import { currentChatTheme } from "./theme";
 
+/** Called after a customization is applied so an open settings page can re-filter nav. */
+let onUiCustomizationApplied: (() => void) | null = null;
+
+export function setOnUiCustomizationApplied(cb: (() => void) | null): void {
+  onUiCustomizationApplied = cb;
+}
+
+const SETTINGS_NAV_I18N: Record<string, string> = {
+  appearance: "chat.settingsAppearance",
+  conversation: "chat.settingsConversation",
+  control: "chat.settingsControl",
+  phone: "chat.settingsChannel",
+  language: "chat.settingsLanguage",
+  feedback: "chat.feedbackTitle",
+  about: "chat.settingsAbout",
+};
+
+const SETTINGS_ITEM_I18N: Record<string, string> = {
+  theme: "chat.settingsTheme",
+  island: "chat.settingsIsland",
+  island_idle: "chat.settingsHideIdle",
+  custom_shell: "chat.customTitle",
+  voice: "chat.settingsVoice",
+  read_image: "chat.readImageText",
+  auto_approve: "chat.settingsAutoApprove",
+  knowledge_sync: "chat.settingsKnowledgeSync",
+  computer: "chat.settingsComputer",
+  browser: "chat.settingsBrowser",
+  phone_qr: "chat.settingsPhoneDownload",
+  phone_channel: "chat.settingsChannel",
+  phone_transcript: "chat.settingsTranscript",
+  language: "chat.settingsLanguageLabel",
+  about_version: "chat.settingsVersion",
+  feedback: "chat.feedbackTitle",
+};
+
+/** Map a conflict field path to one beginner-facing label. */
+export function plainConflictLabel(field: string): string {
+  const f = field.trim();
+  if (f.includes(".accent")) return t("chat.customAccent");
+  if (f.endsWith(".bg") || f.includes(".bg.")) return t("chat.customFieldBg");
+  if (f.includes(".text") || f.includes(".muted") || f.includes("user_bubble")) {
+    return t("chat.customFieldText");
+  }
+  if (f.includes("radius_px")) return t("chat.customFieldRadius");
+  if (f.includes("font_scale")) return t("chat.customFieldFont");
+  if (f.includes("side_width")) return t("chat.customSideWidth");
+  if (f.includes("content_width")) return t("chat.customFieldContentWidth");
+  if (f.includes("density")) return t("chat.customDensity");
+  if (f.startsWith("copy_")) return t("chat.customFieldCopy");
+
+  const nav = f.match(/^settings\.nav\.([^.]+)/);
+  if (nav?.[1]) {
+    const key = SETTINGS_NAV_I18N[nav[1]];
+    const name = key ? t(key) : nav[1];
+    return t("chat.customFieldSettingsNav", { name });
+  }
+  const item = f.match(/^settings\.items\.([^.]+)/);
+  if (item?.[1]) {
+    const key = SETTINGS_ITEM_I18N[item[1]];
+    const name = key ? t(key) : item[1];
+    return t("chat.customFieldSettingsItem", { name });
+  }
+  return t("chat.customFieldOther");
+}
+
+/** Unique plain labels for a conflict list, joined for the update card. */
+export function describeConflictItems(fields: string[]): string {
+  const seen = new Set<string>();
+  const labels: string[] = [];
+  for (const field of fields) {
+    const label = plainConflictLabel(field);
+    if (seen.has(label)) continue;
+    seen.add(label);
+    labels.push(label);
+    if (labels.length >= 4) break;
+  }
+  if (!labels.length) return "";
+  const join = getLocale() === "en" ? ", " : "、";
+  return labels.join(join);
+}
+
 /** Official defaults matching `styles/chat/base.css` (used as 3-way merge baseline). */
 export function officialUiDefaults(appVersion = ""): UiCustomization {
   return {
@@ -174,6 +256,7 @@ function applyState(state: UiCustomState): void {
   currentState = state;
   applyUiCustomization(state.active, currentChatTheme(), i18nRefreshCb);
   renderCustomControls(state);
+  onUiCustomizationApplied?.();
 }
 
 /** Load customization from `~/.agent-doctor/custom/` and reconcile on version upgrades. */
@@ -254,7 +337,10 @@ function renderPendingUpdate(pending: PendingUiUpdate | null | undefined): void 
   box.hidden = false;
   const hint = box.querySelector<HTMLElement>("#chat-custom-update-hint");
   if (hint) {
-    hint.textContent = t("chat.customUpdateHint", { count: String(pending.conflicts.length) });
+    const items = describeConflictItems(pending.conflicts.map((c) => c.field));
+    hint.textContent = items
+      ? t("chat.customUpdateHint", { items })
+      : t("chat.customUpdateHintFallback");
   }
   const draftBox = box.querySelector<HTMLElement>("#chat-custom-update-draft");
   const draftSummary = box.querySelector<HTMLElement>("#chat-custom-update-draft-summary");

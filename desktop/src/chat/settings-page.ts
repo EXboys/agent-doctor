@@ -37,7 +37,11 @@ import {
   readThemePreference,
   type ChatThemePreference,
 } from "./theme";
-import { bindUiCustomSettings, currentUiCustomization } from "./ui-custom";
+import {
+  bindUiCustomSettings,
+  currentUiCustomization,
+  setOnUiCustomizationApplied,
+} from "./ui-custom";
 import { visibleSettingsNavIds, type SettingsNavId } from "./settings-shell";
 
 const shellEl = () => document.querySelector<HTMLElement>("#chat-shell");
@@ -390,7 +394,14 @@ function syncChatSettings(): void {
   showSection(activeSection);
 }
 
+/** Re-apply nav visibility after a UI customization (avoids a blank settings page). */
+export function refreshChatSettingsAfterCustom(): void {
+  if (!isChatSettingsOpen()) return;
+  showSection(activeSection);
+}
+
 export function bindChatSettings(applyI18n: () => void): void {
+  setOnUiCustomizationApplied(refreshChatSettingsAfterCustom);
   const open = openEl();
   if (open?.dataset.settingsBound === "1") {
     syncChatSettings();

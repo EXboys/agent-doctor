@@ -29,7 +29,8 @@ const storage = new Map<string, string>([["agent-doctor-locale", "zh"]]);
   documentElement: docEl,
 };
 
-const { officialUiDefaults, applyUiCustomization } = await import("../src/chat/ui-custom.ts");
+const { officialUiDefaults, applyUiCustomization, describeConflictItems, plainConflictLabel } =
+  await import("../src/chat/ui-custom.ts");
 const { t } = await import("../src/i18n.ts");
 
 // 1. Official defaults leave inline CSS overrides clean.
@@ -66,5 +67,18 @@ applyUiCustomization(officialUiDefaults("0.1.101"), "light");
 assert.equal(styleMap.size, 0);
 assert.equal(dataset.density, undefined);
 assert.equal(t("chat.customTitle"), "界面定制（更新不覆盖）");
+
+// 5. Conflict fields become beginner-facing labels.
+assert.equal(plainConflictLabel("appearance.light.accent"), "主题强调色");
+assert.equal(plainConflictLabel("layout.side_width_px"), "侧栏宽度");
+assert.equal(plainConflictLabel("settings.items.island.visible"), "设置项「灵动岛」");
+assert.equal(
+  describeConflictItems([
+    "appearance.light.accent",
+    "appearance.dark.accent",
+    "layout.side_width_px",
+  ]),
+  "主题强调色、侧栏宽度",
+);
 
 console.log("ui-custom: ok");
