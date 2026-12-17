@@ -6,14 +6,69 @@
 //! [`Hand`] with its own way of clicking, typing and reading the screen.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-use crate::computer_geom::picture_changed;
+use crate::geom::picture_changed;
+
+/// Host-UI callbacks injected by the desktop app so this crate stays free of
+/// Tauri and windowing code.
+#[derive(Clone, Copy)]
+pub struct Hooks {
+    /// Called before executing any `screen_*` tool (for example, the double-Esc
+    /// emergency stop latch). Returning `Err` aborts the tool call.
+    pub before_tool: fn(tool: &str, args: &Value) -> Result<()>,
+    /// Draw a click-through guide ring on screen without clicking.
+    pub show_point: fn(x: f64, y: f64, hint: &str, duration_sec: f64) -> Result<()>,
+    /// macOS: prompt the system Accessibility trust dialog on the main thread.
+    pub prompt_accessibility: fn() -> bool,
+    /// macOS: open System Settings → Privacy & Security → Accessibility.
+    pub reveal_accessibility_settings: fn(),
+}
+
+impl Default for Hooks {
+    fn default() -> Self {
+        Self {
+            before_tool: |_, _| Ok(()),
+            show_point: |_, _, _, _| Ok(()),
+            prompt_accessibility: || false,
+            reveal_accessibility_settings: || {},
+        }
+    }
+}
+
+static HOOKS: OnceLock<Hooks> = OnceLock::new();
+
+pub(crate) fn set_hooks(hooks: Hooks) {
+    let _ = HOOKS.set(hooks);
+}
+
+fn hooks() -> Hooks {
+    HOOKS.get().copied().unwrap_or_default()
+}
+
+pub(crate) fn before_tool(tool: &str, args: &Value) -> Result<()> {
+    (hooks().before_tool)(tool, args)
+}
+
+#[cfg(unix)]
+pub(crate) fn show_point(x: f64, y: f64, hint: &str, duration_sec: f64) -> Result<()> {
+    (hooks().show_point)(x, y, hint, duration_sec)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn prompt_accessibility() -> bool {
+    (hooks().prompt_accessibility)()
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn reveal_accessibility_settings() {
+    (hooks().reveal_accessibility_settings)();
+}
 
 /// Run the hand on its own thread; a stopped hand must not take the app down.
 pub(crate) fn spawn(serve: fn() -> Result<()>) {
@@ -78,7 +133,7 @@ pub(crate) fn handle_line(hand: &dyn Hand, line: &str) -> Result<Value> {
     let req: Value = serde_json::from_str(line).context("bad request")?;
     let tool = req.get("tool").and_then(Value::as_str).unwrap_or("");
     let args = req.get("args").cloned().unwrap_or(json!({}));
-    crate::computer_esc_stop::note_computer_tool(tool, &args)?;
+    before_tool(tool, &args)?;
     if tool == "screen_point" {
         let x = args.get("x").and_then(Value::as_f64).context("missing x")?;
         let y = args.get("y").and_then(Value::as_f64).context("missing y")?;
@@ -151,21 +206,21 @@ pub(crate) fn handle_line(hand: &dyn Hand, line: &str) -> Result<Value> {
 fn try_cua(hand: &dyn Hand, tool: &str, args: &Value) -> Option<Value> {
     match tool {
         "screen_apps" => {
-            let apps = crate::computer_contrl::cua::running_apps()?;
+            let apps = crate::contrl::cua::running_apps()?;
             Some(json!({ "apps": apps }))
         }
         "screen_open" => hand.cua_open(args),
         "screen_menu" => {
             let names = string_list(args.get("path"));
             let app = args.get("app").and_then(Value::as_str).unwrap_or("");
-            if names.is_empty() || !crate::computer_contrl::cua::menu(app, &names) {
+            if names.is_empty() || !crate::contrl::cua::menu(app, &names) {
                 return None;
             }
             Some(json!({ "menu": names }))
         }
         "screen_windows" => {
             let app = args.get("app").and_then(Value::as_str).unwrap_or("");
-            let windows = crate::computer_contrl::cua::windows(app)?;
+            let windows = crate::contrl::cua::windows(app)?;
             Some(json!({ "windows": windows }))
         }
         _ => None,
@@ -202,22 +257,22 @@ pub(crate) struct Shot {
 /// tauri positions windows in, which on macOS drift from the capture space
 /// once a screen sits above the main one.
 #[derive(Clone, Copy)]
-pub(crate) struct DisplayBox {
+pub struct DisplayBox {
     /// The CGDisplay id on macOS, where `screencapture` wants to know which
     /// screen a rect sits on; Windows captures by rect alone, so this reads
     /// as unused there.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub(crate) id: u32,
-    pub(crate) origin_x: f64,
-    pub(crate) origin_y: f64,
-    pub(crate) width: f64,
-    pub(crate) height: f64,
-    pub(crate) place_x: f64,
-    pub(crate) place_y: f64,
+    pub id: u32,
+    pub origin_x: f64,
+    pub origin_y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub place_x: f64,
+    pub place_y: f64,
     /// Only Windows converts between points and pixels; macOS points are
     /// already logical, so this reads as unused there.
     #[cfg_attr(not(windows), allow(dead_code))]
-    pub(crate) scale: f64,
+    pub scale: f64,
 }
 
 /// Fingerprint of the newest screenshot, so a click can prove the screen moved.

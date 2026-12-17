@@ -1,7 +1,7 @@
 //! Clicks, typing, and screenshots on Windows.
 //!
 //! Tool names, argument checks and reply shapes live in
-//! [`crate::computer_hand_common`]; this file is the Windows way of doing them.
+//! [`crate::common`]; this file is the Windows way of doing them.
 //!
 //! The desktop app listens on [`agent_doctor_core::COMPUTER_HAND_PIPE`]. The computer
 //! tool sends one JSON line and reads one JSON line back. The reply stays in the
@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-use crate::computer_hand_common as proto;
+use crate::common as proto;
 use windows::core::{IUnknown, BSTR, HSTRING, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -68,7 +68,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_GETTEXT,
 };
 
-use crate::computer_geom::{
+use crate::geom::{
     absolute_axis, control_line, crop_pixels, parse_key, pixel_of, point_inside, point_of,
     scale_of, window_has_control, window_has_field, KeyPress,
 };
@@ -243,7 +243,7 @@ struct WinHand;
 impl proto::Hand for WinHand {
     fn cua_open(&self, args: &Value) -> Option<Value> {
         let name = args.get("app").and_then(Value::as_str).unwrap_or("").trim();
-        if name.is_empty() || !crate::computer_contrl::cua::launch(None, name) {
+        if name.is_empty() || !crate::contrl::cua::launch(None, name) {
             return None;
         }
         Some(json!({ "opened": name }))
@@ -1030,7 +1030,7 @@ fn crop_to_window(
     frame: (i32, i32, i32, i32),
 ) -> Option<(Desktop, proto::Shot)> {
     let (x, y, width, height) = crop_pixels(
-        crate::computer_geom::Picture {
+        crate::geom::Picture {
             origin_x: desk.origin_x as f64,
             origin_y: desk.origin_y as f64,
             scale: 1.0,

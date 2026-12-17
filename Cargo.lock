@@ -85,6 +85,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-doctor-computer"
+version = "0.1.101"
+dependencies = [
+ "agent-doctor-core",
+ "anyhow",
+ "image",
+ "serde_json",
+ "windows 0.58.0",
+]
+
+[[package]]
 name = "agent-doctor-core"
 version = "0.1.101"
 dependencies = [
@@ -121,6 +132,7 @@ name = "agent-doctor-desktop"
 version = "0.1.101"
 dependencies = [
  "agent-doctor-cluster",
+ "agent-doctor-computer",
  "agent-doctor-core",
  "agent-doctor-mcp",
  "agent-doctor-ocr",

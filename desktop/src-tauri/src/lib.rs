@@ -27,16 +27,7 @@ const _: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/info_plist.stamp"));
 
 mod channel_link;
 mod commands;
-#[cfg_attr(windows, allow(dead_code, unused_imports))]
-mod computer_contrl;
 mod computer_esc_stop;
-mod computer_geom;
-#[cfg(unix)]
-mod computer_hand;
-#[cfg(windows)]
-#[path = "computer_hand_win.rs"]
-mod computer_hand;
-mod computer_hand_common;
 mod computer_point_overlay;
 #[cfg(target_os = "macos")]
 mod drag_pasteboard;
@@ -1047,7 +1038,18 @@ pub fn run() {
             }
             agent_doctor_prompt::enable_warm_sessions();
             #[cfg(any(unix, windows))]
-            computer_hand::spawn();
+            agent_doctor_computer::spawn(agent_doctor_computer::Hooks {
+                before_tool: computer_esc_stop::note_computer_tool,
+                show_point: computer_point_overlay::show_point,
+                #[cfg(target_os = "macos")]
+                prompt_accessibility: commands::prompt_accessibility,
+                #[cfg(not(target_os = "macos"))]
+                prompt_accessibility: || false,
+                #[cfg(target_os = "macos")]
+                reveal_accessibility_settings: commands::reveal_accessibility_settings,
+                #[cfg(not(target_os = "macos"))]
+                reveal_accessibility_settings: || {},
+            });
             computer_esc_stop::spawn(app.handle().clone());
             app.manage(DeepDiagnoseState::default());
             app.manage(IslandHost::default());

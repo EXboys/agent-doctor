@@ -12,6 +12,7 @@ use anyhow::{bail, Result};
 use super::acp::{pump_acp, AcpProfile};
 use super::backend::AskBackend;
 use super::control::PromptSessionControl;
+use super::mcp_ensure::wire_hands;
 use super::util::{command_from_cli, summarize, turn_error};
 use super::vision::{encode_image, turn_images, EncodedImage};
 use super::warm::{self, LivePipes};
@@ -69,6 +70,7 @@ fn workbuddy_launch_cmd(
     binary: &str,
     cwd: &Path,
     overlay: &std::collections::HashMap<String, String>,
+    computer_mcp: bool,
 ) -> Command {
     let mut cmd = command_from_cli(binary);
     let using_native = overlay_uses_native_account(overlay)
@@ -82,6 +84,13 @@ fn workbuddy_launch_cmd(
             .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("auto"))
         {
             cmd.arg("--model").arg(account_model);
+        }
+    }
+    if computer_mcp {
+        if let Some(path) = agent_doctor_core::claude_computer_mcp_config_path() {
+            if path.is_file() {
+                cmd.arg("--mcp-config").arg(path);
+            }
         }
     }
     cmd.arg("--acp")
@@ -121,7 +130,12 @@ fn prewarm_workbuddy(options: &PromptSessionOptions) -> Result<()> {
         }
     }
     let overlay = super::collect_overlay_env_for_options(options);
-    let mut cmd = workbuddy_launch_cmd(&binary, &cwd, &overlay);
+    let mut cmd = workbuddy_launch_cmd(
+        &binary,
+        &cwd,
+        &overlay,
+        options.computer_use_enabled == Some(true),
+    );
     let fp = warm::fingerprint(&cmd, &[]);
     if warm::standby_matches(RUNTIME_ID, fp) {
         return Ok(());
@@ -184,12 +198,21 @@ fn run_workbuddy(
         .map(str::to_string);
     let auto_allow = options.dangerously_skip_permissions || options.full_auto;
     let overlay = super::collect_overlay_env_for_options(options);
+    let hands = wire_hands(RUNTIME_ID, options, &cwd, &overlay, |phase, message| {
+        on_event(PromptSessionEvent::Status {
+            session_id: session_id.clone(),
+            phase: phase.into(),
+            message,
+        })
+    });
+    let effective_prompt = hands.prompt(prompt);
+    let _ = agent_doctor_core::forget_project_computer_mcp(&cwd);
     let images: Vec<EncodedImage> = turn_images(RUNTIME_ID, &options.image_paths, &overlay)
         .iter()
         .filter_map(|path| encode_image(path))
         .collect();
 
-    let mut cmd = workbuddy_launch_cmd(&binary, &cwd, &overlay);
+    let mut cmd = workbuddy_launch_cmd(&binary, &cwd, &overlay, hands.computer);
     let command_display = format_command_display(&cmd);
     // Same launch (program, model, env, folder) can stay open for the next sentence.
     let fingerprint = warm::enabled().then(|| warm::fingerprint(&cmd, &[]));
@@ -269,7 +292,7 @@ fn run_workbuddy(
             timeout_sec,
             cancel.handle(),
             &writer,
-            prompt,
+            &effective_prompt,
             images,
             already_open,
             resume_session_id.as_deref(),

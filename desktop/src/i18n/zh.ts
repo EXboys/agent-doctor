@@ -527,6 +527,7 @@ export const zh = {
     "chat.handsComputerPending": "已经允许操作这台电脑。助手现在能看到窗口，也能点击和输入。",
     "chat.handsNeedBrowser": "这句话要打开网页、点页面。操作网页还关着。",
     "chat.handsNeedComputer": "这句话要操作这台电脑上的软件。操作这台电脑还关着。",
+    "chat.handsNeedSystem": "系统还没允许操作这台电脑。在辅助功能里打开这个应用的开关；如果本来就是开的，删掉重加一次。",
     "chat.handsNeedBoth": "这句话要操作网页，也要操作这台电脑。这两项都还关着。",
     "chat.handsOpenSettings": "去设置打开",
     "chat.handsOpenSystem": "去打开开关",

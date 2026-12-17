@@ -1,0 +1,41 @@
+//! Desktop computer hand: screenshots, accessibility controls, and input.
+//!
+//! Runs inside the signed desktop app process so OS permissions (Accessibility,
+//! Screen Recording) bind to the app itself. Host-UI concerns (the guide ring
+//! overlay, double-Esc stop latch, and macOS permission prompts) are injected
+//! through [`Hooks`] so this crate stays independent of Tauri.
+
+mod common;
+#[cfg_attr(windows, allow(dead_code, unused_imports))]
+mod contrl;
+mod geom;
+#[cfg(unix)]
+#[path = "macos.rs"]
+mod hand;
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod hand;
+
+pub use common::{DisplayBox, Hooks};
+
+/// Register host callbacks and start the background computer-hand listener.
+pub fn spawn(hooks: Hooks) {
+    common::set_hooks(hooks);
+    hand::spawn();
+}
+
+/// Enumerate displays in the platform's capture coordinate space.
+pub fn capture_screen_displays() -> Vec<DisplayBox> {
+    hand::capture_screen_displays()
+}
+
+/// Capture a rectangular region on `display` and return the saved PNG path.
+pub fn capture_screen_region(
+    display: DisplayBox,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<String, String> {
+    hand::capture_screen_region(display, x, y, width, height)
+}

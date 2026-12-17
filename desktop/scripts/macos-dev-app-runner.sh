@@ -181,6 +181,9 @@ entitlements="$SRC_TAURI/Entitlements.plist"
 # Ad-hoc signing changes every rebuild, so Screen Recording stays on in Settings
 # while the new copy is still denied. Apple Development keeps the allow.
 # Developer ID is the fallback when that cert is not on this Mac.
+# A secure timestamp on this local bundle does not match the binary's build
+# time. System Settings still shows the switch on, and Accessibility stays
+# denied. Dev builds skip the timestamp; notarized releases keep theirs.
 sign_identity="-"
 if command -v security >/dev/null 2>&1; then
   found=$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ { print $2; exit }')
@@ -194,9 +197,9 @@ fi
 if command -v codesign >/dev/null 2>&1; then
   echo "▸ Signing $bundle_dir ($sign_identity)"
   if [ -f "$entitlements" ]; then
-    codesign --force --deep --sign "$sign_identity" --entitlements "$entitlements" "$bundle_dir"
+    codesign --force --deep --timestamp=none --sign "$sign_identity" --entitlements "$entitlements" "$bundle_dir"
   else
-    codesign --force --deep --sign "$sign_identity" "$bundle_dir"
+    codesign --force --deep --timestamp=none --sign "$sign_identity" "$bundle_dir"
   fi
 fi
 

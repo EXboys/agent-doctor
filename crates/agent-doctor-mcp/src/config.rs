@@ -442,6 +442,17 @@ pub fn configure_stdio_mcp(
     hermes_home: Option<&Path>,
     openclaw_workspace: Option<&Path>,
 ) -> Result<()> {
+    if server_name == "computer"
+        && matches!(runtime, "claude-code" | "claude" | "workbuddy" | "qoder")
+    {
+        let path = agent_doctor_core::claude_computer_mcp_config_path()
+            .context("no config directory for the private computer MCP file")?;
+        write_claude_style_mcp(&path, server_name, command, args)?;
+        if let Some(project) = project_path {
+            let _ = agent_doctor_core::forget_project_computer_mcp(project);
+        }
+        return Ok(());
+    }
     let config_path = mcp_servers_path_with_openclaw(
         runtime,
         project_path,
@@ -453,14 +464,6 @@ pub fn configure_stdio_mcp(
         // Only the workspace CODEX_HOME. `computer` reaches the screen through
         // the running desktop app, so it would fail in the user's own Codex.
         "codex" => write_mcp_servers_toml(&config_path, server_name, command, args)?,
-        "claude-code" | "claude" if server_name == "computer" => {
-            let path = agent_doctor_core::claude_computer_mcp_config_path()
-                .context("no config directory for the private computer MCP file")?;
-            write_claude_style_mcp(&path, server_name, command, args)?;
-            if let Some(project) = project_path {
-                let _ = agent_doctor_core::forget_project_computer_mcp(project);
-            }
-        }
         "claude-code" | "claude" => {
             write_claude_style_mcp(&config_path, server_name, command, args)?;
         }

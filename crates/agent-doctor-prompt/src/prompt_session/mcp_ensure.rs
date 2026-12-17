@@ -305,6 +305,14 @@ pub(crate) fn runtime_supports_browser_mcp(runtime: &str) -> bool {
         .any(|id| id.eq_ignore_ascii_case(runtime.trim()))
 }
 
+pub(crate) fn runtime_supports_computer_mcp(runtime: &str) -> bool {
+    runtime_supports_browser_mcp(runtime)
+        || matches!(
+            runtime.trim().to_ascii_lowercase().as_str(),
+            "workbuddy" | "qoder"
+        )
+}
+
 /// Upsert browser MCP into Claude / Codex / Hermes / OpenClaw config paths.
 ///
 /// Best-effort: failures are logged via the returned message but do not abort Ask.
@@ -362,11 +370,11 @@ fn ensure_computer_mcp_for_ask(
     project_cwd: &Path,
     overlay: &HashMap<String, String>,
 ) -> HandWire {
-    if !runtime_supports_browser_mcp(runtime) {
+    if !runtime_supports_computer_mcp(runtime) {
         return HandWire::Missing {
             reason: "runtime",
             detail: format!(
-                "computer MCP is not wired for runtime '{runtime}' yet (supported: {})",
+                "computer MCP is not wired for runtime '{runtime}' yet (supported: {}, workbuddy, qoder)",
                 BROWSER_MCP_WIRE_RUNTIMES.join(", ")
             ),
         };

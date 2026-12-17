@@ -25,11 +25,15 @@ export function showHandsNotice(
   const text =
     mode === "pending"
       ? t("chat.handsComputerPending")
-      : block === "both"
-        ? t("chat.handsNeedBoth")
-        : block === "computer"
-          ? t("chat.handsNeedComputer")
-          : t("chat.handsNeedBrowser");
+      : mode === "system"
+        ? promptAccessibility
+          ? t("chat.handsNeedSystem")
+          : t("chat.settingsComputerGuideScreen")
+        : block === "both"
+          ? t("chat.handsNeedBoth")
+          : block === "computer"
+            ? t("chat.handsNeedComputer")
+            : t("chat.handsNeedBrowser");
   const sentence = document.createElement("span");
   sentence.textContent = text;
   if (mode === "pending") {

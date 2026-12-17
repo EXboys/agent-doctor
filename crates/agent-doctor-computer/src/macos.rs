@@ -2,7 +2,7 @@
 //! them, even when this app is allowed to control the computer.
 //!
 //! Tool names, argument checks and reply shapes live in
-//! [`crate::computer_hand_common`]; this file is the macOS way of doing them.
+//! [`crate::common`]; this file is the macOS way of doing them.
 
 use std::cell::Cell;
 use std::fs;
@@ -17,8 +17,8 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-use crate::computer_geom::{crop_pixels, point_inside, window_has_control, window_has_field};
-use crate::computer_hand_common as proto;
+use crate::common as proto;
+use crate::geom::{crop_pixels, point_inside, window_has_control, window_has_field};
 
 pub fn spawn() {
     proto::spawn(serve);
@@ -125,7 +125,7 @@ impl proto::Hand for MacHand {
     }
 
     fn list_windows(&self, app: &str) -> Result<Value> {
-        let windows = crate::computer_contrl::list_windows(app).map_err(anyhow::Error::msg)?;
+        let windows = crate::contrl::list_windows(app).map_err(anyhow::Error::msg)?;
         Ok(json!({
             "windows": windows
                 .into_iter()
@@ -135,7 +135,7 @@ impl proto::Hand for MacHand {
     }
 
     fn window_state(&self, app: &str) -> Result<Value> {
-        let state = crate::computer_contrl::window_state(app).map_err(anyhow::Error::msg)?;
+        let state = crate::contrl::window_state(app).map_err(anyhow::Error::msg)?;
         proto::remember_field(
             state
                 .controls
@@ -159,13 +159,13 @@ impl proto::Hand for MacHand {
     }
 
     fn click_label(&self, app: &str, label: &str) -> Result<Value> {
-        crate::computer_contrl::click_control(app, label).map_err(anyhow::Error::msg)?;
+        crate::contrl::click_control(app, label).map_err(anyhow::Error::msg)?;
         confirm_click()?;
         Ok(json!({ "clicked": label }))
     }
 
     fn set_label(&self, app: &str, label: &str, text: &str) -> Result<Value> {
-        crate::computer_contrl::set_value(app, label, text).map_err(|err| {
+        crate::contrl::set_value(app, label, text).map_err(|err| {
             if err.contains("没有找到") {
                 anyhow::anyhow!("没有这个输入框。先点一下要填的地方，再用打字。")
             } else {
@@ -176,7 +176,7 @@ impl proto::Hand for MacHand {
     }
 
     fn click_menu(&self, app: &str, names: Vec<String>) -> Result<Value> {
-        crate::computer_contrl::invoke_menu(app, &names).map_err(anyhow::Error::msg)?;
+        crate::contrl::invoke_menu(app, &names).map_err(anyhow::Error::msg)?;
         Ok(json!({ "menu": names }))
     }
 
@@ -203,7 +203,7 @@ fn ensure_trusted() -> Result<()> {
     }
     if first {
         #[cfg(target_os = "macos")]
-        crate::commands::reveal_accessibility_settings();
+        proto::reveal_accessibility_settings();
         bail!("系统设置已经打开。把这个应用的开关打开，然后回到这里再说一次。这一步不要重复点击。");
     }
     bail!("还没有允许。开关打开之前不要再点。");
@@ -227,7 +227,7 @@ fn prompt_trust_on_main() {
 
 #[cfg(target_os = "macos")]
 extern "C" fn prompt_on_main(context: *mut std::ffi::c_void) {
-    let trusted = crate::commands::prompt_accessibility();
+    let trusted = proto::prompt_accessibility();
     let tx = unsafe { Box::from_raw(context as *mut std::sync::mpsc::Sender<bool>) };
     let _ = tx.send(trusted);
 }
@@ -474,14 +474,14 @@ fn try_cua_open(args: &Value) -> Option<Value> {
     {
         let apps = installed_apps(name);
         let app = pick_named_app(name, &apps)?;
-        if !crate::computer_contrl::cua::launch(app.bundle_id.as_deref(), name) {
+        if !crate::contrl::cua::launch(app.bundle_id.as_deref(), name) {
             return None;
         }
         Some(json!({ "opened": name, "path": app.path, "bundleId": app.bundle_id }))
     }
     #[cfg(not(target_os = "macos"))]
     {
-        if !crate::computer_contrl::cua::launch(None, name) {
+        if !crate::contrl::cua::launch(None, name) {
             return None;
         }
         Some(json!({ "opened": name }))
@@ -491,7 +491,7 @@ fn try_cua_open(args: &Value) -> Option<Value> {
 fn app_names() -> Result<Vec<String>> {
     #[cfg(target_os = "macos")]
     {
-        crate::computer_contrl::list_apps().map_err(anyhow::Error::msg)
+        crate::contrl::list_apps().map_err(anyhow::Error::msg)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -544,7 +544,7 @@ fn open_named_app(name: &str) -> Result<Value> {
         let Some(app) = pick_named_app(name, &apps) else {
             bail!("没有找到叫「{name}」的应用。");
         };
-        let status = crate::computer_contrl::bring_to_front(app.bundle_id.as_deref(), &app.path)
+        let status = crate::contrl::bring_to_front(app.bundle_id.as_deref(), &app.path)
             .context("打不开这个应用")?;
         if !status.success() {
             bail!("没有打开「{name}」。");
@@ -882,7 +882,7 @@ fn fit_window(shot: proto::Shot, look: &Look) -> (proto::Shot, bool) {
 fn crop_shot_to_window(shot: proto::Shot, frame: (f64, f64, f64, f64)) -> (proto::Shot, bool) {
     let (origin_x, origin_y) = last_origin();
     let Some((x, y, width, height)) = crop_pixels(
-        crate::computer_geom::Picture {
+        crate::geom::Picture {
             origin_x,
             origin_y,
             scale: shot.scale,
@@ -1487,8 +1487,7 @@ fn scroll_at(x: f64, y: f64, lines: i32) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         let (origin_x, origin_y) = last_origin();
-        crate::computer_contrl::scroll_point(x + origin_x, y + origin_y, lines)
-            .map_err(anyhow::Error::msg)
+        crate::contrl::scroll_point(x + origin_x, y + origin_y, lines).map_err(anyhow::Error::msg)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1502,8 +1501,7 @@ fn click_at(x: f64, y: f64) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
         let (origin_x, origin_y) = last_origin();
-        crate::computer_contrl::click_point(x + origin_x, y + origin_y)
-            .map_err(anyhow::Error::msg)?;
+        crate::contrl::click_point(x + origin_x, y + origin_y).map_err(anyhow::Error::msg)?;
         confirm_click()
     }
     #[cfg(not(target_os = "macos"))]
@@ -1515,7 +1513,7 @@ fn click_at(x: f64, y: f64) -> Result<()> {
 fn point_at(x: f64, y: f64, hint: &str, duration_sec: f64) -> Result<()> {
     require_point(x, y)?;
     let (origin_x, origin_y) = last_origin();
-    crate::computer_point_overlay::show_point(x + origin_x, y + origin_y, hint, duration_sec)
+    proto::show_point(x + origin_x, y + origin_y, hint, duration_sec)
 }
 
 fn press_key(key: &str) -> Result<()> {
@@ -1523,9 +1521,9 @@ fn press_key(key: &str) -> Result<()> {
     {
         let key = key.trim();
         if key.contains('+') {
-            crate::computer_contrl::hotkey(key).map_err(anyhow::Error::msg)
+            crate::contrl::hotkey(key).map_err(anyhow::Error::msg)
         } else {
-            crate::computer_contrl::press(key).map_err(anyhow::Error::msg)
+            crate::contrl::press(key).map_err(anyhow::Error::msg)
         }
     }
     #[cfg(not(target_os = "macos"))]
@@ -1538,7 +1536,7 @@ fn press_key(key: &str) -> Result<()> {
 fn type_text(text: &str) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
-        crate::computer_contrl::type_text(text).map_err(anyhow::Error::msg)
+        crate::contrl::type_text(text).map_err(anyhow::Error::msg)
     }
     #[cfg(not(target_os = "macos"))]
     {

@@ -527,6 +527,7 @@ export const en = {
     "chat.handsComputerPending": "This computer is allowed. The assistant can see windows, click, and type.",
     "chat.handsNeedBrowser": "This message needs to open a page and click it. Use web pages is still off.",
     "chat.handsNeedComputer": "This message needs to use another app on this computer. Use this computer is still off.",
+    "chat.handsNeedSystem": "The system has not allowed this app yet. Turn it on in Accessibility; if it is already on, remove and add it again.",
     "chat.handsNeedBoth": "This message needs web pages and this computer. Both are still off.",
     "chat.handsOpenSettings": "Turn on in Settings",
     "chat.handsOpenSystem": "Open the switch",

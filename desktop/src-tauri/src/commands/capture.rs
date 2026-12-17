@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-use crate::computer_hand_common::DisplayBox;
+use agent_doctor_computer::DisplayBox;
 
 #[derive(Serialize, Clone)]
 pub struct ScreenCapture {
@@ -80,7 +80,7 @@ pub(crate) fn start_region_capture(app: &AppHandle, requester: &str) -> Result<(
         release_stay(app);
     }
     close_overlays(app, take_region());
-    let displays = crate::computer_hand::capture_screen_displays();
+    let displays = agent_doctor_computer::capture_screen_displays();
     if displays.is_empty() {
         if stay_on_island {
             end_stay(app);
@@ -213,7 +213,7 @@ pub async fn complete_region_capture_command(
     hide_overlays(&app, &session.overlays);
     tokio::time::sleep(Duration::from_millis(150)).await;
     let captured = tauri::async_runtime::spawn_blocking(move || {
-        crate::computer_hand::capture_screen_region(display, x, y, width, height)
+        agent_doctor_computer::capture_screen_region(display, x, y, width, height)
     })
     .await
     .map_err(|err| err.to_string());
