@@ -157,19 +157,54 @@ import { createBackupUiController } from "./chat/backup-ui";
 import { createVoiceInputController } from "./chat/voice";
 import { createHostedController } from "./chat/hosted";
 import { readImageTextEnabled } from "./chat/image-text";
-import { mountChatFailureActions, mountChatFailureBubble } from "./chat/chat-failure-ui";
+import {
+  mountChatFailureActions,
+  mountChatFailureBubble,
+  type FailureRetryResult,
+} from "./chat/chat-failure-ui";
 import {
   explainChatFailure,
   formatChatFailureLine,
   type ChatFailureExplain,
 } from "./friendly-error";
 import { markChatFailureBubbleShown } from "./chat/turn-errors";
+import {
+  clearFailurePrompt,
+  resolveFailureRetryPrompt,
+} from "./chat/failure-retry";
 
 export function wireChatControllers(): void {
   const chatFailureHandlers = {
     setStatus: (text: string, tone?: "ok" | "warn" | "error" | "muted") => setStatus(text, tone),
     selectedRuntime: () => selectedRuntime(),
     focusPrompt: () => promptEl.focus(),
+    retryLastAsk: async (): Promise<FailureRetryResult> => {
+      const session = activeSession();
+      const lastUser = [...(session.messages ?? [])]
+        .reverse()
+        .find((m) => m.role === "user");
+      const text = resolveFailureRetryPrompt(session.id, lastUser?.content ?? null);
+      if (!text) return "missing";
+      const send = chatState.send;
+      if (!send) return "missing";
+      const result = await send.sendAsk({
+        draft: {
+          id: crypto.randomUUID(),
+          sessionId: session.id,
+          text,
+          attachments: [],
+          mentions: [],
+        },
+      });
+      if (result === "started") {
+        clearFailurePrompt(session.id);
+        return "sent";
+      }
+      if (result === "queued") return "queued";
+      if (result === "blocked") return "blocked";
+      if (result === "empty") return "empty";
+      return "busy";
+    },
   };
   const showChatFailureBubble = (explain: ChatFailureExplain) => {
     if (!markChatFailureBubbleShown()) return;

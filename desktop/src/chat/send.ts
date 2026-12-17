@@ -49,6 +49,7 @@ import { hideHandsNotice, showHandsNotice } from "./hands-notice";
 import { readBrowserToolsEnabled, readComputerUseEnabled } from "./hands-pref";
 import { notifyChannelSessionIdle } from "./channel-lane";
 import { detectChatUiCustomIntent } from "./ui-custom-chat";
+import { rememberFailurePrompt } from "./failure-retry";
 import {
   applyUiCustomFromChat,
   resetUiCustomFromChat,
@@ -717,6 +718,7 @@ export function createSendController(deps: SendDeps) {
         const explainedRaw = explainChatFailure(message);
         const explained = explainedRaw ? phraseDesktopLoginFailure(explainedRaw, row) : null;
         if (explained && deps.appendChatFailure && deps.getStore().activeId === chatSessionId) {
+          rememberFailurePrompt(chatSessionId, userText);
           deps.appendChatFailure(explained);
         } else {
           const failed =

@@ -14,6 +14,7 @@ import {
   resetChatTurnErrors,
   turnNoticeShown,
 } from "./turn-errors";
+import { rememberFailurePrompt } from "./failure-retry";
 import type { PromptSessionEvent, SessionStore, ToolStep } from "./types";
 
 export type StreamDeps = {
@@ -389,6 +390,17 @@ function showChatTurnFailure(
   const resolved = phraseDesktopLoginFailure(raw, row);
   resolved.runtime ??= context?.runtime;
   resolved.turnStatus ??= context?.turnStatus;
+  // Remember the last user sentence so「再问一次」can resend without retyping.
+  const sessionId = deps.getStore().activeId;
+  if (sessionId) {
+    const session = deps.getStore().sessions.find((item) => item.id === sessionId);
+    const lastUser = [...(session?.messages ?? [])]
+      .reverse()
+      .find((m) => m.role === "user");
+    if (lastUser?.content?.trim()) {
+      rememberFailurePrompt(sessionId, lastUser.content);
+    }
+  }
   deps.appendChatFailure(resolved);
   deps.setStatus(formatChatFailureLine(resolved), "error");
   return true;

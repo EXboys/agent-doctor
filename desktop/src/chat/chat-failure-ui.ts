@@ -19,10 +19,14 @@ import { t } from "../i18n";
 const MAC_FILES_PRIVACY =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
 
+export type FailureRetryResult = "sent" | "queued" | "busy" | "missing" | "blocked" | "empty";
+
 export type ChatFailureHandlers = {
   setStatus: (text: string, tone?: "ok" | "warn" | "error" | "muted") => void;
   selectedRuntime: () => string;
   focusPrompt?: () => void;
+  /** Resend the prompt that failed this turn (mid-conversation self-heal). */
+  retryLastAsk?: () => Promise<FailureRetryResult>;
 };
 
 export function mountChatFailureBubble(
@@ -58,6 +62,7 @@ export function mountChatFailureActions(
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "chat-failure-btn";
+    btn.dataset.failureAction = action;
     btn.textContent = actionLabel(action, explain);
     btn.addEventListener("click", () => {
       void runChatFailureAction(action, explain, handlers, actions);
@@ -70,6 +75,7 @@ export function mountChatFailureActions(
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "chat-failure-btn";
+    btn.dataset.failureAction = "report";
     btn.textContent = actionLabel("report", explain);
     btn.addEventListener("click", () => {
       void runChatFailureAction("report", explain, handlers, actions);
@@ -132,6 +138,70 @@ function setActionsBusy(actions: HTMLElement, busy: boolean): void {
   });
 }
 
+async function runAskAgain(
+  handlers: ChatFailureHandlers,
+  actions: HTMLElement,
+): Promise<void> {
+  if (!handlers.retryLastAsk) {
+    handlers.focusPrompt?.();
+    writeActionResult(actions, t("chat.fail.askAgainReady"), "muted");
+    return;
+  }
+  setActionsBusy(actions, true);
+  writeActionResult(actions, t("chat.fail.askAgainSending"), "muted");
+  try {
+    const result = await handlers.retryLastAsk();
+    if (result === "sent" || result === "queued") {
+      writeActionResult(
+        actions,
+        result === "queued" ? t("chat.fail.askAgainQueued") : t("chat.fail.askAgainSent"),
+        "ok",
+      );
+      return;
+    }
+    if (result === "busy") {
+      writeActionResult(actions, t("chat.fail.askAgainBusy"), "warn");
+      return;
+    }
+    if (result === "blocked") {
+      writeActionResult(actions, t("chat.fail.askAgainBlocked"), "warn");
+      return;
+    }
+    handlers.focusPrompt?.();
+    writeActionResult(actions, t("chat.fail.askAgainMissing"), "warn");
+  } catch {
+    handlers.focusPrompt?.();
+    writeActionResult(actions, t("chat.fail.askAgainFailed"), "warn");
+  } finally {
+    setActionsBusy(actions, false);
+  }
+}
+
+/** After a successful repair, make sure「再问一次」is on the card. */
+function ensureAskAgainButton(
+  actions: HTMLElement,
+  explain: ChatFailureExplain,
+  handlers: ChatFailureHandlers,
+): void {
+  const existing = [...actions.querySelectorAll<HTMLButtonElement>("button")].some(
+    (btn) => btn.dataset.failureAction === "askAgain",
+  );
+  if (existing) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "chat-failure-btn";
+  btn.dataset.failureAction = "askAgain";
+  btn.textContent = actionLabel("askAgain", explain);
+  btn.addEventListener("click", () => {
+    void runAskAgain(handlers, actions);
+  });
+  const reportBtn = [...actions.querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => b.dataset.failureAction === "report",
+  );
+  if (reportBtn) actions.insertBefore(btn, reportBtn);
+  else actions.appendChild(btn);
+}
+
 async function runChatFailureAction(
   action: ChatFailureAction,
   explain: ChatFailureExplain,
@@ -163,15 +233,17 @@ async function runChatFailureAction(
       const runtime = explain.kind === "glm_codex_url" ? "codex" : handlers.selectedRuntime();
       const report = await runRepairExecute({ runtime });
       const kind = settingsApplyKind(report);
-      writeActionResult(
-        actions,
-        kind === "nothing"
-          ? t("chat.fail.repairNothing")
-          : kind === "still-fail"
-            ? t("chat.fail.repairStillFail")
-            : t("chat.fail.repairChanged"),
-        kind === "changed" ? "ok" : "warn",
-      );
+      if (kind === "changed") {
+        writeActionResult(actions, t("chat.fail.repairChanged"), "ok");
+        // Offer the same one-click resend as「再问一次」so the user need not retype.
+        ensureAskAgainButton(actions, explain, handlers);
+      } else {
+        writeActionResult(
+          actions,
+          kind === "nothing" ? t("chat.fail.repairNothing") : t("chat.fail.repairStillFail"),
+          "warn",
+        );
+      }
     } catch {
       writeActionResult(actions, t("chat.fail.repairFailed"), "warn");
     } finally {
@@ -202,8 +274,7 @@ async function runChatFailureAction(
     return;
   }
   if (action === "askAgain") {
-    handlers.focusPrompt?.();
-    writeActionResult(actions, t("chat.fail.askAgainReady"), "muted");
+    await runAskAgain(handlers, actions);
     return;
   }
   if (action === "officialBuy") {
