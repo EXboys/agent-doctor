@@ -193,12 +193,68 @@ pub fn click_point(x: f64, y: f64) -> Result<(), String> {
         if !source.is_null() {
             CGEventSourceSetLocalEventsSuppressionInterval(source, 0.0);
         }
-        let point = CGPoint { x, y };
-        post_mouse(5, point, source);
-        std::thread::sleep(Duration::from_millis(20));
-        post_mouse(1, point, source);
-        std::thread::sleep(Duration::from_millis(80));
-        post_mouse(2, point, source);
+        let target = CGPoint { x, y };
+        let start = {
+            let probe = CGEventCreate(std::ptr::null());
+            if probe.is_null() {
+                None
+            } else {
+                let pt = CGEventGetLocation(probe);
+                CFRelease(probe as *const c_void);
+                Some((pt.x, pt.y))
+            }
+        };
+        let mut glided = false;
+        if let Some(from) = start {
+            #[repr(C)]
+            struct RawSize {
+                width: f64,
+                height: f64,
+            }
+            #[repr(C)]
+            struct RawRect {
+                origin: CGPoint,
+                size: RawSize,
+            }
+            #[link(name = "ApplicationServices", kind = "framework")]
+            extern "C" {
+                fn CGMainDisplayID() -> u32;
+                fn CGDisplayBounds(display: u32) -> RawRect;
+            }
+            let b = CGDisplayBounds(CGMainDisplayID());
+            let bounds = if b.size.width > 0.0 && b.size.height > 0.0 {
+                (b.origin.x, b.origin.y, b.size.width, b.size.height)
+            } else {
+                (0.0, 0.0, 1440.0, 900.0)
+            };
+            let arc = crate::geom::BezierArc::compute(from, (x, y), bounds);
+            let dur = crate::geom::BezierArc::flight_duration_sec(arc.distance, true);
+            if dur > 0.0 {
+                crate::common::show_flight("working", from.0, from.1, x, y, dur);
+                let steps = ((dur * 120.0).round() as usize).clamp(12, 40);
+                let started = Instant::now();
+                let total = Duration::from_secs_f64(dur);
+                for i in 1..=steps {
+                    let frac = i as f64 / steps as f64;
+                    let eased = crate::geom::BezierArc::ease_out_cubic(frac);
+                    let (px, py) = arc.eval(eased);
+                    post_mouse(5, CGPoint { x: px, y: py }, source);
+                    let due = started + total.mul_f64(frac);
+                    if let Some(rem) = due.checked_duration_since(Instant::now()) {
+                        std::thread::sleep(rem);
+                    }
+                }
+                glided = true;
+            }
+        }
+        if !glided {
+            crate::common::show_status("working", x, y, "正在点击", 0.9);
+            post_mouse(5, target, source);
+        }
+        std::thread::sleep(Duration::from_millis(18));
+        post_mouse(1, target, source);
+        std::thread::sleep(Duration::from_millis(75));
+        post_mouse(2, target, source);
         if !source.is_null() {
             CFRelease(source as *const c_void);
         }

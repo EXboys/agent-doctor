@@ -363,6 +363,16 @@ pub fn show_status(state: &str, global_x: f64, global_y: f64, hint: &str, durati
 
     #[cfg(target_os = "macos")]
     {
+        if parsed == OverlayState::Point {
+            mac::show_flight(
+                OverlayState::Point,
+                f64::NAN,
+                f64::NAN,
+                global_x,
+                global_y,
+                0.0,
+            );
+        }
         mac::show(parsed, global_x, global_y, hint);
         thread::spawn(move || {
             thread::sleep(Duration::from_secs_f64(duration_sec));
@@ -444,6 +454,18 @@ pub fn move_to(global_x: f64, global_y: f64) {
     let _ = (global_x, global_y);
 }
 
+/// Animate a curved dotted flight trail with a rotating teardrop from
+/// `(from_x, from_y)` (pass `NaN` to start from the last drop / cursor) to
+/// `(to_x, to_y)` in global top-left coordinates.
+pub fn show_flight(state: &str, from_x: f64, from_y: f64, to_x: f64, to_y: f64, duration_sec: f64) {
+    let parsed = OverlayState::parse(state);
+    #[cfg(target_os = "macos")]
+    mac::show_flight(parsed, from_x, from_y, to_x, to_y, duration_sec);
+
+    #[cfg(not(target_os = "macos"))]
+    let _ = (parsed, from_x, from_y, to_x, to_y, duration_sec);
+}
+
 /// Immediately hide any visible companion overlay.
 pub fn dismiss() {
     OVERLAY_GEN.fetch_add(1, Ordering::SeqCst);
@@ -474,6 +496,18 @@ mod mac {
     static ANCHOR_X_BITS: AtomicU64 = AtomicU64::new(0);
     static ANCHOR_Y_BITS: AtomicU64 = AtomicU64::new(0);
     static PANEL_IS_POINT: AtomicBool = AtomicBool::new(false);
+    static TRAIL_PANEL_PTR: AtomicUsize = AtomicUsize::new(0);
+    static TRAIL_GEN: AtomicU64 = AtomicU64::new(0);
+    static LAST_DROP_POS: std::sync::Mutex<Option<(f64, f64, u64)>> = std::sync::Mutex::new(None);
+
+    struct FlightPayload {
+        state: OverlayState,
+        from_x: f64,
+        from_y: f64,
+        to_x: f64,
+        to_y: f64,
+        duration_sec: f64,
+    }
 
     struct ShowPayload {
         state: OverlayState,
@@ -513,6 +547,31 @@ mod mac {
                 &_dispatch_main_q as *const _ as *mut c_void,
                 Box::into_raw(payload).cast(),
                 move_on_main,
+            );
+        }
+    }
+
+    pub fn show_flight(
+        state: OverlayState,
+        from_x: f64,
+        from_y: f64,
+        to_x: f64,
+        to_y: f64,
+        duration_sec: f64,
+    ) {
+        let payload = Box::new(FlightPayload {
+            state,
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+            duration_sec,
+        });
+        unsafe {
+            dispatch_async_f(
+                &_dispatch_main_q as *const _ as *mut c_void,
+                Box::into_raw(payload).cast(),
+                show_flight_on_main,
             );
         }
     }
@@ -749,6 +808,20 @@ mod mac {
         );
         fn CGPathCloseSubpath(path: *mut c_void);
         fn CGPathRelease(path: *const c_void);
+        fn CGPathAddQuadCurveToPoint(
+            path: *mut c_void,
+            m: *const c_void,
+            cpx: f64,
+            cpy: f64,
+            x: f64,
+            y: f64,
+        );
+        fn CGPathAddEllipseInRect(path: *mut c_void, m: *const c_void, rect: CGRect);
+    }
+
+    #[link(name = "QuartzCore", kind = "framework")]
+    extern "C" {
+        fn CACurrentMediaTime() -> f64;
     }
 
     fn rot_drop(nx: f64, ny: f64, size: f64) -> (f64, f64) {
@@ -1301,6 +1374,14 @@ mod mac {
         ANCHOR_X_BITS.store(layout.anchor_x.to_bits(), Ordering::Relaxed);
         ANCHOR_Y_BITS.store(layout.anchor_y.to_bits(), Ordering::Relaxed);
         PANEL_IS_POINT.store(payload.state == OverlayState::Point, Ordering::Relaxed);
+        if matches!(
+            payload.state,
+            OverlayState::Point | OverlayState::Working | OverlayState::Done
+        ) {
+            if let Ok(mut slot) = LAST_DROP_POS.lock() {
+                *slot = Some((payload.global_x, payload.global_y, super::now_epoch_ms()));
+            }
+        }
 
         let win: &NSWindow = unsafe { &*(panel_ptr as *const NSWindow) };
         let content = build_content_view(mtm, &layout, payload.state);
@@ -1365,8 +1446,578 @@ mod mac {
         }
     }
 
+    unsafe fn reduce_motion_enabled() -> bool {
+        let Some(ws_cls) = AnyClass::get(c"NSWorkspace") else {
+            return false;
+        };
+        let ws: *mut AnyObject = msg_send![ws_cls, sharedWorkspace];
+        if ws.is_null() {
+            return false;
+        }
+        let enabled: bool = msg_send![ws, accessibilityDisplayShouldReduceMotion];
+        enabled
+    }
+
+    fn ensure_trail_panel(mtm: MainThreadMarker) -> *mut NSPanel {
+        let existing = TRAIL_PANEL_PTR.load(Ordering::SeqCst);
+        if existing != 0 {
+            return existing as *mut NSPanel;
+        }
+        let panel: Retained<NSPanel> = unsafe {
+            let alloc = objc2::MainThreadOnly::alloc(mtm);
+            msg_send![
+                alloc,
+                initWithContentRect: CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(64.0, 64.0)),
+                styleMask: NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
+                backing: 2usize,
+                defer: false
+            ]
+        };
+        let win: &NSWindow = unsafe { &*(&*panel as *const NSPanel as *const NSWindow) };
+        panel.setFloatingPanel(true);
+        panel.setWorksWhenModal(true);
+        win.setHidesOnDeactivate(false);
+        win.setCanHide(false);
+        win.setOpaque(false);
+        win.setHasShadow(false);
+        win.setMovable(false);
+        win.setIgnoresMouseEvents(true);
+        unsafe {
+            // Sit just beneath the companion Drop pill (25) so hints stay crisp on top.
+            let _: () = msg_send![win, setLevel: 24isize];
+            let behavior: usize = (1 << 0) | (1 << 4) | (1 << 6) | (1 << 8);
+            let _: () = msg_send![win, setCollectionBehavior: behavior];
+            let _: () = msg_send![win, setSharingType: 0isize];
+            if let Some(color_cls) = AnyClass::get(c"NSColor") {
+                let clear: *mut AnyObject = msg_send![color_cls, clearColor];
+                let _: () = msg_send![win, setBackgroundColor: clear];
+            }
+        }
+        let raw = Retained::into_raw(panel);
+        TRAIL_PANEL_PTR.store(raw as usize, Ordering::SeqCst);
+        raw
+    }
+
+    /// Teardrop oriented with its sharp tip pointing along `+X` so CoreAnimation's
+    /// `rotationMode = "rotateAuto"` steers the tip dead-ahead along the Bézier curve.
+    unsafe fn teardrop_flight_path(size: f64) -> *mut c_void {
+        let p = CGPathCreateMutable();
+        if p.is_null() {
+            return p;
+        }
+        let half = size * 0.5;
+        let scale = size * 0.46;
+        let pt = |nx: f64, ny: f64| -> (f64, f64) { (half + ny * scale, half - nx * scale) };
+        let m = std::ptr::null();
+        let (x0, y0) = pt(0.0, 1.0);
+        let (c1x, c1y) = pt(0.0, 0.50);
+        let (c2x, c2y) = pt(0.76, 0.08);
+        let (x1, y1) = pt(0.76, -0.30);
+        let (c3x, c3y) = pt(0.76, -0.74);
+        let (c4x, c4y) = pt(0.42, -1.0);
+        let (x2, y2) = pt(0.0, -1.0);
+        let (c5x, c5y) = pt(-0.42, -1.0);
+        let (c6x, c6y) = pt(-0.76, -0.74);
+        let (x3, y3) = pt(-0.76, -0.30);
+        let (c7x, c7y) = pt(-0.76, 0.08);
+        let (c8x, c8y) = pt(0.0, 0.50);
+        CGPathMoveToPoint(p, m, x0, y0);
+        CGPathAddCurveToPoint(p, m, c1x, c1y, c2x, c2y, x1, y1);
+        CGPathAddCurveToPoint(p, m, c3x, c3y, c4x, c4y, x2, y2);
+        CGPathAddCurveToPoint(p, m, c5x, c5y, c6x, c6y, x3, y3);
+        CGPathAddCurveToPoint(p, m, c7x, c7y, c8x, c8y, x0, y0);
+        CGPathCloseSubpath(p);
+        p
+    }
+
+    unsafe fn make_ease_out_tf() -> *mut AnyObject {
+        let Some(tf_cls) = AnyClass::get(c"CAMediaTimingFunction") else {
+            return std::ptr::null_mut();
+        };
+        let sel = objc2::runtime::Sel::register(c"functionWithControlPoints::::");
+        let send: unsafe extern "C-unwind" fn(
+            *const AnyClass,
+            objc2::runtime::Sel,
+            f32,
+            f32,
+            f32,
+            f32,
+        ) -> *mut AnyObject = std::mem::transmute(objc2::ffi::objc_msgSend as *const c_void);
+        send(tf_cls as *const AnyClass, sel, 0.22, 1.0, 0.36, 1.0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn apply_delayed_anim(
+        layer: *mut AnyObject,
+        key_path: &str,
+        from: f64,
+        to: f64,
+        begin_time: f64,
+        duration: f64,
+        tf: *mut AnyObject,
+        anim_key: &str,
+    ) {
+        let Some(anim_cls) = AnyClass::get(c"CABasicAnimation") else {
+            return;
+        };
+        let kp = make_ns_string(key_path);
+        let ak = make_ns_string(anim_key);
+        let from_v = ns_number_f64(from);
+        let to_v = ns_number_f64(to);
+        if kp.is_null() || ak.is_null() || from_v.is_null() || to_v.is_null() {
+            return;
+        }
+        let anim: *mut AnyObject = msg_send![anim_cls, animationWithKeyPath: kp];
+        if anim.is_null() {
+            return;
+        }
+        let _: () = msg_send![anim, setFromValue: from_v];
+        let _: () = msg_send![anim, setToValue: to_v];
+        let _: () = msg_send![anim, setBeginTime: begin_time];
+        let _: () = msg_send![anim, setDuration: duration];
+        let fill = make_ns_string("both");
+        if !fill.is_null() {
+            let _: () = msg_send![anim, setFillMode: fill];
+        }
+        let _: () = msg_send![anim, setRemovedOnCompletion: false];
+        if !tf.is_null() {
+            let _: () = msg_send![anim, setTimingFunction: tf];
+        }
+        let _: () = msg_send![layer, addAnimation: anim, forKey: ak];
+    }
+
+    unsafe fn make_dash_array(dot: f64, gap: f64) -> *mut AnyObject {
+        let Some(arr_cls) = AnyClass::get(c"NSMutableArray") else {
+            return std::ptr::null_mut();
+        };
+        let arr: *mut AnyObject = msg_send![arr_cls, array];
+        if arr.is_null() {
+            return arr;
+        }
+        let a = ns_number_f64(dot);
+        let b = ns_number_f64(gap);
+        if !a.is_null() && !b.is_null() {
+            let _: () = msg_send![arr, addObject: a];
+            let _: () = msg_send![arr, addObject: b];
+        }
+        arr
+    }
+
+    extern "C" fn show_flight_on_main(ctx: *mut c_void) {
+        if ctx.is_null() {
+            return;
+        }
+        let payload = unsafe { Box::from_raw(ctx.cast::<FlightPayload>()) };
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        if unsafe { reduce_motion_enabled() } {
+            return;
+        }
+        let now_ms = super::now_epoch_ms();
+        let start = if payload.from_x.is_finite() && payload.from_y.is_finite() {
+            (payload.from_x, payload.from_y)
+        } else {
+            let recent = LAST_DROP_POS
+                .lock()
+                .ok()
+                .and_then(|g| *g)
+                .filter(|(_, _, ts)| now_ms.saturating_sub(*ts) <= 6_000)
+                .map(|(x, y, _)| (x, y));
+            match recent.or_else(current_cursor_pos) {
+                Some(pt) => pt,
+                None => return,
+            }
+        };
+        if let Ok(mut slot) = LAST_DROP_POS.lock() {
+            *slot = Some((payload.to_x, payload.to_y, now_ms));
+        }
+
+        let (screen_w, screen_h) = primary_screen_size();
+        let arc = agent_doctor_computer::BezierArc::compute(
+            start,
+            (payload.to_x, payload.to_y),
+            (0.0, 0.0, screen_w, screen_h),
+        );
+        let dur = if payload.duration_sec > 0.0 {
+            payload.duration_sec.clamp(0.12, 0.75)
+        } else {
+            agent_doctor_computer::BezierArc::flight_duration_sec(arc.distance, false)
+        };
+        if dur <= 0.0 || arc.distance < agent_doctor_computer::BezierArc::MIN_DISTANCE {
+            return;
+        }
+
+        let gen = TRAIL_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+
+        // Avoid showing a second idle companion drop during a working flight.
+        if payload.state != OverlayState::Point && !PANEL_IS_POINT.load(Ordering::Relaxed) {
+            let main_ptr = PANEL_PTR.load(Ordering::SeqCst);
+            if main_ptr != 0 {
+                let main_win: &NSWindow = unsafe { &*(main_ptr as *const NSWindow) };
+                main_win.orderOut(None);
+                PANEL_VISIBLE.store(false, Ordering::SeqCst);
+            }
+        }
+
+        // Convert Quartz top-left coordinates into AppKit bottom-left coordinates.
+        let s_ak = (arc.start.0, screen_h - arc.start.1);
+        let c_ak = (arc.ctrl.0, screen_h - arc.ctrl.1);
+        let e_ak = (arc.end.0, screen_h - arc.end.1);
+        let pad = 76.0;
+        let min_x = s_ak.0.min(c_ak.0).min(e_ak.0) - pad;
+        let min_y = s_ak.1.min(c_ak.1).min(e_ak.1) - pad;
+        let max_x = s_ak.0.max(c_ak.0).max(e_ak.0) + pad;
+        let max_y = s_ak.1.max(c_ak.1).max(e_ak.1) + pad;
+        let box_w = (max_x - min_x).max(64.0);
+        let box_h = (max_y - min_y).max(64.0);
+        let sx = s_ak.0 - min_x;
+        let sy = s_ak.1 - min_y;
+        let cx = c_ak.0 - min_x;
+        let cy = c_ak.1 - min_y;
+        let ex = e_ak.0 - min_x;
+        let ey = e_ak.1 - min_y;
+
+        let panel_ptr = ensure_trail_panel(mtm);
+        if panel_ptr.is_null() {
+            return;
+        }
+        let win: &NSWindow = unsafe { &*(panel_ptr as *const NSWindow) };
+        let local_frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(box_w, box_h));
+        let root = NSView::initWithFrame(objc2::MainThreadOnly::alloc(mtm), local_frame);
+        root.setWantsLayer(true);
+
+        unsafe {
+            let root_layer: *mut AnyObject = msg_send![&*root, layer];
+            if root_layer.is_null() {
+                return;
+            }
+            let (pr, pg, pb, _) = payload.state.palette().0;
+            let now = CACurrentMediaTime();
+            let ease_out = make_ease_out_tf();
+            let quad = CGPathCreateMutable();
+            if quad.is_null() {
+                return;
+            }
+            CGPathMoveToPoint(quad, std::ptr::null(), sx, sy);
+            CGPathAddQuadCurveToPoint(quad, std::ptr::null(), cx, cy, ex, ey);
+
+            let round_cap = make_ns_string("round");
+            let clear = make_color_cg(0.0, 0.0, 0.0, 0.0);
+
+            // 1. Soft dotted under-glow along the curve.
+            let glow_layer = new_shape_layer(local_frame);
+            if !glow_layer.is_null() {
+                let glow_col = make_color_cg(pr, pg, pb, 0.24);
+                let dash = make_dash_array(1.0, 9.5);
+                let _: () = msg_send![glow_layer, setPath: quad];
+                let _: () = msg_send![glow_layer, setFillColor: clear];
+                let _: () = msg_send![glow_layer, setStrokeColor: glow_col];
+                let _: () = msg_send![glow_layer, setLineWidth: 6.5f64];
+                if !round_cap.is_null() {
+                    let _: () = msg_send![glow_layer, setLineCap: round_cap];
+                }
+                if !dash.is_null() {
+                    let _: () = msg_send![glow_layer, setLineDashPattern: dash];
+                }
+                let _: () = msg_send![glow_layer, setStrokeEnd: 0.0f64];
+                apply_delayed_anim(
+                    glow_layer,
+                    "strokeEnd",
+                    0.0,
+                    1.0,
+                    now,
+                    dur,
+                    ease_out,
+                    "glowEnd",
+                );
+                apply_delayed_anim(
+                    glow_layer,
+                    "strokeStart",
+                    0.0,
+                    1.0,
+                    now + dur * 0.42,
+                    dur * 0.85,
+                    ease_out,
+                    "glowStart",
+                );
+                let _: () = msg_send![root_layer, addSublayer: glow_layer];
+            }
+
+            // 2. Crisp dotted Bezier arc trail.
+            let trail_layer = new_shape_layer(local_frame);
+            if !trail_layer.is_null() {
+                let dot_col = make_color_cg(pr, pg, pb, 0.92);
+                let dash = make_dash_array(1.2, 9.3);
+                let _: () = msg_send![trail_layer, setPath: quad];
+                let _: () = msg_send![trail_layer, setFillColor: clear];
+                let _: () = msg_send![trail_layer, setStrokeColor: dot_col];
+                let _: () = msg_send![trail_layer, setLineWidth: 2.3f64];
+                if !round_cap.is_null() {
+                    let _: () = msg_send![trail_layer, setLineCap: round_cap];
+                }
+                if !dash.is_null() {
+                    let _: () = msg_send![trail_layer, setLineDashPattern: dash];
+                }
+                let _: () = msg_send![trail_layer, setShadowColor: dot_col];
+                let _: () = msg_send![trail_layer, setShadowOpacity: 0.45f32];
+                let _: () = msg_send![trail_layer, setShadowRadius: 4.0f64];
+                let _: () = msg_send![trail_layer, setShadowOffset: CGSize::new(0.0, 0.0)];
+                let _: () = msg_send![trail_layer, setStrokeEnd: 0.0f64];
+                apply_delayed_anim(
+                    trail_layer,
+                    "strokeEnd",
+                    0.0,
+                    1.0,
+                    now,
+                    dur,
+                    ease_out,
+                    "trailEnd",
+                );
+                apply_delayed_anim(
+                    trail_layer,
+                    "strokeStart",
+                    0.0,
+                    1.0,
+                    now + dur * 0.42,
+                    dur * 0.85,
+                    ease_out,
+                    "trailStart",
+                );
+                let _: () = msg_send![root_layer, addSublayer: trail_layer];
+            }
+
+            // 3. Target landing ring + center dot.
+            let ring_d = 34.0;
+            let ring_frame = CGRect::new(
+                CGPoint::new(ex - ring_d * 0.5, ey - ring_d * 0.5),
+                CGSize::new(ring_d, ring_d),
+            );
+            let ring_layer = new_shape_layer(ring_frame);
+            if !ring_layer.is_null() {
+                let rp = CGPathCreateMutable();
+                if !rp.is_null() {
+                    CGPathAddEllipseInRect(
+                        rp,
+                        std::ptr::null(),
+                        CGRect::new(
+                            CGPoint::new(1.5, 1.5),
+                            CGSize::new(ring_d - 3.0, ring_d - 3.0),
+                        ),
+                    );
+                    let _: () = msg_send![ring_layer, setPath: rp];
+                    CGPathRelease(rp);
+                }
+                let stroke_c = make_color_cg(pr, pg, pb, 0.85);
+                let fill_c = make_color_cg(pr, pg, pb, 0.09);
+                let _: () = msg_send![ring_layer, setStrokeColor: stroke_c];
+                let _: () = msg_send![ring_layer, setFillColor: fill_c];
+                let _: () = msg_send![ring_layer, setLineWidth: 1.6f64];
+                let _: () = msg_send![ring_layer, setOpacity: 0.0f32];
+                apply_delayed_anim(
+                    ring_layer, "opacity", 0.0, 1.0, now, 0.10, ease_out, "ringIn",
+                );
+                apply_delayed_anim(
+                    ring_layer,
+                    "transform.scale",
+                    0.82,
+                    1.0,
+                    now,
+                    0.16,
+                    ease_out,
+                    "ringPop",
+                );
+                let _: () = msg_send![root_layer, addSublayer: ring_layer];
+            }
+
+            let dot_d = 6.0;
+            let dot_frame = CGRect::new(
+                CGPoint::new(ex - dot_d * 0.5, ey - dot_d * 0.5),
+                CGSize::new(dot_d, dot_d),
+            );
+            let dot_layer = new_shape_layer(dot_frame);
+            if !dot_layer.is_null() {
+                let dp = CGPathCreateMutable();
+                if !dp.is_null() {
+                    CGPathAddEllipseInRect(
+                        dp,
+                        std::ptr::null(),
+                        CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(dot_d, dot_d)),
+                    );
+                    let _: () = msg_send![dot_layer, setPath: dp];
+                    CGPathRelease(dp);
+                }
+                let fill_c = make_color_cg(pr, pg, pb, 0.96);
+                let _: () = msg_send![dot_layer, setFillColor: fill_c];
+                apply_delayed_anim(dot_layer, "opacity", 0.0, 1.0, now, 0.10, ease_out, "dotIn");
+                let _: () = msg_send![root_layer, addSublayer: dot_layer];
+            }
+
+            // 4. Arrival ripple expanding on touchdown.
+            let ripple_layer = new_shape_layer(ring_frame);
+            if !ripple_layer.is_null() {
+                let rp = CGPathCreateMutable();
+                if !rp.is_null() {
+                    CGPathAddEllipseInRect(
+                        rp,
+                        std::ptr::null(),
+                        CGRect::new(
+                            CGPoint::new(1.5, 1.5),
+                            CGSize::new(ring_d - 3.0, ring_d - 3.0),
+                        ),
+                    );
+                    let _: () = msg_send![ripple_layer, setPath: rp];
+                    CGPathRelease(rp);
+                }
+                let stroke_c = make_color_cg(pr, pg, pb, 0.72);
+                let _: () = msg_send![ripple_layer, setStrokeColor: stroke_c];
+                let _: () = msg_send![ripple_layer, setFillColor: clear];
+                let _: () = msg_send![ripple_layer, setLineWidth: 2.0f64];
+                let _: () = msg_send![ripple_layer, setOpacity: 0.0f32];
+                let hit = now + dur * 0.88;
+                apply_delayed_anim(
+                    ripple_layer,
+                    "transform.scale",
+                    0.88,
+                    1.85,
+                    hit,
+                    0.30,
+                    ease_out,
+                    "ripScale",
+                );
+                apply_delayed_anim(
+                    ripple_layer,
+                    "opacity",
+                    0.72,
+                    0.0,
+                    hit,
+                    0.30,
+                    ease_out,
+                    "ripFade",
+                );
+                let _: () = msg_send![root_layer, addSublayer: ripple_layer];
+            }
+
+            // 5. Rotating teardrop flying along the exact Bézier curve.
+            let drop_sz = 32.0;
+            let drop_bounds = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(drop_sz, drop_sz));
+            let drop_layer = new_shape_layer(drop_bounds);
+            if !drop_layer.is_null() {
+                let tp = teardrop_flight_path(drop_sz);
+                if !tp.is_null() {
+                    let _: () = msg_send![drop_layer, setPath: tp];
+                    CGPathRelease(tp);
+                }
+                let fill_c = make_color_cg(pr, pg, pb, 1.0);
+                let border_c = make_color_cg(1.0, 1.0, 1.0, 0.94);
+                let glow_c = make_color_cg(pr, pg, pb, 0.65);
+                let _: () = msg_send![drop_layer, setFillColor: fill_c];
+                let _: () = msg_send![drop_layer, setStrokeColor: border_c];
+                let _: () = msg_send![drop_layer, setLineWidth: 2.2f64];
+                let _: () = msg_send![drop_layer, setShadowColor: glow_c];
+                let _: () = msg_send![drop_layer, setShadowOpacity: 0.60f32];
+                let _: () = msg_send![drop_layer, setShadowRadius: 11.0f64];
+                let _: () = msg_send![drop_layer, setShadowOffset: CGSize::new(0.0, 0.0)];
+                let _: () = msg_send![drop_layer, setPosition: CGPoint::new(ex, ey)];
+
+                if let Some(kf_cls) = AnyClass::get(c"CAKeyframeAnimation") {
+                    let kp = make_ns_string("position");
+                    let ak = make_ns_string("dropFlight");
+                    let rot = make_ns_string("rotateAuto");
+                    let calc = make_ns_string("paced");
+                    let fill = make_ns_string("forwards");
+                    if !kp.is_null() && !ak.is_null() {
+                        let kf: *mut AnyObject = msg_send![kf_cls, animationWithKeyPath: kp];
+                        if !kf.is_null() {
+                            let _: () = msg_send![kf, setPath: quad];
+                            let _: () = msg_send![kf, setDuration: dur];
+                            let _: () = msg_send![kf, setBeginTime: now];
+                            if !rot.is_null() {
+                                let _: () = msg_send![kf, setRotationMode: rot];
+                            }
+                            if !calc.is_null() {
+                                let _: () = msg_send![kf, setCalculationMode: calc];
+                            }
+                            if !fill.is_null() {
+                                let _: () = msg_send![kf, setFillMode: fill];
+                            }
+                            let _: () = msg_send![kf, setRemovedOnCompletion: false];
+                            if !ease_out.is_null() {
+                                let _: () = msg_send![kf, setTimingFunction: ease_out];
+                            }
+                            let _: () = msg_send![drop_layer, addAnimation: kf, forKey: ak];
+                        }
+                    }
+                }
+                apply_delayed_anim(
+                    drop_layer,
+                    "opacity",
+                    1.0,
+                    0.0,
+                    now + dur + 0.04,
+                    0.16,
+                    ease_out,
+                    "dropFade",
+                );
+                let _: () = msg_send![root_layer, addSublayer: drop_layer];
+            }
+
+            // Fade the entire trail canvas smoothly after touchdown.
+            apply_delayed_anim(
+                root_layer,
+                "opacity",
+                1.0,
+                0.0,
+                now + dur + 0.18,
+                0.26,
+                ease_out,
+                "canvasFade",
+            );
+            CGPathRelease(quad);
+        }
+
+        win.setContentView(Some(&root));
+        let frame = CGRect::new(CGPoint::new(min_x, min_y), CGSize::new(box_w, box_h));
+        win.setFrame_display(frame, true);
+        win.orderFrontRegardless();
+
+        let hide_delay = dur + 0.52;
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs_f64(hide_delay));
+            if TRAIL_GEN.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            unsafe {
+                dispatch_async_f(
+                    &_dispatch_main_q as *const _ as *mut c_void,
+                    gen as usize as *mut c_void,
+                    hide_trail_on_main,
+                );
+            }
+        });
+    }
+
+    extern "C" fn hide_trail_on_main(ctx: *mut c_void) {
+        let gen = ctx as usize as u64;
+        if gen != 0 && TRAIL_GEN.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        let ptr = TRAIL_PANEL_PTR.load(Ordering::SeqCst);
+        if ptr == 0 {
+            return;
+        }
+        let win: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
+        win.orderOut(None);
+    }
+
     extern "C" fn hide_on_main(_ctx: *mut c_void) {
         PANEL_VISIBLE.store(false, Ordering::SeqCst);
+        TRAIL_GEN.fetch_add(1, Ordering::SeqCst);
+        let trail_ptr = TRAIL_PANEL_PTR.load(Ordering::SeqCst);
+        if trail_ptr != 0 {
+            let trail_win: &NSWindow = unsafe { &*(trail_ptr as *const NSWindow) };
+            trail_win.orderOut(None);
+        }
         let ptr = PANEL_PTR.load(Ordering::SeqCst);
         if ptr == 0 {
             return;

@@ -1044,6 +1044,7 @@ pub fn run() {
                 after_tool: computer_esc_stop::after_computer_tool,
                 show_point: computer_point_overlay::show_point,
                 show_status: computer_point_overlay::show_status,
+                show_flight: computer_point_overlay::show_flight,
                 #[cfg(target_os = "macos")]
                 prompt_accessibility: commands::prompt_accessibility,
                 #[cfg(not(target_os = "macos"))]

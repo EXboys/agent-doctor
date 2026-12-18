@@ -218,6 +218,112 @@ fn function_vk(token: &str) -> Option<u16> {
     }
 }
 
+/// Quadratic Bézier arc shared by the macOS smooth cursor glide (`Drive` mode)
+/// and the click-through dotted flight trail overlay so both follow the exact
+/// same curve in global top-left screen coordinates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BezierArc {
+    pub start: (f64, f64),
+    pub ctrl: (f64, f64),
+    pub end: (f64, f64),
+    pub distance: f64,
+}
+
+impl BezierArc {
+    /// Minimum Euclidean distance (in points) before drawing a curved arc.
+    pub const MIN_DISTANCE: f64 = 48.0;
+
+    /// Build a graceful arc between `start` and `end`, bowing inward away from
+    /// the nearest edge of `bounds = (min_x, min_y, width, height)`.
+    pub fn compute(start: (f64, f64), end: (f64, f64), bounds: (f64, f64, f64, f64)) -> Self {
+        let dx = end.0 - start.0;
+        let dy = end.1 - start.1;
+        let distance = dx.hypot(dy);
+        if distance < 1.0 {
+            return Self {
+                start,
+                ctrl: start,
+                end,
+                distance,
+            };
+        }
+        let mid_x = (start.0 + end.0) * 0.5;
+        let mid_y = (start.1 + end.1) * 0.5;
+        let nx = -dy / distance;
+        let ny = dx / distance;
+        let sag = (distance * 0.22).clamp(18.0, 190.0);
+
+        let a = (mid_x + nx * sag, mid_y + ny * sag);
+        let b = (mid_x - nx * sag, mid_y - ny * sag);
+
+        let (bx, by, bw, bh) = bounds;
+        let has_bounds = bw > 48.0 && bh > 48.0;
+        let score = |pt: (f64, f64)| -> f64 {
+            let margin = if has_bounds {
+                (pt.0 - bx)
+                    .min(bx + bw - pt.0)
+                    .min(pt.1 - by)
+                    .min(by + bh - pt.1)
+            } else {
+                100.0
+            };
+            // Gentle visual tie-breaker: bow slightly upward when both sides fit cleanly.
+            let bias = if margin > 48.0 && pt.1 <= mid_y {
+                12.0
+            } else {
+                0.0
+            };
+            margin + bias
+        };
+
+        let chosen = if score(a) >= score(b) { a } else { b };
+        let ctrl = if has_bounds {
+            (
+                chosen.0.clamp(bx + 24.0, bx + bw - 24.0),
+                chosen.1.clamp(by + 24.0, by + bh - 24.0),
+            )
+        } else {
+            chosen
+        };
+        Self {
+            start,
+            ctrl,
+            end,
+            distance,
+        }
+    }
+
+    /// Evaluate the quadratic Bézier at `t` in `0.0..=1.0`.
+    pub fn eval(&self, t: f64) -> (f64, f64) {
+        let t = t.clamp(0.0, 1.0);
+        let u = 1.0 - t;
+        let x = u * u * self.start.0 + 2.0 * u * t * self.ctrl.0 + t * t * self.end.0;
+        let y = u * u * self.start.1 + 2.0 * u * t * self.ctrl.1 + t * t * self.end.1;
+        (x, y)
+    }
+
+    /// Crisp ease-out curve (fast launch, gentle settle on the target).
+    pub fn ease_out_cubic(t: f64) -> f64 {
+        let t = t.clamp(0.0, 1.0);
+        let inv = 1.0 - t;
+        1.0 - inv * inv * inv
+    }
+
+    /// Recommended flight duration in seconds for `distance` (points).
+    /// Returns `0.0` when the move is too short for a visible arc.
+    pub fn flight_duration_sec(distance: f64, drive_mode: bool) -> f64 {
+        if !distance.is_finite() || distance < Self::MIN_DISTANCE {
+            return 0.0;
+        }
+        let frac = ((distance - Self::MIN_DISTANCE) / 1400.0).clamp(0.0, 1.0);
+        if drive_mode {
+            0.16 + frac * 0.16
+        } else {
+            0.24 + frac * 0.18
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -332,5 +438,30 @@ mod tests {
         assert_eq!(crop, (200, 160, 800, 600));
         assert!(crop_pixels(picture, 0.0, 0.0, 1000.0, 600.0).is_none());
         assert!(crop_pixels(picture, 4000.0, 80.0, 100.0, 100.0).is_none());
+    }
+
+    #[test]
+    fn bezier_arc_hits_endpoints_and_stays_in_bounds() {
+        let arc =
+            super::BezierArc::compute((1200.0, 760.0), (500.0, 180.0), (0.0, 0.0, 1440.0, 900.0));
+        let p0 = arc.eval(0.0);
+        let p1 = arc.eval(1.0);
+        assert!((p0.0 - 1200.0).abs() < 1e-6 && (p0.1 - 760.0).abs() < 1e-6);
+        assert!((p1.0 - 500.0).abs() < 1e-6 && (p1.1 - 180.0).abs() < 1e-6);
+        assert!(arc.distance > 900.0);
+        assert!(arc.ctrl.0 >= 24.0 && arc.ctrl.0 <= 1416.0);
+        assert!(arc.ctrl.1 >= 24.0 && arc.ctrl.1 <= 876.0);
+
+        // Along the very top edge, the control point must bow downward inside the screen.
+        let top =
+            super::BezierArc::compute((100.0, 30.0), (1300.0, 30.0), (0.0, 0.0, 1440.0, 900.0));
+        assert!(top.ctrl.1 > 30.0);
+
+        assert_eq!(super::BezierArc::flight_duration_sec(20.0, true), 0.0);
+        let d_drive = super::BezierArc::flight_duration_sec(900.0, true);
+        let d_sep = super::BezierArc::flight_duration_sec(900.0, false);
+        assert!((0.16..=0.32).contains(&d_drive));
+        assert!((0.24..=0.42).contains(&d_sep));
+        assert!(d_sep > d_drive);
     }
 }

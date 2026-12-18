@@ -36,6 +36,11 @@ pub struct Hooks {
     /// Show a multi-state companion indicator (`point` | `working` | `done` |
     /// `paused` | `error` | `listening` | `thinking`) at `(x, y)` in global points.
     pub show_status: fn(state: &str, x: f64, y: f64, hint: &str, duration_sec: f64),
+    /// Animate a curved dotted flight trail with a rotating teardrop from
+    /// `(from_x, from_y)` (or `NaN` to start from the last drop / cursor) to
+    /// `(to_x, to_y)` in global top-left coordinates.
+    pub show_flight:
+        fn(state: &str, from_x: f64, from_y: f64, to_x: f64, to_y: f64, duration_sec: f64),
     /// macOS: prompt the system Accessibility trust dialog on the main thread.
     pub prompt_accessibility: fn() -> bool,
     /// macOS: open System Settings → Privacy & Security → Accessibility.
@@ -49,6 +54,7 @@ impl Default for Hooks {
             after_tool: |_, _| {},
             show_point: |_, _, _, _| Ok(()),
             show_status: |_, _, _, _, _| {},
+            show_flight: |_, _, _, _, _, _| {},
             prompt_accessibility: || false,
             reveal_accessibility_settings: || {},
         }
@@ -87,6 +93,18 @@ pub(crate) fn show_point(x: f64, y: f64, hint: &str, duration_sec: f64) -> Resul
 
 pub(crate) fn show_status(state: &str, x: f64, y: f64, hint: &str, duration_sec: f64) {
     (hooks().show_status)(state, x, y, hint, duration_sec);
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn show_flight(
+    state: &str,
+    from_x: f64,
+    from_y: f64,
+    to_x: f64,
+    to_y: f64,
+    duration_sec: f64,
+) {
+    (hooks().show_flight)(state, from_x, from_y, to_x, to_y, duration_sec);
 }
 
 #[cfg(target_os = "macos")]
@@ -378,6 +396,7 @@ fn dispatch_line(
                 }
                 let x = args.get("x").and_then(Value::as_f64).context("missing x")?;
                 let y = args.get("y").and_then(Value::as_f64).context("missing y")?;
+                #[cfg(not(target_os = "macos"))]
                 hand.show_status_at("working", x, y, "正在点击", 1.8);
                 match hand.click_at(x, y) {
                     Ok(()) => {
@@ -413,17 +432,30 @@ fn dispatch_line(
             "screen_state" => {
                 hand.window_state(args.get("app").and_then(Value::as_str).unwrap_or(""))
             }
-            "screen_click_label" => hand.click_label(
-                args.get("app").and_then(Value::as_str).unwrap_or(""),
-                args.get("label").and_then(Value::as_str).unwrap_or(""),
-            ),
+            "screen_click_label" => {
+                let app = args.get("app").and_then(Value::as_str).unwrap_or("");
+                let label = args.get("label").and_then(Value::as_str).unwrap_or("");
+                if mode == ComputerMode::Background {
+                    if let Some((gx, gy)) = locate_control_global(hand, app, label) {
+                        show_flight("working", f64::NAN, f64::NAN, gx, gy, 0.0);
+                    }
+                }
+                hand.click_label(app, label)
+            }
             "screen_set" => {
                 if !last_has_field() {
                     bail!("这个窗口没有输入框。先点一下要填的地方，再用打字。");
                 }
+                let app = args.get("app").and_then(Value::as_str).unwrap_or("");
+                let label = args.get("label").and_then(Value::as_str).unwrap_or("");
+                if mode == ComputerMode::Background {
+                    if let Some((gx, gy)) = locate_control_global(hand, app, label) {
+                        show_flight("working", f64::NAN, f64::NAN, gx, gy, 0.0);
+                    }
+                }
                 hand.set_label(
-                    args.get("app").and_then(Value::as_str).unwrap_or(""),
-                    args.get("label").and_then(Value::as_str).unwrap_or(""),
+                    app,
+                    label,
                     args.get("text").and_then(Value::as_str).unwrap_or(""),
                 )
             }

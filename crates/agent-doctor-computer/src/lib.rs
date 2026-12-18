@@ -17,6 +17,7 @@ mod hand;
 mod hand;
 
 pub use common::{DisplayBox, Hooks};
+pub use geom::BezierArc;
 
 /// Register host callbacks and start the background computer-hand listener.
 pub fn spawn(hooks: Hooks) {
