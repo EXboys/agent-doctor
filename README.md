@@ -1,14 +1,14 @@
 # Agent Doctor
 
-**Everyone's building new agents. We keep yours working.**
+**The steward for the agents on this computer.**
 
-Install · Repair · Run — OpenClaw, Hermes, Claude Code, Codex, DeepSeek Harness, one place.
+Talk to them here. When several are installed — OpenClaw, Hermes, Claude Code, Codex, DeepSeek Harness — Agent Doctor connects them, keeps each project separate, and repairs them when they break.
 
-Agent Doctor discovers OpenClaw, Hermes, DeepSeek Harness, Claude Code, Codex, and related runtimes. The desktop chat works inside a project. When something is misconfigured, redacted probes find it, and repairs run from backups, typed actions, and an audit report.
+Chat is the daily window. Connecting, separating, and repairing stay typed underneath: find what is installed, write this computer's model service, keep each project's memory and skills apart, then back up, fix from a playbook, and check again.
 
 ![Agent Doctor desktop — environment health, runtime inventory, and suggested repairs](docs/screenshot-desktop.png)
 
-**Personal (default package):** the desktop chat plus the CLI. Talk to the agent in a project, keep a knowledge base, and schedule a sentence for later. When an agent breaks, scan, diagnose, and repair it on this computer. Wire your own model service if needed. This is not a provider marketplace.
+**Personal (default package):** the desktop chat plus the CLI. Talk in a project, keep a knowledge base, and schedule a sentence for later. Connect your own model service, keep projects apart, and repair on this computer when something breaks.
 
 **Team (separate package):** the same desktop and CLI, plus a subscription pool, local model deployment, and the SkillLite sandbox on this computer. Personal and team ship as two installers. The app does not switch between them.
 
@@ -73,7 +73,7 @@ Each probe is paired with a rule that knows the fix, and the rules are catalogue
 
 ## Why Agent Doctor?
 
-Developers and teams increasingly run **several** local AI agent runtimes:
+One computer often runs **several** agents:
 
 | Runtime | Typical config |
 | --- | --- |
@@ -83,7 +83,7 @@ Developers and teams increasingly run **several** local AI agent runtimes:
 | [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | `~/.claude/settings.json` |
 | Codex CLI | `~/.codex/config.toml` |
 
-Each runtime has its own install path, model service, skills, and failure modes. Agent Doctor gives you **one** local client to answer:
+Each one has its own install path, model service, skills, and way of breaking. Agent Doctor is the local steward that answers:
 
 - What is installed on this laptop?
 - Where do configs live?
@@ -94,11 +94,11 @@ Each runtime has its own install path, model service, skills, and failure modes.
 
 ```text
   Your laptop
- ┌──────────────────────────────────┐
- │ Agent Doctor                     │
- │ chat · doctor · repair · project │
- └──────────────┬───────────────────┘
-                │
+ ┌──────────────────────────────────────────┐
+ │ Agent Doctor                             │
+ │ talk · connect · separate · repair       │
+ └───────────────────┬──────────────────────┘
+                     │
    OpenClaw · Hermes · DeepSeek Harness · Claude Code · Codex
 ```
 
@@ -110,19 +110,17 @@ Each runtime has its own install path, model service, skills, and failure modes.
 | --- | --- |
 | **[ClawPanel](https://github.com/qingchencloud/clawpanel)** | Rich GUI for OpenClaw + Hermes |
 | **[ClawPal](https://github.com/lay2dev/clawpal)** | OpenClaw desktop config companion |
-| **Agent Doctor** | **Local chat with the agents on this computer, plus diagnosis, backup, repair, and project isolation. The team package adds a subscription pool, local deployment, and the SkillLite sandbox.** |
+| **Agent Doctor** | **The steward for the agents on this computer: talk to them here, and connect, separate, and repair them. The team package adds a subscription pool, local deployment, and the SkillLite sandbox.** |
 
 ---
 
 ## 中文
 
-**别人都在造 agent，我们让你的 agent 靠得住。**
+**Agent Doctor 是这台电脑的智能体管家：平时在这里跟 Agent 说话；装了好几个时，帮你接上、分开，坏了修好。**
 
-装得上 · 修得好 · 用得久 —— OpenClaw、Hermes、Claude Code、Codex、DeepSeek Harness，一站管好。
+管的是已经装在这台电脑上的 Agent（OpenClaw、Hermes、Claude Code、Codex、DeepSeek Harness）。问答是平时用的窗口。接上、分开、修好，走的是诊断、备份修复和项目隔离。
 
-**Agent Doctor** 在本机跟 Agent 对话，也能 **诊断、修复、隔离** 这些 Runtime（OpenClaw、Hermes、DeepSeek Harness、Claude Code、Codex 等）。
-
-- **个人版**：单独安装包。问答、项目、知识库、定时任务；坏了能查、能修。模型服务自己填。
+- **个人版**：单独安装包。在项目里说话，留知识库，定时再发一句。接上你自己的模型服务，项目分开，坏了能查、能修。
 - **团队版**：另一套安装包。和个人版同一套模型服务，另外有订阅池、本地部署和 SkillLite 沙箱。两套包各自更新。
 
 桌面有两个窗口：问答是平时用的；托盘里的主页用来扫描和修复。产品边界：[docs/zh-CN/product-boundary.md](docs/zh-CN/product-boundary.md)。
