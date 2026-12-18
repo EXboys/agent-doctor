@@ -93,7 +93,7 @@ pub enum OverlayState {
     Thinking,
 }
 
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub type Rgba = (f64, f64, f64, f64);
 
 impl OverlayState {
@@ -111,7 +111,7 @@ impl OverlayState {
     }
 
     /// `(primary_fill, soft_tint, glow_shadow)` for the teardrop & rings.
-    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn palette(self) -> (Rgba, Rgba, Rgba) {
         match self {
             Self::Point | Self::Working | Self::Idle => (
