@@ -1365,6 +1365,41 @@ export function computerSetMode(mode: ComputerMode): Promise<SetComputerModeResu
   return invoke("computer_set_mode", { mode });
 }
 
+export type ComputerPhase =
+  | "idle"
+  | "thinking"
+  | "looking"
+  | "working"
+  | "paused"
+  | "done"
+  | "error";
+
+export type ComputerStep = {
+  id: number;
+  tool: string;
+  label: string;
+  status: "doing" | "done" | "error";
+  phase: ComputerPhase;
+  atMs: number;
+};
+
+export type ComputerLiveState = {
+  armed: boolean;
+  mode: ComputerMode;
+  phase: ComputerPhase;
+  reason: "esc" | "takeover" | null;
+  startedAtMs: number | null;
+  steps: ComputerStep[];
+};
+
+export function computerLiveState(): Promise<ComputerLiveState> {
+  return invoke("computer_live_state");
+}
+
+export function computerStopRuns(): Promise<number> {
+  return invoke("computer_stop_runs");
+}
+
 export function computerGetPrivacy(): Promise<ComputerPrivacy> {
   return invoke("computer_get_privacy");
 }

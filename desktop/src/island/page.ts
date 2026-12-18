@@ -1,5 +1,10 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import "../platform";
+import {
+  bindIslandComputerBar,
+  refreshIslandComputerBar,
+  setIslandComputerTaskTitle,
+} from "./computer-bar";
 import { setAgentBrandIcon } from "../agent-brand";
 import type { WorkspaceDoc } from "../ask-resources";
 import { fitTextarea } from "../fit-textarea";
@@ -1277,6 +1282,10 @@ function renderAskCard(item: HTMLElement, row: IslandFeedRow, pending: IslandPen
 function renderFeed(rows: IslandFeedRow[]): void {
   if (!detailEl) return;
   lastRows = rows;
+  const activeTaskRow = rows.find((row) => row.working) ?? rows.find((row) => row.current) ?? rows[0];
+  if (activeTaskRow) {
+    setIslandComputerTaskTitle(oneLine(activeTaskRow.sent || activeTaskRow.preview, 44));
+  }
   if (openRowId && !rows.some((row) => row.id === openRowId)) openRowId = "";
   const showProactive = !openRowId && Boolean(activeProactivePlan);
   detailEl.hidden = rows.length === 0 && !showProactive;
@@ -1588,7 +1597,13 @@ function render(view: IslandView): void {
       feedSig = "";
     }
   }
+  const wasHud = root.classList.contains("is-computer-hud");
+  const isHud = Boolean(view.computerHud);
   root.classList.toggle("is-expanded", view.expanded);
+  root.classList.toggle("is-computer-hud", isHud);
+  if (wasHud !== isHud) {
+    reportedHeight = 0;
+  }
   root.classList.toggle("is-attention", view.attention);
   const toast = !view.expanded && lastResult && Date.now() < lastResult.until ? lastResult : null;
   const tone = toast ? "" : view.tone || "";
@@ -2226,8 +2241,15 @@ function ensureShotOpen(): void {
 
 function boot(): void {
   applyStaticI18n();
+  bindIslandComputerBar({
+    onResize: () => {
+      reportedHeight = 0;
+      reportHeight();
+    },
+  });
   bindLocaleSync(() => {
     applyStaticI18n();
+    refreshIslandComputerBar();
     if (lastView) render(lastView);
   });
   scrollHintEl?.addEventListener("click", () => {
@@ -2278,7 +2300,9 @@ function boot(): void {
   root?.addEventListener("mousedown", (event) => {
     const target = event.target instanceof Element ? event.target : null;
     const onControl = Boolean(
-      target?.closest("input, textarea, button, a, .island-row-body, .island-shot-card"),
+      target?.closest(
+        "input, textarea, button, a, .island-row-body, .island-shot-card, .island-computer-bar",
+      ),
     );
     // Cancelling mousedown also cancels the click, so buttons such as
     // 「查看更多」 would never run.

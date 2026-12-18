@@ -1323,6 +1323,8 @@ pub fn run() {
             voice_speak_stop_command,
             computer_get_mode,
             computer_set_mode,
+            computer_live_state,
+            computer_stop_runs,
             computer_get_privacy,
             computer_set_privacy,
             computer_get_app_notes,

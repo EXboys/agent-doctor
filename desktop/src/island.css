@@ -2128,3 +2128,647 @@ textarea.island-reply {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* Computer-control strip inside the island pill & expanded card */
+.island-computer-tag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 6px;
+  padding: 1.5px 8px;
+  border-radius: 999px;
+  background: rgba(96, 154, 255, 0.22);
+  color: #bfd8ff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.island-computer-tag.is-armed {
+  background: rgba(255, 90, 44, 0.22);
+  color: #ffd0c2;
+  box-shadow: inset 0 0 0 1px rgba(255, 90, 44, 0.32);
+}
+
+.island-computer-tag.is-armed[data-phase="looking"] {
+  background: rgba(124, 92, 255, 0.24);
+  color: #dcd4ff;
+  box-shadow: inset 0 0 0 1px rgba(124, 92, 255, 0.34);
+}
+
+.island-computer-tag.is-armed[data-phase="paused"] {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fde68a;
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.34);
+}
+
+.island-computer-tag-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #ff5a2c;
+  box-shadow: 0 0 0 0 rgba(255, 90, 44, 0.55);
+  animation: island-drop-pulse 1.5s ease-out infinite;
+}
+
+.island-computer-tag[data-phase="looking"] .island-computer-tag-dot {
+  background: #8b6eff;
+  box-shadow: 0 0 0 0 rgba(139, 110, 255, 0.55);
+}
+
+.island-computer-tag[data-phase="paused"] .island-computer-tag-dot {
+  background: #f59e0b;
+  animation: none;
+}
+
+@keyframes island-drop-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 90, 44, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 5px rgba(255, 90, 44, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 90, 44, 0);
+  }
+}
+
+.island-computer-tag[hidden],
+.island-computer-bar[hidden],
+.island.is-shot .island-computer-bar,
+.island.is-focus .island-computer-bar:not(.is-armed),
+.island-body:has(> #island-shot-card:not([hidden])) > .island-computer-bar {
+  display: none !important;
+}
+
+.island-computer-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.island-computer-bar.is-armed {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 90, 44, 0.12) 0%,
+    rgba(255, 255, 255, 0.05) 100%
+  );
+  border-color: rgba(255, 90, 44, 0.28);
+}
+
+.island-computer-bar[data-phase="paused"]:not(.is-armed) {
+  border-color: rgba(245, 158, 11, 0.34);
+}
+
+.island-computer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.island-computer-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.island-computer-drop {
+  flex: none;
+  color: #ff5a2c;
+  filter: drop-shadow(0 2px 6px rgba(255, 90, 44, 0.45));
+  transition: color 0.18s ease, filter 0.18s ease;
+}
+
+.island-computer-bar[data-phase="thinking"] .island-computer-drop,
+.island-computer-bar[data-phase="looking"] .island-computer-drop {
+  color: #8b6eff;
+  filter: drop-shadow(0 2px 6px rgba(139, 110, 255, 0.45));
+}
+
+.island-computer-bar[data-phase="paused"] .island-computer-drop {
+  color: #f59e0b;
+  filter: drop-shadow(0 2px 6px rgba(245, 158, 11, 0.4));
+}
+
+.island-computer-bar[data-phase="done"] .island-computer-drop {
+  color: #22c55e;
+  filter: drop-shadow(0 2px 6px rgba(34, 197, 94, 0.4));
+}
+
+.island-computer-bar[data-phase="error"] .island-computer-drop {
+  color: #ef4444;
+  filter: drop-shadow(0 2px 6px rgba(239, 68, 68, 0.4));
+}
+
+.island-computer-title {
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: #fff;
+}
+
+.island-computer-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.island-computer-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.island-computer-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.34);
+}
+
+.island-computer-status[data-phase="working"] {
+  color: #ffb8a3;
+}
+
+.island-computer-status[data-phase="working"] .island-computer-status-dot {
+  background: #ff5a2c;
+  animation: island-drop-pulse 1.35s ease-out infinite;
+}
+
+.island-computer-status[data-phase="thinking"],
+.island-computer-status[data-phase="looking"] {
+  color: #c9bcff;
+}
+
+.island-computer-status[data-phase="thinking"] .island-computer-status-dot,
+.island-computer-status[data-phase="looking"] .island-computer-status-dot {
+  background: #8b6eff;
+  animation: island-drop-pulse 1.8s ease-out infinite;
+}
+
+.island-computer-status[data-phase="paused"] {
+  color: #fcd34d;
+}
+
+.island-computer-status[data-phase="paused"] .island-computer-status-dot {
+  background: #f59e0b;
+}
+
+.island-computer-status[data-phase="done"] {
+  color: #86efac;
+}
+
+.island-computer-status[data-phase="done"] .island-computer-status-dot {
+  background: #22c55e;
+}
+
+.island-computer-status[data-phase="error"] {
+  color: #fca5a5;
+}
+
+.island-computer-status[data-phase="error"] .island-computer-status-dot {
+  background: #ef4444;
+}
+
+.island-computer-gear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.54);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.island-computer-gear:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.island-computer-modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.34);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.island-computer-mode-btn {
+  border: 0;
+  border-radius: 7px;
+  padding: 5px 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.66);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.island-computer-mode-btn:hover {
+  color: #fff;
+}
+
+.island-computer-mode-btn.is-on {
+  background: rgba(255, 255, 255, 0.92);
+  color: #111318;
+  font-weight: 650;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+.island-computer-desc {
+  margin: -1px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.island-computer-notice {
+  margin: 0;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  font-size: 11px;
+  line-height: 1.35;
+  color: #fde68a;
+}
+
+.island-computer-now-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.island-computer-kicker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+}
+
+.island-computer-kicker {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: rgba(255, 255, 255, 0.44);
+}
+
+.island-computer-dismiss {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.46);
+  cursor: pointer;
+}
+
+.island-computer-dismiss:hover {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.island-computer-now {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.island-computer-now[data-phase="working"] {
+  border-color: rgba(255, 90, 44, 0.24);
+}
+
+.island-computer-now[data-phase="paused"] {
+  border-color: rgba(245, 158, 11, 0.3);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.island-computer-now[data-phase="done"] {
+  border-color: rgba(34, 197, 94, 0.22);
+}
+
+.island-computer-now[data-phase="error"] {
+  border-color: rgba(239, 68, 68, 0.28);
+}
+
+.island-computer-now-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.island-computer-now-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: #fff;
+}
+
+.island-computer-now-controls {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.island-computer-clock {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.64);
+}
+
+.island-computer-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  padding: 3.5px 10px 3.5px 8px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #14151a;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.25;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+  transition: transform 0.1s ease, background-color 0.14s ease;
+}
+
+.island-computer-stop:hover {
+  background: #fff;
+}
+
+.island-computer-stop:active {
+  transform: scale(0.97);
+}
+
+.island-computer-stop-sq {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: #e11d48;
+  flex: none;
+}
+
+.island-computer-steps {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+  padding: 2px 0 0;
+  max-height: 128px;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+.island-computer-step {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 0 0 9px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.island-computer-step:last-child {
+  padding-bottom: 0;
+}
+
+/* Vertical connecting timeline rail between consecutive nodes */
+.island-computer-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 6.5px;
+  top: 15px;
+  bottom: 0;
+  width: 1.5px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.island-computer-step-node {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.28);
+  background: #14151a;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  box-sizing: border-box;
+}
+
+.island-computer-step[data-status="doing"] {
+  color: #fff;
+  font-weight: 600;
+}
+
+.island-computer-step[data-status="doing"] .island-computer-step-node {
+  border-width: 3px;
+  border-color: #f59e0b;
+  background: #14151a;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.22);
+}
+
+.island-computer-step[data-status="done"] .island-computer-step-node {
+  border-color: rgba(34, 197, 94, 0.65);
+  background: rgba(34, 197, 94, 0.16);
+  color: #4ade80;
+}
+
+.island-computer-step[data-status="error"] {
+  color: #fca5a5;
+}
+
+.island-computer-step[data-status="error"] .island-computer-step-node {
+  border-color: rgba(239, 68, 68, 0.72);
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+}
+
+.island-computer-step-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.island-computer-foot {
+  margin: 0;
+  padding-top: 2px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.island-computer-foot[data-tone="paused"] {
+  color: #fde68a;
+}
+
+.island-computer-foot[data-tone="done"] {
+  color: #86efac;
+}
+
+.island-computer-kbd {
+  display: inline-block;
+  margin: 0 2px;
+  padding: 0 4.5px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.88);
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.45;
+  vertical-align: 0.5px;
+}
+
+.island-computer-hud-badge {
+  display: none;
+  align-items: center;
+  padding: 1.5px 6.5px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.66);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+/* Click-through translucent HUD dashboard while a computer-use run is active */
+.island.is-computer-hud {
+  pointer-events: none;
+}
+
+.island.is-computer-hud.is-expanded {
+  padding: var(--island-top) 14px 12px;
+  background: rgba(12, 13, 18, 0.56);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.16),
+    inset 1px 0 0 rgba(255, 255, 255, 0.12),
+    inset -1px 0 0 rgba(255, 255, 255, 0.12),
+    0 16px 38px rgba(0, 0, 0, 0.28);
+}
+
+.island.is-computer-hud .island-pill,
+.island.is-computer-hud .island-shot,
+.island.is-computer-hud .island-idle,
+.island.is-computer-hud .island-back,
+.island.is-computer-hud .island-read-frame,
+.island.is-computer-hud .island-actions,
+.island.is-computer-hud .island-error,
+.island.is-computer-hud .island-shot-card {
+  display: none !important;
+}
+
+.island.is-computer-hud .island-body {
+  margin-top: 2px;
+}
+
+.island.is-computer-hud .island-computer-bar {
+  display: flex !important;
+  margin: 0;
+  padding: 4px 2px 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.island.is-computer-hud .island-computer-hud-badge {
+  display: inline-flex;
+}
+
+.island.is-computer-hud .island-computer-gear,
+.island.is-computer-hud .island-computer-stop,
+.island.is-computer-hud .island-computer-dismiss {
+  display: none;
+}
+
+.island.is-computer-hud .island-computer-modes {
+  background: rgba(0, 0, 0, 0.26);
+}
+
+.island.is-computer-hud .island-computer-mode-btn {
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.island.is-computer-hud .island-computer-mode-btn.is-on {
+  background: rgba(255, 255, 255, 0.88);
+  color: #111318;
+}
+
+.island.is-computer-hud .island-computer-desc {
+  color: rgba(255, 255, 255, 0.72);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.island.is-computer-hud .island-computer-now {
+  background: rgba(16, 18, 26, 0.42);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.island.is-computer-hud .island-computer-now[data-phase="working"] {
+  border-color: rgba(255, 90, 44, 0.36);
+}
+
+.island.is-computer-hud .island-computer-step {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.island.is-computer-hud .island-computer-step[data-status="doing"] {
+  color: #fff;
+}
+
+.island.is-computer-hud .island-computer-step-node {
+  background: rgba(16, 18, 26, 0.78);
+}
+
+.island.is-computer-hud .island-computer-foot {
+  color: rgba(255, 255, 255, 0.76);
+}

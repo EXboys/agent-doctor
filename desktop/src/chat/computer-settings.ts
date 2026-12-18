@@ -353,6 +353,23 @@ function bindArmedListener(): void {
       computerArmed = Boolean(event.payload?.armed);
       renderBanner();
     }).catch(() => {});
+    void listen<{ mode?: ComputerMode }>("computer-mode-changed", (event) => {
+      const next = event.payload?.mode;
+      if (next === "drive" || next === "background" || next === "guide" || next === "dry-run") {
+        renderMode(next);
+      }
+    }).catch(() => {});
+    void listen("island-open-computer-settings", () => {
+      openControlSettingsHandler?.();
+      void import("@tauri-apps/api/webviewWindow")
+        .then(async ({ getCurrentWebviewWindow }) => {
+          const win = getCurrentWebviewWindow();
+          await win.show().catch(() => {});
+          await win.unminimize().catch(() => {});
+          await win.setFocus().catch(() => {});
+        })
+        .catch(() => {});
+    }).catch(() => {});
   } catch {
     // Non-Tauri environments (e.g. unit tests) have no active Tauri runtime.
   }

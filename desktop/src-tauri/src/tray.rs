@@ -158,6 +158,35 @@ pub(crate) fn update_tray_tooltip(app: &tauri::AppHandle) {
     }
 }
 
+/// Show a compact "Screen → <provider>" status next to the macOS menu bar icon
+/// whenever a screen capture is actively being sent to the model.
+pub(crate) fn set_screen_indicator(app: &tauri::AppHandle, active: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        let Some(tray) = app.tray_by_id("main") else {
+            return;
+        };
+        if !active {
+            let _ = tray.set_title(Some(""));
+            return;
+        }
+        let zh = crate::commands::app_locale(app).is_zh();
+        let target = agent_doctor_core::setup::load_active_personal_provider()
+            .ok()
+            .flatten()
+            .map(|entry| entry.name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| if zh { "模型" } else { "AI" }.to_string());
+        let short: String = target.chars().take(16).collect();
+        let prefix = if zh { "看屏" } else { "Screen" };
+        let _ = tray.set_title(Some(&format!(" {prefix} → {short}")));
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, active);
+    }
+}
+
 fn publish_doctor_report(app: &tauri::AppHandle, report: &DoctorReport) {
     show_main_window(app);
     if let Some(window) = app.get_webview_window("main") {

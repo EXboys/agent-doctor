@@ -19,7 +19,7 @@ pub(super) fn chrome_size(chrome: Chrome, rows: u32, pending: bool) -> (f64, f64
     }
 }
 
-pub(super) fn view_for(chrome: Chrome, snapshot: &Snapshot) -> IslandView {
+pub(super) fn view_for(chrome: Chrome, snapshot: &Snapshot, computer_hud: bool) -> IslandView {
     let shown = chrome != Chrome::Hidden;
     IslandView {
         shown,
@@ -33,6 +33,7 @@ pub(super) fn view_for(chrome: Chrome, snapshot: &Snapshot) -> IslandView {
             None
         },
         tone: snapshot.tone.clone(),
+        computer_hud: shown && computer_hud,
     }
 }
 
@@ -122,7 +123,7 @@ pub(super) fn apply_once(app: &AppHandle) {
     ensure_hide_pref_loaded(app);
     ensure_chip_place_loaded(app);
     let ask_in_front = windows_ask_in_front(app);
-    let (chrome, snapshot, parked_ask, parked_main) = {
+    let (chrome, hud_active, snapshot, parked_ask, parked_main) = {
         let host = app.state::<IslandHost>();
         let mut guard = host.lock();
         // Coming back to the conversation closes the card once. Keep doing it
@@ -138,8 +139,14 @@ pub(super) fn apply_once(app: &AppHandle) {
         let awake = island_awake(&guard.snapshot);
         let enabled = guard.enabled;
         let attention = pending_opens_card(guard.snapshot.pending.as_ref());
+        let capturing = crate::commands::is_region_capture_open();
+        let hud_active = enabled
+            && !capturing
+            && guard.computer_hud
+            && !attention
+            && guard.shot_paths.is_empty();
         #[cfg(windows)]
-        let chrome = chrome_if_enabled(
+        let base_chrome = chrome_if_enabled(
             enabled,
             windows_status_chrome(
                 ask_in_front,
@@ -153,7 +160,7 @@ pub(super) fn apply_once(app: &AppHandle) {
             ),
         );
         #[cfg(not(windows))]
-        let chrome = chrome_if_enabled(
+        let base_chrome = chrome_if_enabled(
             enabled,
             island_chrome(
                 guard.hovering,
@@ -165,12 +172,16 @@ pub(super) fn apply_once(app: &AppHandle) {
                 awake,
             ),
         );
+        let chrome = if capturing {
+            Chrome::Hidden
+        } else if hud_active {
+            Chrome::Peek
+        } else {
+            base_chrome
+        };
         (
-            if crate::commands::is_region_capture_open() {
-                Chrome::Hidden
-            } else {
-                chrome
-            },
+            chrome,
+            hud_active,
             guard.snapshot.clone(),
             guard.parked_ask,
             guard.parked_main,
@@ -180,7 +191,7 @@ pub(super) fn apply_once(app: &AppHandle) {
     if chrome == Chrome::Hidden {
         hide_island(app);
     } else {
-        show_island(app, chrome);
+        show_island(app, chrome, hud_active);
     }
     // A browser tool used to hide the ask and main windows. Bring back any
     // window that was hidden that way, and do not hide them again.
@@ -188,7 +199,7 @@ pub(super) fn apply_once(app: &AppHandle) {
         reveal_parked(app, false);
     }
 
-    let view = view_for(chrome, &snapshot);
+    let view = view_for(chrome, &snapshot, hud_active);
     let changed = {
         let host = app.state::<IslandHost>();
         let mut guard = host.lock();
@@ -236,8 +247,16 @@ pub(super) fn reveal_window(app: &AppHandle, label: &str, focus: bool) {
     }
 }
 
+fn set_island_click_through(window: &tauri::WebviewWindow, click_through: bool) {
+    #[cfg(target_os = "macos")]
+    set_overlay_click_through(window, click_through);
+    #[cfg(not(target_os = "macos"))]
+    let _ = window.set_ignore_cursor_events(click_through);
+}
+
 pub(super) fn hide_island(app: &AppHandle) {
     for window in island_windows(app) {
+        set_island_click_through(&window, false);
         #[cfg(target_os = "macos")]
         order_out_overlay(&window);
         if window.is_visible().unwrap_or(false) {
@@ -249,7 +268,7 @@ pub(super) fn hide_island(app: &AppHandle) {
     guard.placed.clear();
 }
 
-pub(super) fn show_island(app: &AppHandle, chrome: Chrome) {
+pub(super) fn show_island(app: &AppHandle, chrome: Chrome, hud_active: bool) {
     #[cfg(target_os = "macos")]
     watch_outside_clicks(app);
     let monitors = monitors_for_island(app);
@@ -271,6 +290,8 @@ pub(super) fn show_island(app: &AppHandle, chrome: Chrome) {
     // sends a shorter height, and the window follows.
     if measured > 0.0 {
         peek_height = measured.clamp(120.0, PEEK_HEIGHT);
+    } else if hud_active {
+        peek_height = 240.0;
     } else if reading || pending {
         peek_height = PEEK_HEIGHT;
     }
@@ -284,8 +305,13 @@ pub(super) fn show_island(app: &AppHandle, chrome: Chrome) {
         let Some((screen_x, screen_y, screen_w)) = status_origin(monitor) else {
             continue;
         };
-        let (width, height, default_x, default_y, notch_inset) =
+        let (mut width, height, mut default_x, default_y, notch_inset) =
             status_frame(chrome, screen_x, screen_y, screen_w, peek_height, monitor);
+        if hud_active && chrome == Chrome::Peek {
+            let hud_w = HUD_WIDTH.min((screen_w - 32.0).max(320.0));
+            width = width.min(hud_w);
+            default_x = screen_x + (screen_w - width) / 2.0;
+        }
         let (x, y) =
             chip_position_on_monitor(app, monitor, &label, default_x, default_y, width, height);
         let place_key = (
@@ -303,6 +329,7 @@ pub(super) fn show_island(app: &AppHandle, chrome: Chrome) {
         if needs_place || !was_visible {
             present_island(&window);
         }
+        set_island_click_through(&window, hud_active);
         if needs_place {
             place_island_frame(&window, x, y, width, height);
             let host = app.state::<IslandHost>();
@@ -326,6 +353,7 @@ pub(super) fn show_island(app: &AppHandle, chrome: Chrome) {
     }
     for window in island_windows(app) {
         if !keep.iter().any(|label| label == window.label()) {
+            set_island_click_through(&window, false);
             #[cfg(target_os = "macos")]
             order_out_overlay(&window);
             let _ = window.hide();

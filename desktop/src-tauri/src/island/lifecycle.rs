@@ -160,6 +160,35 @@ pub(super) fn drain_deferred_ui(app: &AppHandle) {
     }
 }
 
+/// Toggle the translucent, click-through computer-control dashboard mode.
+/// While active (and no user-facing question or screenshot needs clicks),
+/// the island stays expanded and passes all pointer events straight through.
+pub(crate) fn set_computer_hud(app: &AppHandle, active: bool) {
+    let changed = {
+        let host = app.state::<IslandHost>();
+        let mut guard = host.lock();
+        if guard.computer_hud == active {
+            false
+        } else {
+            guard.computer_hud = active;
+            guard.folded = false;
+            guard.content_height = 0.0;
+            if active {
+                guard.hovering = false;
+                guard.opened = false;
+                guard.reading = false;
+            }
+            true
+        }
+    };
+    if changed {
+        if active {
+            defer_ui(app, release_island_keyboard);
+        }
+        schedule_apply(app);
+    }
+}
+
 /// Hide the top bar while a screen-region picker is open, and bring it back after.
 pub(crate) fn on_capture_state_changed(app: &AppHandle) {
     let capturing = crate::commands::is_region_capture_open();

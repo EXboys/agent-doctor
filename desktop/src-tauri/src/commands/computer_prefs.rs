@@ -29,17 +29,37 @@ pub struct SetComputerModeResult {
 }
 
 #[tauri::command]
-pub fn computer_set_mode(mode: String) -> Result<SetComputerModeResult, String> {
+pub fn computer_set_mode(
+    app: tauri::AppHandle,
+    mode: String,
+) -> Result<SetComputerModeResult, String> {
+    use tauri::Emitter;
+
     let parsed = ComputerMode::parse(&mode).ok_or_else(|| {
         format!("不支持的操作模式：{mode}（可选：drive / background / guide / dry-run）")
     })?;
     let prefs = set_computer_mode(parsed).map_err(|err| err.to_string())?;
     let effective_mode = effective_computer_mode();
+    crate::computer_esc_stop::refresh_mode_overlay();
+    let _ = app.emit(
+        "computer-mode-changed",
+        serde_json::json!({ "mode": effective_mode.as_str() }),
+    );
     Ok(SetComputerModeResult {
         prefs,
         effective_mode,
         env_override: effective_mode != parsed,
     })
+}
+
+#[tauri::command]
+pub fn computer_live_state() -> serde_json::Value {
+    crate::computer_esc_stop::current_live_state()
+}
+
+#[tauri::command]
+pub fn computer_stop_runs() -> usize {
+    crate::computer_esc_stop::stop_computer_runs()
 }
 
 #[tauri::command]

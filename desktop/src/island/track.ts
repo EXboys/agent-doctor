@@ -68,6 +68,7 @@ export type IslandView = {
   attention: boolean;
   pending: IslandPending | null;
   tone?: IslandTone | string;
+  computerHud?: boolean;
 };
 
 export function emptyIslandTrack(): IslandTrack {

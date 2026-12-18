@@ -106,6 +106,31 @@ pub(super) fn ensure_overlay_panel(host: &objc2_app_kit::NSWindow) -> *mut objc2
     ptr
 }
 
+/// Toggle mouse-event pass-through and screen-capture exclusion on the macOS
+/// overlay panel so the live computer-control HUD never blocks clicks or
+/// pollutes verification screenshots.
+#[cfg(target_os = "macos")]
+pub(super) fn set_overlay_click_through(window: &tauri::WebviewWindow, click_through: bool) {
+    use objc2::msg_send;
+    use objc2_app_kit::NSWindow;
+
+    let Ok(ptr) = window.ns_window() else {
+        return;
+    };
+    if ptr.is_null() {
+        return;
+    }
+    unsafe {
+        let host: &NSWindow = &*ptr.cast();
+        let target = overlay_target(host);
+        target.setIgnoresMouseEvents(click_through);
+        target.setAcceptsMouseMovedEvents(!click_through);
+        // NSWindowSharingNone (0) while acting; NSWindowSharingReadOnly (1) normally.
+        let sharing: isize = if click_through { 0 } else { 1 };
+        let _: () = msg_send![target, setSharingType: sharing];
+    }
+}
+
 /// The visible bar is the overlay panel. Hiding the Tauri window alone leaves it on screen.
 #[cfg(target_os = "macos")]
 pub(super) fn order_out_overlay(window: &tauri::WebviewWindow) {
@@ -194,6 +219,14 @@ pub(super) fn fold_if_click_is_outside(app: &AppHandle) {
     let refresh = {
         let host = app.state::<IslandHost>();
         let mut guard = host.lock();
+        // Keep the click-through computer HUD expanded when the user or agent
+        // clicks anywhere underneath it.
+        if guard.computer_hud
+            && !pending_opens_card(guard.snapshot.pending.as_ref())
+            && guard.shot_paths.is_empty()
+        {
+            return;
+        }
         if on_island {
             let reopen = !guard.last_view.expanded;
             guard.folded = false;

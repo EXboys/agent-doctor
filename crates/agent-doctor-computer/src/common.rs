@@ -28,8 +28,9 @@ pub struct Hooks {
     /// emergency stop latch). Returning `Err` aborts the tool call.
     pub before_tool: fn(tool: &str, args: &Value) -> Result<()>,
     /// Called right after a `screen_*` tool finishes (paired with `before_tool`
-    /// so user-takeover detection can suppress briefly after agent input).
-    pub after_tool: fn(tool: &str),
+    /// so user-takeover detection can suppress briefly after agent input and
+    /// live UI overlays/timelines can mark the step done or failed).
+    pub after_tool: fn(tool: &str, ok: bool),
     /// Draw a click-through guide ring on screen without clicking.
     pub show_point: fn(x: f64, y: f64, hint: &str, duration_sec: f64) -> Result<()>,
     /// Show a multi-state companion indicator (`point` | `working` | `done` |
@@ -45,7 +46,7 @@ impl Default for Hooks {
     fn default() -> Self {
         Self {
             before_tool: |_, _| Ok(()),
-            after_tool: |_| {},
+            after_tool: |_, _| {},
             show_point: |_, _, _, _| Ok(()),
             show_status: |_, _, _, _, _| {},
             prompt_accessibility: || false,
@@ -70,11 +71,12 @@ pub(crate) fn before_tool(tool: &str, args: &Value) -> Result<()> {
 
 struct AfterToolGuard {
     tool: String,
+    ok: bool,
 }
 
 impl Drop for AfterToolGuard {
     fn drop(&mut self) {
-        (hooks().after_tool)(&self.tool);
+        (hooks().after_tool)(&self.tool, self.ok);
     }
 }
 
@@ -347,87 +349,94 @@ fn dispatch_line(
     }
 
     before_tool(tool, args)?;
-    let _guard = AfterToolGuard {
+    let mut guard = AfterToolGuard {
         tool: tool.to_string(),
+        ok: false,
     };
-    if tool == "screen_point" {
-        let x = args.get("x").and_then(Value::as_f64).context("missing x")?;
-        let y = args.get("y").and_then(Value::as_f64).context("missing y")?;
-        let hint = args.get("hint").and_then(Value::as_str).unwrap_or("");
-        let duration_sec = args
-            .get("duration_sec")
-            .and_then(Value::as_f64)
-            .unwrap_or(6.0)
-            .clamp(2.0, 15.0);
-        hand.point_at(x, y, hint, duration_sec)?;
-        return Ok(json!({ "pointed": "point", "x": x, "y": y, "hint": hint }));
-    }
-    if let Some(done) = try_cua(hand, tool, args) {
-        return Ok(done);
-    }
-    hand.ensure_trusted()?;
-    match tool {
-        "screen_click" => {
-            if args.get("at_cursor").and_then(Value::as_bool) == Some(true) {
-                hand.click_cursor()?;
-                return Ok(json!({ "clicked": "cursor" }));
-            }
+    let result = (|| -> Result<Value> {
+        if tool == "screen_point" {
             let x = args.get("x").and_then(Value::as_f64).context("missing x")?;
             let y = args.get("y").and_then(Value::as_f64).context("missing y")?;
-            hand.show_status_at("working", x, y, "正在点击", 1.5);
-            match hand.click_at(x, y) {
-                Ok(()) => {
-                    hand.show_status_at("done", x, y, "", 0.8);
-                    Ok(json!({ "clicked": "point", "x": x, "y": y }))
+            let hint = args.get("hint").and_then(Value::as_str).unwrap_or("");
+            let duration_sec = args
+                .get("duration_sec")
+                .and_then(Value::as_f64)
+                .unwrap_or(6.0)
+                .clamp(2.0, 15.0);
+            hand.point_at(x, y, hint, duration_sec)?;
+            return Ok(json!({ "pointed": "point", "x": x, "y": y, "hint": hint }));
+        }
+        if let Some(done) = try_cua(hand, tool, args) {
+            return Ok(done);
+        }
+        hand.ensure_trusted()?;
+        match tool {
+            "screen_click" => {
+                if args.get("at_cursor").and_then(Value::as_bool) == Some(true) {
+                    hand.click_cursor()?;
+                    return Ok(json!({ "clicked": "cursor" }));
                 }
-                Err(err) => {
-                    hand.show_status_at("error", x, y, "没能点到", 2.0);
-                    Err(err)
+                let x = args.get("x").and_then(Value::as_f64).context("missing x")?;
+                let y = args.get("y").and_then(Value::as_f64).context("missing y")?;
+                hand.show_status_at("working", x, y, "正在点击", 1.8);
+                match hand.click_at(x, y) {
+                    Ok(()) => {
+                        hand.show_status_at("done", x, y, "已点击", 0.9);
+                        Ok(json!({ "clicked": "point", "x": x, "y": y }))
+                    }
+                    Err(err) => {
+                        hand.show_status_at("error", x, y, "没能点到", 2.2);
+                        Err(err)
+                    }
                 }
             }
-        }
-        "screen_press" => {
-            let key = args.get("key").and_then(Value::as_str).unwrap_or("");
-            hand.press_key(key)?;
-            Ok(json!({ "pressed": key }))
-        }
-        "screen_scroll" => hand.scroll_view(args),
-        "screen_type" => {
-            let text = args.get("text").and_then(Value::as_str).unwrap_or("");
-            if text.is_empty() {
-                bail!("text is empty");
+            "screen_press" => {
+                let key = args.get("key").and_then(Value::as_str).unwrap_or("");
+                hand.press_key(key)?;
+                Ok(json!({ "pressed": key }))
             }
-            hand.type_text(text)?;
-            Ok(json!({ "typed": text.chars().count() }))
-        }
-        "screen_menus" => Ok(json!({ "text": hand.menu_text()? })),
-        "screen_apps" => Ok(json!({ "apps": filter_excluded_apps(hand.app_names()?) })),
-        "screen_open" => hand.open_named(args.get("app").and_then(Value::as_str).unwrap_or("")),
-        "screen_windows" => Ok(filter_excluded_windows(
-            hand.list_windows(args.get("app").and_then(Value::as_str).unwrap_or(""))?,
-        )),
-        "screen_state" => hand.window_state(args.get("app").and_then(Value::as_str).unwrap_or("")),
-        "screen_click_label" => hand.click_label(
-            args.get("app").and_then(Value::as_str).unwrap_or(""),
-            args.get("label").and_then(Value::as_str).unwrap_or(""),
-        ),
-        "screen_set" => {
-            if !last_has_field() {
-                bail!("这个窗口没有输入框。先点一下要填的地方，再用打字。");
+            "screen_scroll" => hand.scroll_view(args),
+            "screen_type" => {
+                let text = args.get("text").and_then(Value::as_str).unwrap_or("");
+                if text.is_empty() {
+                    bail!("text is empty");
+                }
+                hand.type_text(text)?;
+                Ok(json!({ "typed": text.chars().count() }))
             }
-            hand.set_label(
+            "screen_menus" => Ok(json!({ "text": hand.menu_text()? })),
+            "screen_apps" => Ok(json!({ "apps": filter_excluded_apps(hand.app_names()?) })),
+            "screen_open" => hand.open_named(args.get("app").and_then(Value::as_str).unwrap_or("")),
+            "screen_windows" => Ok(filter_excluded_windows(
+                hand.list_windows(args.get("app").and_then(Value::as_str).unwrap_or(""))?,
+            )),
+            "screen_state" => {
+                hand.window_state(args.get("app").and_then(Value::as_str).unwrap_or(""))
+            }
+            "screen_click_label" => hand.click_label(
                 args.get("app").and_then(Value::as_str).unwrap_or(""),
                 args.get("label").and_then(Value::as_str).unwrap_or(""),
-                args.get("text").and_then(Value::as_str).unwrap_or(""),
-            )
+            ),
+            "screen_set" => {
+                if !last_has_field() {
+                    bail!("这个窗口没有输入框。先点一下要填的地方，再用打字。");
+                }
+                hand.set_label(
+                    args.get("app").and_then(Value::as_str).unwrap_or(""),
+                    args.get("label").and_then(Value::as_str).unwrap_or(""),
+                    args.get("text").and_then(Value::as_str).unwrap_or(""),
+                )
+            }
+            "screen_menu" => hand.click_menu(
+                args.get("app").and_then(Value::as_str).unwrap_or(""),
+                string_list(args.get("path")),
+            ),
+            "screen_look" => hand.look(args.get("app").and_then(Value::as_str).unwrap_or("")),
+            other => bail!("unknown hand tool: {other}"),
         }
-        "screen_menu" => hand.click_menu(
-            args.get("app").and_then(Value::as_str).unwrap_or(""),
-            string_list(args.get("path")),
-        ),
-        "screen_look" => hand.look(args.get("app").and_then(Value::as_str).unwrap_or("")),
-        other => bail!("unknown hand tool: {other}"),
-    }
+    })();
+    guard.ok = result.is_ok();
+    result
 }
 
 /// Tools the CUA gateway answers without touching accessibility. `None`

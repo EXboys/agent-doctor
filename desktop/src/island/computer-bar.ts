@@ -1,0 +1,626 @@
+import { emit, listen } from "@tauri-apps/api/event";
+import { t, type MessageKey } from "../i18n";
+import {
+  computerGetMode,
+  computerLiveState,
+  computerSetMode,
+  computerStopRuns,
+  type ComputerMode,
+  type ComputerPhase,
+  type ComputerStep,
+} from "../ipc";
+
+const MODES: readonly {
+  id: ComputerMode;
+  labelKey: MessageKey;
+  hintKey: MessageKey;
+}[] = [
+  { id: "dry-run", labelKey: "chat.computerModeDryRun", hintKey: "chat.computerModeHintDryRun" },
+  { id: "guide", labelKey: "chat.computerModeGuide", hintKey: "chat.computerModeHintGuide" },
+  { id: "background", labelKey: "chat.computerModeBackground", hintKey: "chat.computerModeHintBackground" },
+  { id: "drive", labelKey: "chat.computerModeDrive", hintKey: "chat.computerModeHintDrive" },
+];
+
+const LINGER_MS = 18_000;
+const MAX_STEPS = 12;
+
+let currentMode: ComputerMode = "drive";
+let armed = false;
+let phase: ComputerPhase = "idle";
+let stopReason: "esc" | "takeover" | null = null;
+let armedSinceMs: number | null = null;
+let stoppedAtMs: number | null = null;
+let steps: ComputerStep[] = [];
+let taskTitle = "";
+let modeNotice = "";
+let lingerDismissed = false;
+let lingerTimer: number | null = null;
+let timerId: number | null = null;
+let bound = false;
+let resizeCallback: (() => void) | null = null;
+
+const barEl = () => document.querySelector<HTMLElement>("#island-computer-bar");
+const tagEl = () => document.querySelector<HTMLElement>("#island-computer-tag");
+
+function isValidMode(raw: unknown): raw is ComputerMode {
+  return raw === "drive" || raw === "background" || raw === "guide" || raw === "dry-run";
+}
+
+function isValidPhase(raw: unknown): raw is ComputerPhase {
+  return (
+    raw === "idle" ||
+    raw === "thinking" ||
+    raw === "looking" ||
+    raw === "working" ||
+    raw === "paused" ||
+    raw === "done" ||
+    raw === "error"
+  );
+}
+
+function modeEntry(mode: ComputerMode) {
+  return MODES.find((item) => item.id === mode) ?? MODES[MODES.length - 1]!;
+}
+
+function phaseLabel(current: ComputerPhase): string {
+  switch (current) {
+    case "thinking":
+      return t("island.computerPhaseThinking");
+    case "looking":
+      return t("island.computerPhaseLooking");
+    case "working":
+      return t("island.computerPhaseWorking");
+    case "paused":
+      return t("island.computerPhasePaused");
+    case "done":
+      return t("island.computerPhaseDone");
+    case "error":
+      return t("island.computerPhaseError");
+    default:
+      return t("island.computerPhaseIdle");
+  }
+}
+
+function formatElapsed(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+function clearLingerTimer(): void {
+  if (lingerTimer !== null) {
+    window.clearTimeout(lingerTimer);
+    lingerTimer = null;
+  }
+}
+
+function scheduleLingerClear(): void {
+  clearLingerTimer();
+  if (armed || phase === "paused") return;
+  lingerTimer = window.setTimeout(() => {
+    lingerTimer = null;
+    if (!armed) {
+      lingerDismissed = true;
+      phase = "idle";
+      stopReason = null;
+      refreshIslandComputerBar();
+    }
+  }, LINGER_MS);
+}
+
+function syncTimer(): void {
+  if (armed) {
+    if (armedSinceMs === null) armedSinceMs = Date.now();
+    stoppedAtMs = null;
+    if (timerId === null) {
+      timerId = window.setInterval(() => {
+        const el = document.querySelector<HTMLElement>("#island-computer-clock");
+        if (el && armedSinceMs !== null) {
+          el.textContent = formatElapsed(Date.now() - armedSinceMs);
+        }
+      }, 1000);
+    }
+    return;
+  }
+  if (armedSinceMs !== null && stoppedAtMs === null) {
+    stoppedAtMs = Date.now();
+  }
+  if (timerId !== null) {
+    window.clearInterval(timerId);
+    timerId = null;
+  }
+}
+
+function createDropIcon(): SVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "16");
+  svg.setAttribute("height", "16");
+  svg.setAttribute("class", "island-computer-drop");
+  svg.setAttribute("aria-hidden", "true");
+
+  const body = document.createElementNS(ns, "path");
+  body.setAttribute(
+    "d",
+    "M4.4 4.4c3.9.4 9.5 3.1 12.1 6.7 2.5 3.4 1.6 7.8-1.6 9.8-3.2 2-7.5 1-9.6-2.4C3 14.9 4 8.3 4.4 4.4Z",
+  );
+  body.setAttribute("fill", "currentColor");
+  body.setAttribute("stroke", "rgba(255,255,255,0.75)");
+  body.setAttribute("stroke-width", "1.4");
+  body.setAttribute("stroke-linejoin", "round");
+
+  const sheen = document.createElementNS(ns, "path");
+  sheen.setAttribute("d", "M12.6 10.6c1.6 1.5 2.1 3.7 1.1 5.1");
+  sheen.setAttribute("fill", "none");
+  sheen.setAttribute("stroke", "rgba(255,255,255,0.5)");
+  sheen.setAttribute("stroke-width", "1.6");
+  sheen.setAttribute("stroke-linecap", "round");
+
+  svg.append(body, sheen);
+  return svg;
+}
+
+function createGearIcon(): SVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("width", "13");
+  svg.setAttribute("height", "13");
+  svg.setAttribute("aria-hidden", "true");
+
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute(
+    "d",
+    "M8.4 2.5h3.2l.4 1.9c.5.16.96.39 1.4.68l1.82-.74 2.26 2.26-.74 1.82c.29.44.52.9.68 1.4l1.9.4v3.2l-1.9.4c-.16.5-.39.96-.68 1.4l.74 1.82-2.26 2.26-1.82-.74c-.44.29-.9.52-1.4.68l-.4 1.9H8.4l-.4-1.9c-.5-.16-.96-.39-1.4-.68l-1.82.74-2.26-2.26.74-1.82c-.29-.44-.52-.9-.68-1.4l-1.9-.4V8.4l1.9-.4c.16-.5.39-.96.68-1.4l-.74-1.82 2.26-2.26 1.82.74c.44-.29.9-.52 1.4-.68l.4-1.9Z",
+  );
+  path.setAttribute("fill", "none");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.55");
+  path.setAttribute("stroke-linejoin", "round");
+
+  const center = document.createElementNS(ns, "circle");
+  center.setAttribute("cx", "10");
+  center.setAttribute("cy", "10");
+  center.setAttribute("r", "2.6");
+  center.setAttribute("fill", "none");
+  center.setAttribute("stroke", "currentColor");
+  center.setAttribute("stroke-width", "1.55");
+
+  svg.append(path, center);
+  return svg;
+}
+
+function appendHintWithEsc(parent: HTMLElement, text: string): void {
+  const parts = text.split("Esc");
+  parts.forEach((part, idx) => {
+    if (part) parent.append(document.createTextNode(part));
+    if (idx < parts.length - 1) {
+      const kbd = document.createElement("kbd");
+      kbd.className = "island-computer-kbd";
+      kbd.textContent = "Esc";
+      parent.append(kbd);
+    }
+  });
+}
+
+function renderTag(): void {
+  const tag = tagEl();
+  if (!tag) return;
+  if (armed) {
+    tag.hidden = false;
+    tag.classList.add("is-armed");
+    tag.dataset.phase = phase;
+    const dot = document.createElement("span");
+    dot.className = "island-computer-tag-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.textContent =
+      phase === "looking"
+        ? t("island.computerPhaseLooking")
+        : currentMode === "drive"
+          ? t("island.computerTagArmed")
+          : t(modeEntry(currentMode).labelKey);
+    tag.replaceChildren(dot, label);
+    return;
+  }
+  if (phase === "paused" && !lingerDismissed) {
+    tag.hidden = false;
+    tag.classList.add("is-armed");
+    tag.dataset.phase = "paused";
+    const dot = document.createElement("span");
+    dot.className = "island-computer-tag-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.textContent = t("island.computerPhasePaused");
+    tag.replaceChildren(dot, label);
+    return;
+  }
+  if (currentMode !== "drive") {
+    tag.hidden = false;
+    tag.classList.remove("is-armed");
+    delete tag.dataset.phase;
+    tag.textContent = t(modeEntry(currentMode).labelKey);
+    return;
+  }
+  tag.hidden = true;
+  tag.classList.remove("is-armed");
+  delete tag.dataset.phase;
+  tag.textContent = "";
+}
+
+function renderNowCard(): HTMLElement | null {
+  const hasRecent =
+    !lingerDismissed &&
+    (steps.length > 0 ||
+      phase === "paused" ||
+      phase === "done" ||
+      phase === "error" ||
+      stopReason === "esc");
+  if (!armed && !hasRecent) return null;
+
+  const wrap = document.createElement("div");
+  wrap.className = "island-computer-now-wrap";
+
+  const kickerRow = document.createElement("div");
+  kickerRow.className = "island-computer-kicker-row";
+  const kicker = document.createElement("span");
+  kicker.className = "island-computer-kicker";
+  kicker.textContent = armed ? t("island.computerNow") : t("island.computerJustNow");
+  kickerRow.append(kicker);
+
+  if (!armed) {
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "island-computer-dismiss";
+    dismiss.textContent = t("island.computerDismiss");
+    dismiss.addEventListener("click", (event) => {
+      event.stopPropagation();
+      clearLingerTimer();
+      lingerDismissed = true;
+      phase = "idle";
+      stopReason = null;
+      steps = [];
+      refreshIslandComputerBar();
+    });
+    kickerRow.append(dismiss);
+  }
+  wrap.append(kickerRow);
+
+  const card = document.createElement("div");
+  card.className = "island-computer-now";
+  card.dataset.phase = armed ? phase : phase === "idle" ? "done" : phase;
+
+  const head = document.createElement("div");
+  head.className = "island-computer-now-head";
+  const title = document.createElement("span");
+  title.className = "island-computer-now-title";
+  const resolvedTitle = taskTitle.trim() || t("island.computerTaskFallback");
+  title.textContent = resolvedTitle;
+  title.title = resolvedTitle;
+
+  const controls = document.createElement("div");
+  controls.className = "island-computer-now-controls";
+
+  if (armedSinceMs !== null) {
+    const clock = document.createElement("span");
+    clock.id = "island-computer-clock";
+    clock.className = "island-computer-clock";
+    const endMs = armed ? Date.now() : (stoppedAtMs ?? Date.now());
+    clock.textContent = formatElapsed(endMs - armedSinceMs);
+    controls.append(clock);
+  }
+
+  if (armed) {
+    const stop = document.createElement("button");
+    stop.type = "button";
+    stop.className = "island-computer-stop";
+    const sq = document.createElement("span");
+    sq.className = "island-computer-stop-sq";
+    sq.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.textContent = t("island.computerStop");
+    stop.append(sq, label);
+    stop.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void computerStopRuns().catch(() => {});
+    });
+    controls.append(stop);
+  }
+
+  head.append(title, controls);
+  card.append(head);
+
+  const list = document.createElement("ol");
+  list.className = "island-computer-steps";
+  const visibleSteps = steps.length > 0
+    ? steps
+    : armed
+      ? [
+          {
+            id: 0,
+            tool: "",
+            label: t("island.computerWaitingStep"),
+            status: "doing" as const,
+            phase: "thinking" as const,
+            atMs: Date.now(),
+          },
+        ]
+      : [];
+
+  for (const step of visibleSteps) {
+    const li = document.createElement("li");
+    li.className = "island-computer-step";
+    li.dataset.status = step.status;
+    const node = document.createElement("span");
+    node.className = "island-computer-step-node";
+    node.setAttribute("aria-hidden", "true");
+    if (step.status === "done") node.textContent = "✓";
+    else if (step.status === "error") node.textContent = "×";
+    const text = document.createElement("span");
+    text.className = "island-computer-step-text";
+    text.textContent = step.label;
+    li.append(node, text);
+    list.append(li);
+  }
+  if (visibleSteps.length > 0) {
+    card.append(list);
+    window.requestAnimationFrame(() => {
+      list.scrollTop = list.scrollHeight;
+    });
+  }
+
+  const foot = document.createElement("p");
+  foot.className = "island-computer-foot";
+  if (armed) {
+    const raw =
+      currentMode === "drive" ? t("island.computerLiveHint") : t("island.computerLiveHintEsc");
+    appendHintWithEsc(foot, raw);
+    card.append(foot);
+  } else if (phase === "paused") {
+    foot.dataset.tone = "paused";
+    foot.textContent = t("island.computerPausedNotice");
+    card.append(foot);
+  } else if (stopReason === "esc") {
+    foot.textContent = t("island.computerStoppedNotice");
+    card.append(foot);
+  } else if (phase === "done" && steps.length === 0) {
+    foot.dataset.tone = "done";
+    foot.textContent = t("island.computerDoneNotice");
+    card.append(foot);
+  }
+
+  wrap.append(card);
+  return wrap;
+}
+
+function renderBar(): void {
+  const bar = barEl();
+  if (!bar) return;
+  bar.hidden = false;
+  bar.classList.toggle("is-armed", armed);
+  bar.dataset.phase = armed ? phase : lingerDismissed ? "idle" : phase;
+
+  // Header: Drop mark + title | live phase badge + settings gear
+  const header = document.createElement("div");
+  header.className = "island-computer-head";
+
+  const brand = document.createElement("div");
+  brand.className = "island-computer-brand";
+  brand.append(createDropIcon());
+  const title = document.createElement("span");
+  title.className = "island-computer-title";
+  title.textContent = t("island.computerTitle");
+  brand.append(title);
+
+  const right = document.createElement("div");
+  right.className = "island-computer-head-right";
+
+  const status = document.createElement("span");
+  status.className = "island-computer-status";
+  status.dataset.phase = armed ? phase : lingerDismissed ? "idle" : phase;
+  const sDot = document.createElement("span");
+  sDot.className = "island-computer-status-dot";
+  sDot.setAttribute("aria-hidden", "true");
+  const sText = document.createElement("span");
+  sText.textContent = phaseLabel(armed ? phase : lingerDismissed ? "idle" : phase);
+  status.append(sDot, sText);
+
+  const gear = document.createElement("button");
+  gear.type = "button";
+  gear.className = "island-computer-gear";
+  const settingsLabel = t("island.computerSettings");
+  gear.title = settingsLabel;
+  gear.setAttribute("aria-label", settingsLabel);
+  gear.append(createGearIcon());
+  gear.addEventListener("click", (event) => {
+    event.stopPropagation();
+    void emit("island-open-computer-settings", {}).catch(() => {});
+  });
+
+  const hudBadge = document.createElement("span");
+  hudBadge.className = "island-computer-hud-badge";
+  hudBadge.textContent = t("island.computerHudBadge");
+
+  right.append(status, hudBadge, gear);
+  header.append(brand, right);
+
+  // Mode segmented control
+  const group = document.createElement("div");
+  group.className = "island-computer-modes";
+  group.setAttribute("role", "tablist");
+  group.setAttribute("aria-label", t("chat.computerModeTitle"));
+
+  for (const item of MODES) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "island-computer-mode-btn";
+    btn.setAttribute("role", "tab");
+    const active = item.id === currentMode;
+    btn.classList.toggle("is-on", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+    btn.textContent = t(item.labelKey);
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (item.id === currentMode) return;
+      currentMode = item.id;
+      modeNotice = "";
+      refreshIslandComputerBar();
+      void computerSetMode(item.id)
+        .then((res) => {
+          currentMode = res.effective_mode;
+          modeNotice = res.env_override ? t("chat.computerModeEnvOverride") : "";
+          refreshIslandComputerBar();
+        })
+        .catch(() => {
+          modeNotice = t("chat.computerModeSaveFailed");
+          void computerGetMode()
+            .then((saved) => {
+              if (isValidMode(saved)) currentMode = saved;
+              refreshIslandComputerBar();
+            })
+            .catch(() => refreshIslandComputerBar());
+        });
+    });
+    group.append(btn);
+  }
+
+  // One-line mode hint underneath (just like Freefall)
+  const desc = document.createElement("p");
+  desc.className = "island-computer-desc";
+  desc.textContent = t(modeEntry(currentMode).hintKey);
+
+  const nodes: HTMLElement[] = [header, group, desc];
+
+  if (modeNotice) {
+    const notice = document.createElement("p");
+    notice.className = "island-computer-notice";
+    notice.textContent = modeNotice;
+    nodes.push(notice);
+  }
+
+  const nowCard = renderNowCard();
+  if (nowCard) nodes.push(nowCard);
+
+  bar.replaceChildren(...nodes);
+  if (resizeCallback) {
+    const cb = resizeCallback;
+    window.requestAnimationFrame(() => cb());
+  }
+}
+
+function upsertStep(incoming: ComputerStep): void {
+  const idx = steps.findIndex((item) => item.id === incoming.id);
+  if (idx >= 0) {
+    steps[idx] = incoming;
+  } else {
+    steps = [...steps, incoming].slice(-MAX_STEPS);
+  }
+}
+
+export function setIslandComputerTaskTitle(next: string): void {
+  const cleaned = next.replace(/\s+/g, " ").trim();
+  if (cleaned === taskTitle) return;
+  taskTitle = cleaned;
+  if (armed || (!lingerDismissed && steps.length > 0)) {
+    renderBar();
+  }
+}
+
+export function refreshIslandComputerBar(): void {
+  syncTimer();
+  renderTag();
+  renderBar();
+}
+
+export function bindIslandComputerBar(options?: { onResize?: () => void }): void {
+  if (options?.onResize) resizeCallback = options.onResize;
+  if (bound) return;
+  bound = true;
+  refreshIslandComputerBar();
+
+  const bar = barEl();
+  if (bar && typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => resizeCallback?.()).observe(bar);
+  }
+
+  void computerLiveState()
+    .then((state) => {
+      if (isValidMode(state.mode)) currentMode = state.mode;
+      armed = Boolean(state.armed);
+      phase = isValidPhase(state.phase) ? state.phase : armed ? "thinking" : "idle";
+      stopReason = state.reason === "esc" || state.reason === "takeover" ? state.reason : null;
+      armedSinceMs = typeof state.startedAtMs === "number" ? state.startedAtMs : null;
+      steps = Array.isArray(state.steps) ? state.steps.slice(-MAX_STEPS) : [];
+      lingerDismissed = !armed && steps.length === 0 && phase === "idle";
+      if (!armed && !lingerDismissed) scheduleLingerClear();
+      refreshIslandComputerBar();
+    })
+    .catch(() => {
+      void computerGetMode()
+        .then((mode) => {
+          if (isValidMode(mode)) currentMode = mode;
+          refreshIslandComputerBar();
+        })
+        .catch(() => {});
+    });
+
+  try {
+    void listen<{
+      armed?: boolean;
+      mode?: unknown;
+      phase?: unknown;
+      reason?: unknown;
+      startedAtMs?: unknown;
+    }>("computer-control-armed", (event) => {
+      const payload = event.payload ?? {};
+      const nextArmed = Boolean(payload.armed);
+      if (isValidMode(payload.mode)) currentMode = payload.mode;
+      if (nextArmed) {
+        clearLingerTimer();
+        armed = true;
+        phase = isValidPhase(payload.phase) ? payload.phase : "thinking";
+        stopReason = null;
+        lingerDismissed = false;
+        armedSinceMs = typeof payload.startedAtMs === "number" ? payload.startedAtMs : Date.now();
+        stoppedAtMs = null;
+        steps = [];
+      } else {
+        armed = false;
+        stopReason =
+          payload.reason === "esc" || payload.reason === "takeover" ? payload.reason : null;
+        phase = isValidPhase(payload.phase)
+          ? payload.phase
+          : stopReason === "takeover"
+            ? "paused"
+            : stopReason === "esc"
+              ? "idle"
+              : "done";
+        stoppedAtMs = Date.now();
+        lingerDismissed = false;
+        scheduleLingerClear();
+      }
+      refreshIslandComputerBar();
+    }).catch(() => {});
+
+    void listen<{ mode?: unknown }>("computer-mode-changed", (event) => {
+      if (isValidMode(event.payload?.mode)) {
+        currentMode = event.payload.mode;
+        modeNotice = "";
+        refreshIslandComputerBar();
+      }
+    }).catch(() => {});
+
+    void listen<ComputerStep>("computer-step", (event) => {
+      const step = event.payload;
+      if (!step || typeof step.id !== "number" || typeof step.label !== "string") return;
+      if (isValidPhase(step.phase)) phase = step.phase;
+      upsertStep(step);
+      lingerDismissed = false;
+      refreshIslandComputerBar();
+    }).catch(() => {});
+  } catch {
+    // Non-Tauri environments have no active event runtime.
+  }
+}

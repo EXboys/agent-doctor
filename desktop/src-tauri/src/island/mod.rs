@@ -27,6 +27,7 @@ const SCREEN_FOLLOW: Duration = Duration::from_millis(700);
 const CHIP_WIDTH: f64 = 156.0;
 const CHIP_HEIGHT: f64 = 28.0;
 const PEEK_WIDTH: f64 = 640.0;
+const HUD_WIDTH: f64 = 440.0;
 const PEEK_HEIGHT: f64 = 460.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +94,8 @@ pub struct IslandView {
     pending: Option<IslandPending>,
     #[serde(default)]
     tone: String,
+    #[serde(default)]
+    computer_hud: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -207,6 +210,9 @@ struct Inner {
     /// Last seen Ask-in-front bit. Collapse the card only on the rising edge,
     /// so a click that opens it is not cleared on the next refresh.
     ask_was_in_front: bool,
+    /// Active while a computer-use run is armed: expands into a translucent,
+    /// click-through dashboard displaying only the computer-control module.
+    computer_hud: bool,
 }
 
 impl Default for Inner {
@@ -245,9 +251,11 @@ impl Default for Inner {
                 attention: false,
                 pending: None,
                 tone: String::new(),
+                computer_hud: false,
             },
             shot_paths: Vec::new(),
             ask_was_in_front: false,
+            computer_hud: false,
         }
     }
 }
@@ -454,6 +462,6 @@ use self::window::*;
 
 pub(crate) use self::lifecycle::{
     bring_ask_forward, island_bar_enabled, on_capture_state_changed, present_island_shot,
-    present_island_shot_failure,
+    present_island_shot_failure, set_computer_hud,
 };
 pub(crate) use self::window::on_ask_closed;

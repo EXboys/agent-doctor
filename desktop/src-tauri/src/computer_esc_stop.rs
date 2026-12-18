@@ -12,9 +12,10 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Result};
+use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -234,18 +235,91 @@ impl WatcherControl {
             false
         };
         if changed {
+            let mode = effective_computer_mode();
             if let Some(app) = APP_HANDLE.get() {
-                let _ = app.emit("computer-control-armed", json!({ "armed": armed }));
-            }
-            if armed && APP_HANDLE.get().is_some() {
-                let hint = match effective_computer_mode() {
-                    ComputerMode::Drive => "动鼠标或连按两次 Esc 停下",
-                    ComputerMode::DryRun => "试运行 · 只画圈不点击",
-                    ComputerMode::Guide => "只指不点 · 只画圈提示",
-                    ComputerMode::Background => "后台操作 · 连按两次 Esc 停下",
-                };
-                if let Some((x, y)) = current_cursor_pos() {
-                    crate::computer_point_overlay::show_status("working", x, y, hint, 3.0);
+                let zh = is_zh_app(app);
+                if armed {
+                    let started_at_ms = now_epoch_ms();
+                    if let Ok(mut live) = live_state().lock() {
+                        live.armed = true;
+                        live.mode = mode.as_str().to_string();
+                        live.phase = "thinking".to_string();
+                        live.reason = None;
+                        live.started_at_ms = Some(started_at_ms);
+                        live.active_step_id = None;
+                        live.steps.clear();
+                    }
+                    let _ = app.emit(
+                        "computer-control-armed",
+                        json!({
+                            "armed": true,
+                            "mode": mode.as_str(),
+                            "phase": "thinking",
+                            "reason": Value::Null,
+                            "startedAtMs": started_at_ms,
+                        }),
+                    );
+                    let hint = armed_idle_hint(mode, zh);
+                    crate::computer_point_overlay::set_armed_keep_alive(true, hint);
+                    if let Some((x, y)) = current_cursor_pos() {
+                        crate::computer_point_overlay::show_persistent("thinking", x, y, hint);
+                    }
+                    crate::island::set_computer_hud(app, true);
+                } else {
+                    crate::island::set_computer_hud(app, false);
+                    crate::computer_point_overlay::set_armed_keep_alive(false, "");
+                    clear_screen_indicator(app);
+                    let reason = StopReason::from_u8(STOP_REASON.load(Ordering::SeqCst));
+                    let phase = match reason {
+                        Some(StopReason::UserTakeover) => "paused",
+                        Some(StopReason::DoubleEsc) => "idle",
+                        None => "done",
+                    };
+                    let started_at_ms = if let Ok(mut live) = live_state().lock() {
+                        live.armed = false;
+                        live.mode = mode.as_str().to_string();
+                        live.phase = phase.to_string();
+                        live.reason = reason.map(|r| r.as_str().to_string());
+                        if let Some(active_id) = live.active_step_id.take() {
+                            if let Some(step) = live.steps.iter_mut().find(|s| s.id == active_id) {
+                                if step.status == "doing" {
+                                    step.status =
+                                        if reason.is_some() { "error" } else { "done" }.to_string();
+                                }
+                            }
+                        }
+                        live.started_at_ms
+                    } else {
+                        None
+                    };
+                    let _ = app.emit(
+                        "computer-control-armed",
+                        json!({
+                            "armed": false,
+                            "mode": mode.as_str(),
+                            "phase": phase,
+                            "reason": reason.map(|r| r.as_str()),
+                            "startedAtMs": started_at_ms,
+                        }),
+                    );
+                    match reason {
+                        Some(StopReason::UserTakeover) => {
+                            // Preserve the amber paused badge emitted by `trigger_stop`.
+                        }
+                        Some(StopReason::DoubleEsc) => {
+                            crate::computer_point_overlay::dismiss();
+                        }
+                        None => {
+                            if let Some((x, y)) = current_cursor_pos() {
+                                let label = if zh { "已完成" } else { "Done" };
+                                crate::computer_point_overlay::show_status(
+                                    "done", x, y, label, 1.0,
+                                );
+                            } else {
+                                crate::computer_point_overlay::dismiss();
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -302,11 +376,430 @@ impl WatcherControl {
     }
 }
 
+const MAX_LIVE_STEPS: usize = 12;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ComputerStep {
+    id: u64,
+    tool: String,
+    label: String,
+    status: String,
+    phase: String,
+    at_ms: u64,
+}
+
+#[derive(Debug, Default)]
+struct LiveState {
+    armed: bool,
+    mode: String,
+    phase: String,
+    reason: Option<String>,
+    started_at_ms: Option<u64>,
+    next_step_id: u64,
+    active_step_id: Option<u64>,
+    steps: Vec<ComputerStep>,
+}
+
+static LIVE_STATE: OnceLock<Mutex<LiveState>> = OnceLock::new();
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 static CONTROL: OnceLock<WatcherControl> = OnceLock::new();
 static STOPPED: AtomicBool = AtomicBool::new(false);
 static STOP_REASON: AtomicU8 = AtomicU8::new(0);
 static IN_FLIGHT_INPUT: AtomicUsize = AtomicUsize::new(0);
+static SCREEN_CAPTURE_DEPTH: AtomicUsize = AtomicUsize::new(0);
+
+fn live_state() -> &'static Mutex<LiveState> {
+    LIVE_STATE.get_or_init(|| {
+        Mutex::new(LiveState {
+            mode: effective_computer_mode().as_str().to_string(),
+            phase: "idle".to_string(),
+            ..LiveState::default()
+        })
+    })
+}
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn is_zh_app(app: &AppHandle) -> bool {
+    crate::commands::app_locale(app).is_zh()
+}
+
+fn armed_idle_hint(mode: ComputerMode, zh: bool) -> &'static str {
+    if zh {
+        match mode {
+            ComputerMode::Drive => "思考中 · 动鼠标可接管",
+            ComputerMode::DryRun => "试运行 · 只画圈不点击",
+            ComputerMode::Guide => "只指不点 · 只画圈提示",
+            ComputerMode::Background => "后台操作 · 连按两次 Esc 停下",
+        }
+    } else {
+        match mode {
+            ComputerMode::Drive => "Thinking · move mouse to take over",
+            ComputerMode::DryRun => "Preview · circles only, no clicks",
+            ComputerMode::Guide => "Point only · circles targets",
+            ComputerMode::Background => "Background · press Esc twice to stop",
+        }
+    }
+}
+
+/// Snapshot of live computer-control state so the island can hydrate mid-run.
+pub fn current_live_state() -> Value {
+    let mode = effective_computer_mode().as_str().to_string();
+    let Ok(live) = live_state().lock() else {
+        return json!({
+            "armed": control().is_armed(),
+            "mode": mode,
+            "phase": "idle",
+            "reason": Value::Null,
+            "startedAtMs": Value::Null,
+            "steps": [],
+        });
+    };
+    json!({
+        "armed": live.armed,
+        "mode": mode,
+        "phase": if live.phase.is_empty() { "idle" } else { live.phase.as_str() },
+        "reason": live.reason,
+        "startedAtMs": live.started_at_ms,
+        "steps": live.steps,
+    })
+}
+
+/// Refresh cached mode and on-screen companion hint when the user switches mode.
+pub fn refresh_mode_overlay() {
+    let mode = effective_computer_mode();
+    if let Ok(mut live) = live_state().lock() {
+        live.mode = mode.as_str().to_string();
+    }
+    if control().is_armed() {
+        if let Some(app) = APP_HANDLE.get() {
+            let hint = armed_idle_hint(mode, is_zh_app(app));
+            crate::computer_point_overlay::set_armed_keep_alive(true, hint);
+            if let Some((x, y)) = current_cursor_pos() {
+                crate::computer_point_overlay::show_persistent("thinking", x, y, hint);
+            }
+        }
+    }
+}
+
+fn looks_like_secret_label(label: &str) -> bool {
+    let lower = label.to_ascii_lowercase();
+    [
+        "password",
+        "passcode",
+        "passwd",
+        "secret",
+        "token",
+        "api key",
+        "apikey",
+        "pin",
+        "cvv",
+        "otp",
+        "密码",
+        "口令",
+        "验证码",
+        "密钥",
+        "令牌",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle) || label.contains(needle))
+}
+
+fn trim_snippet(raw: &str, max_chars: usize) -> String {
+    let compact: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = compact.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+pub fn pretty_key_spec(spec: &str) -> String {
+    let parts: Vec<String> = spec
+        .split('+')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|token| match token.to_ascii_lowercase().as_str() {
+            "command" | "cmd" | "meta" | "super" => "⌘".to_string(),
+            "control" | "ctrl" => "⌃".to_string(),
+            "option" | "alt" => "⌥".to_string(),
+            "shift" => "⇧".to_string(),
+            "return" | "enter" => "Return".to_string(),
+            "escape" | "esc" => "Esc".to_string(),
+            "tab" => "Tab".to_string(),
+            "space" => "Space".to_string(),
+            "backspace" | "delete" => "⌫".to_string(),
+            "up" | "arrowup" => "↑".to_string(),
+            "down" | "arrowdown" => "↓".to_string(),
+            "left" | "arrowleft" => "←".to_string(),
+            "right" | "arrowright" => "→".to_string(),
+            other if other.chars().count() == 1 => other.to_ascii_uppercase(),
+            other => {
+                let mut chars = other.chars();
+                match chars.next() {
+                    Some(first) => format!("{}{}", first.to_ascii_uppercase(), chars.as_str()),
+                    None => String::new(),
+                }
+            }
+        })
+        .collect();
+    if parts.is_empty() {
+        spec.trim().to_string()
+    } else if parts
+        .iter()
+        .take(parts.len().saturating_sub(1))
+        .all(|p| matches!(p.as_str(), "⌘" | "⌃" | "⌥" | "⇧"))
+    {
+        parts.join("")
+    } else {
+        parts.join(" + ")
+    }
+}
+
+/// Convert a raw `screen_*` tool call into a plain-language, privacy-safe label,
+/// island status phase, and overlay visual state.
+pub fn describe_tool_action(
+    tool: &str,
+    args: &Value,
+    zh: bool,
+) -> (String, &'static str, &'static str) {
+    let str_arg = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    match tool {
+        "screen_look" | "screen_snapshot" => {
+            let label = match str_arg("app") {
+                Some(app) if zh => format!("看一眼 {}", trim_snippet(app, 18)),
+                Some(app) => format!("Checking {}", trim_snippet(app, 18)),
+                None if zh => "看一眼当前画面".to_string(),
+                None => "Checking screen".to_string(),
+            };
+            (label, "looking", "thinking")
+        }
+        "screen_state" => {
+            let label = match str_arg("app") {
+                Some(app) if zh => format!("读取 {} 界面", trim_snippet(app, 18)),
+                Some(app) => format!("Reading {} window", trim_snippet(app, 18)),
+                None if zh => "读取当前窗口里的按钮".to_string(),
+                None => "Reading window controls".to_string(),
+            };
+            (label, "looking", "thinking")
+        }
+        "screen_click" => {
+            let at_cursor = args.get("at_cursor").and_then(Value::as_bool) == Some(true);
+            let label = match (at_cursor, zh) {
+                (true, true) => "在当前位置点按".to_string(),
+                (true, false) => "Clicking at pointer".to_string(),
+                (false, true) => "正在点击屏幕位置".to_string(),
+                (false, false) => "Clicking on screen".to_string(),
+            };
+            (label, "working", "working")
+        }
+        "screen_click_label" => {
+            let label = match str_arg("label") {
+                Some(t) if zh => format!("点击「{}」", trim_snippet(t, 18)),
+                Some(t) => format!("Click \"{}\"", trim_snippet(t, 18)),
+                None if zh => "点击按钮".to_string(),
+                None => "Clicking button".to_string(),
+            };
+            (label, "working", "working")
+        }
+        "screen_set" => {
+            let field = str_arg("label").unwrap_or("");
+            let text = str_arg("text").unwrap_or("");
+            let label = if looks_like_secret_label(field) {
+                if zh {
+                    "在私密输入框里填写".to_string()
+                } else {
+                    "Filling protected field".to_string()
+                }
+            } else if !field.is_empty() && !text.is_empty() {
+                if zh {
+                    format!(
+                        "在「{}」里输入「{}」",
+                        trim_snippet(field, 10),
+                        trim_snippet(text, 12)
+                    )
+                } else {
+                    format!(
+                        "Type \"{}\" in {}",
+                        trim_snippet(text, 12),
+                        trim_snippet(field, 12)
+                    )
+                }
+            } else if !field.is_empty() {
+                if zh {
+                    format!("填写「{}」", trim_snippet(field, 18))
+                } else {
+                    format!("Fill \"{}\"", trim_snippet(field, 18))
+                }
+            } else if zh {
+                "填写输入框".to_string()
+            } else {
+                "Filling input".to_string()
+            };
+            (label, "working", "working")
+        }
+        "screen_type" => {
+            let text = str_arg("text").unwrap_or("");
+            let label = if text.is_empty() {
+                if zh {
+                    "正在输入文字".to_string()
+                } else {
+                    "Typing text".to_string()
+                }
+            } else if zh {
+                format!("输入「{}」", trim_snippet(text, 18))
+            } else {
+                format!("Type \"{}\"", trim_snippet(text, 18))
+            };
+            (label, "working", "working")
+        }
+        "screen_press" => {
+            let key = pretty_key_spec(str_arg("key").unwrap_or(""));
+            let label = if key.is_empty() {
+                if zh {
+                    "按下按键".to_string()
+                } else {
+                    "Pressing key".to_string()
+                }
+            } else if zh {
+                format!("按下 {key}")
+            } else {
+                format!("Press {key}")
+            };
+            (label, "working", "working")
+        }
+        "screen_scroll" => {
+            let dir = str_arg("direction").unwrap_or("").to_ascii_lowercase();
+            let dy = args.get("dy").and_then(Value::as_f64).unwrap_or(0.0);
+            let label = match (dir.as_str(), zh) {
+                ("up", true) => "向上滚动",
+                ("up", false) => "Scrolling up",
+                ("down", true) => "向下滚动",
+                ("down", false) => "Scrolling down",
+                ("left", true) => "向左滚动",
+                ("left", false) => "Scrolling left",
+                ("right", true) => "向右滚动",
+                ("right", false) => "Scrolling right",
+                _ if dy > 0.0 => {
+                    if zh {
+                        "向上滚动"
+                    } else {
+                        "Scrolling up"
+                    }
+                }
+                _ if dy < 0.0 => {
+                    if zh {
+                        "向下滚动"
+                    } else {
+                        "Scrolling down"
+                    }
+                }
+                _ => {
+                    if zh {
+                        "滚动页面"
+                    } else {
+                        "Scrolling"
+                    }
+                }
+            };
+            (label.to_string(), "working", "working")
+        }
+        "screen_open" => {
+            let label = match str_arg("app") {
+                Some(app) if zh => format!("打开 {}", trim_snippet(app, 20)),
+                Some(app) => format!("Open {}", trim_snippet(app, 20)),
+                None if zh => "打开软件".to_string(),
+                None => "Opening app".to_string(),
+            };
+            (label, "working", "working")
+        }
+        "screen_menu" => {
+            let path = args
+                .get("path")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" › ")
+                })
+                .unwrap_or_default();
+            let label = if path.is_empty() {
+                if zh {
+                    "点击菜单栏".to_string()
+                } else {
+                    "Opening menu".to_string()
+                }
+            } else if zh {
+                format!("点菜单「{}」", trim_snippet(&path, 18))
+            } else {
+                format!("Menu \"{}\"", trim_snippet(&path, 18))
+            };
+            (label, "working", "working")
+        }
+        "screen_apps" => (
+            if zh {
+                "查看打开的软件".to_string()
+            } else {
+                "Checking open apps".to_string()
+            },
+            "looking",
+            "thinking",
+        ),
+        "screen_windows" => (
+            if zh {
+                "查看窗口列表".to_string()
+            } else {
+                "Checking windows".to_string()
+            },
+            "looking",
+            "thinking",
+        ),
+        "screen_menus" => (
+            if zh {
+                "查看菜单选项".to_string()
+            } else {
+                "Checking menus".to_string()
+            },
+            "looking",
+            "thinking",
+        ),
+        _ => (
+            if zh {
+                "正在处理下一步".to_string()
+            } else {
+                "Working on next step".to_string()
+            },
+            "working",
+            "working",
+        ),
+    }
+}
+
+fn is_screen_capture_tool(tool: &str) -> bool {
+    matches!(tool, "screen_look" | "screen_state" | "screen_snapshot")
+}
+
+fn clear_screen_indicator(app: &AppHandle) {
+    if SCREEN_CAPTURE_DEPTH.swap(0, Ordering::SeqCst) > 0 {
+        crate::tray::set_screen_indicator(app, false);
+    }
+}
 
 fn control() -> &'static WatcherControl {
     CONTROL.get_or_init(WatcherControl::new)
@@ -342,6 +835,9 @@ pub fn on_run_finished(has_remaining_computer_active: bool) {
         STOPPED.store(false, Ordering::SeqCst);
         STOP_REASON.store(0, Ordering::SeqCst);
         IN_FLIGHT_INPUT.store(0, Ordering::SeqCst);
+        if let Some(app) = APP_HANDLE.get() {
+            clear_screen_indicator(app);
+        }
     }
 }
 
@@ -389,9 +885,49 @@ pub fn note_computer_tool(tool: &str, args: &Value) -> Result<()> {
         IN_FLIGHT_INPUT.fetch_add(1, Ordering::SeqCst);
     }
     if let Some(app) = APP_HANDLE.get() {
+        if is_screen_capture_tool(tool) && SCREEN_CAPTURE_DEPTH.fetch_add(1, Ordering::SeqCst) == 0
+        {
+            crate::tray::set_screen_indicator(app, true);
+        }
         if let Some(sessions) = app.try_state::<PromptSessionState>() {
             if sessions.mark_computer_active() {
                 control().set_armed(true);
+            }
+        }
+        let zh = is_zh_app(app);
+        let (label, phase, drop_state) = describe_tool_action(tool, args, zh);
+        let emitted = if let Ok(mut live) = live_state().lock() {
+            live.next_step_id = live.next_step_id.wrapping_add(1).max(1);
+            let id = live.next_step_id;
+            live.phase = phase.to_string();
+            live.active_step_id = Some(id);
+            let step = ComputerStep {
+                id,
+                tool: tool.to_string(),
+                label: label.clone(),
+                status: "doing".to_string(),
+                phase: phase.to_string(),
+                at_ms: now_epoch_ms(),
+            };
+            live.steps.push(step.clone());
+            if live.steps.len() > MAX_LIVE_STEPS {
+                let drop_n = live.steps.len() - MAX_LIVE_STEPS;
+                live.steps.drain(0..drop_n);
+            }
+            Some(step)
+        } else {
+            None
+        };
+        if let Some(step) = emitted {
+            let _ = app.emit("computer-step", &step);
+        }
+        let click_has_coords = tool == "screen_click"
+            && args.get("at_cursor").and_then(Value::as_bool) != Some(true)
+            && args.get("x").is_some()
+            && args.get("y").is_some();
+        if !click_has_coords {
+            if let Some((x, y)) = current_cursor_pos() {
+                crate::computer_point_overlay::show_persistent(drop_state, x, y, &label);
             }
         }
     }
@@ -399,7 +935,23 @@ pub fn note_computer_tool(tool: &str, args: &Value) -> Result<()> {
 }
 
 /// Called by `agent-doctor-computer` right after a `screen_*` tool completes.
-pub fn after_computer_tool(tool: &str) {
+pub fn after_computer_tool(tool: &str, ok: bool) {
+    if is_screen_capture_tool(tool) {
+        let prev = SCREEN_CAPTURE_DEPTH.load(Ordering::SeqCst);
+        if prev > 0 {
+            let next = SCREEN_CAPTURE_DEPTH
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| {
+                    Some(v.saturating_sub(1))
+                })
+                .unwrap_or(prev)
+                .saturating_sub(1);
+            if next == 0 {
+                if let Some(app) = APP_HANDLE.get() {
+                    crate::tray::set_screen_indicator(app, false);
+                }
+            }
+        }
+    }
     if is_input_tool(tool) {
         let prev = IN_FLIGHT_INPUT.load(Ordering::SeqCst);
         if prev > 0 {
@@ -408,6 +960,52 @@ pub fn after_computer_tool(tool: &str) {
             });
         }
         control().suppress_takeover(POST_INPUT_TAKEOVER_SUPPRESS);
+    }
+    if tool == "screen_point" {
+        return;
+    }
+    if let Some(app) = APP_HANDLE.get() {
+        let still_armed = control().is_armed();
+        let next_phase = if !ok {
+            "error"
+        } else if still_armed {
+            "thinking"
+        } else {
+            "done"
+        };
+        let updated = if let Ok(mut live) = live_state().lock() {
+            live.phase = next_phase.to_string();
+            let mut found = None;
+            if let Some(active_id) = live.active_step_id.take() {
+                if let Some(step) = live.steps.iter_mut().find(|s| s.id == active_id) {
+                    step.status = if ok { "done" } else { "error" }.to_string();
+                    step.phase = next_phase.to_string();
+                    found = Some(step.clone());
+                }
+            }
+            found
+        } else {
+            None
+        };
+        if let Some(step) = updated {
+            let _ = app.emit("computer-step", &step);
+        }
+        if still_armed && tool != "screen_click" {
+            let zh = is_zh_app(app);
+            if let Some((x, y)) = current_cursor_pos() {
+                if !ok {
+                    let msg = if zh {
+                        "这一步没成功"
+                    } else {
+                        "Step didn't succeed"
+                    };
+                    crate::computer_point_overlay::show_status("error", x, y, msg, 1.5);
+                } else if is_input_tool(tool) {
+                    let msg = if zh { "好了" } else { "Done" };
+                    crate::computer_point_overlay::show_status("done", x, y, msg, 0.7);
+                }
+            }
+        }
     }
 }
 
@@ -441,6 +1039,7 @@ fn watch_loop() {
         );
         let mut skip_takeover = mode_skips_takeover(effective_computer_mode());
         let mut poll_count: u32 = 0;
+        let mut last_followed: Option<(f64, f64)> = None;
 
         while ctrl.is_armed() {
             let now = Instant::now();
@@ -456,6 +1055,7 @@ fn watch_loop() {
                 ctrl.set_armed(false);
                 break;
             }
+            let cursor_pos = current_cursor_pos();
             // Refresh mode roughly every 250ms rather than reading disk every 20ms.
             poll_count = poll_count.wrapping_add(1);
             #[allow(clippy::manual_is_multiple_of)]
@@ -463,7 +1063,7 @@ fn watch_loop() {
                 let next_skip = mode_skips_takeover(effective_computer_mode());
                 if skip_takeover && !next_skip {
                     takeover_detector.reset(
-                        current_cursor_pos(),
+                        cursor_pos,
                         hid_input_counter(),
                         now + POST_INPUT_TAKEOVER_SUPPRESS,
                     );
@@ -472,16 +1072,21 @@ fn watch_loop() {
             }
             if !skip_takeover && !takeover_disabled_by_env() {
                 let busy = IN_FLIGHT_INPUT.load(Ordering::SeqCst) > 0;
-                if takeover_detector.observe(
-                    current_cursor_pos(),
-                    hid_input_counter(),
-                    esc_down,
-                    busy,
-                    now,
-                ) {
+                if takeover_detector.observe(cursor_pos, hid_input_counter(), esc_down, busy, now) {
                     trigger_stop(StopReason::UserTakeover);
                     ctrl.set_armed(false);
                     break;
+                }
+            }
+            // Glide the companion Drop smoothly alongside the pointer while armed.
+            if let Some((cx, cy)) = cursor_pos {
+                let moved = match last_followed {
+                    Some((lx, ly)) => (cx - lx).hypot(cy - ly) >= 2.0,
+                    None => true,
+                };
+                if moved {
+                    last_followed = Some((cx, cy));
+                    crate::computer_point_overlay::move_to(cx, cy);
                 }
             }
             thread::sleep(POLL_INTERVAL);
@@ -489,12 +1094,31 @@ fn watch_loop() {
     }
 }
 
+/// Cancel all currently active computer-use runs from an explicit UI button
+/// (e.g. the island Stop button).
+pub fn stop_computer_runs() -> usize {
+    let count = APP_HANDLE
+        .get()
+        .and_then(|app| app.try_state::<PromptSessionState>())
+        .map(|sessions| sessions.has_computer_active())
+        .unwrap_or(false);
+    trigger_stop(StopReason::DoubleEsc);
+    control().set_armed(false);
+    usize::from(count)
+}
+
 fn trigger_stop(reason: StopReason) {
     STOP_REASON.store(reason as u8, Ordering::SeqCst);
     STOPPED.store(true, Ordering::SeqCst);
     if reason == StopReason::UserTakeover {
         if let Some((x, y)) = current_cursor_pos() {
-            crate::computer_point_overlay::show_status("paused", x, y, "你接管了操作，已暂停", 2.2);
+            let zh = APP_HANDLE.get().map(is_zh_app).unwrap_or(true);
+            let msg = if zh {
+                "你接管了操作，已暂停"
+            } else {
+                "Paused · you're in charge"
+            };
+            crate::computer_point_overlay::show_status("paused", x, y, msg, 2.2);
         } else {
             crate::computer_point_overlay::dismiss();
         }
@@ -823,5 +1447,41 @@ mod tests {
         assert!(is_esc_key_spec("command+escape"));
         assert!(!is_esc_key_spec("enter"));
         assert!(!is_esc_key_spec("command+c"));
+    }
+
+    #[test]
+    fn pretty_key_spec_formats_modifiers_and_named_keys() {
+        assert_eq!(pretty_key_spec("command+c"), "⌘C");
+        assert_eq!(pretty_key_spec("cmd+shift+p"), "⌘⇧P");
+        assert_eq!(pretty_key_spec("return"), "Return");
+        assert_eq!(pretty_key_spec("escape"), "Esc");
+        assert_eq!(pretty_key_spec("ctrl+space"), "⌃Space");
+    }
+
+    #[test]
+    fn describe_tool_action_masks_secret_fields() {
+        let (label_zh, phase, state) = describe_tool_action(
+            "screen_set",
+            &json!({ "label": "登录密码", "text": "hunter2" }),
+            true,
+        );
+        assert_eq!(label_zh, "在私密输入框里填写");
+        assert!(!label_zh.contains("hunter2"));
+        assert_eq!(phase, "working");
+        assert_eq!(state, "working");
+
+        let (label_en, _, _) = describe_tool_action(
+            "screen_set",
+            &json!({ "label": "API Key", "text": "sk-secret" }),
+            false,
+        );
+        assert_eq!(label_en, "Filling protected field");
+        assert!(!label_en.contains("sk-secret"));
+
+        let (look, look_phase, look_state) =
+            describe_tool_action("screen_look", &json!({ "app": "Safari" }), true);
+        assert_eq!(look, "看一眼 Safari");
+        assert_eq!(look_phase, "looking");
+        assert_eq!(look_state, "thinking");
     }
 }
