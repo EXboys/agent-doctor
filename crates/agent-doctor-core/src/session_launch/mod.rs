@@ -84,6 +84,22 @@ pub fn resolve_session_cwd(explicit: Option<&Path>, workspace_name: Option<&str>
 /// Open an interactive session for a known runtime.
 pub fn open_interactive_session(options: &OpenSessionOptions) -> Result<OpenSessionReport> {
     let runtime = normalize_runtime(&options.runtime);
+    if crate::subscription::sandbox_enabled() && matches!(runtime.as_str(), "claude-code" | "codex")
+    {
+        let prompt = options.prompt.as_deref().unwrap_or("").trim();
+        if prompt.is_empty() {
+            bail!("沙箱已开。在对话里说一句要做的事。");
+        }
+        let cwd = resolve_session_cwd(options.cwd.as_deref(), None);
+        let report = crate::subscription::run_enabled_sandbox(&runtime, prompt, &cwd)?;
+        return Ok(OpenSessionReport {
+            runtime,
+            method: OpenSessionMethod::Terminal,
+            cwd: cwd.display().to_string(),
+            target: "sandbox".into(),
+            detail: report.summary,
+        });
+    }
     if options.prefer_app {
         return open_runtime_desktop_app(&runtime);
     }

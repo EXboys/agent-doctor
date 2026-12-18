@@ -40,6 +40,7 @@ import type {
   RestoreSummary,
   LiveProbeReport,
   RuntimeVersionStatus,
+  SandboxConfig,
   SubscriptionPoolRow,
   SkillMountReport,
   SkillsInventoryReport,
@@ -176,6 +177,18 @@ export function setSubscriptionProxy(name: string, proxy: string | null): Promis
 
 export function startSubscriptionLogin(runtime: string, name: string): Promise<SubscriptionPoolRow> {
   return invoke("start_subscription_login_command", { runtime, name });
+}
+
+export function sandboxConfig(): Promise<SandboxConfig> {
+  return invoke("sandbox_config_command");
+}
+
+export function setSandboxEnabled(on: boolean): Promise<SandboxConfig> {
+  return invoke("set_sandbox_enabled_command", { on });
+}
+
+export function setSandboxAccount(name: string): Promise<SandboxConfig> {
+  return invoke("set_sandbox_account_command", { name });
 }
 
 export function saveGeminiKey(args: {

@@ -1,9 +1,8 @@
 //! Truncation profiles for tool results sent back to the model.
 //!
-//! Ported from SkillLite's `extensions/builtin/mod.rs` result-processing
-//! profiles: `read_file` keeps verbatim content under a large cap (never
-//! summarized), everything else gets a tight head+tail budget so one huge
-//! tool result cannot crowd out the conversation.
+//! `read_file` keeps verbatim content under a large cap (never summarized).
+//! Everything else gets a tight head+tail budget so one huge tool result
+//! cannot crowd out the conversation.
 
 /// `read_file` only: large dedicated cap, head+tail, never LLM-summarized.
 pub const READ_FILE_RESULT_MAX_CHARS: usize = 786_432;
@@ -24,7 +23,7 @@ pub fn head_tail(content: &str, max_chars: usize) -> String {
     format!("{head}\n\n... [content truncated: {len} chars total, showing head+tail] ...\n\n{tail}")
 }
 
-/// Profile applied by tool name; mirrors SkillLite's `result_processing_profile_for`.
+/// Profile applied by tool name.
 pub fn process_tool_result(tool_name: &str, content: &str) -> String {
     if tool_name == "read_file" {
         head_tail(content, READ_FILE_RESULT_MAX_CHARS)

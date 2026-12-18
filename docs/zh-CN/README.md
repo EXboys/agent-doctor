@@ -2,7 +2,7 @@
 
 **Agent Doctor** 在本机跟 Agent 对话，也能诊断、修复并隔离这些 runtime（OpenClaw、Hermes、DeepSeek Harness、Claude Code、Codex 等）。
 
-默认安装包是**个人版**。团队版是另一套安装包，多了订阅池和本地部署。边界见 [product-boundary.md](product-boundary.md)。
+默认安装包是**个人版**。团队版是另一套安装包，多了订阅池、本地部署和 SkillLite 沙箱。边界见 [product-boundary.md](product-boundary.md)。
 
 ![Agent Doctor 桌面：环境健康度、Runtime 清单与待处理建议](../screenshot-desktop.png)
 
@@ -33,11 +33,11 @@ Agent Doctor 提供：
 
 | | 个人版 | 团队版 |
 |--|----------|----------|
-| 安装包 | 默认，TeamUps | 企业定制 |
+| 安装包 | 默认 | 企业定制 |
 | 入口 | 问答窗口 + CLI | 同一套桌面能力 |
-| 价值 | 能对话、坏了能查能修、项目不串味 | 订阅池、本地部署 |
+| 价值 | 能对话、坏了能查能修、项目不串味 | 订阅池、本地部署、沙箱 |
 | 模型 | 自己的模型服务 | 同一套模型服务，外加订阅池 |
-| 增量 | 知识库、定时任务、飞书把话送到这台电脑 | 订阅池、本地部署 |
+| 增量 | 知识库、定时任务、飞书把话送到这台电脑 | 订阅池、本地部署、SkillLite 沙箱 |
 
 ## 桌面
 
@@ -57,17 +57,17 @@ npm run tauri:dev:team       # 团队版
 ## 和 ClawPanel 的区别
 
 - [ClawPanel](https://github.com/qingchencloud/clawpanel) 侧重 OpenClaw + Hermes 图形化管理。
-- Agent Doctor 是本机上的对话，加上跨 runtime 的诊断、备份、修复和项目隔离。团队版是另一套安装包，在本机增加订阅池和本地部署。
+- Agent Doctor 是本机上的对话，加上跨 runtime 的诊断、备份、修复和项目隔离。团队版是另一套安装包，在本机增加订阅池、本地部署和 SkillLite 沙箱。
 
 ## 团队版
 
-团队安装包在本机增加订阅池和本地部署。见 [enterprise.md](../enterprise.md)。
+团队安装包在本机增加订阅池、本地部署和 SkillLite 沙箱。沙箱只做本机隔离，不把电脑变成转发节点。见 [enterprise.md](../enterprise.md)。
 
 ## 当前状态
 
 **尚未到 1.0** — 桌面问答和 CLI 已经能用。当前版本见 [GitHub Releases](https://github.com/EXboys/agent-doctor/releases)。
 
-已交付：五类 runtime 发现与探测、`repair --apply` / 回滚、问答（项目、知识库、定时任务、技能和工具、语音、飞书发到这台电脑）、主页扫描和修复、个人版与团队版两套安装包、工作区隔离、Browser MCP、团队版订阅池和本地部署、SSH 只读 `remote` doctor。密钥写在本机 `settings.db` 旁边的 secrets 文件里（macOS / Linux 是 `secrets.json`，Windows 是 DPAPI），不走系统钥匙串。
+已交付：五类 runtime 发现与探测、`repair --apply` / 回滚、问答（项目、知识库、定时任务、技能和工具、语音、飞书发到这台电脑）、主页扫描和修复、个人版与团队版两套安装包、工作区隔离、Browser MCP、团队版订阅池、本地部署和 SkillLite 沙箱、SSH 只读 `remote` doctor。密钥写在本机 `settings.db` 旁边的 secrets 文件里（macOS / Linux 是 `secrets.json`，Windows 是 DPAPI），不走系统钥匙串。
 
 桌面自动更新（国内 CDN 优先）：见 [desktop-auto-update.md](../desktop-auto-update.md)。
 

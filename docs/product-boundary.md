@@ -4,6 +4,14 @@ Agent Doctor is one codebase with a shared ops core. **Personal** and **team** s
 
 Set `AGENT_DOCTOR_EDITION=personal|team` at build time (default: `personal`).
 
+## This repository is the Agent Doctor client (locked)
+
+The client is bound to Agent Doctor. The skills market, solutions, and the message queue are Agent Doctor capabilities and live in this client.
+
+SkillLite in this repository is the sandbox only. SkillLite's agent is not part of this client. Chat uses Agent Doctor's own agent. Both personal and team builds include the sandbox switch (off by default): personal uses this computer's own login; team uses the selected subscription pool account and requires its proxy. The sandbox is local isolation only and does not turn this computer into a forwarding node.
+
+Other projects connect later through the Agent Doctor API platform. That integration stays on the platform. This open-source repository does not gain another project's client, skills source, solutions channel, or message queue.
+
 ## Beginners are the default user (locked)
 
 People using the desktop app are beginners. They do not read a terminal, and they do not know MCP, file paths, protocols, or CLI commands.
@@ -25,12 +33,12 @@ Chat failures are diagnosed with [chat-experience.md](zh-CN/chat-experience.md).
 | **repair** | Backup → typed playbook fixes → re-probe → audit (ops repair, not a “butler”) |
 | **workspace** | Project isolation so memories/MCP/skills do not cross-contaminate |
 
-## Personal edition (TeamUps)
+## Personal edition
 
 | | |
 |--|--|
 | **Package** | `AGENT_DOCTOR_EDITION=personal` (default) |
-| **Entry** | TeamUps / consumer desktop + CLI |
+| **Entry** | Agent Doctor desktop + CLI |
 | **Wiring** | Personal provider only (no team subscription pool) |
 | **Value** | When agents break: diagnose, repair, keep projects isolated |
 | **Built-in service** | “Official” membership may show the remaining included tokens and expiry date needed to understand whether the service is available |
@@ -46,10 +54,9 @@ Personal provider means: wire an endpoint + key + model, verify, write runtime c
 | **Entry** | Enterprise-customized desktop + CLI |
 | **Wiring** | The same model services as personal, plus the subscription pool |
 | **Value** | Named subscription accounts on this computer, and local models shared on the same network |
-| **Increments** | Subscription pool (Claude / Codex / Gemini keys); local model deployment |
-| **Do not** | Depend on a separate control plane, job dispatch, policy pull, or an external skill hub |
+| **Increments** | Subscription pool (Claude / Codex / Gemini keys); local model deployment; SkillLite sandbox |
 
-The team edition is not a client of another project. The subscription pool and local deployment live in this repository.
+The subscription pool, local deployment, and the SkillLite sandbox live in this repository. The sandbox provides local isolation on the current project only and does not turn a computer into a forwarding node. The team package is bound to Agent Doctor. Forwarding nodes and connections to other projects wait for the API platform.
 
 ## Wiring pipeline (within an edition)
 
@@ -75,14 +82,14 @@ Doctor probes: `mode.overlay_mismatch`, `runtime.env_stale` (OpenClaw keys), `ru
 | `~/.config/agent-doctor/providers.json` | Legacy personal providers metadata (keys in local secrets vault) |
 | `~/.config/agent-doctor/settings.db` | Team gateway URL and key, when a company gateway is configured |
 
-Skills source: user/team override when set; otherwise default **TeamUps**. Mount never requires a remote source.
+Skills belong to Agent Doctor. A saved sync address can override the default. Mount uses the local cache.
 
 Workspace **company baseline** drift checks against `company-profile.env` only.
 
 ## Narrative rules
 
 1. Default story: laptop ops — doctor / repair / workspace.
-2. The subscription pool and local model deployment ship only in the **team** edition, not as a toggle inside the TeamUps package.
+2. The subscription pool and local model deployment ship only in the **team** edition.
 3. UI copy for personal setup stays in wiring/repair language (“endpoint”, “verify”, “apply to runtimes”), not marketplace language (“pick a provider plan”).
 4. Hermes scene `profile` presets (local model scenes) are workspace/dev convenience, not a personal proxy catalog — keep them scoped to Hermes scene switching.
 
@@ -90,7 +97,7 @@ Workspace **company baseline** drift checks against `company-profile.env` only.
 
 ```bash
 cd desktop
-npm run tauri:build:personal   # TeamUps — com.agentdoctor.app → desktop/ CDN
+npm run tauri:build:personal   # personal — com.agentdoctor.app → desktop/ CDN
 npm run tauri:build:team       # enterprise — com.agentdoctor.team → desktop-team/ CDN
 ```
 

@@ -218,6 +218,9 @@ fn codex_ask_developer_instructions(hands: &Hands) -> String {
 }
 
 fn prewarm_codex(options: &PromptSessionOptions) -> Result<()> {
+    if agent_doctor_core::sandbox_enabled() {
+        return Ok(());
+    }
     if !warm::enabled() || warm::standby_key().is_none() {
         return Ok(());
     }
@@ -283,6 +286,9 @@ fn run_codex_app_server(
     control: Option<PromptSessionControl>,
     on_event: &mut dyn FnMut(PromptSessionEvent),
 ) -> Result<PromptSessionReport> {
+    if let Some(report) = super::sandbox_ask::run_if_enabled("codex", options, &cancel, on_event)? {
+        return Ok(report);
+    }
     let session_id = next_session_id();
     let runtime = "codex".to_string();
 

@@ -162,6 +162,12 @@ export type InstallProgressEvent = {
   input_kind?: string;
 };
 
+export interface SandboxConfig {
+  enabled: boolean;
+  claude_account: string | null;
+  codex_account: string | null;
+}
+
 export interface SubscriptionPoolRow {
   name: string;
   remaining: number;

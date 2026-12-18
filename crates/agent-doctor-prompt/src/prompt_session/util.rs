@@ -620,7 +620,7 @@ pub(crate) fn strip_runtime_stderr_noise(raw: &str) -> String {
 }
 
 /// Map Codex app-server / policy jargon into short Chinese UI copy.
-fn strip_log_ansi(raw: &str) -> String {
+pub(crate) fn strip_log_ansi(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let bytes = raw.as_bytes();
     let mut i = 0;

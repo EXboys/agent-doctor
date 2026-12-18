@@ -1,10 +1,9 @@
 //! The official built-in agent loop ("Agent Doctor").
 //!
 //! One engine for two entry points: the desktop chat (runtime id `doctor`,
-//! tools with permission gating) and deep diagnose (read-only profile). The
-//! mechanics — failure bookkeeping with loop detection, per-tool result
-//! profiles, context-overflow recovery, truncated-JSON recovery, a typed
-//! plan-control tool — are ported from SkillLite's `skilllite-agent`.
+//! tools with permission gating) and deep diagnose (read-only profile). This
+//! is Agent Doctor's own agent. SkillLite in this repo is the team sandbox
+//! only; this loop is not SkillLite's agent.
 //!
 //! Safety model unchanged: secrets stay masked in the vault, bash stays on the
 //! allowlist, runtime config files are only ever written by the repair flow
@@ -237,7 +236,7 @@ impl PermissionGate for AutoApproveGate {
     }
 }
 
-/// Failure bookkeeping ported from SkillLite's `ExecutionState`: repeated
+/// Failure bookkeeping: repeated
 /// same-failure signatures surface a loop warning, consecutive failures stop
 /// the loop.
 #[derive(Default)]

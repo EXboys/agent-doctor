@@ -190,6 +190,6 @@ Agent Doctor ships its own resident agent loop (`agent-doctor-repair::official_a
 | Runtime configs | Never written from chat: the loop refuses and points to the repair flow, where every write is backed up first. |
 | Bash | The union of the per-runtime allowlists (official install/update, version checks, `chmod` on `.env`), permission-gated. |
 | Plan | A lightweight `update_plan` control tool feeds the chat's existing plan UI; replans capped at 3. |
-| Mechanics | Ported from SkillLite: per-tool result profiles (`read_file` verbatim under a large cap, others head+tail at 12k), truncated-JSON recovery for write calls, repeated-failure loop detection, consecutive-failure stop (5), context-overflow recovery (tool-message shrink, 3 retries). |
+| Mechanics | Agent Doctor's own loop: per-tool result profiles (`read_file` verbatim under a large cap, others head+tail at 12k), truncated-JSON recovery for write calls, repeated-failure loop detection, consecutive-failure stop (5), context-overflow recovery (tool-message shrink, 3 retries). SkillLite contributes the team sandbox only, not this agent. |
 
 Deep diagnose keeps its public API, events, and error codes; `run_deep_diagnose_chat` now drives the same loop with `read_only = true`, and the Anthropic protocol is no longer rejected (`deep_diagnose_unsupported_protocol` remains for future unknown protocols). `run_deep_repair` still goes through `execute_repair_loop` (backup → plan → apply → re-probe → audit).

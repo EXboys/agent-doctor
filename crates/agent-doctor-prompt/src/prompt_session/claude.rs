@@ -51,6 +51,9 @@ impl AskBackend for ClaudeAskBackend {
 }
 
 fn prewarm_claude(options: &PromptSessionOptions) -> Result<()> {
+    if agent_doctor_core::sandbox_enabled() {
+        return Ok(());
+    }
     if !warm::enabled() || warm::standby_key().is_none() {
         return Ok(());
     }
@@ -167,6 +170,11 @@ fn run_claude(
     control: Option<PromptSessionControl>,
     on_event: &mut dyn FnMut(PromptSessionEvent),
 ) -> Result<PromptSessionReport> {
+    if let Some(report) =
+        super::sandbox_ask::run_if_enabled("claude-code", options, &cancel, on_event)?
+    {
+        return Ok(report);
+    }
     let session_id = next_session_id();
     let runtime = "claude-code".to_string();
 
@@ -1535,7 +1543,7 @@ fn note_background(background: &mut BackgroundTasks, value: &serde_json::Value) 
     }
 }
 
-fn parse_claude_stream_line(
+pub(crate) fn parse_claude_stream_line(
     session_id: &str,
     line: &str,
     control: Option<&PromptSessionControl>,

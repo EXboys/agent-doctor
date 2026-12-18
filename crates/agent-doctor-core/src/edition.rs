@@ -1,7 +1,7 @@
 //! Build-time product edition: personal (TeamUps) vs team.
 //!
 //! Editions stay separate packages. Both wire the same model services.
-//! Team also keeps the company job channel and the subscription pool.
+//! Team also keeps the subscription pool and the SkillLite sandbox.
 
 use anyhow::{bail, Result};
 
@@ -12,7 +12,7 @@ use crate::setup::{MODE_PERSONAL, MODE_TEAM};
 pub enum ProductEdition {
     /// TeamUps / consumer: personal provider wiring only.
     Personal,
-    /// Enterprise package: same model services as personal, plus the company channel.
+    /// Enterprise package: same model services as personal, plus the subscription pool and sandbox.
     Team,
 }
 

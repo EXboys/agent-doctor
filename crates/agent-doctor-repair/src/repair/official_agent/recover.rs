@@ -1,7 +1,6 @@
 //! Truncated-JSON recovery for write tools.
 //!
-//! Ported from SkillLite's `parse_truncated_json_for_file_tools`: when the
-//! model's output budget cuts a `write_file` / `search_replace` / `patch_config`
+//! When the model's output budget cuts a `write_file` / `search_replace` / `patch_config`
 //! argument mid-string, salvage the fields we can still read instead of losing
 //! the whole call. The caller must warn the model that content may be truncated.
 

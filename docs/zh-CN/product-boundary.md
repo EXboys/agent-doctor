@@ -4,6 +4,14 @@ Agent Doctor 是同一套代码、共用运维内核。**个人**与**团队**�
 
 构建时设置 `AGENT_DOCTOR_EDITION=personal|team`（默认 `personal`）。
 
+## 这个仓库只做 Agent Doctor 客户端（写死）
+
+客户端跟 Agent Doctor 绑定。技能市场、解决方案、消息队列都是 Agent Doctor 自己的能力，在这个客户端里完成。
+
+SkillLite 在这个仓库里只有沙箱，不接入 SkillLite 的 agent。对话用的是 Agent Doctor 自己的 agent。个人版和团队版都可以开关沙箱（默认关闭）：个人版用这台电脑自己的登录，团队版用订阅池里选中的号并走出口代理。沙箱只做本机隔离，打开也不会把这台电脑变成转发节点。
+
+其他项目以后通过 Agent Doctor 的 API 平台对接。对接代码放在那个平台，不放进这个开源仓库。这里不再为另一个项目加客户端、技能源、解决方案通道或消息队列。
+
 ## 用户是小白（写死）
 
 桌面里看到的人，默认是第一次用 Agent 的小白：不看终端，不认识 MCP、路径、协议和命令。
@@ -25,12 +33,12 @@ Agent Doctor 是同一套代码、共用运维内核。**个人**与**团队**�
 | **repair** | 备份 → 类型化 playbook 修复 → 复检 → 审计（运维修好，不是「切换管家」） |
 | **workspace** | 项目隔离，避免记忆 / MCP / Skill 串味 |
 
-## 个人版（TeamUps）
+## 个人版
 
 | | |
 |--|--|
 | **安装包** | `AGENT_DOCTOR_EDITION=personal`（默认） |
-| **入口** | TeamUps / 消费端桌面 + CLI |
+| **入口** | Agent Doctor 桌面 + CLI |
 | **接线** | 仅个人 Provider（无团队订阅池） |
 | **价值** | 坏了能查、能修、项目不串味 |
 | **内置服务** | 「官方」会员可以展示判断服务是否可用所需的剩余 Token 和有效期 |
@@ -46,10 +54,9 @@ Agent Doctor 是同一套代码、共用运维内核。**个人**与**团队**�
 | **入口** | 企业定制桌面 + CLI |
 | **接线** | 和个人版同一套模型服务，另外有订阅池 |
 | **价值** | 本机多账号订阅池，以及同一网络里的电脑一起跑模型 |
-| **增量** | 订阅池（Claude / Codex / Gemini 密钥）；本地部署 |
-| **不做** | 不接另一套控制面，不做派活、策略下发或外部技能市场 |
+| **增量** | 订阅池（Claude / Codex / Gemini 密钥）；本地部署；SkillLite 沙箱 |
 
-团队版不是另一个产品的客户端。订阅池和本地部署都在这个仓库里。
+订阅池、本地部署和 SkillLite 沙箱都在这个仓库里。沙箱只做本机隔离，不把电脑变成转发节点。团队版跟 Agent Doctor 绑定，转发节点和其他项目的对接留到 API 平台。
 
 ## 接线流水线（edition 内）
 
@@ -59,7 +66,7 @@ LLM 接线仍走 **`apply_mode_switch`**：解析凭证 → 写 overlay → 投�
 
 ```bash
 cd desktop
-npm run tauri:build:personal   # TeamUps 个人版 — com.agentdoctor.app → desktop/
+npm run tauri:build:personal   # 个人版 — com.agentdoctor.app → desktop/
 npm run tauri:build:team       # 企业团队版 — com.agentdoctor.team → desktop-team/
 ```
 

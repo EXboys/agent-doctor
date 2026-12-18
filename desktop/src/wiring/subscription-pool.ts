@@ -2,11 +2,13 @@ import { setAgentBrandIcon } from "../agent-brand";
 import { isTeamEdition } from "../edition";
 import { withErrorDetail } from "../friendly-error";
 import { t, type MessageKey } from "../i18n";
-import type { SubscriptionPoolRow } from "../types";
+import type { SandboxConfig, SubscriptionPoolRow } from "../types";
 import {
   listSubscriptionPool,
   reclaimSubscription,
+  sandboxConfig,
   saveGeminiKey,
+  setSandboxAccount,
   setSubscriptionCap,
   setSubscriptionDisabled,
   setSubscriptionProxy,
@@ -51,9 +53,11 @@ const subscriptionCapSaveEl = document.querySelector<HTMLButtonElement>("#subscr
 const subscriptionDisableEl = document.querySelector<HTMLButtonElement>("#subscription-disable")!;
 const subscriptionReclaimEl = document.querySelector<HTMLButtonElement>("#subscription-reclaim")!;
 const subscriptionDetailResultEl = document.querySelector<HTMLElement>("#subscription-detail-result")!;
+const subscriptionSandboxUseEl = document.querySelector<HTMLButtonElement>("#subscription-sandbox-use")!;
 
 export function createSubscriptionPoolController() {
   let poolRows: SubscriptionPoolRow[] = [];
+  let sandboxState: SandboxConfig = { enabled: false, claude_account: null, codex_account: null };
   let selectedPoolName: string | null = null;
   let loginRuntime = "";
   let geminiMode: "api" | "cloud" = "api";
@@ -109,6 +113,12 @@ export function createSubscriptionPoolController() {
       status.className = `subscription-pool-status${poolTone(row)}`;
       status.textContent = t(poolStatusKey(row));
       title.append(name, status);
+      if (isActiveSandboxAccount(row)) {
+        const badge = document.createElement("span");
+        badge.className = "provider-item-meta";
+        badge.textContent = t("pool.sandboxBadge");
+        title.append(badge);
+      }
 
       const sub = document.createElement("p");
       sub.className = "provider-item-sub";
@@ -303,11 +313,24 @@ export function createSubscriptionPoolController() {
     subscriptionCapEl.placeholder = t("pool.capPlaceholder");
     subscriptionCapEl.value = row.cap == null ? "" : String(row.cap);
     subscriptionDisableEl.textContent = row.disabled ? t("pool.enable") : t("pool.disable");
+    const gemini = isGeminiRuntime(row.runtime);
+    const active = isActiveSandboxAccount(row);
+    subscriptionSandboxUseEl.hidden = gemini;
+    subscriptionSandboxUseEl.disabled = row.disabled || active;
+    subscriptionSandboxUseEl.textContent = active ? t("pool.sandboxUsing") : t("pool.sandboxUse");
+  }
+
+  function isActiveSandboxAccount(row: SubscriptionPoolRow): boolean {
+    if (isGeminiRuntime(row.runtime)) return false;
+    if (row.runtime === "codex") return sandboxState.codex_account === row.name;
+    return sandboxState.claude_account === row.name;
   }
 
   async function loadSubscriptionPool() {
     try {
-      poolRows = await listSubscriptionPool();
+      const [rows, cfg] = await Promise.all([listSubscriptionPool(), sandboxConfig()]);
+      poolRows = rows;
+      sandboxState = cfg;
       renderSubscriptionPool();
     } catch (error) {
       subscriptionPoolResultEl.textContent = withErrorDetail(t("pool.failed"), error);
@@ -371,6 +394,22 @@ export function createSubscriptionPoolController() {
       const row = poolRows.find((item) => item.name === selectedPoolName);
       if (!row) return;
       void changePool(row.name, "reclaim", row.holder.trim() ? "busy" : "idle");
+    });
+    subscriptionSandboxUseEl.addEventListener("click", () => {
+      const row = poolRows.find((item) => item.name === selectedPoolName);
+      if (!row) return;
+      subscriptionDetailResultEl.textContent = "";
+      subscriptionSandboxUseEl.disabled = true;
+      void setSandboxAccount(row.name)
+        .then((next) => {
+          sandboxState = next;
+          renderSubscriptionPool();
+          subscriptionDetailResultEl.textContent = t("pool.sandboxUseOk", { name: row.name });
+        })
+        .catch((error) => {
+          subscriptionSandboxUseEl.disabled = false;
+          subscriptionDetailResultEl.textContent = withErrorDetail(t("pool.failed"), error);
+        });
     });
     subscriptionAddEl.addEventListener("click", () => openSubscriptionLogin(""));
     subscriptionEmptyClaudeEl.addEventListener("click", () => openSubscriptionLogin("claude-code"));

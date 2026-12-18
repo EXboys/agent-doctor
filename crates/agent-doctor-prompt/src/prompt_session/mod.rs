@@ -21,6 +21,7 @@ mod pi;
 mod plan;
 mod pump;
 mod qoder;
+mod sandbox_ask;
 mod tool_step;
 mod util;
 mod vision;
@@ -687,6 +688,9 @@ fn failover_allowed(runtime: &str, options: &PromptSessionOptions) -> bool {
         runtime,
         agent_doctor_core::DEEPSEEK_HARNESS_RUNTIME_ID | "zcode" | "cursor" | "antigravity"
     ) {
+        return false;
+    }
+    if agent_doctor_core::sandbox_enabled() && matches!(runtime, "claude-code" | "codex") {
         return false;
     }
     // A ChatGPT / Claude / Qoder / WorkBuddy subscription login is not one of the saved providers.

@@ -28,7 +28,7 @@ cargo run -p agent-doctor -- doctor --json
 | `workspace init/list/show/use/status/doctor/fix/matrix/direnv` | Per-project isolation for Hermes, Claude Code, Codex, OpenClaw |
 | `remote host/project/doctor` | Agentless SSH read-only doctor |
 | `setup --url --key` | Company gateway profile → profile.env + runtime configs |
-| `sync [--source teamups|custom|local]` | Pull skills from the configured source (default TeamUps if unset) |
+| `sync [--source teamups|custom|local]` | Pull skills for Agent Doctor from the configured source |
 | `open <runtime>` | Open interactive CLI (Claude Code deep link, else system terminal) |
 
 ## Adapters

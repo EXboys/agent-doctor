@@ -1,7 +1,6 @@
 //! Lightweight plan tool for the official agent loop.
 //!
-//! Ported from SkillLite's planning-control design: a typed control tool the
-//! loop dispatches by enum (never by string compare), with completed steps
+//! A typed control tool the loop dispatches by enum (never by string compare), with completed steps
 //! preserved across updates and a bounded number of replans.
 
 use serde::{Deserialize, Serialize};
@@ -22,7 +21,7 @@ pub struct PlanState {
     replans: usize,
 }
 
-/// SkillLite caps replans per session; past the cap the plan still updates but
+/// Replans are capped per session; past the cap the plan still updates but
 /// the result warns the model to stop replanning.
 const MAX_REPLANS: usize = 3;
 
@@ -72,8 +71,8 @@ pub fn update_plan_tool_definition() -> Value {
 
 impl PlanState {
     /// Merge an incoming step list: the completed prefix survives untouched,
-    /// incoming steps replace the pending tail (SkillLite semantics: completed
-    /// tasks are preserved, new work is appended after them).
+    /// incoming steps replace the pending tail. Completed tasks stay, and new
+    /// work is appended after them.
     pub fn apply_update(&mut self, incoming: Vec<PlanStep>) -> String {
         self.replans += 1;
         let mut ack = json!({ "success": true, "steps": self.steps_for_ack(incoming) });

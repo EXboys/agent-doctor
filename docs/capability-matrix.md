@@ -34,7 +34,8 @@ Matrix version: **workspace-v1.6**.
 | Claude global MCP | **Mitigated** — detect + scaffold + migration hint; user removes global servers manually |
 | Codex per-repo memory | **Mitigated (L2)** — isolated `CODEX_HOME` + marker + fail on global alias |
 | Team baseline drift | **Partial** — gateway drift checks vs company profile |
-| OpenCode / SkillLite | **Open** — not in workspace v1 |
+| OpenCode | No workspace bind in this repo |
+| SkillLite | Sandbox only, on the team package. SkillLite's agent is not a runtime here |
 | DeepSeek Harness, Qoder, WorkBuddy, Cursor | **Open** — descriptor has no workspace bind; `workspace matrix` lists them as unsupported |
 | Hermes skills | **Closed** — profile skills snapshot |
 

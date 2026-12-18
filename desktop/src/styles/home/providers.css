@@ -326,6 +326,11 @@
   display: block;
 }
 
+#workspace-status:empty,
+#workspace-hint:empty {
+  display: none;
+}
+
 .subscription-pool {
   margin-top: 14px;
   display: grid;

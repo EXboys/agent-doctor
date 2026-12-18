@@ -179,9 +179,11 @@ pub use skills::{
 };
 pub use subscription::{
     forget_reported_subscription, list_subscription_pool, load_reported_subscriptions,
-    reclaim_subscription, remember_reported_subscription, save_gemini_key, set_subscription_cap,
-    set_subscription_disabled, set_subscription_proxy, start_subscription_login,
-    ReportedSubscription, SubscriptionPoolRow,
+    reclaim_subscription, remember_reported_subscription, run_enabled_sandbox, sandbox_config,
+    sandbox_enabled, sandbox_launch, save_gemini_key, set_sandbox_account, set_sandbox_enabled,
+    set_subscription_cap, set_subscription_disabled, set_subscription_proxy,
+    start_subscription_login, ReportedSubscription, SandboxConfig, SandboxReport,
+    SubscriptionPoolRow,
 };
 // Repair vocabulary that lives in core; the playbooks and execution loop
 // moved to `agent-doctor-repair` (see its facade for those symbols).

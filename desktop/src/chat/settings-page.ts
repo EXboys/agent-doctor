@@ -7,6 +7,8 @@ import {
   islandHideWhenIdle,
   islandSetEnabled,
   islandSetHideWhenIdle,
+  sandboxConfig,
+  setSandboxEnabled,
   teamupsAccountStatus,
   voiceCloudReady,
   wireBrowserMcp,
@@ -182,6 +184,7 @@ const islandEl = () => document.querySelector<HTMLInputElement>("#chat-settings-
 const islandIdleEl = () => document.querySelector<HTMLInputElement>("#chat-settings-island-idle");
 const versionEl = () => document.querySelector<HTMLElement>("#chat-settings-version");
 const autoApproveDefaultEl = () => document.querySelector<HTMLInputElement>("#chat-settings-auto-approve");
+const sandboxEl = () => document.querySelector<HTMLInputElement>("#chat-settings-sandbox");
 const readImageEl = () => document.querySelector<HTMLInputElement>("#chat-settings-read-image");
 const browserEl = () => document.querySelector<HTMLInputElement>("#chat-settings-browser");
 const browserHintEl = () => document.querySelector<HTMLElement>("#chat-settings-browser-hint");
@@ -205,6 +208,17 @@ function refreshReadImage(): void {
   if (!input) return;
   input.checked = readImageTextEnabled();
   input.setAttribute("aria-label", t("chat.readImageText"));
+}
+
+function syncSandboxSwitch(): void {
+  const input = sandboxEl();
+  if (!input) return;
+  input.setAttribute("aria-label", t("chat.settingsSandbox"));
+  void sandboxConfig()
+    .then((cfg) => {
+      input.checked = cfg.enabled;
+    })
+    .catch(() => {});
 }
 
 function syncIslandSwitch(): void {
@@ -387,6 +401,7 @@ function syncChatSettings(): void {
   markChoice("settingsTheme", readThemePreference());
   markChoice("settingsLocale", getLocale());
   refreshConfirmCopy();
+  syncSandboxSwitch();
   refreshReadImage();
   syncBrowserSwitch();
   void syncComputerSwitch();
@@ -479,6 +494,22 @@ export function bindChatSettings(applyI18n: () => void): void {
     const input = autoApproveDefaultEl();
     if (!input) return;
     writeAutoApproveDefault(input.checked);
+  });
+  sandboxEl()?.addEventListener("change", () => {
+    const input = sandboxEl();
+    if (!input) return;
+    const on = input.checked;
+    input.disabled = true;
+    void setSandboxEnabled(on)
+      .then((cfg) => {
+        input.checked = cfg.enabled;
+      })
+      .catch(() => {
+        input.checked = !on;
+      })
+      .finally(() => {
+        input.disabled = false;
+      });
   });
   readImageEl()?.addEventListener("change", () => {
     const input = readImageEl();

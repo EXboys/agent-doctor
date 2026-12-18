@@ -4,15 +4,15 @@ use agent_doctor_core::{
     list_personal_providers, list_subscription_pool, load_mode_status,
     load_personal_provider_status, native_account_status, reclaim_subscription,
     refresh_account_models, resign_native_subscription, resolve_agent_doctor_binary,
-    save_gemini_key, select_video_provider, set_subscription_cap, set_subscription_disabled,
-    set_subscription_proxy, set_video_model, sign_out_native_subscription,
-    start_subscription_login, switch_to_personal_mode, switch_to_team_mode,
-    upsert_personal_provider, use_current_service, use_native_subscription,
-    verify_personal_provider_with_protocol, verify_video_key, wire_browser_mcp_installed,
-    ModeStatus, ModeSwitchReport, NativeAccountStatus, NativeAccountSwitch,
-    PersonalProviderOptions, PersonalProviderSetupReport, PersonalProviderStatus,
-    PersonalProviderVerifyReport, PersonalProvidersDocument, SubscriptionPoolRow,
-    UpsertPersonalProviderOptions, VideoConfigDocument,
+    sandbox_config, save_gemini_key, select_video_provider, set_sandbox_account,
+    set_sandbox_enabled, set_subscription_cap, set_subscription_disabled, set_subscription_proxy,
+    set_video_model, sign_out_native_subscription, start_subscription_login,
+    switch_to_personal_mode, switch_to_team_mode, upsert_personal_provider, use_current_service,
+    use_native_subscription, verify_personal_provider_with_protocol, verify_video_key,
+    wire_browser_mcp_installed, ModeStatus, ModeSwitchReport, NativeAccountStatus,
+    NativeAccountSwitch, PersonalProviderOptions, PersonalProviderSetupReport,
+    PersonalProviderStatus, PersonalProviderVerifyReport, PersonalProvidersDocument, SandboxConfig,
+    SubscriptionPoolRow, UpsertPersonalProviderOptions, VideoConfigDocument,
 };
 use agent_doctor_mcp::BrowserMcpWireReport;
 use serde::{Deserialize, Serialize};
@@ -483,6 +483,21 @@ pub async fn save_gemini_key_command(
     .await
     .map_err(|error| error.to_string())?
     .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn sandbox_config_command() -> SandboxConfig {
+    sandbox_config()
+}
+
+#[tauri::command]
+pub fn set_sandbox_enabled_command(on: bool) -> Result<SandboxConfig, String> {
+    set_sandbox_enabled(on).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn set_sandbox_account_command(name: String) -> Result<SandboxConfig, String> {
+    set_sandbox_account(&name).map_err(|error| error.to_string())
 }
 
 #[tauri::command]

@@ -10,7 +10,7 @@ Agent Doctor discovers OpenClaw, Hermes, DeepSeek Harness, Claude Code, Codex, a
 
 **Personal (default package):** the desktop chat plus the CLI. Talk to the agent in a project, keep a knowledge base, and schedule a sentence for later. When an agent breaks, scan, diagnose, and repair it on this computer. Wire your own model service if needed. This is not a provider marketplace.
 
-**Team (separate package):** the same desktop and CLI, plus a subscription pool and local model deployment on this computer. Personal and team ship as two installers. The app does not switch between them.
+**Team (separate package):** the same desktop and CLI, plus a subscription pool, local model deployment, and the SkillLite sandbox on this computer. Personal and team ship as two installers. The app does not switch between them.
 
 Product boundary: [docs/product-boundary.md](docs/product-boundary.md) · 中文：[docs/zh-CN/product-boundary.md](docs/zh-CN/product-boundary.md)
 
@@ -37,12 +37,12 @@ The Tauri app uses the same Rust core as the CLI. Two windows:
 | **Chat** | The daily window. Projects on the left, the conversation in the middle, the current folder on the side. Knowledge base, scheduled tasks, skills and tools. A signed-in computer can take a sentence from Feishu. Voice is in settings. |
 | **Home** | Tray window. Health, then Agent, resources, model service, and projects. Scan, diagnose, confirm a repair. |
 
-Personal builds show your model service. Team builds add the subscription pool and local deployment. Each package has its own update channel.
+Personal builds show your model service. Team builds add the subscription pool, local deployment, and the SkillLite sandbox. Each package has its own update channel.
 
 ```bash
 cd desktop && npm install
-npm run tauri:dev:personal   # TeamUps
-npm run tauri:dev:team       # enterprise
+npm run tauri:dev:personal   # personal package
+npm run tauri:dev:team       # team package
 ```
 
 See [desktop/README.md](desktop/README.md).
@@ -51,7 +51,7 @@ See [desktop/README.md](desktop/README.md).
 
 ## Team package
 
-The team installer adds a subscription pool and local model deployment on top of doctor / repair / workspace. It does not talk to a separate control plane.
+The team installer adds a subscription pool, local model deployment, and the SkillLite sandbox (sandbox only, for local isolation on the current project) on top of doctor / repair / workspace. It does not talk to a separate control plane, and it does not turn a computer into a forwarding node.
 
 See [docs/enterprise.md](docs/enterprise.md) and [docs/product-boundary.md](docs/product-boundary.md).
 
@@ -61,7 +61,7 @@ See [docs/enterprise.md](docs/enterprise.md) and [docs/product-boundary.md](docs
 
 **Pre-1.0** — desktop chat and the CLI are usable. Current release: [GitHub Releases](https://github.com/EXboys/agent-doctor/releases).
 
-**Shipped:** discovery and probes for OpenClaw, Hermes, DeepSeek Harness, Claude Code, and Codex; `repair --apply` / `--rollback` with backups; desktop chat (projects, knowledge, scheduled tasks, skills and tools, voice, Feishu to this computer); home window for scan and repair; separate personal and team installers; workspace isolation; Browser MCP; team subscription pool and local deployment; read-only `remote` doctor over SSH.
+**Shipped:** discovery and probes for OpenClaw, Hermes, DeepSeek Harness, Claude Code, and Codex; `repair --apply` / `--rollback` with backups; desktop chat (projects, knowledge, scheduled tasks, skills and tools, voice, Feishu to this computer); home window for scan and repair; separate personal and team installers; workspace isolation; Browser MCP; team subscription pool, local deployment, and SkillLite sandbox; read-only `remote` doctor over SSH.
 
 **Not yet:** remote repair over SSH, or auto-filling secrets. API keys are stored in a **local secrets file** next to `settings.db` (`secrets.json` on macOS/Linux with mode `0600`; DPAPI-protected `secrets.dpapi` on Windows — no Keychain / Credential Manager prompts). Legacy `.env` migrates once. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -110,7 +110,7 @@ Each runtime has its own install path, model service, skills, and failure modes.
 | --- | --- |
 | **[ClawPanel](https://github.com/qingchencloud/clawpanel)** | Rich GUI for OpenClaw + Hermes |
 | **[ClawPal](https://github.com/lay2dev/clawpal)** | OpenClaw desktop config companion |
-| **Agent Doctor** | **Local chat with the agents on this computer, plus diagnosis, backup, repair, and project isolation. The team package adds a subscription pool and local deployment.** |
+| **Agent Doctor** | **Local chat with the agents on this computer, plus diagnosis, backup, repair, and project isolation. The team package adds a subscription pool, local deployment, and the SkillLite sandbox.** |
 
 ---
 
@@ -123,7 +123,7 @@ Each runtime has its own install path, model service, skills, and failure modes.
 **Agent Doctor** 在本机跟 Agent 对话，也能 **诊断、修复、隔离** 这些 Runtime（OpenClaw、Hermes、DeepSeek Harness、Claude Code、Codex 等）。
 
 - **个人版**：单独安装包。问答、项目、知识库、定时任务；坏了能查、能修。模型服务自己填。
-- **团队版**：另一套安装包。和个人版同一套模型服务，另外有订阅池和本地部署。两套包各自更新。
+- **团队版**：另一套安装包。和个人版同一套模型服务，另外有订阅池、本地部署和 SkillLite 沙箱。两套包各自更新。
 
 桌面有两个窗口：问答是平时用的；托盘里的主页用来扫描和修复。产品边界：[docs/zh-CN/product-boundary.md](docs/zh-CN/product-boundary.md)。
 
