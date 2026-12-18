@@ -5,12 +5,17 @@
 //! internet is off until this computer turns it on. This computer does not
 //! open the router.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
+use base64::Engine;
+use ssh_key::{HashAlg, LineEnding, PrivateKey, PublicKey, SshSig};
 
 use super::bootstrap::generate_ed25519_key;
 use super::registry::{remote_keys_dir, remote_root_dir, RemoteHostEntry};
@@ -18,6 +23,15 @@ use super::registry::{remote_keys_dir, remote_root_dir, RemoteHostEntry};
 const MARK_BEGIN: &str = "# agent-doctor-account";
 const MARK_END: &str = "# agent-doctor-account end";
 const CLIENT_ID_KEY: &str = "teamups_channel_client_id";
+const LAN_NAMESPACE: &str = "agent-doctor-lan";
+
+struct KnownPeer {
+    name: String,
+    ssh_pub: String,
+}
+
+static ACCOUNT_PEERS: Mutex<Option<(Instant, HashMap<String, KnownPeer>)>> = Mutex::new(None);
+static PEER_REFRESH_STARTED: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountRoute {
@@ -245,6 +259,146 @@ pub fn account_ssh_public_key() -> Result<String> {
     Ok(line)
 }
 
+/// Sign a LAN proof with this computer's account key.
+pub(crate) fn sign_account_message(message: &str) -> Result<String> {
+    let path = account_identity_file()?;
+    let key = PrivateKey::read_openssh_file(&path).context("没能读到这台电脑的钥匙。")?;
+    sign_with_key(&key, message)
+}
+
+pub(crate) fn sign_with_key(key: &PrivateKey, message: &str) -> Result<String> {
+    let signature = key
+        .sign(LAN_NAMESPACE, HashAlg::Sha256, message.as_bytes())
+        .context("没能用这台电脑的钥匙签名。")?;
+    let pem = signature
+        .to_pem(LineEnding::LF)
+        .context("没能用这台电脑的钥匙签名。")?;
+    Ok(base64::engine::general_purpose::STANDARD.encode(pem.as_bytes()))
+}
+
+/// True when `signature` was made by `ssh_pub` over `message`.
+pub(crate) fn verify_account_message(ssh_pub: &str, message: &str, signature: &str) -> bool {
+    if !is_ssh_ed25519_pub(ssh_pub) || signature.len() > 1500 {
+        return false;
+    }
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(signature.trim()) else {
+        return false;
+    };
+    if bytes.len() > 1200 {
+        return false;
+    }
+    let Ok(public) = PublicKey::from_openssh(ssh_pub) else {
+        return false;
+    };
+    let Ok(signature) = SshSig::from_pem(bytes) else {
+        return false;
+    };
+    public
+        .verify(LAN_NAMESPACE, message.as_bytes(), &signature)
+        .is_ok()
+}
+
+pub(crate) fn account_peer(id: &str) -> Option<(String, String)> {
+    if !is_account_id(id) {
+        return None;
+    }
+    let guard = ACCOUNT_PEERS.lock().ok()?;
+    let (_, peers) = guard.as_ref()?;
+    let peer = peers.get(id)?;
+    Some((peer.name.clone(), peer.ssh_pub.clone()))
+}
+
+/// Fetch again when the cached keys are older than `max_age`. Concurrent
+/// callers in that window share one fetch.
+pub(crate) fn refresh_account_peer_keys_if_stale(max_age: Duration) {
+    let stale = ACCOUNT_PEERS
+        .lock()
+        .ok()
+        .and_then(|guard| guard.as_ref().map(|(seen, _)| seen.elapsed() >= max_age))
+        .unwrap_or(true);
+    if !stale {
+        return;
+    }
+    if let Ok(mut guard) = ACCOUNT_PEERS.lock() {
+        if guard
+            .as_ref()
+            .is_some_and(|(seen, _)| seen.elapsed() < max_age)
+        {
+            return;
+        }
+        let peers = guard.take().map(|(_, peers)| peers).unwrap_or_default();
+        *guard = Some((Instant::now(), peers));
+    }
+    refresh_account_peer_keys();
+}
+
+pub(crate) fn clear_account_peers() {
+    if let Ok(mut guard) = ACCOUNT_PEERS.lock() {
+        *guard = Some((Instant::now(), HashMap::new()));
+    }
+}
+
+/// Replace the same-account keys used to check a LAN beacon. Empty when this
+/// computer is signed out. A failed fetch keeps the previous keys.
+pub(crate) fn refresh_account_peer_keys() {
+    if !crate::skills::teamups_channel_signed_in().unwrap_or(false) {
+        clear_account_peers();
+        return;
+    }
+    let Ok(computers) = crate::skills::teamups_computers() else {
+        return;
+    };
+    let self_id = saved_account_client_id();
+    let mut peers = HashMap::new();
+    for computer in computers {
+        if computer.id == self_id || !is_ssh_ed25519_pub(&computer.ssh_pub) {
+            continue;
+        }
+        let name = computer.name.trim();
+        peers.insert(
+            computer.id,
+            KnownPeer {
+                name: if name.is_empty() {
+                    "这台电脑".into()
+                } else {
+                    name.to_string()
+                },
+                ssh_pub: computer.ssh_pub,
+            },
+        );
+    }
+    if let Ok(mut guard) = ACCOUNT_PEERS.lock() {
+        *guard = Some((Instant::now(), peers));
+    }
+}
+
+pub(crate) fn spawn_account_peer_refresh() {
+    if PEER_REFRESH_STARTED.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let started = thread::Builder::new()
+        .name("ad-lan-account".into())
+        .spawn(|| {
+            let mut signed_in = false;
+            loop {
+                let now_signed_in = crate::skills::teamups_channel_signed_in().unwrap_or(false);
+                let age = ACCOUNT_PEERS
+                    .lock()
+                    .ok()
+                    .and_then(|guard| guard.as_ref().map(|(seen, _)| seen.elapsed()))
+                    .unwrap_or(Duration::MAX);
+                if now_signed_in != signed_in || age >= Duration::from_secs(20) {
+                    refresh_account_peer_keys();
+                }
+                signed_in = now_signed_in;
+                thread::sleep(Duration::from_secs(2));
+            }
+        });
+    if started.is_err() {
+        PEER_REFRESH_STARTED.store(false, Ordering::SeqCst);
+    }
+}
+
 pub fn public_ssh_entry(host: &str, user: &str) -> Result<RemoteHostEntry> {
     if !is_public_ipv4(host) || !is_ssh_user(user) {
         bail!("这台电脑还不能从外网连接。");
@@ -421,5 +575,44 @@ mod tests {
         assert!(!is_ssh_ed25519_pub(&format!("{PUB}\nssh-ed25519 AAAA")));
         let next = render_authorized_block("", &[("bad id".into(), PUB.into())]);
         assert!(next.is_empty());
+    }
+
+    #[test]
+    fn an_account_signature_only_matches_that_key_and_message() {
+        let key = ssh_key::PrivateKey::random(
+            &mut ssh_key::rand_core::OsRng,
+            ssh_key::Algorithm::Ed25519,
+        )
+        .unwrap();
+        let other = ssh_key::PrivateKey::random(
+            &mut ssh_key::rand_core::OsRng,
+            ssh_key::Algorithm::Ed25519,
+        )
+        .unwrap();
+        let public = key
+            .public_key()
+            .to_openssh()
+            .unwrap()
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let message = "beacon\nlan\nad-1\n18767\n10";
+        let signature = sign_with_key(&key, message).unwrap();
+        assert!(verify_account_message(&public, message, &signature));
+        assert!(!verify_account_message(
+            &public,
+            "beacon\nother",
+            &signature
+        ));
+        let other_public = other
+            .public_key()
+            .to_openssh()
+            .unwrap()
+            .split_whitespace()
+            .take(2)
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(!verify_account_message(&other_public, message, &signature));
     }
 }

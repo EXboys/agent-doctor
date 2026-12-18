@@ -415,13 +415,24 @@ type NearbyView = {
 };
 
 const nearbyViews = new Map<string, NearbyView>();
-let lastNearbyPeers: Array<{ id: string; name: string }> = [];
+let lastNearbyPeers: Array<{ id: string; name: string; account: string }> = [];
+let accountSignedIn: boolean | null = null;
 
 function nearbyHostId(id: string): string {
   return id.startsWith("lan-") ? id : `lan-${id}`;
 }
 
-function renderNearby(peers: Array<{ id: string; name: string }>): void {
+function nearbyClosedHint(): string {
+  if (accountSignedIn === false) return t("remote.shareHintOffSignedOut");
+  return t("remote.shareHintOff");
+}
+
+function nearbyEmptyText(): string {
+  if (accountSignedIn === false) return t("remote.nearbyEmptySignedOut");
+  return t("remote.nearbyEmpty");
+}
+
+function renderNearby(peers: Array<{ id: string; name: string; account: string }>): void {
   lastNearbyPeers = peers;
   const merged = new Map(peers.map((peer) => [peer.id, peer.name]));
   for (const [id, view] of nearbyViews) {
@@ -431,7 +442,7 @@ function renderNearby(peers: Array<{ id: string; name: string }>): void {
   }
   const rows = [...merged.entries()].sort((a, b) => a[1].localeCompare(b[1], "zh"));
   if (rows.length === 0) {
-    nearbyListEl.innerHTML = `<li class="remote-empty">${escapeHtml(t("remote.nearbyEmpty"))}</li>`;
+    nearbyListEl.innerHTML = `<li class="remote-empty">${escapeHtml(nearbyEmptyText())}</li>`;
     return;
   }
   nearbyListEl.innerHTML = rows
@@ -512,7 +523,7 @@ function paintNearbyShare(enabled: boolean): void {
   nearbyShareInputEl.setAttribute("aria-checked", enabled ? "true" : "false");
   nearbyShareEl.classList.toggle("is-on", enabled);
   nearbyShareLabelEl.textContent = t(enabled ? "remote.shareOpen" : "remote.shareClosed");
-  nearbyShareHintEl.textContent = t(enabled ? "remote.shareHint" : "remote.shareHintOff");
+  nearbyShareHintEl.textContent = enabled ? t("remote.shareHint") : nearbyClosedHint();
 }
 
 type WanView = NearbyView;
@@ -583,6 +594,8 @@ function paintWanShare(status: AccountLinkStatus): void {
     hint = `${hint} ${t("remote.wanKeys")}`;
   }
   wanShareHintEl.textContent = hint;
+  accountSignedIn = status.signedIn;
+  paintNearbyShare(nearbyShareInputEl.checked);
   if (!status.signedIn) {
     wanListEl.innerHTML = `<li class="remote-empty">${escapeHtml(t("remote.wanNeedSignIn"))}</li>`;
     return;
@@ -724,7 +737,9 @@ async function adoptLiveNearby(): Promise<void> {
 async function refreshNearby(): Promise<void> {
   try {
     const [peers, asks] = await Promise.all([listNearbyComputers(), pendingNearbyAsks()]);
-    renderNearby(peers.map((peer) => ({ id: peer.id, name: peer.name })));
+    renderNearby(
+      peers.map((peer) => ({ id: peer.id, name: peer.name, account: peer.account ?? "" })),
+    );
     renderNearbyAsk(asks[0]);
     void adoptLiveNearby();
   } catch {
@@ -751,10 +766,11 @@ async function refreshNearby(): Promise<void> {
 async function useNearbyComputerUi(id: string, name: string): Promise<void> {
   if (remoteBusy) return;
   remoteBusy = true;
+  const sameAccount = Boolean(lastNearbyPeers.find((peer) => peer.id === id)?.account);
   nearbyViews.set(id, {
     phase: "waiting",
     name,
-    message: t("remote.nearbyWaiting"),
+    message: t(sameAccount ? "remote.nearbyConnecting" : "remote.nearbyWaiting"),
     projects: [],
   });
   renderNearby(lastNearbyPeers);

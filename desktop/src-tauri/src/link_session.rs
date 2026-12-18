@@ -300,6 +300,7 @@ impl LinkSessionState {
             peer_id: peer.id,
             addr: peer.addr,
             port: peer.port,
+            account: peer.account,
         };
         let mut client = open_nearby_client(&endpoint).ok()?;
         let hello = client.ping().ok()?;

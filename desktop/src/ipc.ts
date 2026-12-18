@@ -1112,7 +1112,7 @@ export function thisComputerName(): Promise<string> {
 }
 
 export function listNearbyComputers(): Promise<
-  Array<{ id: string; name: string; addr: string; port: number }>
+  Array<{ id: string; name: string; addr: string; port: number; account?: string }>
 > {
   return invoke("list_nearby_computers_command");
 }

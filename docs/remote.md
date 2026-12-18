@@ -1,11 +1,17 @@
 # Remote computers
 
 Nearby computers and servers are separate sections. Nearby computers need no
-address. This computer stays hidden until its switch is turned on. Each open app
-announces itself on the LAN (UDP `18766`). The other computer shows up by
-name. The first use waits for 允许 on that computer; later uses are trusted.
-The file service for this path listens on TCP `18767` and only accepts a
-peer after that allow. The loopback service on `127.0.0.1:18765` is unchanged.
+address. A computer signed in on the same account announces a signed beacon
+on the LAN (UDP `18766`) and shows up under the name the account site has for
+it. The signature has to match the key that computer published with its hello.
+The first use then connects with no allow prompt. The account id in a clear
+beacon is not proof.
+
+Other accounts stay hidden until this computer's switch is on. That switch
+also announces the computer's name. The first use waits for 允许 on that
+computer; later uses are trusted. The file service for this path listens on
+TCP `18767` and only accepts a peer after that allow, or after the same-account
+proof. The loopback service on `127.0.0.1:18765` is unchanged.
 
 Servers that do not have the app still use the address form below.
 

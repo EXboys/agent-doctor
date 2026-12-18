@@ -18,6 +18,7 @@ mod openssh_config;
 mod registry;
 mod ssh;
 
+pub(crate) use account_link::clear_account_peers;
 pub use account_link::{
     account_host_id, account_identity_file, account_ssh_public_key, account_ssh_user,
     choose_account_route, is_public_ipv4, is_ssh_ed25519_pub, is_ssh_user, public_ssh_entry,

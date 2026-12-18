@@ -513,6 +513,7 @@ pub fn sign_out_teamups() -> Result<TeamupsAccountStatus> {
     store.clear_teamups_license()?;
     let _ = store.set_meta(ACCOUNT_STATUS_CACHE_KEY, "");
     let _ = crate::setup::delete_personal_provider(crate::setup::TEAMUPS_OFFICIAL_PROVIDER_ID);
+    crate::remote::clear_account_peers();
     teamups_account_status()
 }
 
