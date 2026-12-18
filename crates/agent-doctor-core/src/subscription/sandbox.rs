@@ -5,6 +5,7 @@
 //! directory without a required proxy. Both open the current project folder
 //! inside the sandbox and call `skilllite agent-sandbox` only.
 
+#[cfg(unix)]
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -419,6 +420,7 @@ fn sandbox_command_for_dir(
     Ok(cmd)
 }
 
+#[cfg(unix)]
 fn prepare_account_view(login_dir: &Path, view_base: &Path, runtime: &str) -> Result<PathBuf> {
     let config_name = if runtime == "codex" {
         ".codex"
@@ -437,15 +439,13 @@ fn prepare_account_view(login_dir: &Path, view_base: &Path, runtime: &str) -> Re
     if link.symlink_metadata().is_ok() {
         fs::remove_file(&link)?;
     }
-    #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(login_dir, &link)?;
-    }
-    #[cfg(not(unix))]
-    {
-        bail!(UNSUPPORTED_OS);
-    }
+    std::os::unix::fs::symlink(login_dir, &link)?;
     Ok(view)
+}
+
+#[cfg(not(unix))]
+fn prepare_account_view(_login_dir: &Path, _view_base: &Path, _runtime: &str) -> Result<PathBuf> {
+    bail!(UNSUPPORTED_OS);
 }
 
 fn proxy_url(proxy: &str) -> String {
