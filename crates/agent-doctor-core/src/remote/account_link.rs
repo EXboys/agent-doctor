@@ -501,6 +501,41 @@ pub fn sync_account_authorized_keys(keys: &[(String, String)]) -> Result<()> {
 }
 
 #[cfg(test)]
+struct TestingRng(u64);
+
+#[cfg(test)]
+impl ssh_key::rand_core::TryRng for TestingRng {
+    type Error = core::convert::Infallible;
+
+    fn try_next_u32(&mut self) -> core::result::Result<u32, Self::Error> {
+        Ok(self.try_next_u64()? as u32)
+    }
+
+    fn try_next_u64(&mut self) -> core::result::Result<u64, Self::Error> {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        Ok(self.0)
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> core::result::Result<(), Self::Error> {
+        for chunk in dst.chunks_mut(8) {
+            let bytes = self.try_next_u64()?.to_le_bytes();
+            chunk.copy_from_slice(&bytes[..chunk.len()]);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+impl ssh_key::rand_core::TryCryptoRng for TestingRng {}
+
+#[cfg(test)]
+pub(crate) fn testing_ed25519_key(seed: u64) -> PrivateKey {
+    PrivateKey::random(&mut TestingRng(seed), ssh_key::Algorithm::Ed25519).expect("test key")
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -579,16 +614,8 @@ mod tests {
 
     #[test]
     fn an_account_signature_only_matches_that_key_and_message() {
-        let key = ssh_key::PrivateKey::random(
-            &mut ssh_key::rand_core::OsRng,
-            ssh_key::Algorithm::Ed25519,
-        )
-        .unwrap();
-        let other = ssh_key::PrivateKey::random(
-            &mut ssh_key::rand_core::OsRng,
-            ssh_key::Algorithm::Ed25519,
-        )
-        .unwrap();
+        let key = testing_ed25519_key(1);
+        let other = testing_ed25519_key(2);
         let public = key
             .public_key()
             .to_openssh()

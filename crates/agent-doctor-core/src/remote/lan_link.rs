@@ -1028,16 +1028,8 @@ mod tests {
 
     #[test]
     fn a_signed_beacon_fails_when_the_account_or_key_changes() {
-        let key = ssh_key::PrivateKey::random(
-            &mut ssh_key::rand_core::OsRng,
-            ssh_key::Algorithm::Ed25519,
-        )
-        .unwrap();
-        let other = ssh_key::PrivateKey::random(
-            &mut ssh_key::rand_core::OsRng,
-            ssh_key::Algorithm::Ed25519,
-        )
-        .unwrap();
+        let key = crate::remote::account_link::testing_ed25519_key(3);
+        let other = crate::remote::account_link::testing_ed25519_key(4);
         let message = beacon_message("lan-1", "ad-home", 18767, 100);
         let signature = sign_with_key(&key, &message).unwrap();
         assert!(verify_account_message(
