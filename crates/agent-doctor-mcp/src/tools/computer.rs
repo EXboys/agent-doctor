@@ -13,7 +13,7 @@ use std::sync::Mutex;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-use agent_doctor_core::send_image::{align_screen_shot_for_send, encode_image};
+use agent_doctor_core::send_image::{align_screen_shot_for_send, encode_screen_image};
 
 use crate::mcp::{HandleResult, McpRequest, McpResponse, ToolDefinition};
 
@@ -152,7 +152,7 @@ fn tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "screen_snapshot".into(),
-            description: "See the screen. Returns a PNG path plus point size. Read the PNG. Click x,y are points: divide image pixels by scale. To open or switch to an app, call screen_open. Do not click the Dock, Spotlight, or Launchpad.".into(),
+            description: "See the screen. Returns the screenshot inline together with @eN controls and point size; do not call Read on a screenshot file. Click x,y are points: divide image pixels by scale. To re-check text or control values without another screenshot, call screen_state. To open or switch to an app, call screen_open. Do not click the Dock, Spotlight, or Launchpad.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -341,9 +341,18 @@ fn tool_result_blocks(result: &Value) -> Result<Vec<Value>> {
     let image_block = result
         .get("image")
         .and_then(Value::as_str)
-        .and_then(|path| encode_image(std::path::Path::new(path)))
+        .and_then(|path| encode_screen_image(std::path::Path::new(path)))
         .map(|encoded| {
             align_screen_shot_for_send(&mut result, encoded.width, encoded.height);
+            // Drop the raw file path once the screenshot is attached inline so
+            // external runtimes do not waste an extra turn calling `Read` on it.
+            if let Some(obj) = result.as_object_mut() {
+                obj.remove("image");
+                if let Some(text) = obj.get("text").and_then(Value::as_str) {
+                    let cleaned = strip_screenshot_file_line(text);
+                    obj.insert("text".into(), json!(cleaned));
+                }
+            }
             json!({
                 "type": "image",
                 "data": encoded.base64,
@@ -358,6 +367,13 @@ fn tool_result_blocks(result: &Value) -> Result<Vec<Value>> {
         blocks.push(image);
     }
     Ok(blocks)
+}
+
+fn strip_screenshot_file_line(text: &str) -> String {
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with("Screenshot file:"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn number_controls(text: &str) -> (String, Vec<Target>) {
@@ -838,12 +854,12 @@ mod tests {
         let send_w = parsed["pixel_width"].as_u64().unwrap();
         let scale = parsed["scale"].as_f64().unwrap();
         assert_eq!(parsed["point_width"], 900);
-        assert!(send_w <= 1600);
+        assert!(send_w <= 1280);
         assert!((send_w as f64 / scale - 900.0).abs() < 0.5);
-        assert!(parsed["text"]
-            .as_str()
-            .unwrap()
-            .contains(&format!("Image pixels: {send_w}x")));
+        assert!(parsed.get("image").is_none());
+        let body = parsed["text"].as_str().unwrap();
+        assert!(!body.contains("Screenshot file:"));
+        assert!(body.contains(&format!("Image pixels: {send_w}x")));
     }
 
     #[test]

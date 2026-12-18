@@ -180,9 +180,9 @@ pub use remote::{
     RemoteProjectEntry, RemoteRuntimeDoctorResult, SshBackend, SshTarget, LINK_DAEMON_PORT,
 };
 pub use send_image::{
-    align_screen_shot_for_send, click_scale_for_send, encode_image, is_sendable_image,
-    load_for_send, sniff_media_type, write_shrunk, EncodedImage, MAX_IMAGE_BYTES,
-    SENDABLE_IMAGE_EXTS,
+    align_screen_shot_for_send, click_scale_for_send, encode_image, encode_screen_image,
+    is_sendable_image, load_for_send, sniff_media_type, write_shrunk, EncodedImage,
+    MAX_IMAGE_BYTES, SENDABLE_IMAGE_EXTS,
 };
 // Repair vocabulary that lives in core; the playbooks and execution loop
 // moved to `agent-doctor-repair` (see its facade for those symbols).

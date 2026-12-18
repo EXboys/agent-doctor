@@ -38,7 +38,8 @@ use serde_json::{json, Value};
 use agent_doctor_core::mask::SecretVault;
 use agent_doctor_core::repair_types::{LlmConfig, RepairToolKind};
 use agent_doctor_core::send_image::{
-    align_screen_shot_for_send, click_scale_for_send, encode_image, EncodedImage,
+    align_screen_shot_for_send, click_scale_for_send, encode_image, encode_screen_image,
+    EncodedImage,
 };
 use agent_doctor_core::usage::TokenUsage;
 use agent_doctor_mcp::{LazyBrowser, SharedBrowser, DEFAULT_BROWSER_MCP_PORT};
@@ -1100,7 +1101,7 @@ fn prepare_screen_image(tool_output: &str) -> Option<PendingScreenImage> {
         return None;
     }
     let path = path.to_string();
-    let encoded = encode_image(std::path::Path::new(&path));
+    let encoded = encode_screen_image(std::path::Path::new(&path));
     Some(PendingScreenImage {
         path,
         point_width: parsed.get("point_width").and_then(json_number),

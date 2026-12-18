@@ -20,6 +20,12 @@ const JPEG_QUALITY: u8 = 85;
 /// Already this small and within the edge: leave the file alone.
 const SKIP_SHRINK_BYTES: usize = 400 * 1024;
 
+/// Tighter budget for `screen_snapshot` frames so repeated screenshots do not
+/// inflate multi-turn model latency.
+const MAX_SCREEN_EDGE: u32 = 1280;
+const SCREEN_JPEG_QUALITY: u8 = 72;
+const SKIP_SCREEN_SHRINK_BYTES: usize = 120 * 1024;
+
 #[derive(Debug, Clone)]
 pub struct EncodedImage {
     pub media_type: &'static str,
@@ -138,7 +144,30 @@ pub fn sniff_media_type(bytes: &[u8]) -> Option<&'static str> {
 
 /// Read, shrink, and base64-encode a picture for an inline model request.
 pub fn encode_image(path: &Path) -> Option<EncodedImage> {
-    let (bytes, media_type, width, height) = load_for_send(path)?;
+    encode_image_with(path, MAX_SEND_EDGE, JPEG_QUALITY, SKIP_SHRINK_BYTES, false)
+}
+
+/// Read, shrink, and base64-encode a computer screenshot with a tighter size
+/// budget (`1280px`, JPEG quality `72`, opaque JPEG instead of RGBA PNG).
+pub fn encode_screen_image(path: &Path) -> Option<EncodedImage> {
+    encode_image_with(
+        path,
+        MAX_SCREEN_EDGE,
+        SCREEN_JPEG_QUALITY,
+        SKIP_SCREEN_SHRINK_BYTES,
+        true,
+    )
+}
+
+fn encode_image_with(
+    path: &Path,
+    max_edge: u32,
+    jpeg_quality: u8,
+    skip_bytes: usize,
+    force_jpeg: bool,
+) -> Option<EncodedImage> {
+    let (bytes, media_type, width, height) =
+        load_for_send_with(path, max_edge, jpeg_quality, skip_bytes, force_jpeg)?;
     Some(EncodedImage {
         media_type,
         base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
@@ -150,12 +179,29 @@ pub fn encode_image(path: &Path) -> Option<EncodedImage> {
 /// Read and shrink a picture. Returns bytes ready to put on the wire plus
 /// the pixel size of those bytes.
 pub fn load_for_send(path: &Path) -> Option<(Vec<u8>, &'static str, u32, u32)> {
+    load_for_send_with(path, MAX_SEND_EDGE, JPEG_QUALITY, SKIP_SHRINK_BYTES, false)
+}
+
+fn load_for_send_with(
+    path: &Path,
+    max_edge: u32,
+    jpeg_quality: u8,
+    skip_bytes: usize,
+    force_jpeg: bool,
+) -> Option<(Vec<u8>, &'static str, u32, u32)> {
     if !is_sendable_image(path) {
         return None;
     }
     let bytes = std::fs::read(path).ok()?;
     let media = sniff_media_type(&bytes)?;
-    Some(shrink_bytes(&bytes, media))
+    Some(shrink_bytes(
+        &bytes,
+        media,
+        max_edge,
+        jpeg_quality,
+        skip_bytes,
+        force_jpeg,
+    ))
 }
 
 /// Shrink to a temp file when the bytes change. Caller keeps the temp file alive.
@@ -187,8 +233,15 @@ fn image_size(bytes: &[u8]) -> (u32, u32) {
         .unwrap_or((0, 0))
 }
 
-fn shrink_bytes(bytes: &[u8], media: &'static str) -> (Vec<u8>, &'static str, u32, u32) {
-    match try_shrink(bytes, media) {
+fn shrink_bytes(
+    bytes: &[u8],
+    media: &'static str,
+    max_edge: u32,
+    jpeg_quality: u8,
+    skip_bytes: usize,
+    force_jpeg: bool,
+) -> (Vec<u8>, &'static str, u32, u32) {
+    match try_shrink(bytes, media, max_edge, jpeg_quality, skip_bytes, force_jpeg) {
         Some(out) => out,
         None => {
             let (w, h) = image_size(bytes);
@@ -197,36 +250,33 @@ fn shrink_bytes(bytes: &[u8], media: &'static str) -> (Vec<u8>, &'static str, u3
     }
 }
 
-fn try_shrink(bytes: &[u8], media: &'static str) -> Option<(Vec<u8>, &'static str, u32, u32)> {
+fn try_shrink(
+    bytes: &[u8],
+    media: &'static str,
+    max_edge: u32,
+    jpeg_quality: u8,
+    skip_bytes: usize,
+    force_jpeg: bool,
+) -> Option<(Vec<u8>, &'static str, u32, u32)> {
     // Animated GIF: leave it. Re-encoding drops frames and often grows the file.
     if media == "image/gif" {
         return None;
     }
-    if bytes.len() <= SKIP_SHRINK_BYTES {
-        if let Ok(img) = image::load_from_memory(bytes) {
-            if img.width() <= MAX_SEND_EDGE && img.height() <= MAX_SEND_EDGE {
-                return None;
-            }
-        } else {
-            return None;
-        }
-    }
     let img = image::load_from_memory(bytes).ok()?;
     let (orig_w, orig_h) = (img.width(), img.height());
-    let resized = if orig_w > MAX_SEND_EDGE || orig_h > MAX_SEND_EDGE {
-        img.resize(
-            MAX_SEND_EDGE,
-            MAX_SEND_EDGE,
-            image::imageops::FilterType::Triangle,
-        )
+    if bytes.len() <= skip_bytes && orig_w <= max_edge && orig_h <= max_edge {
+        return None;
+    }
+    let resized = if orig_w > max_edge || orig_h > max_edge {
+        img.resize(max_edge, max_edge, image::imageops::FilterType::Triangle)
     } else {
         img
     };
-    let keep_png = media == "image/png" && resized.color().has_alpha();
+    let keep_png = !force_jpeg && media == "image/png" && resized.color().has_alpha();
     let out = if keep_png {
         encode_png(&resized)?
     } else {
-        encode_jpeg(&resized.to_rgb8())?
+        encode_jpeg(&resized.to_rgb8(), jpeg_quality)?
     };
     let out_media = if keep_png { "image/png" } else { "image/jpeg" };
     if out.len() >= bytes.len() && resized.width() == orig_w && resized.height() == orig_h {
@@ -242,9 +292,9 @@ fn encode_png(img: &image::DynamicImage) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn encode_jpeg(rgb: &image::RgbImage) -> Option<Vec<u8>> {
+fn encode_jpeg(rgb: &image::RgbImage, quality: u8) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY);
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality);
     encoder
         .encode(
             rgb.as_raw(),
