@@ -1,0 +1,240 @@
+/* ---- 3-stage schedule flow: Waiting for you / Running & scheduled / Recent results ---- */
+
+.chat-schedule-flow-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chat-schedule-flow-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 550;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.chat-schedule-flow-pill:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--panel-soft);
+}
+
+.chat-schedule-flow-pill:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.chat-schedule-flow-pill.is-attention {
+  border-color: color-mix(in srgb, #d97706 48%, var(--line));
+  background: rgba(217, 119, 6, 0.08);
+}
+
+.chat-schedule-flow-pill.is-live {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+  background: var(--accent-soft);
+}
+
+.chat-schedule-flow-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.chat-schedule-flow-dot.is-pending {
+  background: #d97706;
+}
+
+.chat-schedule-flow-dot.is-scheduled {
+  background: #6366f1;
+}
+
+.chat-schedule-flow-dot.is-active {
+  background: var(--accent);
+}
+
+.chat-schedules-running.has-running .chat-schedule-flow-dot.is-active {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.chat-schedule-flow-dot.is-done {
+  background: #16a34a;
+}
+
+.chat-schedule-flow-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.chat-schedule-flow-pill.is-attention .chat-schedule-flow-count {
+  background: rgba(217, 119, 6, 0.16);
+  color: #d97706;
+}
+
+.chat-schedule-flow-pill.is-live .chat-schedule-flow-count {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
+.chat-schedule-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chat-schedules-waiting {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chat-schedules-waiting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, #d97706 42%, var(--line));
+  border-radius: 12px;
+  background: rgba(217, 119, 6, 0.06);
+  cursor: pointer;
+}
+
+.chat-schedules-waiting-row.is-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.chat-schedules-waiting-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.chat-schedules-waiting-copy strong {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.chat-schedules-waiting-copy span {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.chat-schedules-row.is-running {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.chat-schedules-status.is-running {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chat-schedules-done {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chat-schedules-done-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.chat-schedules-done-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chat-schedules-done-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+
+.chat-schedules-done-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.chat-schedules-done-time {
+  font-size: 0.72rem;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chat-schedules-desc {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--text);
+  opacity: 0.86;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.chat-schedules-done-summary {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--text);
+  opacity: 0.86;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.chat-schedules-done-meta {
+  font-size: 0.72rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.chat-schedules-done-empty {
+  margin: 0;
+  padding: 14px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 12px;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+

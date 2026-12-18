@@ -1,0 +1,233 @@
+/* Schedule Agent Icon Chips & Badges */
+.chat-schedules-runtime-field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chat-schedules-runtime-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chat-schedules-runtime-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.chat-schedules-runtime-chip:hover {
+  background: var(--fill);
+  border-color: var(--line-strong);
+}
+
+.chat-schedules-runtime-chip.is-on {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.chat-schedules-agent-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.chat-schedules-agent-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.chat-schedules-agent-icon .agent-brand-img {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+/* Form mode segmented toggle ("按时间重复" | "现在做一次") */
+.chat-schedules-form-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.chat-schedules-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-soft);
+}
+
+.chat-schedules-mode-btn {
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 10px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.chat-schedules-mode-btn.is-on {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+
+/* Lightweight Project / Agent filter dropdowns with brand icons */
+.chat-schedule-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: -4px;
+}
+
+.chat-schedule-filter-dropdown {
+  position: relative;
+}
+
+.chat-schedule-filter-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.chat-schedule-filter-trigger:hover {
+  background: var(--fill);
+  border-color: var(--line-strong);
+}
+
+.chat-schedule-filter-trigger.is-active,
+.chat-schedule-filter-trigger[aria-expanded="true"] {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.chat-schedule-filter-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+}
+
+.chat-schedule-filter-trigger.is-active .chat-schedule-filter-icon {
+  color: var(--text);
+}
+
+.chat-schedule-filter-chevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  transition: transform 0.14s ease;
+}
+
+.chat-schedule-filter-trigger[aria-expanded="true"] .chat-schedule-filter-chevron {
+  transform: rotate(180deg);
+}
+
+.chat-schedule-filter-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 30;
+  min-width: 176px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.chat-schedule-filter-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.78rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-schedule-filter-option:hover {
+  background: var(--fill);
+}
+
+.chat-schedule-filter-option.is-selected {
+  background: var(--accent-soft);
+  font-weight: 550;
+}
+
+.chat-schedule-filter-option-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.chat-schedule-filter-check {
+  font-size: 0.76rem;
+  color: var(--accent);
+}
+
+.chat-schedule-filter-clear {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.74rem;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.chat-schedule-filter-clear:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+

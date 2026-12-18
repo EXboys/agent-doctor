@@ -1,0 +1,501 @@
+/* ---- 今日计划：确认只在计划任务页，侧栏只留一处提示 ---- */
+
+.chat-schedule-lead {
+  margin: -4px 0 2px;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.chat-schedule-hint {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+}
+
+html[data-theme="dark"] .chat-schedule-hint {
+  color: #0c0c0c;
+}
+
+.chat-schedule-hint[data-kind="text"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.chat-schedule-hint[hidden] {
+  display: none !important;
+}
+
+.chat-schedule-hint[data-kind="dot"] {
+  min-width: 8px;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  line-height: 8px;
+}
+
+.chat-schedule-hint[data-kind="busy"] {
+  min-width: 12px;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  background: transparent;
+  border: 1.8px solid color-mix(in srgb, var(--accent) 26%, transparent);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  box-sizing: border-box;
+  animation: chat-plan-hint-spin 0.85s linear infinite;
+}
+
+.chat-schedule-hint[data-kind="waiting"] {
+  min-width: 8px;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  line-height: 8px;
+  background: var(--warn, #d97706);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--warn, #d97706) 45%, transparent);
+  animation: chat-plan-hint-pulse 1.8s ease-out infinite;
+}
+
+@keyframes chat-plan-hint-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes chat-plan-hint-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--warn, #d97706) 45%, transparent);
+  }
+  70% {
+    box-shadow: 0 0 0 5px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-schedule-hint[data-kind="busy"],
+  .chat-schedule-hint[data-kind="waiting"] {
+    animation: none;
+  }
+}
+
+.chat-schedule-open.has-plan {
+  color: var(--text);
+}
+
+.chat-side-expand.has-plan {
+  width: auto;
+  padding: 0 6px 0 5px;
+  gap: 4px;
+}
+
+.chat-side-expand .chat-schedule-hint {
+  position: static;
+  margin: 0;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.chat-side-expand .chat-schedule-hint[data-kind="busy"] {
+  min-width: 12px;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+}
+
+.chat-side-expand .chat-schedule-hint[data-kind="waiting"],
+.chat-side-expand .chat-schedule-hint[data-kind="dot"] {
+  min-width: 8px;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+}
+
+#chat-schedule .chat-knowledge-inner {
+  gap: 18px;
+  max-width: none;
+  padding: 24px 28px 48px;
+  container-type: inline-size;
+  container-name: schedule-board;
+}
+
+.chat-proactive-plans {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+}
+
+.chat-proactive-plans[hidden] {
+  display: none !important;
+}
+
+.chat-proactive-plan-card {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: var(--composer-bg);
+  overflow: hidden;
+}
+
+.chat-proactive-plan-card.is-empty {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 18px;
+  border-color: var(--line);
+  flex-wrap: wrap;
+}
+
+.chat-proactive-plan-empty-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.chat-proactive-plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.chat-proactive-plan-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chat-proactive-plan-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.chat-proactive-plan-title {
+  font-size: 0.94rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.chat-proactive-plan-meta {
+  font-size: 0.76rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.chat-proactive-plan-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.chat-proactive-plan-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-proactive-plan-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 16px;
+  cursor: pointer;
+  transition: background 0.12s ease, opacity 0.12s ease;
+}
+
+.chat-proactive-plan-item + .chat-proactive-plan-item {
+  border-top: 1px solid var(--line);
+}
+
+.chat-proactive-plan-item:hover {
+  background: var(--fill);
+}
+
+.chat-proactive-plan-item:not(:has(input:checked)) .chat-proactive-plan-copy {
+  opacity: 0.5;
+}
+
+.chat-proactive-plan-check {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  border-radius: 5px;
+  border: 1.5px solid var(--line-strong);
+  background: transparent;
+  cursor: pointer;
+  position: relative;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.chat-proactive-plan-check:checked {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.chat-proactive-plan-check:checked::after {
+  content: "";
+  position: absolute;
+  left: 4.5px;
+  top: 1.5px;
+  width: 4px;
+  height: 8px;
+  border: solid #fff;
+  border-width: 0 1.8px 1.8px 0;
+  transform: rotate(45deg);
+}
+
+html[data-theme="dark"] .chat-proactive-plan-check:checked::after {
+  border-color: #0c0c0c;
+}
+
+.chat-proactive-plan-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.chat-proactive-plan-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.chat-proactive-plan-item-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chat-proactive-plan-item-title {
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text);
+}
+
+.chat-proactive-plan-more {
+  flex: none;
+  font-size: 0.74rem;
+  line-height: 1.3;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.chat-proactive-plan-item:hover .chat-proactive-plan-more,
+.chat-proactive-plan-item.is-selected .chat-proactive-plan-more {
+  color: var(--accent);
+}
+
+.chat-proactive-plan-perm {
+  flex: none;
+  font-size: 0.7rem;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.chat-proactive-plan-perm.is-write_with_backup {
+  background: rgba(217, 119, 6, 0.14);
+  color: #e0a23a;
+}
+
+.chat-proactive-plan-reason {
+  font-size: 0.8rem;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.chat-proactive-plan-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--panel-soft);
+  flex-wrap: wrap;
+}
+
+.chat-proactive-plan-safety {
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.chat-proactive-plan-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#chat-schedule .chat-schedule-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+@media (min-width: 560px) {
+  #chat-schedule .chat-schedule-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 960px) {
+  #chat-schedule .chat-schedule-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.chat-schedules-scenes {
+  margin-top: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.chat-schedules-scenes-head {
+  width: 100%;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  margin: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.chat-schedules-scenes-head:hover {
+  background: var(--fill);
+}
+
+.chat-schedules-scenes-copy {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.chat-schedules-scenes-copy .chat-schedules-note {
+  margin: 0;
+}
+
+.chat-schedules-scenes-toggle-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.chat-schedules-scenes-head[aria-expanded="true"] .chat-autonomy-chevron {
+  transform: rotate(180deg);
+}
+
+.chat-schedules-scenes.is-collapsed .chat-schedules-scenes-head {
+  margin-bottom: 0;
+}
+
+#chat-schedule .chat-schedule-card {
+  gap: 5px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  background: var(--panel);
+  min-width: 0;
+}
+
+#chat-schedule .chat-schedule-card.is-custom {
+  border-style: dashed;
+  background: transparent;
+}
+
+#chat-schedule .chat-schedule-card-when {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+#chat-schedule .chat-schedule-card-when em {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-style: normal;
+  font-size: 0.66rem;
+  font-weight: 650;
+}
+
+#chat-schedule .chat-schedule-card-when em.is-added {
+  background: var(--fill);
+  color: var(--muted);
+}
+
+#chat-schedule .chat-schedule-card.is-plan {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+#chat-schedule .chat-schedule-card:hover {
+  border-color: var(--line-strong);
+  background: var(--panel-soft);
+}
+
+.chat-schedules-empty {
+  padding: 16px 16px;
+  border-radius: 14px;
+  background: var(--composer-bg);
+}
+
+.chat-schedules-manage {
+  gap: 10px;
+}
+
