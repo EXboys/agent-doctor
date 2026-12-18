@@ -1400,6 +1400,30 @@ export function computerStopRuns(): Promise<number> {
   return invoke("computer_stop_runs");
 }
 
+export type VoicePttPhase = "idle" | "listening" | "sent" | "stopped" | "cancelled" | "error";
+
+export type VoicePttState = {
+  phase: VoicePttPhase;
+  text: string;
+  error: string;
+};
+
+export function voicePttToggle(): Promise<void> {
+  return invoke("voice_ptt_toggle");
+}
+
+export function voicePttCancel(): Promise<void> {
+  return invoke("voice_ptt_cancel");
+}
+
+export function voicePttSetRoute(route: "local" | "cloud"): Promise<void> {
+  return invoke("voice_ptt_set_route", { route });
+}
+
+export function voicePttState(): Promise<VoicePttState> {
+  return invoke("voice_ptt_state");
+}
+
 export function computerGetPrivacy(): Promise<ComputerPrivacy> {
   return invoke("computer_get_privacy");
 }

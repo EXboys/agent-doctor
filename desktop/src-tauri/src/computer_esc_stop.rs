@@ -815,6 +815,11 @@ pub fn spawn(app: AppHandle) {
         .ok();
 }
 
+/// Whether a computer-use run is currently armed for Esc/takeover & HUD.
+pub fn is_armed() -> bool {
+    control().is_armed()
+}
+
 /// Whether the user just triggered double-Esc stop or move-to-take-over.
 pub fn is_stopped() -> bool {
     STOPPED.load(Ordering::SeqCst)
@@ -1050,7 +1055,7 @@ fn watch_loop() {
                 takeover_detector.suppress_until(until);
             }
             let esc_down = escape_key_down();
-            if esc_detector.observe(esc_down, now) {
+            if !crate::voice_ptt::is_active() && esc_detector.observe(esc_down, now) {
                 trigger_stop(StopReason::DoubleEsc);
                 ctrl.set_armed(false);
                 break;
@@ -1165,7 +1170,7 @@ fn escape_key_down() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn current_cursor_pos() -> Option<(f64, f64)> {
+pub(crate) fn current_cursor_pos() -> Option<(f64, f64)> {
     #[repr(C)]
     struct CGPoint {
         x: f64,
@@ -1219,7 +1224,7 @@ fn escape_key_down() -> bool {
 }
 
 #[cfg(windows)]
-fn current_cursor_pos() -> Option<(f64, f64)> {
+pub(crate) fn current_cursor_pos() -> Option<(f64, f64)> {
     #[repr(C)]
     struct Point {
         x: i32,
@@ -1265,7 +1270,7 @@ fn escape_key_down() -> bool {
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
-fn current_cursor_pos() -> Option<(f64, f64)> {
+pub(crate) fn current_cursor_pos() -> Option<(f64, f64)> {
     None
 }
 

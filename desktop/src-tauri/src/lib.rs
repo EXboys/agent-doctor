@@ -42,6 +42,7 @@ mod speech;
 mod state;
 mod teamups_login;
 mod tray;
+mod voice_ptt;
 mod windows;
 
 pub(crate) use tray::{rebuild_tray_menu, remember_tray_health, update_tray_tooltip};
@@ -1053,6 +1054,7 @@ pub fn run() {
                 reveal_accessibility_settings: || {},
             });
             computer_esc_stop::spawn(app.handle().clone());
+            voice_ptt::spawn(app.handle().clone());
             let _ = commands::refresh_readiness_file();
             app.manage(DeepDiagnoseState::default());
             app.manage(IslandHost::default());
@@ -1325,6 +1327,10 @@ pub fn run() {
             computer_set_mode,
             computer_live_state,
             computer_stop_runs,
+            voice_ptt_toggle,
+            voice_ptt_cancel,
+            voice_ptt_set_route,
+            voice_ptt_state,
             computer_get_privacy,
             computer_set_privacy,
             computer_get_app_notes,

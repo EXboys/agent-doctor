@@ -63,6 +63,26 @@ pub fn computer_stop_runs() -> usize {
 }
 
 #[tauri::command]
+pub fn voice_ptt_toggle() {
+    crate::voice_ptt::toggle();
+}
+
+#[tauri::command]
+pub fn voice_ptt_cancel() {
+    crate::voice_ptt::cancel();
+}
+
+#[tauri::command]
+pub fn voice_ptt_set_route(route: String) {
+    crate::voice_ptt::set_route(&route);
+}
+
+#[tauri::command]
+pub fn voice_ptt_state() -> serde_json::Value {
+    crate::voice_ptt::current_state()
+}
+
+#[tauri::command]
 pub fn computer_get_privacy() -> ComputerPrivacy {
     load_computer_privacy()
 }

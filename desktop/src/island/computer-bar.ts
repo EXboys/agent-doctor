@@ -1,13 +1,20 @@
 import { emit, listen } from "@tauri-apps/api/event";
+import { activeVoiceRoute } from "../chat/voice/route";
 import { t, type MessageKey } from "../i18n";
 import {
   computerGetMode,
   computerLiveState,
   computerSetMode,
   computerStopRuns,
+  voicePttCancel,
+  voicePttSetRoute,
+  voicePttState,
+  voicePttToggle,
   type ComputerMode,
   type ComputerPhase,
   type ComputerStep,
+  type VoicePttPhase,
+  type VoicePttState,
 } from "../ipc";
 
 const MODES: readonly {
@@ -38,9 +45,43 @@ let lingerTimer: number | null = null;
 let timerId: number | null = null;
 let bound = false;
 let resizeCallback: (() => void) | null = null;
+let voiceState: VoicePttState = { phase: "idle", text: "", error: "" };
 
 const barEl = () => document.querySelector<HTMLElement>("#island-computer-bar");
 const tagEl = () => document.querySelector<HTMLElement>("#island-computer-tag");
+
+const PTT_SHORTCUT =
+  typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent || "")
+    ? "⌃Space"
+    : "Ctrl+Space";
+
+function isValidVoicePhase(raw: unknown): raw is VoicePttPhase {
+  return (
+    raw === "idle" ||
+    raw === "listening" ||
+    raw === "sent" ||
+    raw === "stopped" ||
+    raw === "cancelled" ||
+    raw === "error"
+  );
+}
+
+function applyVoiceState(raw: unknown): void {
+  if (!raw || typeof raw !== "object") return;
+  const payload = raw as { phase?: unknown; text?: unknown; error?: unknown };
+  const nextPhase = isValidVoicePhase(payload.phase) ? payload.phase : "idle";
+  const nextText = typeof payload.text === "string" ? payload.text : "";
+  const nextError = typeof payload.error === "string" ? payload.error : "";
+  if (
+    voiceState.phase === nextPhase &&
+    voiceState.text === nextText &&
+    voiceState.error === nextError
+  ) {
+    return;
+  }
+  voiceState = { phase: nextPhase, text: nextText, error: nextError };
+  refreshIslandComputerBar();
+}
 
 function isValidMode(raw: unknown): raw is ComputerMode {
   return raw === "drive" || raw === "background" || raw === "guide" || raw === "dry-run";
@@ -62,8 +103,10 @@ function modeEntry(mode: ComputerMode) {
   return MODES.find((item) => item.id === mode) ?? MODES[MODES.length - 1]!;
 }
 
-function phaseLabel(current: ComputerPhase): string {
+function phaseLabel(current: ComputerPhase | "listening"): string {
   switch (current) {
+    case "listening":
+      return t("island.computerPhaseListening");
     case "thinking":
       return t("island.computerPhaseThinking");
     case "looking":
@@ -192,6 +235,102 @@ function createGearIcon(): SVGElement {
   return svg;
 }
 
+function createMicIcon(): SVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 20 20");
+  svg.setAttribute("width", "13");
+  svg.setAttribute("height", "13");
+  svg.setAttribute("aria-hidden", "true");
+
+  const capsule = document.createElementNS(ns, "rect");
+  capsule.setAttribute("x", "7");
+  capsule.setAttribute("y", "2.5");
+  capsule.setAttribute("width", "6");
+  capsule.setAttribute("height", "9.5");
+  capsule.setAttribute("rx", "3");
+  capsule.setAttribute("fill", "currentColor");
+
+  const arc = document.createElementNS(ns, "path");
+  arc.setAttribute("d", "M4.5 9.8a5.5 5.5 0 0 0 11 0M10 15.3V17.5M7.4 17.5h5.2");
+  arc.setAttribute("fill", "none");
+  arc.setAttribute("stroke", "currentColor");
+  arc.setAttribute("stroke-width", "1.6");
+  arc.setAttribute("stroke-linecap", "round");
+
+  svg.append(capsule, arc);
+  return svg;
+}
+
+function renderVoiceStrip(): HTMLElement {
+  const listening = voiceState.phase === "listening";
+  const row = document.createElement("div");
+  row.className = "island-computer-voice";
+  row.dataset.phase = voiceState.phase;
+  row.addEventListener("click", (event) => {
+    event.stopPropagation();
+    void voicePttToggle().catch(() => {});
+  });
+
+  const mic = document.createElement("button");
+  mic.type = "button";
+  mic.className = "island-computer-voice-mic";
+  mic.classList.toggle("is-listening", listening);
+  const micAria = listening ? t("island.voiceStopAria") : t("island.voiceStartAria");
+  mic.title = micAria;
+  mic.setAttribute("aria-label", micAria);
+  mic.setAttribute("aria-pressed", listening ? "true" : "false");
+  mic.append(createMicIcon());
+  mic.addEventListener("click", (event) => {
+    event.stopPropagation();
+    void voicePttToggle().catch(() => {});
+  });
+
+  const text = document.createElement("span");
+  text.className = "island-computer-voice-text";
+  const trimmed = voiceState.text.trim();
+  if (listening) {
+    text.textContent = trimmed || t("island.voiceListening");
+    text.classList.toggle("is-placeholder", !trimmed);
+  } else if (voiceState.phase === "sent") {
+    text.textContent = `${t("island.voiceSent")}${trimmed}`;
+  } else if (voiceState.phase === "stopped") {
+    text.textContent = t("island.voiceStopped");
+  } else if (voiceState.phase === "cancelled") {
+    text.textContent = t("island.voiceCancelled");
+  } else if (voiceState.phase === "error") {
+    text.textContent = voiceState.error.trim() || t("island.voiceCancelled");
+  } else {
+    text.textContent = t("island.voicePlaceholder");
+    text.classList.add("is-placeholder");
+  }
+  if (text.textContent) text.title = text.textContent;
+
+  row.append(mic, text);
+
+  if (listening) {
+    const cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "island-computer-voice-cancel";
+    cancel.textContent = "Esc";
+    const cancelAria = t("island.voiceCancelAria");
+    cancel.title = cancelAria;
+    cancel.setAttribute("aria-label", cancelAria);
+    cancel.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void voicePttCancel().catch(() => {});
+    });
+    row.append(cancel);
+  } else {
+    const kbd = document.createElement("kbd");
+    kbd.className = "island-computer-voice-kbd";
+    kbd.textContent = PTT_SHORTCUT;
+    row.append(kbd);
+  }
+
+  return row;
+}
+
 function appendHintWithEsc(parent: HTMLElement, text: string): void {
   const parts = text.split("Esc");
   parts.forEach((part, idx) => {
@@ -208,6 +347,18 @@ function appendHintWithEsc(parent: HTMLElement, text: string): void {
 function renderTag(): void {
   const tag = tagEl();
   if (!tag) return;
+  if (voiceState.phase === "listening") {
+    tag.hidden = false;
+    tag.classList.add("is-armed");
+    tag.dataset.phase = "listening";
+    const dot = document.createElement("span");
+    dot.className = "island-computer-tag-dot";
+    dot.setAttribute("aria-hidden", "true");
+    const label = document.createElement("span");
+    label.textContent = t("island.computerPhaseListening");
+    tag.replaceChildren(dot, label);
+    return;
+  }
   if (armed) {
     tag.hidden = false;
     tag.classList.add("is-armed");
@@ -398,9 +549,18 @@ function renderNowCard(): HTMLElement | null {
 function renderBar(): void {
   const bar = barEl();
   if (!bar) return;
+  const listening = voiceState.phase === "listening";
+  const displayPhase: ComputerPhase | "listening" = listening
+    ? "listening"
+    : armed
+      ? phase
+      : lingerDismissed
+        ? "idle"
+        : phase;
   bar.hidden = false;
   bar.classList.toggle("is-armed", armed);
-  bar.dataset.phase = armed ? phase : lingerDismissed ? "idle" : phase;
+  bar.classList.toggle("is-voice-listening", listening);
+  bar.dataset.phase = displayPhase;
 
   // Header: Drop mark + title | live phase badge + settings gear
   const header = document.createElement("div");
@@ -419,12 +579,12 @@ function renderBar(): void {
 
   const status = document.createElement("span");
   status.className = "island-computer-status";
-  status.dataset.phase = armed ? phase : lingerDismissed ? "idle" : phase;
+  status.dataset.phase = displayPhase;
   const sDot = document.createElement("span");
   sDot.className = "island-computer-status-dot";
   sDot.setAttribute("aria-hidden", "true");
   const sText = document.createElement("span");
-  sText.textContent = phaseLabel(armed ? phase : lingerDismissed ? "idle" : phase);
+  sText.textContent = phaseLabel(displayPhase);
   status.append(sDot, sText);
 
   const gear = document.createElement("button");
@@ -486,12 +646,12 @@ function renderBar(): void {
     group.append(btn);
   }
 
-  // One-line mode hint underneath (just like Freefall)
+  // One-line mode hint underneath
   const desc = document.createElement("p");
   desc.className = "island-computer-desc";
   desc.textContent = t(modeEntry(currentMode).hintKey);
 
-  const nodes: HTMLElement[] = [header, group, desc];
+  const nodes: HTMLElement[] = [header, renderVoiceStrip(), group, desc];
 
   if (modeNotice) {
     const notice = document.createElement("p");
@@ -544,6 +704,14 @@ export function bindIslandComputerBar(options?: { onResize?: () => void }): void
   if (bar && typeof ResizeObserver !== "undefined") {
     new ResizeObserver(() => resizeCallback?.()).observe(bar);
   }
+
+  void activeVoiceRoute()
+    .then((route) => voicePttSetRoute(route))
+    .catch(() => {});
+
+  void voicePttState()
+    .then((state) => applyVoiceState(state))
+    .catch(() => {});
 
   void computerLiveState()
     .then((state) => {
@@ -619,6 +787,10 @@ export function bindIslandComputerBar(options?: { onResize?: () => void }): void
       upsertStep(step);
       lingerDismissed = false;
       refreshIslandComputerBar();
+    }).catch(() => {});
+
+    void listen<VoicePttState>("voice-ptt-state", (event) => {
+      applyVoiceState(event.payload);
     }).catch(() => {});
   } catch {
     // Non-Tauri environments have no active event runtime.

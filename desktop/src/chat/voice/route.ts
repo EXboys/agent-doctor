@@ -1,4 +1,4 @@
-import { teamupsAccountStatus, voiceCloudReady } from "../../ipc";
+import { teamupsAccountStatus, voiceCloudReady, voicePttSetRoute } from "../../ipc";
 
 const KEY = "agent-doctor-voice-route";
 
@@ -19,6 +19,7 @@ export function writeVoiceRoute(route: VoiceRoute): void {
   } catch {
     /* ignore */
   }
+  void voicePttSetRoute(route).catch(() => {});
 }
 
 /** The route for this listen or reply. A signed-out cloud choice falls back to this computer. */
