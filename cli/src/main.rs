@@ -100,7 +100,7 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Show or switch exclusive LLM mode (personal provider vs Evotown team)
+    /// Show or switch exclusive LLM mode (personal provider vs team)
     Mode {
         #[command(subcommand)]
         action: ModeAction,
@@ -110,7 +110,7 @@ enum Commands {
         #[command(subcommand)]
         action: McpAction,
     },
-    /// Pull skills from the configured source (default TeamUps; optional Evotown/custom)
+    /// Pull skills from the configured source (default TeamUps; optional custom)
     Sync {
         /// Show planned actions without downloading
         #[arg(long)]
@@ -121,63 +121,15 @@ enum Commands {
         /// Runtime target for manifest (default from settings or openclaw)
         #[arg(long)]
         runtime: Option<String>,
-        /// Pack slug (TeamUps) or skill bundle id (Evotown)
+        /// Pack slug (TeamUps or a custom source)
         #[arg(long)]
         bundle: Option<String>,
-        /// One-shot source override: teamups | evotown | custom | local
+        /// One-shot source override: teamups | custom | local
         #[arg(long)]
         source: Option<String>,
         /// Emit JSON
         #[arg(long)]
         json: bool,
-    },
-    /// Stay connected to Evotown over WebSocket (presence + inventory)
-    Connect {
-        /// Seconds between inventory refreshes
-        #[arg(long, default_value_t = 60)]
-        inventory_interval: u64,
-        /// Seconds between heartbeat messages
-        #[arg(long, default_value_t = 25)]
-        heartbeat_interval: u64,
-        /// Max reconnect backoff seconds
-        #[arg(long, default_value_t = 60)]
-        max_backoff: u64,
-    },
-    /// Register this machine as an Evotown engine (writes evi_ for connect)
-    Register {
-        /// IT bootstrap ingest token (or set EVOTOWN_INGEST_TOKEN)
-        #[arg(long = "bootstrap-token")]
-        bootstrap_token: Option<String>,
-        /// Engine id (default: <runtime>-<user> or existing EVOTOWN_ENGINE_ID)
-        #[arg(long = "engine-id")]
-        engine_id: Option<String>,
-        /// Evotown engine_type (default: derived from --runtime)
-        #[arg(long = "engine-type")]
-        engine_type: Option<String>,
-        /// Preferred local runtime / engine type hint (openclaw, hermes, claude-code, …)
-        #[arg(long)]
-        runtime: Option<String>,
-        /// Display name in Evotown fleet
-        #[arg(long = "name")]
-        display_name: Option<String>,
-        /// Owner team id
-        #[arg(long = "team")]
-        owner_team: Option<String>,
-        /// Mint a new evi_ even if this engine_id already exists
-        #[arg(long)]
-        rotate: bool,
-        /// Print the issued token but do not write evotown.agent.env
-        #[arg(long = "no-save-token")]
-        no_save_token: bool,
-        /// Emit JSON
-        #[arg(long)]
-        json: bool,
-    },
-    /// Default local agent runtime for Evotown job dispatch (`EVOTOWN_RUNTIME`)
-    #[command(name = "preferred-runtime")]
-    PreferredRuntime {
-        #[command(subcommand)]
-        action: PreferredRuntimeAction,
     },
     /// Open an interactive CLI session (Claude Code deep link / system terminal)
     Open {
@@ -217,11 +169,6 @@ enum Commands {
         /// Emit final report JSON (suppresses streamed human output)
         #[arg(long)]
         json: bool,
-    },
-    /// Cache policies from control plane (not yet implemented)
-    Policy {
-        #[command(subcommand)]
-        action: PolicyAction,
     },
     /// Per-project workspace isolation (Hermes, Claude Code, Codex, OpenClaw)
     Workspace {
@@ -338,22 +285,6 @@ enum RemoteProjectAction {
 }
 
 #[derive(Subcommand)]
-enum PreferredRuntimeAction {
-    /// Show the configured preferred runtime
-    Show {
-        #[arg(long)]
-        json: bool,
-    },
-    /// Set preferred runtime (claude-code, hermes, openclaw, codex)
-    Use {
-        /// Runtime id
-        runtime: String,
-        #[arg(long)]
-        json: bool,
-    },
-}
-
-#[derive(Subcommand)]
 enum ModeAction {
     /// Show current personal/team mode and readiness
     #[command(alias = "status")]
@@ -372,7 +303,7 @@ enum ModeAction {
         #[arg(long)]
         json: bool,
     },
-    /// Wire runtimes to Evotown / company gateway
+    /// Wire runtimes to the company gateway
     Team {
         /// Also upsert Browser MCP into Codex/Claude/Hermes/OpenClaw
         #[arg(long)]
@@ -533,16 +464,6 @@ enum WorkspaceHookAction {
     },
     /// Check whether workspace hooks are installed and sourced
     Status {
-        #[arg(long)]
-        json: bool,
-    },
-}
-
-#[derive(Subcommand)]
-enum PolicyAction {
-    /// Cache enabled policies from Evotown locally
-    Pull {
-        /// Emit JSON
         #[arg(long)]
         json: bool,
     },
@@ -736,42 +657,6 @@ fn main() -> Result<()> {
             source.as_deref(),
             json,
         )?,
-        Commands::Connect {
-            inventory_interval,
-            heartbeat_interval,
-            max_backoff,
-        } => commands::connect::run(inventory_interval, heartbeat_interval, max_backoff)?,
-        Commands::Register {
-            bootstrap_token,
-            engine_id,
-            engine_type,
-            runtime,
-            display_name,
-            owner_team,
-            rotate,
-            no_save_token,
-            json,
-        } => commands::register::run(
-            agent_doctor_core::RegisterOptions {
-                bootstrap_token,
-                engine_id,
-                engine_type,
-                runtime,
-                display_name,
-                owner_team,
-                deployment_kind: None,
-                engine_version: None,
-                rotate,
-                save_token: !no_save_token,
-            },
-            json,
-        )?,
-        Commands::PreferredRuntime { action } => match action {
-            PreferredRuntimeAction::Show { json } => commands::preferred_runtime::show(json)?,
-            PreferredRuntimeAction::Use { runtime, json } => {
-                commands::preferred_runtime::use_runtime(&runtime, json)?
-            }
-        },
         Commands::Open {
             runtime,
             cwd,
@@ -802,9 +687,6 @@ fn main() -> Result<()> {
             full_auto,
             json,
         )?,
-        Commands::Policy { action } => match action {
-            PolicyAction::Pull { json } => commands::policy::pull(json)?,
-        },
         Commands::Mcp { action } => match action {
             McpAction::Computer => commands::mcp::run_computer()?,
             McpAction::Browser {

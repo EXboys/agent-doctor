@@ -34,7 +34,7 @@
   display: none;
 }
 
-.evotown-form {
+.provider-form {
   display: grid;
   gap: 8px;
 }
@@ -245,14 +245,14 @@
   margin-bottom: 8px;
 }
 
-.evotown-actions {
+.provider-actions {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
   align-items: stretch;
 }
 
-.evotown-actions > button {
+.provider-actions > button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -264,38 +264,26 @@
 }
 
 #personal-model-row[hidden],
-.evotown-actions > button[hidden],
+.provider-actions > button[hidden],
 .provider-picker-group[hidden] {
   display: none !important;
 }
 
-.evotown-connected-line {
+.provider-connected-line {
   margin: 0 0 4px;
   font-size: 0.74rem;
   color: var(--text-muted);
 }
 
-.evotown-connected-line strong {
+.provider-connected-line strong {
   color: var(--text);
   font-weight: 700;
 }
 
-.evotown-connected-meta {
+.provider-connected-meta {
   margin: 0 0 8px;
   font-size: 0.68rem;
   color: var(--text-soft);
-}
-
-.evotown-section.is-connected #evotown-form .field-row {
-  display: none;
-}
-
-.evotown-section.is-connected #evotown-connect {
-  display: none;
-}
-
-.evotown-section.is-connected #evotown-resync {
-  display: inline-flex;
 }
 
 .provider-kind-tabs {
@@ -489,14 +477,6 @@
 .subscription-kind[aria-pressed="true"]::before {
   content: "✓";
   font-weight: 700;
-}
-
-.evotown-engine {
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
-  display: grid;
-  gap: 8px;
 }
 
 .section-label-compact {

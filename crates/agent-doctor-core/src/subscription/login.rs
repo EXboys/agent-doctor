@@ -14,9 +14,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
 
-use super::subscription_pool::{
-    remember_reported_subscription_in, ReportedSubscription, SubscriptionPoolRow,
-};
+use super::pool::{remember_reported_subscription_in, ReportedSubscription, SubscriptionPoolRow};
 use crate::adapters::util::{discover_binary, home_join};
 use crate::edition::{product_edition, ProductEdition};
 use crate::store::open_settings_store;
@@ -37,7 +35,7 @@ pub fn start_subscription_login(runtime: &str, name: &str) -> Result<Subscriptio
         bail!("先写一个名字，用来认出这个号。");
     }
     let store = open_settings_store()?;
-    if let Some(existing) = super::subscription_pool::load_reported_subscriptions_from(&store)?
+    if let Some(existing) = super::pool::load_reported_subscriptions_from(&store)?
         .into_iter()
         .find(|item| item.name == name)
     {
@@ -129,7 +127,7 @@ pub fn start_subscription_login(runtime: &str, name: &str) -> Result<Subscriptio
         runtime: runtime.to_string(),
         quota_known: false,
     };
-    if let Some(existing) = super::subscription_pool::load_reported_subscriptions_from(&store)?
+    if let Some(existing) = super::pool::load_reported_subscriptions_from(&store)?
         .into_iter()
         .find(|item| item.name == name)
     {
@@ -150,13 +148,13 @@ pub fn start_subscription_login(runtime: &str, name: &str) -> Result<Subscriptio
         account.quota_known = existing.quota_known;
     }
     remember_reported_subscription_in(&store, account)?;
-    super::subscription_pool::list_subscription_pool_from(&store)
+    super::pool::list_subscription_pool_from(&store)
         .into_iter()
         .find(|row| row.name == name)
         .ok_or_else(|| anyhow::anyhow!("这次没记下这个号。"))
 }
 
-fn account_dir(runtime: &str, name: &str) -> Result<PathBuf> {
+pub(crate) fn account_dir(runtime: &str, name: &str) -> Result<PathBuf> {
     if name.contains('/') || name.contains('\\') || name.contains("..") {
         bail!("这个名字不能用来建目录。");
     }

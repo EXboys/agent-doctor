@@ -31,7 +31,7 @@ Chat failures are diagnosed with [chat-experience.md](zh-CN/chat-experience.md).
 |--|--|
 | **Package** | `AGENT_DOCTOR_EDITION=personal` (default) |
 | **Entry** | TeamUps / consumer desktop + CLI |
-| **Wiring** | Personal provider only (no Evotown / team tab) |
+| **Wiring** | Personal provider only (no team subscription pool) |
 | **Value** | When agents break: diagnose, repair, keep projects isolated |
 | **Built-in service** | “Official” membership may show the remaining included tokens and expiry date needed to understand whether the service is available |
 | **Do not** | Become a multi-provider proxy marketplace, a general-purpose usage analytics dashboard, or offer local model deployment |
@@ -44,12 +44,12 @@ Personal provider means: wire an endpoint + key + model, verify, write runtime c
 |--|--|
 | **Package** | `AGENT_DOCTOR_EDITION=team` |
 | **Entry** | Enterprise-customized desktop + CLI |
-| **Wiring** | Evotown / company gateway only (no personal provider UI) |
-| **Value** | Compliance, baseline, sync, dispatch, audit |
-| **Increments** | `setup` / `sync` / `policy` / `connect` + audit/compliance export; local model deployment (computers on the same network run a model together) |
-| **Do not** | Depend on personal proxy ecosystems for team compliance |
+| **Wiring** | The same model services as personal, plus the subscription pool |
+| **Value** | Named subscription accounts on this computer, and local models shared on the same network |
+| **Increments** | Subscription pool (Claude / Codex / Gemini keys); local model deployment |
+| **Do not** | Depend on a separate control plane, job dispatch, policy pull, or an external skill hub |
 
-Evotown is the control plane (accounts, SkillHub, policy, gateway, dispatch, audit ingest). Agent Doctor remains the on-laptop executor and repair tool. See [enterprise.md](enterprise.md).
+The team edition is not a client of another project. The subscription pool and local deployment live in this repository.
 
 ## Wiring pipeline (within an edition)
 
@@ -59,7 +59,7 @@ Team OpenClaw/Codex/Hermes default model is a routable id (not bare `default`). 
 
 | Runtime | Slots | Pointer |
 |---------|-------|---------|
-| OpenClaw | `models.providers.evotown` + `personal` | `agents.defaults.model.primary` |
+| OpenClaw | team slot + `personal` | `agents.defaults.model.primary` |
 | Codex | `model_providers.company` + `personal` | `model_provider` |
 | Hermes | `~/.hermes/agent-doctor-slots.yaml` | `model.base_url` / `model.default` |
 
@@ -73,7 +73,7 @@ Doctor probes: `mode.overlay_mismatch`, `runtime.env_stale` (OpenClaw keys), `ru
 | `~/.config/agent-doctor/profile.env` | Legacy active runtime overlay projection |
 | `~/.config/agent-doctor/company-profile.env` | Legacy durable team baseline projection |
 | `~/.config/agent-doctor/providers.json` | Legacy personal providers metadata (keys in local secrets vault) |
-| `~/.config/evotown/evotown.agent.env` | Legacy Evotown connection projection |
+| `~/.config/agent-doctor/settings.db` | Team gateway URL and key, when a company gateway is configured |
 
 Skills source: user/team override when set; otherwise default **TeamUps**. Mount never requires a remote source.
 
@@ -82,7 +82,7 @@ Workspace **company baseline** drift checks against `company-profile.env` only.
 ## Narrative rules
 
 1. Default story: laptop ops — doctor / repair / workspace.
-2. Evotown ships only in the **team** edition, not as a toggle inside the TeamUps package.
+2. The subscription pool and local model deployment ship only in the **team** edition, not as a toggle inside the TeamUps package.
 3. UI copy for personal setup stays in wiring/repair language (“endpoint”, “verify”, “apply to runtimes”), not marketplace language (“pick a provider plan”).
 4. Hermes scene `profile` presets (local model scenes) are workspace/dev convenience, not a personal proxy catalog — keep them scoped to Hermes scene switching.
 

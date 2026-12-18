@@ -19,8 +19,6 @@ const providerPanels = Array.from(document.querySelectorAll<HTMLElement>("[data-
 const personalApplyEl = document.querySelector<HTMLButtonElement>("#personal-apply")!;
 const personalVerifyEl = document.querySelector<HTMLButtonElement>("#personal-verify")!;
 const personalSaveEl = document.querySelector<HTMLButtonElement>("#personal-save")!;
-const evotownConnectEl = document.querySelector<HTMLButtonElement>("#evotown-connect")!;
-const evotownResyncEl = document.querySelector<HTMLButtonElement>("#evotown-resync")!;
 
 export type ModeDeps = {
   setMainTab: (tab: "provider") => void;
@@ -101,8 +99,6 @@ export function createModeController(deps: ModeDeps) {
     personalApplyEl.disabled = busy;
     personalVerifyEl.disabled = busy;
     personalSaveEl.disabled = busy;
-    evotownConnectEl.disabled = busy;
-    evotownResyncEl.disabled = busy;
     wiringModeFootnoteEl.classList.toggle("is-busy", busy);
   }
 

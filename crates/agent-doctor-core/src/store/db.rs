@@ -20,7 +20,6 @@ pub const SCHEMA_VERSION: i64 = 1;
 pub enum SkillsSourceKind {
     #[default]
     Teamups,
-    Evotown,
     Custom,
     Local,
 }
@@ -29,7 +28,6 @@ impl SkillsSourceKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Teamups => "teamups",
-            Self::Evotown => "evotown",
             Self::Custom => "custom",
             Self::Local => "local",
         }
@@ -38,7 +36,8 @@ impl SkillsSourceKind {
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "teamups" | "team-ups" | "default" => Some(Self::Teamups),
-            "evotown" => Some(Self::Evotown),
+            // Retired control-plane source. Treat as unset so sync falls back to TeamUps.
+            "evotown" => None,
             "custom" => Some(Self::Custom),
             "local" => Some(Self::Local),
             "" => None,
@@ -364,10 +363,15 @@ impl SettingsStore {
                 [],
                 |row| {
                     let source_raw: Option<String> = row.get(0)?;
+                    let retired = source_raw.as_deref() == Some("evotown");
                     Ok(SkillsSourceSettings {
-                        source: source_raw.as_deref().and_then(SkillsSourceKind::parse),
-                        base_url: row.get(1)?,
-                        pack_slug: row.get(2)?,
+                        source: if retired {
+                            None
+                        } else {
+                            source_raw.as_deref().and_then(SkillsSourceKind::parse)
+                        },
+                        base_url: if retired { None } else { row.get(1)? },
+                        pack_slug: if retired { None } else { row.get(2)? },
                     })
                 },
             )
@@ -530,6 +534,7 @@ impl SettingsStore {
             .set(&subscription_gemini_secret_account(name), secret)
     }
 
+    #[cfg(test)]
     pub(crate) fn get_subscription_gemini_secret(&self, name: &str) -> Result<Option<String>> {
         self.secrets.get(&subscription_gemini_secret_account(name))
     }
@@ -620,8 +625,8 @@ pub fn require_team_credentials(store: &SettingsStore) -> Result<(String, String
         .map(|v| v.trim_end_matches('/').to_string())
     else {
         bail!(
-            "Team / Evotown is not configured — open Agent Doctor → Provider to connect your team, \
-             or run `agent-doctor setup --url <evotown-url> --key evk_...`"
+            "Team gateway is not configured — open Agent Doctor → Provider, \
+             or run `agent-doctor setup --url <gateway-url> --key <key>`"
         );
     };
     let Some(api_key) = store
@@ -630,7 +635,7 @@ pub fn require_team_credentials(store: &SettingsStore) -> Result<(String, String
         .filter(|v| !v.is_empty())
     else {
         bail!(
-            "Team / Evotown API key missing from {} — open Agent Doctor → Provider to reconnect",
+            "Team API key missing from {} — open Agent Doctor → Provider to reconnect",
             crate::store::platform_secret_store_name()
         );
     };

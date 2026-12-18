@@ -7,12 +7,12 @@ use std::fs;
 
 use super::resolve::{collect_cached_skill_ids, load_local_skills_layout_from_store};
 use super::resources::fetch_free_resources;
+use super::sync_router::SyncReport;
 use super::sync_router::{execute_skills_sync_with_store, SkillsSyncOptions};
 use super::teamups::{TeamupsCatalogItem, TeamupsClient, TeamupsMallCatalog};
-use crate::evotown::SyncReport;
 use crate::store::{default_teamups_base_url, open_settings_store, SkillsSourceKind};
 
-/// List the TeamUps store. Independent of Evotown/SkillLite skills-source overrides.
+/// List the TeamUps store. A custom skills source does not change this catalog.
 pub fn list_teamups_mall_catalog() -> Result<TeamupsMallCatalog> {
     let store = open_settings_store()?;
     let base_url = teamups_mall_base_url(&store)?;
@@ -55,7 +55,7 @@ pub fn install_teamups_mall_item(
     }
 
     let store = open_settings_store()?;
-    // Mall installs always go through TeamUps, even if skills sync is set to Evotown.
+    // Mall installs always go through TeamUps, even when skills sync uses a custom source.
     let (pack_id, only_skills) = if kind == "skill" {
         // Single-skill purchases (e.g. title-polish) use their slug as the doctor manifest id.
         // Do not fall back to Provider "default pack" — that is for bulk sync only.
@@ -108,8 +108,7 @@ fn merge_free_resource_rows(items: &mut Vec<TeamupsCatalogItem>, rows: Vec<Teamu
 }
 
 pub(crate) fn teamups_mall_base_url(store: &crate::store::SettingsStore) -> Result<String> {
-    // Prefer an explicit TeamUps base_url only when the configured source is TeamUps/Custom.
-    // Evotown/SkillLite overrides must not steal the personal store.
+    // Use the saved base URL only when the configured source is TeamUps or custom.
     let configured = store.get_skills_source_settings()?;
     let kind = configured.source.unwrap_or(SkillsSourceKind::Teamups);
     if matches!(kind, SkillsSourceKind::Teamups | SkillsSourceKind::Custom) {

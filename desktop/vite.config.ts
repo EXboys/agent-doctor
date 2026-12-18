@@ -14,7 +14,7 @@ const editionRaw = (
   .trim()
   .toLowerCase();
 const edition =
-  editionRaw === "team" || editionRaw === "enterprise" || editionRaw === "evotown"
+  editionRaw === "team" || editionRaw === "enterprise"
     ? "team"
     : "personal";
 // @ts-expect-error process is a nodejs global

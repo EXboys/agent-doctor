@@ -3,7 +3,7 @@ export type ProductEdition = "personal" | "team";
 
 function parseEdition(raw: string | undefined): ProductEdition {
   const value = (raw ?? "").trim().toLowerCase();
-  if (value === "team" || value === "enterprise" || value === "evotown") {
+  if (value === "team" || value === "enterprise") {
     return "team";
   }
   return "personal";

@@ -17,7 +17,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 
-use crate::evotown::load_evotown_config;
 use crate::profile::agent_profile_path;
 #[cfg(windows)]
 use crate::profile::read_company_profile;
@@ -68,7 +67,7 @@ pub(crate) fn resolve_launch_argv(argv: &[&str]) -> Vec<String> {
     resolved
 }
 
-/// Prefix a shell command so Evotown / company API keys and workspace env are available.
+/// Prefix a shell command so company API keys and workspace env are available.
 /// Prefer sourcing env files (never inline secrets into the displayed command).
 pub(crate) fn wrap_with_company_env(command: &str) -> String {
     let _ = ensure_profile_env_from_evotown();
@@ -108,9 +107,9 @@ pub(crate) fn wrap_with_company_env(command: &str) -> String {
             .and_then(|p| p.api_key.clone())
             .filter(|key| !key.trim().is_empty())
             .or_else(|| {
-                load_evotown_config()
+                crate::store::open_settings_store()
                     .ok()
-                    .map(|config| config.api_key)
+                    .and_then(|store| store.get_team_api_key().ok().flatten())
                     .filter(|key| !key.trim().is_empty())
             });
         let gateway = profile
@@ -154,7 +153,7 @@ unset _ad_ev"
     )
 }
 
-/// If Evotown is configured but profile.env is missing, recreate it so Doctor/Codex share one key.
+/// If team settings exist but profile.env is missing, recreate it so Doctor/Codex share one key.
 pub(crate) fn ensure_profile_env_from_evotown() -> anyhow::Result<()> {
     let Some(path) = agent_profile_path() else {
         return Ok(());
@@ -162,9 +161,25 @@ pub(crate) fn ensure_profile_env_from_evotown() -> anyhow::Result<()> {
     if path.exists() {
         return Ok(());
     }
-    let config = load_evotown_config()?;
-    let gateway = format!("{}/api/gateway/v1", config.base_url.trim_end_matches('/'));
-    write_company_profile_with_gateway(&path, &gateway, &config.api_key, &config.base_url)?;
+    let store = crate::store::open_settings_store()?;
+    let team = store.get_team_settings()?;
+    let Some(base) = team
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+    else {
+        return Ok(());
+    };
+    let Some(api_key) = store
+        .get_team_api_key()?
+        .filter(|key| !key.trim().is_empty())
+    else {
+        return Ok(());
+    };
+    let gateway = crate::setup::gateway_url_from_evotown_base(&base);
+    write_company_profile_with_gateway(&path, &gateway, &api_key, &base)?;
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-//! Local Evotown skills inventory: cached packages, which agents mount them, and efficacy metrics.
+//! Local skills inventory: cached packages, which agents mount them, and local metrics.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,22 +7,37 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::client::EvotownClient;
-use super::config::{
-    default_policy_cache_path, default_skills_dir, default_skills_lock_path, load_evotown_config,
-    EvotownConfig, DEFAULT_BUNDLE_ID, DEFAULT_RUNTIME_TARGET,
-};
 use crate::adapters::util::home_join;
+use crate::store::{default_skills_cache_dir, default_skills_lock_path};
 use crate::workspace::{load_workspaces, WorkspacesDocument};
 use crate::DeepSeekHarnessAdapter;
+
+pub(crate) struct InventoryLayout {
+    skills_dir: PathBuf,
+    skills_lock_path: PathBuf,
+    bundle_id: String,
+}
+
+fn local_layout() -> InventoryLayout {
+    let layout = super::load_local_skills_layout().unwrap_or_else(|_| super::LocalSkillsLayout {
+        skills_dir: default_skills_cache_dir(),
+        skills_lock_path: default_skills_lock_path()
+            .unwrap_or_else(|| default_skills_cache_dir().join("../skills-lock.json")),
+    });
+    InventoryLayout {
+        skills_dir: layout.skills_dir,
+        skills_lock_path: layout.skills_lock_path,
+        bundle_id: String::new(),
+    }
+}
 
 mod agents;
 mod mount;
 
 pub(crate) use agents::*;
 pub use mount::{
-    mount_synced_skills, mount_synced_skills_with_config, unmount_synced_skills,
-    unmount_synced_skills_with_config, SkillMountAction, SkillMountOptions, SkillMountReport,
+    mount_synced_skills, unmount_synced_skills, SkillMountAction, SkillMountOptions,
+    SkillMountReport,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,7 +81,7 @@ pub struct SkillsInventoryReport {
 
 #[derive(Debug, Clone, Default)]
 pub struct SkillsInventoryOptions {
-    /// When false, skip Evotown skill-stats HTTP (fast path after mount/unmount).
+    /// Kept for callers. Remote skill stats are no longer fetched.
     pub remote_stats: bool,
 }
 
@@ -77,43 +92,12 @@ pub fn list_skills_inventory() -> Result<SkillsInventoryReport> {
 pub fn list_skills_inventory_with_options(
     options: &SkillsInventoryOptions,
 ) -> Result<SkillsInventoryReport> {
-    match load_evotown_config() {
-        Ok(config) => list_skills_inventory_with_config(&config, options),
-        Err(_) => {
-            // No team credentials: still list/mount from local skills cache.
-            let layout = crate::skills::load_local_skills_layout().unwrap_or_else(|_| {
-                crate::skills::LocalSkillsLayout {
-                    skills_dir: default_skills_dir(),
-                    skills_lock_path: default_skills_lock_path()
-                        .unwrap_or_else(|| default_skills_dir().join("../skills-lock.json")),
-                }
-            });
-            let stub = EvotownConfig {
-                base_url: String::new(),
-                api_key: String::new(),
-                runtime_target: DEFAULT_RUNTIME_TARGET.to_string(),
-                bundle_id: DEFAULT_BUNDLE_ID.to_string(),
-                skills_dir: layout.skills_dir,
-                skills_lock_path: layout.skills_lock_path,
-                policy_cache_path: default_policy_cache_path()
-                    .unwrap_or_else(|| PathBuf::from("policies-cache.json")),
-                config_source: "local-skills-layout".into(),
-            };
-            let mut report = list_skills_inventory_with_config(
-                &stub,
-                &SkillsInventoryOptions {
-                    remote_stats: false,
-                },
-            )?;
-            report.remote_stats_ok = false;
-            report.remote_stats_error = Some("remote_source_not_configured".into());
-            Ok(report)
-        }
-    }
+    let _ = options;
+    list_skills_inventory_with_config(&local_layout(), options)
 }
 
-pub fn list_skills_inventory_with_config(
-    config: &EvotownConfig,
+pub(crate) fn list_skills_inventory_with_config(
+    config: &InventoryLayout,
     options: &SkillsInventoryOptions,
 ) -> Result<SkillsInventoryReport> {
     let lock = load_lock(&config.skills_lock_path).unwrap_or(Value::Null);
@@ -129,11 +113,9 @@ pub fn list_skills_inventory_with_config(
         .or_else(|| Some(config.bundle_id.clone()));
 
     let workspaces = load_workspaces().unwrap_or_default();
-    let remote = if options.remote_stats {
-        fetch_remote_stats(config)
-    } else {
-        Ok(std::collections::HashMap::new())
-    };
+    let _ = options;
+    let remote: Result<std::collections::HashMap<String, RemoteSkillStats>> =
+        Ok(std::collections::HashMap::new());
 
     let mut skill_ids: std::collections::BTreeSet<String> = lock_skills.keys().cloned().collect();
     if config.skills_dir.is_dir() {
@@ -154,9 +136,7 @@ pub fn list_skills_inventory_with_config(
         }
     }
 
-    // Also include skills already present on agent runtimes ("built-in" / previously
-    // mounted). Resources used to only list ~/.evotown/skills, so installed agents
-    // with local skills showed Skills: 0 after a fresh sync miss.
+    // Also include skills already present on agent runtimes.
     let agent_skills = discover_agent_skills(&workspaces);
     for id in agent_skills.keys() {
         skill_ids.insert(id.clone());
@@ -245,10 +225,10 @@ fn build_skill_items(
                 success_rate = remote_item.success_rate;
                 first_success_rate = remote_item.first_success_rate;
                 if call_count.is_some() {
-                    metrics_source = "evotown".to_string();
+                    metrics_source = "remote".to_string();
                 }
             } else if remote_item.call_count.is_some() {
-                metrics_source = "local_meta+evotown".to_string();
+                metrics_source = "local_meta+remote".to_string();
             }
         }
 
@@ -363,31 +343,6 @@ struct RemoteSkillStats {
     download_count: Option<u64>,
 }
 
-fn fetch_remote_stats(
-    config: &EvotownConfig,
-) -> Result<std::collections::HashMap<String, RemoteSkillStats>> {
-    // Short timeout: stats are optional enrichment; never block the Skills panel.
-    let client = EvotownClient::with_timeout(
-        &config.base_url,
-        &config.api_key,
-        std::time::Duration::from_secs(3),
-    )?;
-    let body = client.get_json("/api/v1/market/skill-stats")?;
-    let mut map = std::collections::HashMap::new();
-    let Some(items) = body.get("skills").and_then(Value::as_array) else {
-        return Ok(map);
-    };
-    for item in items {
-        let Some(skill_id) = item.get("skill_id").and_then(Value::as_str) else {
-            continue;
-        };
-        if let Ok(stats) = serde_json::from_value::<RemoteSkillStats>(item.clone()) {
-            map.insert(skill_id.to_string(), stats);
-        }
-    }
-    Ok(map)
-}
-
 fn load_lock(path: &Path) -> Result<Value> {
     if !path.exists() {
         return Ok(Value::Null);
@@ -457,7 +412,7 @@ fn read_local_metrics(dir: &Path) -> LocalMetrics {
 
 #[cfg(test)]
 mod tests {
-    use super::mount::{link_skill_dir, unlink_skill_dir};
+    use super::mount::{link_skill_dir, mount_synced_skills_with_config, unlink_skill_dir};
     use super::*;
     use std::io::Write;
     use tempfile::TempDir;
@@ -615,15 +570,10 @@ mod tests {
         fs::create_dir_all(&skill).unwrap();
         fs::write(skill.join("SKILL.md"), "---\nname: demo-skill\n---\n").unwrap();
 
-        let config = EvotownConfig {
-            base_url: String::new(),
-            api_key: String::new(),
-            runtime_target: "openclaw".into(),
-            bundle_id: "test".into(),
+        let config = InventoryLayout {
             skills_dir: cache,
             skills_lock_path: temp.path().join("lock.json"),
-            policy_cache_path: temp.path().join("policies.json"),
-            config_source: "test".into(),
+            bundle_id: "test".into(),
         };
         let report = mount_synced_skills_with_config(
             &config,

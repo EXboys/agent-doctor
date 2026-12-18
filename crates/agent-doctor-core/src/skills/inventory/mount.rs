@@ -1,4 +1,4 @@
-//! Local Evotown skills inventory: cached packages, which agents mount them, and efficacy metrics.
+//! Mount cached skills into each agent's native skills directory.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,9 +7,6 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::adapters::util::home_join;
-use crate::evotown::config::{
-    default_policy_cache_path, EvotownConfig, DEFAULT_BUNDLE_ID, DEFAULT_RUNTIME_TARGET,
-};
 use crate::workspace::{load_workspaces, WorkspacesDocument};
 use crate::DeepSeekHarnessAdapter;
 
@@ -56,23 +53,17 @@ pub struct SkillMountReport {
 /// Symlink cached skills into each agent’s native skills directory.
 /// Does **not** require a remote skills source or team credentials.
 pub fn mount_synced_skills(options: &SkillMountOptions) -> Result<SkillMountReport> {
-    let layout = crate::skills::load_local_skills_layout()?;
-    let config = EvotownConfig {
-        base_url: String::new(),
-        api_key: String::new(),
-        runtime_target: DEFAULT_RUNTIME_TARGET.to_string(),
-        bundle_id: DEFAULT_BUNDLE_ID.to_string(),
+    let layout = super::super::load_local_skills_layout()?;
+    let config = InventoryLayout {
         skills_dir: layout.skills_dir,
         skills_lock_path: layout.skills_lock_path,
-        policy_cache_path: default_policy_cache_path()
-            .unwrap_or_else(|| PathBuf::from("policies-cache.json")),
-        config_source: "local-skills-layout".into(),
+        bundle_id: String::new(),
     };
     mount_synced_skills_with_config(&config, options)
 }
 
-pub fn mount_synced_skills_with_config(
-    config: &EvotownConfig,
+pub(crate) fn mount_synced_skills_with_config(
+    config: &InventoryLayout,
     options: &SkillMountOptions,
 ) -> Result<SkillMountReport> {
     let workspaces = load_workspaces().unwrap_or_default();
@@ -163,25 +154,19 @@ pub fn mount_synced_skills_with_config(
 }
 
 /// Remove Doctor-managed skill symlinks from agent skills directories.
-/// Only deletes symlinks that resolve to the Evotown cache; never removes real copies.
+/// Only deletes symlinks that resolve into the local skills cache; never removes real copies.
 pub fn unmount_synced_skills(options: &SkillMountOptions) -> Result<SkillMountReport> {
-    let layout = crate::skills::load_local_skills_layout()?;
-    let config = EvotownConfig {
-        base_url: String::new(),
-        api_key: String::new(),
-        runtime_target: DEFAULT_RUNTIME_TARGET.to_string(),
-        bundle_id: DEFAULT_BUNDLE_ID.to_string(),
+    let layout = super::super::load_local_skills_layout()?;
+    let config = InventoryLayout {
         skills_dir: layout.skills_dir,
         skills_lock_path: layout.skills_lock_path,
-        policy_cache_path: default_policy_cache_path()
-            .unwrap_or_else(|| PathBuf::from("policies-cache.json")),
-        config_source: "local-skills-layout".into(),
+        bundle_id: String::new(),
     };
     unmount_synced_skills_with_config(&config, options)
 }
 
-pub fn unmount_synced_skills_with_config(
-    config: &EvotownConfig,
+pub(crate) fn unmount_synced_skills_with_config(
+    config: &InventoryLayout,
     options: &SkillMountOptions,
 ) -> Result<SkillMountReport> {
     let workspaces = load_workspaces().unwrap_or_default();
@@ -255,7 +240,7 @@ pub fn unmount_synced_skills_with_config(
 }
 
 pub(crate) fn resolve_mount_skill_ids(
-    config: &EvotownConfig,
+    config: &InventoryLayout,
     only: &[String],
     agent_skills: &std::collections::BTreeMap<String, PathBuf>,
 ) -> Result<Vec<String>> {

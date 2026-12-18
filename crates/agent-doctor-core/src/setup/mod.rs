@@ -172,7 +172,7 @@ pub fn execute_setup(options: &SetupOptions) -> Result<SetupReport> {
     // Prefer the unified projector so company default model / effectors stay consistent.
     let bundle = pipeline::EndpointBundle {
         mode: MODE_TEAM.to_string(),
-        label: "Evotown".to_string(),
+        label: "Team".to_string(),
         gateway_url: gateway_url.clone(),
         api_key: api_key.to_string(),
         model: merge::COMPANY_DEFAULT_MODEL.to_string(),
@@ -347,12 +347,6 @@ pub fn write_evotown_agent_env(
         let _ = store.set_team_api_key(api_key.trim());
         let _ = store.set_overlay_api_key(api_key.trim());
         let _ = store.set_active_mode(crate::setup::MODE_TEAM);
-        // Connecting team explicitly selects Evotown as skills source.
-        let _ = store.set_skills_source_settings(&crate::store::SkillsSourceSettings {
-            source: Some(crate::store::SkillsSourceKind::Evotown),
-            base_url: Some(base_url.trim().trim_end_matches('/').to_string()),
-            pack_slug: team.bundle_id.clone(),
-        });
     }
 
     let path = evotown_agent_env_path().context("could not resolve config directory")?;

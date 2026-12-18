@@ -80,7 +80,7 @@ fn print_mode_status(status: &ModeStatus) {
         }
         MODE_TEAM => {
             println!(
-                "Active: Evotown · {}",
+                "Active: team · {}",
                 status.active_gateway_url.as_deref().unwrap_or("—")
             );
         }
@@ -94,7 +94,7 @@ fn print_mode_status(status: &ModeStatus) {
     println!("\nThis build:");
     match status.edition.as_str() {
         "team" => {
-            println!("  team edition — only Evotown wiring");
+            println!("  team edition — company gateway and the subscription pool");
             println!("  agent-doctor mode team [--with-browser-mcp]");
         }
         _ => {

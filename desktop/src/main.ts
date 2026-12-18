@@ -231,7 +231,7 @@ afterFirstPaint(() => {
   void bootWorkspace.loadRemoteProjects();
   void bootWiring.loadPersonalProviderStatus();
   if (isTeamEdition()) {
-    void bootWiring.loadEvotownStatus();
+    void bootWiring.loadSubscriptionPool();
   }
   void bootWiring.loadModeStatus();
   // Do not call loadMcpStatus() on boot — discover_chrome / CDP probe must not

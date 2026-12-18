@@ -38,9 +38,8 @@ function renderSkillsInventory(report: SkillsInventoryReport) {
   skillsFootnoteEl.textContent = t("skills.footnote");
   skillsListEl.replaceChildren();
   const needRemote =
-    report.remote_stats_error === "evotown_not_configured" ||
     report.remote_stats_error === "remote_source_not_configured";
-  skillsEmptyEl.textContent = needRemote ? t("skills.emptyNeedEvotown") : t("skills.empty");
+  skillsEmptyEl.textContent = needRemote ? t("skills.emptyNeedSource") : t("skills.empty");
 
   const empty = report.skills.length === 0;
   skillsEmptyEl.hidden = !empty;

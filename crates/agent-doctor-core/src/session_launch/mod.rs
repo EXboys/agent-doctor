@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
-use crate::evotown::normalize_runtime;
+use crate::runtime::normalize_runtime;
 #[cfg(test)]
 use crate::setup::{PROTOCOL_ANTHROPIC, PROVIDER_PROTOCOL_ENV};
 use crate::workspace::{ensure_default_workspace, load_workspaces};

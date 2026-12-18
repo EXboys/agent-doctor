@@ -44,7 +44,7 @@ pub fn ask_image_support_for_session(
     model: Option<&str>,
     workspace_name: Option<&str>,
 ) -> AskImageSupport {
-    let runtime = agent_doctor_core::evotown::normalize_runtime(runtime);
+    let runtime = agent_doctor_core::normalize_runtime(runtime);
     let overlay = agent_doctor_core::session_env::collect_overlay_env_for_options(
         &agent_doctor_core::session_env::OverlayAskOptions {
             runtime: &runtime,

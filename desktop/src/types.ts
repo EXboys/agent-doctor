@@ -162,21 +162,6 @@ export type InstallProgressEvent = {
   input_kind?: string;
 };
 
-export interface EvotownStatus {
-  configured: boolean;
-  base_url: string | null;
-  api_key_hint: string | null;
-  config_source: string | null;
-  runtime_target: string | null;
-  bundle_id: string | null;
-}
-
-export interface EngineRegisterStatus {
-  registered: boolean;
-  engine_id: string | null;
-  env_path: string | null;
-}
-
 export interface SubscriptionPoolRow {
   name: string;
   remaining: number;
@@ -187,33 +172,6 @@ export interface SubscriptionPoolRow {
   proxy: string;
   runtime: string;
   quota_known: boolean;
-}
-
-export interface RegisterReport {
-  base_url: string;
-  engine_id: string;
-  engine_type: string;
-  ingest_token_issued: boolean;
-  ingest_token: string | null;
-  saved_to: string | null;
-  rotated: boolean;
-  detail: string;
-}
-
-export interface OnboardingReport {
-  setup: {
-    gateway_url: string;
-    evotown_base_url: string;
-    profile_env_path: string;
-  };
-  sync: {
-    installed: number;
-    skipped: number;
-    failed: number;
-  } | null;
-  policy: {
-    policy_count: number;
-  } | null;
 }
 
 export interface OpenSessionReport {
@@ -677,7 +635,7 @@ export type ModeSwitchReport = {
 };
 
 export type MainTabId = "diagnose" | "resources" | "provider" | "workspace";
-export type ProviderTabId = "personal" | "evotown";
+export type ProviderTabId = "personal";
 
 export type RepairStatusFilter = "all" | RepairPreviewResponse["checks"][number]["status"];
 

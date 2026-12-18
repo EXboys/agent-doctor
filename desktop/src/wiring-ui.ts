@@ -1,7 +1,7 @@
 import { appState } from "./app-state";
 import { isTeamEdition } from "./edition";
 import { createClusterController } from "./wiring/cluster";
-import { createEvotownController } from "./wiring/evotown";
+import { createSubscriptionPoolController } from "./wiring/subscription-pool";
 import { createModeController } from "./wiring/mode";
 import { createPersonalController } from "./wiring/personal";
 import { bindProviderKindTabs, syncProviderKindTabs } from "./wiring/provider-kinds";
@@ -20,7 +20,7 @@ export interface WiringUiApi {
   syncProviderPanelToEdition: () => void;
   loadModeStatus: () => Promise<void>;
   renderModeStatus: (status: ModeStatus) => void;
-  loadEvotownStatus: () => Promise<void>;
+  loadSubscriptionPool: () => Promise<void>;
   loadPersonalProviderStatus: () => Promise<void>;
   rewireCurrentMode: (hintEl?: HTMLElement | null) => Promise<void>;
   updateFooterCopy: (mode?: string) => void;
@@ -39,12 +39,7 @@ export function initWiringUi(d: WiringUiDeps): WiringUiApi {
     setMainTab: d.setMainTab,
     refresh: d.refresh,
   });
-  const evotown = createEvotownController({
-    refresh: d.refresh,
-    loadSkillsInventory: d.loadSkillsInventory,
-    hideSkillsInventory: d.hideSkillsInventory,
-    loadModeStatus: () => mode.loadModeStatus(),
-  });
+  const subscriptionPool = createSubscriptionPoolController();
   const usage = createUsageController({
     onShowList: () => personal.showPersonalListView(),
     onLoaded: () => {
@@ -69,7 +64,7 @@ export function initWiringUi(d: WiringUiDeps): WiringUiApi {
 
   presets.renderPresetPicker();
   bindProviderKindTabs();
-  evotown.bindEvents();
+  subscriptionPool.bindEvents();
   personal.bindEvents();
   cluster.bindEvents();
   usage.bindEvents();
@@ -80,7 +75,7 @@ export function initWiringUi(d: WiringUiDeps): WiringUiApi {
     syncProviderPanelToEdition: () => mode.syncProviderPanelToEdition(),
     loadModeStatus: () => mode.loadModeStatus(),
     renderModeStatus: (status) => mode.renderModeStatus(status),
-    loadEvotownStatus: () => evotown.loadEvotownStatus(),
+    loadSubscriptionPool: () => subscriptionPool.loadSubscriptionPool(),
     loadPersonalProviderStatus: () => {
       void usage.load();
       void cluster.load();
@@ -101,11 +96,7 @@ export function initWiringUi(d: WiringUiDeps): WiringUiApi {
       if (appState.lastModeStatus) {
         mode.renderModeStatus(appState.lastModeStatus);
       }
-      const lastEvotown = evotown.getLastStatus();
-      if (lastEvotown) {
-        evotown.renderEvotownStatus(lastEvotown, { refreshSkills: false });
-      }
-      evotown.renderSubscriptionPool();
+      subscriptionPool.renderSubscriptionPool();
       if (appState.personalProvidersDoc) {
         personal.renderPersonalProviderList(appState.personalProvidersDoc);
       }

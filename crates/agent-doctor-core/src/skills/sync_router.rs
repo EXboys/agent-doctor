@@ -15,18 +15,37 @@ use super::resolve::{
 };
 use super::teamups::TeamupsClient;
 use super::SkillsSyncSource;
-use crate::evotown::{
-    execute_sync as execute_evotown_sync, EvotownConfig, SyncOptions, SyncReport,
-};
-use crate::setup::{DEFAULT_EVOTOWN_BUNDLE_ID, DEFAULT_EVOTOWN_RUNTIME};
 use crate::store::{open_settings_store, SettingsStore, SkillsSourceKind};
+
+const DEFAULT_SYNC_RUNTIME: &str = "openclaw";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillSyncOutcome {
+    pub skill_id: String,
+    pub version: String,
+    pub outcome: String,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SyncReport {
+    pub base_url: String,
+    pub bundle_id: String,
+    pub runtime_target: String,
+    pub skills_dir: String,
+    pub lock_path: String,
+    pub installed: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub outcomes: Vec<SkillSyncOutcome>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct SkillsSyncOptions {
     pub dry_run: bool,
     pub only_skills: Vec<String>,
     pub runtime_target: Option<String>,
-    /// Pack slug (TeamUps/custom) or bundle id (Evotown).
+    /// Pack slug (TeamUps or a custom source).
     pub pack_or_bundle_id: Option<String>,
     /// One-shot CLI override; does not persist.
     pub source_override: Option<SkillsSourceKind>,
@@ -43,7 +62,6 @@ pub fn execute_skills_sync_with_store(
 ) -> Result<SyncReport> {
     let resolved = resolve_skills_source_from_store(store, options.source_override)?;
     match resolved.kind {
-        SkillsSourceKind::Evotown => sync_via_evotown(store, &resolved, options),
         SkillsSourceKind::Local => {
             bail!(
                 "skills source is `local` — nothing to download; mount skills from the local cache instead"
@@ -53,63 +71,6 @@ pub fn execute_skills_sync_with_store(
             sync_via_generic(store, &resolved, options)
         }
     }
-}
-
-fn sync_via_evotown(
-    store: &SettingsStore,
-    resolved: &ResolvedSkillsSource,
-    options: &SkillsSyncOptions,
-) -> Result<SyncReport> {
-    if resolved.base_url.trim().is_empty() {
-        bail!(
-            "Evotown skills source has no URL — connect your team in Provider, or clear the \
-             skills source override to use the default TeamUps catalog"
-        );
-    }
-    let Some(api_key) = resolved
-        .token
-        .as_deref()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-    else {
-        bail!(
-            "Evotown API key missing — open Agent Doctor → Provider to connect your team \
-             (key is stored in the {})",
-            crate::store::platform_secret_store_name()
-        );
-    };
-    let layout = load_local_skills_layout_from_store(store)?;
-    let team = store.get_team_settings()?;
-    let config = EvotownConfig {
-        base_url: resolved.base_url.clone(),
-        api_key: api_key.to_string(),
-        runtime_target: options
-            .runtime_target
-            .clone()
-            .or(team.runtime)
-            .unwrap_or_else(|| DEFAULT_EVOTOWN_RUNTIME.to_string()),
-        bundle_id: options
-            .pack_or_bundle_id
-            .clone()
-            .or_else(|| resolved.pack_slug.clone())
-            .or(team.bundle_id)
-            .unwrap_or_else(|| DEFAULT_EVOTOWN_BUNDLE_ID.to_string()),
-        skills_dir: layout.skills_dir,
-        skills_lock_path: layout.skills_lock_path,
-        policy_cache_path: dirs::config_dir()
-            .map(|b| b.join("evotown").join("policies-cache.json"))
-            .unwrap_or_else(|| Path::new("policies-cache.json").to_path_buf()),
-        config_source: format!("settings.db+{}", crate::store::platform_secret_store_name()),
-    };
-    execute_evotown_sync(
-        &config,
-        &SyncOptions {
-            dry_run: options.dry_run,
-            only_skills: options.only_skills.clone(),
-            runtime_target: options.runtime_target.clone(),
-            bundle_id: options.pack_or_bundle_id.clone(),
-        },
-    )
 }
 
 fn sync_via_generic(
@@ -141,7 +102,7 @@ fn sync_via_generic(
     let runtime_target = options
         .runtime_target
         .clone()
-        .unwrap_or_else(|| DEFAULT_EVOTOWN_RUNTIME.to_string());
+        .unwrap_or_else(|| DEFAULT_SYNC_RUNTIME.to_string());
 
     let layout = load_local_skills_layout_from_store(store)?;
     fs::create_dir_all(&layout.skills_dir)?;
@@ -218,7 +179,7 @@ fn sync_via_generic(
                 .unwrap_or(false)
         {
             skipped += 1;
-            outcomes.push(crate::evotown::SkillSyncOutcome {
+            outcomes.push(SkillSyncOutcome {
                 skill_id,
                 version,
                 outcome: "skipped".into(),
@@ -229,7 +190,7 @@ fn sync_via_generic(
 
         if options.dry_run {
             installed += 1;
-            outcomes.push(crate::evotown::SkillSyncOutcome {
+            outcomes.push(SkillSyncOutcome {
                 skill_id,
                 version,
                 outcome: "installed".into(),
@@ -244,7 +205,7 @@ fn sync_via_generic(
                 if let Some(expected) = expected_sha.as_deref().filter(|v| !v.is_empty()) {
                     if digest != expected {
                         failed += 1;
-                        outcomes.push(crate::evotown::SkillSyncOutcome {
+                        outcomes.push(SkillSyncOutcome {
                             skill_id,
                             version,
                             outcome: "failed".into(),
@@ -262,7 +223,7 @@ fn sync_via_generic(
                     let _ = extract_zip_bytes(&blob, &incoming_dir)
                         .and_then(|_| normalize_skill_extract_dir(&incoming_dir));
                     skipped += 1;
-                    outcomes.push(crate::evotown::SkillSyncOutcome {
+                    outcomes.push(SkillSyncOutcome {
                         skill_id,
                         version,
                         outcome: "preserved".into(),
@@ -280,7 +241,7 @@ fn sync_via_generic(
                     .and_then(|_| normalize_skill_extract_dir(&target))
                 {
                     failed += 1;
-                    outcomes.push(crate::evotown::SkillSyncOutcome {
+                    outcomes.push(SkillSyncOutcome {
                         skill_id,
                         version,
                         outcome: "failed".into(),
@@ -299,7 +260,7 @@ fn sync_via_generic(
                     }),
                 );
                 installed += 1;
-                outcomes.push(crate::evotown::SkillSyncOutcome {
+                outcomes.push(SkillSyncOutcome {
                     skill_id,
                     version,
                     outcome: "installed".into(),
@@ -308,7 +269,7 @@ fn sync_via_generic(
             }
             Err(err) => {
                 failed += 1;
-                outcomes.push(crate::evotown::SkillSyncOutcome {
+                outcomes.push(SkillSyncOutcome {
                     skill_id,
                     version,
                     outcome: "failed".into(),
@@ -496,25 +457,6 @@ mod tests {
         let resolved = resolve_skills_source_from_store(&store, None).unwrap();
         assert_eq!(resolved.kind, SkillsSourceKind::Teamups);
         assert!(resolved.using_default);
-    }
-
-    #[test]
-    fn resolve_respects_explicit_evotown() {
-        let dir = tempdir().unwrap();
-        let db = dir.path().join("settings.db");
-        let store = SettingsStore::open_at(&db, Arc::new(MemorySecretBackend::new())).unwrap();
-        store
-            .set_skills_source_settings(&crate::store::SkillsSourceSettings {
-                source: Some(SkillsSourceKind::Evotown),
-                base_url: Some("https://evotown.example".into()),
-                pack_slug: Some("default-agent-skills".into()),
-            })
-            .unwrap();
-        store.set_team_api_key("evk_test").unwrap();
-        let resolved = resolve_skills_source_from_store(&store, None).unwrap();
-        assert_eq!(resolved.kind, SkillsSourceKind::Evotown);
-        assert!(!resolved.using_default);
-        assert_eq!(resolved.base_url, "https://evotown.example");
     }
 
     #[test]

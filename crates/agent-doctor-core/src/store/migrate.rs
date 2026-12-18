@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-use super::db::{PersonalProviderRecord, SettingsStore, SkillsSourceKind, SkillsSourceSettings};
+use super::db::{PersonalProviderRecord, SettingsStore};
 use crate::setup::{
     EVOTOWN_API_KEY_ENV, EVOTOWN_BUNDLE_ID_ENV, EVOTOWN_RUNTIME_ENV, EVOTOWN_SKILLS_DIR_ENV,
     EVOTOWN_URL_ENV,
@@ -55,15 +55,6 @@ fn migrate_team_from_env_files(store: &SettingsStore) -> Result<()> {
                 .filter(|v| !v.is_empty())
                 .is_some()
         {
-            // Prefer Evotown as explicit skills source when migrating team env.
-            let skills = store.get_skills_source_settings()?;
-            if skills.source.is_none() {
-                store.set_skills_source_settings(&SkillsSourceSettings {
-                    source: Some(SkillsSourceKind::Evotown),
-                    base_url: map.get(EVOTOWN_URL_ENV).cloned(),
-                    pack_slug: None,
-                })?;
-            }
             return Ok(());
         }
     }

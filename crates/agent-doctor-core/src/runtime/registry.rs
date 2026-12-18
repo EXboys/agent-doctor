@@ -10,10 +10,6 @@ use crate::adapters::{
     WorkbuddyAdapter, ZcodeAdapter,
 };
 use crate::config_syntax::{apply_config_syntax_repair, suggest_config_syntax_repairs};
-use crate::evotown::{
-    run_agy_cli, run_claude_cli, run_codex_cli, run_hermes_hook, run_openclaw_hook, AssignedJob,
-    JobResult,
-};
 use crate::lifecycle::{
     run_antigravity_lifecycle, run_claude_code_lifecycle, run_codex_lifecycle,
     run_cursor_lifecycle, run_deepseek_harness_lifecycle, run_hermes_lifecycle,
@@ -70,8 +66,6 @@ type SchemaProbeFn = fn(&Path, &ParsedConfig, &mut Vec<ProbeCheck>, &mut Vec<Dia
 type RunLifecycleFn = fn(RuntimeLifecycleAction) -> Result<()>;
 type WorkspaceBindFn = for<'a> fn(&WorkspaceBindInput<'a>) -> Result<RuntimeBindReport>;
 type OpenSessionFn = fn(&Path, Option<&str>, bool) -> Result<OpenSessionReport>;
-type DispatchJobFn = fn(&AssignedJob) -> Result<JobResult>;
-
 /// How an interactive session is opened. `None` means launch is unsupported.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenSessionKind {
@@ -215,8 +209,6 @@ pub struct RuntimeDescriptor {
     label: &'static str,
     open_session: Option<OpenSessionFn>,
     open_session_kind: Option<OpenSessionKind>,
-    /// Evotown `job.assign`. `None` means this runtime is not dispatched.
-    dispatch: Option<DispatchJobFn>,
     /// Skills can be mounted onto this runtime.
     skill_mount: bool,
     /// Browser MCP can be written into this runtime's config.
@@ -591,7 +583,6 @@ static RUNTIME_REGISTRY: &[RuntimeDescriptor] = &[
         label: "OpenClaw",
         open_session: Some(open_openclaw_session),
         open_session_kind: Some(OpenSessionKind::Terminal),
-        dispatch: Some(run_openclaw_hook),
         skill_mount: true,
         browser_mcp: true,
     },
@@ -612,7 +603,6 @@ static RUNTIME_REGISTRY: &[RuntimeDescriptor] = &[
         label: "Hermes",
         open_session: Some(open_hermes_session),
         open_session_kind: Some(OpenSessionKind::Terminal),
-        dispatch: Some(run_hermes_hook),
         skill_mount: true,
         browser_mcp: true,
     },
@@ -633,7 +623,6 @@ static RUNTIME_REGISTRY: &[RuntimeDescriptor] = &[
         label: "DeepSeek",
         open_session: Some(open_deepseek_session),
         open_session_kind: Some(OpenSessionKind::Terminal),
-        dispatch: None,
         skill_mount: true,
         browser_mcp: true,
     },
@@ -654,7 +643,6 @@ static RUNTIME_REGISTRY: &[RuntimeDescriptor] = &[
         label: "Claude",
         open_session: Some(open_claude_session),
         open_session_kind: Some(OpenSessionKind::DeepLink),
-        dispatch: Some(run_claude_cli),
         skill_mount: true,
         browser_mcp: true,
     },
@@ -675,7 +663,6 @@ static RUNTIME_REGISTRY: &[RuntimeDescriptor] = &[
         label: "Codex",
         open_session: Some(open_codex_session),
         open_session_kind: Some(OpenSessionKind::Terminal),
-        dispatch: Some(run_codex_cli),
         skill_mount: true,
         browser_mcp: true,
     },
@@ -696,7 +683,6 @@ static RUNTIME_REGISTRY: &[RuntimeDescriptor] = &[
         label: "Qoder",
         open_session: Some(open_qoder_session),
         open_session_kind: Some(OpenSessionKind::Terminal),
-        dispatch: None,
         skill_mount: false,
         browser_mcp: false,
     },
@@ -717,7 +703,6 @@ static RUNTIME_REGISTRY: &[RuntimeDescriptor] = &[
         label: "WorkBuddy",
         open_session: Some(open_workbuddy_session),
         open_session_kind: Some(OpenSessionKind::Terminal),
-        dispatch: None,
         skill_mount: false,
         browser_mcp: false,
     },
@@ -738,7 +723,6 @@ static RUNTIME_REGISTRY: &[RuntimeDescriptor] = &[
         label: "Pi",
         open_session: Some(open_pi_session),
         open_session_kind: Some(OpenSessionKind::Terminal),
-        dispatch: None,
         skill_mount: false,
         browser_mcp: false,
     },
@@ -759,7 +743,6 @@ static RUNTIME_REGISTRY: &[RuntimeDescriptor] = &[
         label: "Antigravity",
         open_session: Some(open_antigravity_session),
         open_session_kind: Some(OpenSessionKind::Terminal),
-        dispatch: Some(run_agy_cli),
         skill_mount: false,
         browser_mcp: false,
     },
@@ -780,7 +763,6 @@ static RUNTIME_REGISTRY: &[RuntimeDescriptor] = &[
         label: "Cursor",
         open_session: Some(open_cursor_session),
         open_session_kind: Some(OpenSessionKind::Terminal),
-        dispatch: None,
         skill_mount: true,
         browser_mcp: false,
     },
@@ -801,7 +783,6 @@ static RUNTIME_REGISTRY: &[RuntimeDescriptor] = &[
         label: "ZCode",
         open_session: Some(open_zcode_session),
         open_session_kind: Some(OpenSessionKind::Terminal),
-        dispatch: None,
         skill_mount: false,
         browser_mcp: false,
     },
@@ -984,18 +965,6 @@ pub(crate) fn bind_workspace_runtimes(
 
 pub(crate) fn open_session(runtime_id: &str) -> Option<OpenSessionFn> {
     descriptor_by_id(runtime_id).and_then(|entry| entry.open_session)
-}
-
-pub(crate) fn dispatch_job(runtime_id: &str) -> Option<DispatchJobFn> {
-    descriptor_by_id(runtime_id).and_then(|entry| entry.dispatch)
-}
-
-pub(crate) fn dispatch_runtime_ids() -> Vec<&'static str> {
-    RUNTIME_REGISTRY
-        .iter()
-        .filter(|entry| entry.dispatch.is_some())
-        .map(|entry| entry.id)
-        .collect()
 }
 
 pub(crate) fn skill_mount_runtime_ids() -> Vec<&'static str> {
@@ -1360,10 +1329,6 @@ mod tests {
             .unwrap()
             .wiring
             .is_none());
-        assert_eq!(
-            dispatch_runtime_ids(),
-            vec!["openclaw", "hermes", "claude-code", "codex", "antigravity"]
-        );
         assert!(RUNTIME_REGISTRY
             .iter()
             .all(|entry| entry.open_session.is_some()));

@@ -1,8 +1,8 @@
-//! Pluggable skills download sources (TeamUps default, Evotown / custom / local).
+//! Pluggable skills download sources (TeamUps default, custom / local).
 
 mod custom;
-mod evotown_source;
 mod install;
+pub mod inventory;
 pub(crate) mod local;
 mod mall;
 mod publish;
@@ -17,6 +17,11 @@ mod teamups_schedules;
 pub use install::{
     install_local_skills, remove_local_skill, skill_roots, SkillInstallError, SkillInstallReport,
 };
+pub use inventory::{
+    list_skills_inventory, list_skills_inventory_with_options, mount_synced_skills,
+    skill_mount_runtime_ids, unmount_synced_skills, SkillAgentUsage, SkillInventoryItem,
+    SkillMountOptions, SkillMountReport, SkillsInventoryOptions, SkillsInventoryReport,
+};
 pub use mall::{install_teamups_mall_item, list_teamups_mall_catalog};
 pub use publish::{publish_skills_for_turn, repair_skill_links, repair_skill_links_at_launch};
 pub use resolve::{
@@ -24,7 +29,7 @@ pub use resolve::{
     save_skills_source_override, LocalSkillsLayout, ResolvedSkillsSource,
 };
 pub use resources::{fetch_free_resources, install_builtin_free_resources, install_free_resource};
-pub use sync_router::{execute_skills_sync, SkillsSyncOptions};
+pub use sync_router::{execute_skills_sync, SkillSyncOutcome, SkillsSyncOptions, SyncReport};
 pub use teamups::{
     TeamupsCatalogItem, TeamupsClient, TeamupsMallCatalog, TeamupsPackManifest, TeamupsSkillEntry,
 };

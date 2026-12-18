@@ -39,7 +39,7 @@ pub fn overlay_uses_native_account(overlay: &HashMap<String, String>) -> bool {
 /// Overlay env for an Ask turn, optionally bound to a registered workspace (not global `active` only).
 pub fn collect_overlay_env_for_options(options: &OverlayAskOptions) -> HashMap<String, String> {
     let mut env = collect_overlay_env_for_workspace(options.workspace_name);
-    let runtime = crate::evotown::normalize_runtime(options.runtime);
+    let runtime = crate::runtime::normalize_runtime(options.runtime);
     // A DeepSeek / GLM id is the saved service. 0.86 sent that key. Login mode
     // must not strip it, or the same key comes back as 401. Conversely, a chat
     // pinned to `native:<runtime>` explicitly chose the signed-in account even

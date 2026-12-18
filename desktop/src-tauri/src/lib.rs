@@ -1,10 +1,8 @@
 use agent_doctor_core::{
-    apply_profile_model, ensure_default_workspace, evotown_status, execute_evotown_onboarding,
-    execute_register, execute_skills_sync, list_mcp_inventory, load_doctor_node_config,
+    apply_profile_model, ensure_default_workspace, execute_skills_sync, list_mcp_inventory,
     load_profiles, load_workspaces, open_interactive_session, run_doctor, runtime_catalog,
-    set_runtime_model, use_profile, ApplyReport, DoctorReport, EvotownStatus, HermesAdapter,
-    HermesProfilePreset, HermesSettings, OnboardingOptions, OnboardingReport, OpenSessionOptions,
-    OpenSessionReport, ProfilesDocument, RegisterOptions, RegisterReport, RuntimeModelPreset,
+    set_runtime_model, use_profile, ApplyReport, DoctorReport, HermesAdapter, HermesProfilePreset,
+    HermesSettings, OpenSessionOptions, OpenSessionReport, ProfilesDocument, RuntimeModelPreset,
     SkillsSyncOptions, SyncReport, UseProfileReport,
 };
 use agent_doctor_prompt::{
@@ -71,39 +69,6 @@ use windows::{
 };
 
 #[tauri::command]
-fn get_evotown_status_command() -> EvotownStatus {
-    evotown_status().unwrap_or(EvotownStatus {
-        configured: false,
-        base_url: None,
-        api_key_hint: None,
-        config_source: None,
-        runtime_target: None,
-        bundle_id: None,
-    })
-}
-
-#[tauri::command]
-async fn run_evotown_onboarding_command(
-    url: String,
-    key: String,
-    sync_skills: bool,
-    pull_policies: bool,
-) -> Result<OnboardingReport, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        execute_evotown_onboarding(&OnboardingOptions {
-            url,
-            api_key: key,
-            hermes_provider: "openai".to_string(),
-            sync_skills,
-            pull_policies,
-        })
-        .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
-#[tauri::command]
 async fn run_sync_command() -> Result<SyncReport, String> {
     tauri::async_runtime::spawn_blocking(|| {
         execute_skills_sync(&SkillsSyncOptions {
@@ -112,61 +77,6 @@ async fn run_sync_command() -> Result<SyncReport, String> {
             runtime_target: None,
             pack_or_bundle_id: None,
             source_override: None,
-        })
-        .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-struct EngineRegisterStatus {
-    registered: bool,
-    engine_id: Option<String>,
-    env_path: Option<String>,
-}
-
-#[tauri::command]
-fn get_engine_register_status_command() -> EngineRegisterStatus {
-    let env_path = agent_doctor_core::evotown_agent_env_path().map(|p| p.display().to_string());
-    match load_doctor_node_config() {
-        Ok(config) => EngineRegisterStatus {
-            registered: true,
-            engine_id: Some(config.engine_id),
-            env_path: Some(config.config_source),
-        },
-        Err(_) => EngineRegisterStatus {
-            registered: false,
-            engine_id: None,
-            env_path,
-        },
-    }
-}
-
-#[tauri::command]
-async fn run_engine_register_command(
-    bootstrap_token: String,
-    engine_id: Option<String>,
-    rotate: bool,
-) -> Result<RegisterReport, String> {
-    let token = bootstrap_token.trim().to_string();
-    if token.is_empty() {
-        return Err("bootstrap token is required".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        execute_register(&RegisterOptions {
-            bootstrap_token: Some(token),
-            engine_id: engine_id
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty()),
-            engine_type: None,
-            runtime: None,
-            display_name: None,
-            owner_team: None,
-            deployment_kind: None,
-            engine_version: None,
-            rotate,
-            save_token: true,
         })
         .map_err(|error| error.to_string())
     })
@@ -1124,11 +1034,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            get_evotown_status_command,
-            run_evotown_onboarding_command,
             run_sync_command,
-            get_engine_register_status_command,
-            run_engine_register_command,
             list_subscription_pool_command,
             set_subscription_disabled_command,
             reclaim_subscription_command,

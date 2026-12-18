@@ -4,7 +4,6 @@ import { listen } from "@tauri-apps/api/event";
 import { applyStaticI18n, getLocale, t } from "./i18n";
 import { bindLocaleSync } from "./locale-sync";
 import { accountBlockMessage, teamupsLoginFailure, withErrorDetail } from "./friendly-error";
-import { isPersonalEdition } from "./edition";
 import {
   computeDiagnoseScore,
   isPreviewHealthy,
@@ -29,7 +28,7 @@ import {
   resolveInitialRuntime,
   type CheckFilter,
 } from "./diagnose/session";
-import { runRepairPreview, runDoctor, getEvotownStatus } from "./ipc";
+import { runRepairPreview, runDoctor } from "./ipc";
 
 declare global {
   interface Window {
@@ -103,19 +102,8 @@ async function refreshState(opts?: { preferStep?: DiagnoseStepId }): Promise<voi
       session.lastScore = computeDiagnoseScore(session.preview);
       session.canAutoFix = session.preview.can_apply_repair;
       const wiringNeeded = needsWiringFromPreview(session.preview);
-      if (isPersonalEdition()) {
-        session.configured = (await readProviderState(session)) && !wiringNeeded;
-      } else {
-        const status = await getEvotownStatus();
-        session.configured = status.configured && !wiringNeeded;
-        session.wiringPlan = null;
-        session.officialDrained = false;
-        dom.teamStatusEl.textContent = status.configured
-          ? t("diagnose.flow.teamConfigured", {
-              url: status.base_url ?? "—",
-            })
-          : t("diagnose.flow.teamMissing");
-      }
+      session.configured = (await readProviderState(session)) && !wiringNeeded;
+      dom.teamStatusEl.textContent = "";
       session.testedOk =
         session.configured &&
         isPreviewHealthy(session.preview) &&

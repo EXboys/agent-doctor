@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 
-use agent_doctor_core::evotown::normalize_runtime;
+use agent_doctor_core::normalize_runtime;
 pub use agent_doctor_core::usage::TokenUsage;
 
 pub use backend::AskBackend;

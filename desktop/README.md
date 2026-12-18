@@ -11,7 +11,7 @@ Two windows share the Rust core: **chat** for daily use, and the tray **home** w
 - **Chat** — projects, the conversation, the current folder, knowledge base, scheduled tasks, skills and tools. A signed-in computer accepts a Feishu sentence. Voice is in settings.
 - **Home** — health, then Agent, resources, model service, and projects. Scan, diagnose, confirm a repair.
 - System tray: **Show**, **Run doctor**, **Check for updates**, **Quit** (tooltip: health + workspace + edition; busy while tray actions run)
-- Personal builds show your model service. Team builds show the company gateway. Two installers, two update channels.
+- Personal builds show your model service. Team builds add the subscription pool and local deployment. Two installers, two update channels.
 - Auto-update via Tauri Updater (China CDN first, GitHub fallback) — see [docs/desktop-auto-update.md](../docs/desktop-auto-update.md)
 - Repair apply / rollback for supported runtimes (Hermes, OpenClaw, DeepSeek Harness, plus Claude/Codex gateway + Browser MCP)
 - No separate business logic in the TypeScript UI layer

@@ -1,4 +1,4 @@
-//! Local Evotown skills inventory: cached packages, which agents mount them, and efficacy metrics.
+//! Which installed agents already have a cached skill mounted.
 
 use std::fs;
 use std::path::{Path, PathBuf};

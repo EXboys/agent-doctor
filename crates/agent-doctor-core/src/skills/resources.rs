@@ -21,8 +21,8 @@ use super::resolve::{load_local_skills_layout_from_store, LocalSkillsLayout};
 use super::sync_router::{
     extract_zip_bytes, load_lock_state, normalize_skill_extract_dir, save_lock_state, utc_now,
 };
+use super::sync_router::{SkillSyncOutcome, SyncReport};
 use super::teamups::TeamupsCatalogItem;
-use crate::evotown::{SkillSyncOutcome, SyncReport};
 
 const RESOURCES_PATH: &str = "/api/v1/resources/skills";
 /// Mirror of the local-install budget; the storefront enforces smaller caps.

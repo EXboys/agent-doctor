@@ -25,9 +25,10 @@ use super::{
     next_session_id, PromptSessionCancel, PromptSessionEvent, PromptSessionOptions,
     PromptSessionReport, PromptSessionStatus, MAX_TIMEOUT_SEC, MIN_TIMEOUT_SEC,
 };
+use agent_doctor_core::anthropic_screen_proxy::ensure_anthropic_screen_proxy;
 use agent_doctor_core::session_env::{
     apply_claude_env, apply_overlay_env, chat_uses_saved_service, claude_provider_env,
-    format_command_display,
+    format_command_display, resolve_claude_overlay,
 };
 use agent_doctor_core::session_launch::resolve_session_cwd;
 
@@ -120,8 +121,12 @@ fn prewarm_claude(options: &PromptSessionOptions) -> Result<()> {
             return Ok(());
         }
     }
-    let mut cmd = build_claude_command("", &launch, resume_session_id)?;
-    let Some(base) = build_claude_command("", &launch, None).ok() else {
+    let screen_proxy = maybe_screen_proxy_url(hands.computer, &overlay);
+    let mut cmd =
+        build_claude_command_with_proxy("", &launch, resume_session_id, screen_proxy.as_deref())?;
+    let Some(base) =
+        build_claude_command_with_proxy("", &launch, None, screen_proxy.as_deref()).ok()
+    else {
         return Ok(());
     };
     let fp = warm::fingerprint(&base, &claude_config_files(&cwd));
@@ -249,10 +254,16 @@ fn run_claude(
         computer_mcp: hands.computer,
         overlay: &overlay,
     };
-    let mut cmd = build_claude_command(&effective_prompt, &launch, resume_session_id)?;
+    let screen_proxy = maybe_screen_proxy_url(hands.computer, &overlay);
+    let mut cmd = build_claude_command_with_proxy(
+        &effective_prompt,
+        &launch,
+        resume_session_id,
+        screen_proxy.as_deref(),
+    )?;
     let command_display = format_command_display(&cmd);
     let fingerprint = if warm::enabled() {
-        build_claude_command("", &launch, None)
+        build_claude_command_with_proxy("", &launch, None, screen_proxy.as_deref())
             .ok()
             .map(|base| warm::fingerprint(&base, &claude_config_files(&cwd)))
     } else {
@@ -548,10 +559,46 @@ pub(crate) fn is_claude_session_id(value: &str) -> bool {
     index == bytes.len()
 }
 
+fn maybe_screen_proxy_url(
+    computer_mcp: bool,
+    overlay: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    if !computer_mcp {
+        return None;
+    }
+    let (upstream, _) = resolve_claude_overlay(overlay)?;
+    ensure_anthropic_screen_proxy(&upstream)
+}
+
+fn no_proxy_with_loopback(existing: Option<&str>) -> String {
+    let mut entries: Vec<&str> = existing
+        .unwrap_or("")
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    for host in ["127.0.0.1", "localhost"] {
+        if !entries.iter().any(|e| e.eq_ignore_ascii_case(host)) {
+            entries.push(host);
+        }
+    }
+    entries.join(",")
+}
+
+#[cfg(test)]
 fn build_claude_command(
     prompt: &str,
     launch: &ClaudeLaunch<'_>,
     resume_session_id: Option<&str>,
+) -> Result<Command> {
+    build_claude_command_with_proxy(prompt, launch, resume_session_id, None)
+}
+
+fn build_claude_command_with_proxy(
+    prompt: &str,
+    launch: &ClaudeLaunch<'_>,
+    resume_session_id: Option<&str>,
+    screen_proxy_url: Option<&str>,
 ) -> Result<Command> {
     let ClaudeLaunch {
         cwd,
@@ -603,10 +650,16 @@ fn build_claude_command(
     }
     let mut ask_settings = serde_json::Map::new();
     if let Some(pinned) = claude_provider_env(overlay) {
-        let env: serde_json::Map<String, serde_json::Value> = pinned
+        let mut env: serde_json::Map<String, serde_json::Value> = pinned
             .into_iter()
             .map(|(name, value)| (name.to_string(), serde_json::Value::String(value)))
             .collect();
+        if let Some(proxy_url) = screen_proxy_url {
+            env.insert(
+                "ANTHROPIC_BASE_URL".into(),
+                serde_json::Value::String(proxy_url.to_string()),
+            );
+        }
         ask_settings.insert("env".into(), serde_json::Value::Object(env));
     }
     // Claude's own prompt looks around the folder before answering. This stays
@@ -653,6 +706,20 @@ fn build_claude_command(
     }
     apply_overlay_env(&mut cmd, overlay);
     apply_claude_env(&mut cmd, overlay);
+    // Override only the child process and its private `--settings` file so
+    // `~/.claude/settings.json` keeps the real upstream URL for manual CLI use.
+    if let Some(proxy_url) = screen_proxy_url {
+        cmd.env("ANTHROPIC_BASE_URL", proxy_url);
+        let existing_no_proxy = overlay
+            .get("NO_PROXY")
+            .or_else(|| overlay.get("no_proxy"))
+            .cloned()
+            .or_else(|| std::env::var("NO_PROXY").ok())
+            .or_else(|| std::env::var("no_proxy").ok());
+        let merged = no_proxy_with_loopback(existing_no_proxy.as_deref());
+        cmd.env("NO_PROXY", &merged);
+        cmd.env("no_proxy", &merged);
+    }
     Ok(cmd)
 }
 
@@ -2604,6 +2671,19 @@ mod tests {
             "https://open.bigmodel.cn/api/anthropic"
         );
         assert_eq!(pinned["env"]["ANTHROPIC_MODEL"], "glm-5.3");
+    }
+
+    #[test]
+    fn no_proxy_with_loopback_preserves_existing_without_duplicates() {
+        assert_eq!(no_proxy_with_loopback(None), "127.0.0.1,localhost");
+        assert_eq!(
+            no_proxy_with_loopback(Some("example.com, localhost")),
+            "example.com,localhost,127.0.0.1"
+        );
+        assert_eq!(
+            no_proxy_with_loopback(Some("127.0.0.1,LOCALHOST")),
+            "127.0.0.1,LOCALHOST"
+        );
     }
 
     #[test]

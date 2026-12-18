@@ -188,7 +188,7 @@ pub fn resolve_skills_source_from_store(
 
     match kind {
         SkillsSourceKind::Teamups => {
-            // Evotown/SkillLite profile URLs must not hijack TeamUps mall / license sync.
+            // A non-TeamUps override must not hijack the TeamUps mall / license sync.
             let store_kind = configured.source.unwrap_or(SkillsSourceKind::Teamups);
             let base_url = if matches!(
                 store_kind,
@@ -210,28 +210,6 @@ pub fn resolve_skills_source_from_store(
                 base_url,
                 pack_slug: configured.pack_slug,
                 using_default,
-                token,
-            })
-        }
-        SkillsSourceKind::Evotown => {
-            let team = store.get_team_settings()?;
-            let base_url = configured
-                .base_url
-                .as_deref()
-                .or(team.base_url.as_deref())
-                .map(str::trim)
-                .filter(|v| !v.is_empty())
-                .map(|v| v.trim_end_matches('/').to_string())
-                .unwrap_or_default();
-            let token = store.get_team_api_key()?;
-            Ok(ResolvedSkillsSource {
-                kind,
-                base_url,
-                pack_slug: configured
-                    .pack_slug
-                    .or(team.bundle_id)
-                    .or_else(|| Some("default-agent-skills".into())),
-                using_default: false,
                 token,
             })
         }

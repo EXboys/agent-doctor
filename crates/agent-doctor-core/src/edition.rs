@@ -26,7 +26,7 @@ impl ProductEdition {
 
     pub fn parse(raw: &str) -> Self {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "team" | "enterprise" | "evotown" => Self::Team,
+            "team" | "enterprise" => Self::Team,
             _ => Self::Personal,
         }
     }
@@ -66,7 +66,7 @@ pub fn ensure_edition_allows_mode(mode: &str) -> Result<()> {
     match edition {
         ProductEdition::Personal => bail!(
             "this Agent Doctor build is the personal edition (TeamUps); \
-             team / Evotown wiring is not available — use the team/enterprise package"
+             team wiring is not available — use the team package"
         ),
         ProductEdition::Team => bail!(
             "this Agent Doctor build is the team edition; \

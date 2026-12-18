@@ -1,5 +1,8 @@
 pub mod adapter;
 pub mod adapters;
+/// Loopback HTTP/1.1 proxy that prunes older `screen_snapshot` images for
+/// external Anthropic-protocol runtimes (e.g. Claude Code).
+pub mod anthropic_screen_proxy;
 pub mod browser_wire;
 /// One manual diagnosis report: the user clicked "上报日志" on a failed
 /// confirmation card, sending the local prompt-session log to the server.
@@ -13,7 +16,6 @@ pub mod computer_prefs;
 pub mod config_syntax;
 pub mod doctor;
 pub mod edition;
-pub mod evotown;
 pub mod exec;
 pub mod install;
 /// Anonymous install ping (count machines without an account).
@@ -43,6 +45,7 @@ pub mod setup;
 pub mod skills;
 pub mod store;
 pub mod subagents;
+pub mod subscription;
 /// Character-boundary helpers for text that gets cut by byte count.
 pub mod text;
 pub mod ui_custom;
@@ -117,22 +120,6 @@ pub use browser_wire::{
 };
 pub use doctor::{run_doctor, DoctorReport, RuntimeDoctorResult};
 pub use edition::{ensure_edition_allows_mode, product_edition, ProductEdition};
-pub use evotown::{
-    build_inventory_payload, check_evotown_connectivity, evotown_status,
-    execute_evotown_onboarding, execute_job, execute_policy_pull, execute_register, execute_sync,
-    forget_reported_subscription, is_known_dispatch_runtime, known_dispatch_runtimes,
-    list_skills_inventory, list_skills_inventory_with_options, list_subscription_pool,
-    load_doctor_node_config, load_evotown_config, load_reported_subscriptions, mount_synced_skills,
-    normalize_runtime, preferred_runtime_status, reclaim_subscription,
-    remember_reported_subscription, resolve_preferred_runtime, resolve_runtime, run_connect_loop,
-    save_gemini_key, set_preferred_runtime, set_subscription_cap, set_subscription_disabled,
-    set_subscription_proxy, skill_mount_runtime_ids, start_subscription_login,
-    unmount_synced_skills, AssignedJob, ConnectOptions, DoctorNodeConfig, EvotownConfig,
-    EvotownHealthReport, EvotownStatus, JobResult, OnboardingOptions, OnboardingReport,
-    PolicyPullReport, PreferredRuntimeStatus, RegisterOptions, RegisterReport,
-    ReportedSubscription, SkillAgentUsage, SkillInventoryItem, SkillMountOptions, SkillMountReport,
-    SkillsInventoryOptions, SkillsInventoryReport, SubscriptionPoolRow, SyncOptions, SyncReport,
-};
 pub use exec::{ExecBackend, ExecOutput, LocalBackend};
 pub use install::{
     build_explain_input, execute_install, execute_install_with_progress, needs_binary_install,
@@ -184,6 +171,18 @@ pub use send_image::{
     is_sendable_image, load_for_send, sniff_media_type, write_shrunk, EncodedImage,
     MAX_IMAGE_BYTES, SENDABLE_IMAGE_EXTS,
 };
+pub use skills::{
+    list_skills_inventory, list_skills_inventory_with_options, mount_synced_skills,
+    skill_mount_runtime_ids, unmount_synced_skills, SkillAgentUsage, SkillInventoryItem,
+    SkillMountOptions, SkillMountReport, SkillSyncOutcome, SkillsInventoryOptions,
+    SkillsInventoryReport, SyncReport,
+};
+pub use subscription::{
+    forget_reported_subscription, list_subscription_pool, load_reported_subscriptions,
+    reclaim_subscription, remember_reported_subscription, save_gemini_key, set_subscription_cap,
+    set_subscription_disabled, set_subscription_proxy, start_subscription_login,
+    ReportedSubscription, SubscriptionPoolRow,
+};
 // Repair vocabulary that lives in core; the playbooks and execution loop
 // moved to `agent-doctor-repair` (see its facade for those symbols).
 pub use install::{register_install_repair_followups, InstallRepairFollowups};
@@ -204,9 +203,9 @@ pub use repair_types::{
 pub use runtime::{
     adapter_by_id, all_adapters, all_runtime_ids, apply_runtime_playbook,
     apply_runtime_playbook_filtered, descriptor_by_id, installed_agents_with_binary,
-    run_runtime_lifecycle, runtime_catalog, runtime_supports_lifecycle, runtime_supports_playbook,
-    suggest_runtime_repairs, InstalledAgent, RuntimeCatalogEntry, RuntimeDescriptor,
-    RuntimeLifecycleAction, RuntimeProbeSpec,
+    normalize_runtime, run_runtime_lifecycle, runtime_catalog, runtime_supports_lifecycle,
+    runtime_supports_playbook, suggest_runtime_repairs, InstalledAgent, RuntimeCatalogEntry,
+    RuntimeDescriptor, RuntimeLifecycleAction, RuntimeProbeSpec,
 };
 pub use runtime::{register_runtime_playbooks, RuntimePlaybooks};
 pub use session_launch::{

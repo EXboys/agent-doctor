@@ -14,8 +14,6 @@ import type {
 import type {
   BrowserMcpDiagnoseWireReport,
   DoctorReport,
-  EngineRegisterStatus,
-  EvotownStatus,
   HermesSettings,
   InstallRuntimeResponse,
   McpConfigureReport,
@@ -23,7 +21,6 @@ import type {
   McpModuleStatus,
   ModeStatus,
   ModeSwitchReport,
-  OnboardingReport,
   OpenSessionReport,
   PersonalProviderSetupReport,
   PersonalProviderStatus,
@@ -34,7 +31,6 @@ import type {
   PersonalProvidersDocument,
   VideoConfigDocument,
   ProfilesDocument,
-  RegisterReport,
   RemoteDoctorReport,
   RemoteHostProbeReport,
   RemoteHostRow,
@@ -154,25 +150,8 @@ export type StartPromptSessionArgs = {
   computerUseEnabled?: boolean | null;
 };
 
-export function getEvotownStatus(): Promise<EvotownStatus> {
-  return invoke("get_evotown_status_command");
-}
-
-export function runEvotownOnboarding(args: {
-  url: string;
-  key: string;
-  syncSkills: boolean;
-  pullPolicies: boolean;
-}): Promise<OnboardingReport> {
-  return invoke("run_evotown_onboarding_command", args);
-}
-
 export function runSync(): Promise<SyncReport> {
   return invoke("run_sync_command");
-}
-
-export function getEngineRegisterStatus(): Promise<EngineRegisterStatus> {
-  return invoke("get_engine_register_status_command");
 }
 
 export function listSubscriptionPool(): Promise<SubscriptionPoolRow[]> {
@@ -207,14 +186,6 @@ export function saveGeminiKey(args: {
   location: string;
 }): Promise<SubscriptionPoolRow> {
   return invoke("save_gemini_key_command", args);
-}
-
-export function runEngineRegister(args: {
-  bootstrapToken: string;
-  engineId: string | null;
-  rotate: boolean;
-}): Promise<RegisterReport> {
-  return invoke("run_engine_register_command", args);
 }
 
 export function listSkillsInventory(args: {

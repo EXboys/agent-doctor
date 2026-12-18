@@ -22,17 +22,13 @@ cargo run -p agent-doctor -- doctor --json
 | `repair <runtime>` | Probe + preview; `--apply` playbook + backup; `--rollback` |
 | `ask <runtime>` | One-shot non-interactive prompt (Claude / Codex / DeepSeek Harness / Hermes / OpenClaw) |
 | `mcp browser/status/configure` | Browser MCP via CDP; wire into Codex / Claude / Hermes / OpenClaw |
-| `mode show/personal/team` | Exclusive personal provider vs Evotown team overlay |
+| `mode show/personal/team` | Exclusive personal provider vs team gateway |
 | `profile list/init/use` | Implemented (Hermes model switching) |
 | `config show` | Implemented (Hermes and other registered runtimes) |
 | `workspace init/list/show/use/status/doctor/fix/matrix/direnv` | Per-project isolation for Hermes, Claude Code, Codex, OpenClaw |
 | `remote host/project/doctor` | Agentless SSH read-only doctor |
-| `setup --url --key` | Evotown/company profile → profile.env + evotown.agent.env + runtime configs |
-| `sync [--source teamups|evotown|custom]` | Pull skills from configured source (default TeamUps if unset) |
-| `policy pull` | Cache Evotown policies to `~/.config/evotown/policies-cache.json` |
-| `register` | Register laptop engine; write `evi_` (replaces `evotown-agent-setup.py register`) |
-| `connect` | WebSocket presence + inventory + job.assign execution |
-| `preferred-runtime show/use` | Default local runtime for Evotown dispatch (`EVOTOWN_RUNTIME`) |
+| `setup --url --key` | Company gateway profile → profile.env + runtime configs |
+| `sync [--source teamups|custom|local]` | Pull skills from the configured source (default TeamUps if unset) |
 | `open <runtime>` | Open interactive CLI (Claude Code deep link, else system terminal) |
 
 ## Adapters

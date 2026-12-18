@@ -47,10 +47,10 @@ pub fn run(
 fn print_setup_report(report: &SetupReport) {
     println!("Agent Doctor — company setup\n");
     println!("Gateway: {}", report.gateway_url);
-    println!("Evotown base: {}", report.evotown_base_url);
+    println!("Company base: {}", report.evotown_base_url);
     println!("Profile: {}\n", report.profile_env_path);
     if let Some(path) = &report.evotown_agent_env_path {
-        println!("Evotown agent env: {path}");
+        println!("Agent env: {path}");
     }
     println!("Applied to runtimes:");
     for runtime in &report.runtimes {
