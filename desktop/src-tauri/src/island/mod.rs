@@ -213,6 +213,9 @@ struct Inner {
     /// Active while a computer-use run is armed: expands into a translucent,
     /// click-through dashboard displaying only the computer-control module.
     computer_hud: bool,
+    /// Temporarily expands the island while global push-to-talk voice input is
+    /// active (and briefly during its status feedback), keeping it clickable.
+    voice_peek: bool,
 }
 
 impl Default for Inner {
@@ -256,6 +259,7 @@ impl Default for Inner {
             shot_paths: Vec::new(),
             ask_was_in_front: false,
             computer_hud: false,
+            voice_peek: false,
         }
     }
 }
@@ -462,6 +466,6 @@ use self::window::*;
 
 pub(crate) use self::lifecycle::{
     bring_ask_forward, island_bar_enabled, on_capture_state_changed, present_island_shot,
-    present_island_shot_failure, set_computer_hud,
+    present_island_shot_failure, set_computer_hud, set_voice_peek,
 };
 pub(crate) use self::window::on_ask_closed;

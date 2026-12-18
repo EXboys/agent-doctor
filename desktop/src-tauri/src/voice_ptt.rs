@@ -245,6 +245,7 @@ fn publish_state(app: &AppHandle, phase: &str, text: &str, error: &str) {
         snap.text = text.to_string();
         snap.error = error.to_string();
     }
+    crate::island::set_voice_peek(app, phase != "idle");
     let _ = app.emit(
         "voice-ptt-state",
         json!({
@@ -317,6 +318,7 @@ pub fn start() {
     let zh = is_zh(&app);
     let lang = if zh { "zh-CN" } else { "en-US" }.to_string();
     let route = current_route();
+    crate::speech::cancel_speak();
     play_cue(SoundCue::Begin);
     publish_state(&app, "listening", "", "");
 
@@ -340,6 +342,14 @@ pub fn start() {
                 .unwrap_or_default();
             ACTIVE.store(false, Ordering::SeqCst);
 
+            if mode == COMMIT_ABORT {
+                play_cue(SoundCue::Cancel);
+                publish_state(&app, "cancelled", "", "");
+                restore_overlay_after_voice(&app);
+                schedule_idle_reset(app, gen, Duration::from_millis(1200));
+                return;
+            }
+
             let zh = is_zh(&app);
             let final_text = match result {
                 Ok(ok) => {
@@ -362,7 +372,12 @@ pub fn start() {
                     }
                 }
                 Err(err) => {
-                    let msg = error_message(err.code.as_str(), zh);
+                    let msg = if err.detail.contains("本机语音") || err.detail.contains("127.0.0.1")
+                    {
+                        err.detail.as_str()
+                    } else {
+                        error_message(err.code.as_str(), zh)
+                    };
                     play_cue(SoundCue::Cancel);
                     publish_state(&app, "error", "", msg);
                     if let Some((x, y)) = crate::computer_esc_stop::current_cursor_pos() {
@@ -402,11 +417,12 @@ pub fn start() {
             }
 
             // Deliver straight to the active chat session via the existing island channel.
-            match crate::island::island_send_text_command(
+            match crate::island::island_send_text_with_source(
                 app.clone(),
                 String::new(),
                 final_text.clone(),
                 None,
+                true,
             ) {
                 Ok(()) => {
                     play_cue(SoundCue::Confirm);
@@ -461,7 +477,7 @@ pub fn cancel() {
         return;
     }
     COMMIT_MODE.store(COMMIT_ABORT, Ordering::SeqCst);
-    crate::speech::cancel_dictation();
+    crate::speech::abort_dictation();
 }
 
 /// Spawn the global `⌃Space` watcher and bridge `speech-event` partials into

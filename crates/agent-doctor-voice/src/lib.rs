@@ -76,6 +76,15 @@ fn with_recognizer<T>(work: impl FnOnce() -> Result<T, SpeechError>) -> Result<T
     result
 }
 
+/// Acquire the shared recognizer lock so external capture paths (such as local
+/// `whisper.cpp` HTTP dictation) cannot race with on-device dictation or hosted
+/// listening sessions.
+pub fn with_recognizer_lock<T>(
+    work: impl FnOnce() -> Result<T, SpeechError>,
+) -> Result<T, SpeechError> {
+    with_recognizer(work)
+}
+
 /// One utterance for the composer microphone button.
 pub fn dictate(
     options: SpeechOptions,

@@ -624,6 +624,52 @@
                   <div id="chat-settings-notes-list" class="chat-settings-stack"></div>
                 </div>
               </div>
+              <div class="chat-settings-card chat-settings-computer-card">
+                <div class="chat-settings-row" data-settings-item="computer_voice_tts">
+                  <div class="chat-settings-copy">
+                    <strong data-i18n="chat.computerVoiceTtsTitle">语音提问后自动朗读简短回复</strong>
+                    <span data-i18n="chat.computerVoiceTtsHint">用快捷键或灵动岛说完任务并完成后，用语音简短念出结果。再次按住说话会立刻打断。</span>
+                  </div>
+                  <input
+                    id="chat-settings-voice-tts"
+                    class="chat-settings-switch"
+                    type="checkbox"
+                    role="switch"
+                    aria-label="语音提问后自动朗读简短回复"
+                  />
+                </div>
+                <div class="chat-settings-row chat-settings-row-col" data-settings-item="computer_whisper">
+                  <details class="chat-settings-details">
+                    <summary data-i18n="chat.computerWhisperSummary">本机语音服务（进阶，可选）</summary>
+                    <div class="chat-settings-stack chat-settings-details-body">
+                      <span class="chat-settings-muted" data-i18n="chat.computerWhisperHint">开启后，本地语音优先发给这台电脑上 127.0.0.1 的 whisper-server，不经过外部网络。默认关闭。</span>
+                      <label class="chat-settings-check">
+                        <input id="chat-settings-whisper-enabled" type="checkbox" />
+                        <span data-i18n="chat.computerWhisperEnable">使用本机语音服务识别语音（仅 macOS 生效）</span>
+                      </label>
+                      <div class="chat-settings-inline">
+                        <input id="chat-settings-whisper-url" class="chat-settings-input" type="text" placeholder="http://127.0.0.1:8178/v1" />
+                        <button type="button" id="chat-settings-whisper-save" class="chat-settings-mini-btn" data-i18n="chat.computerWhisperSave">保存</button>
+                        <button type="button" id="chat-settings-whisper-probe" class="chat-settings-mini-btn" data-i18n="chat.computerWhisperProbe">测试连接</button>
+                      </div>
+                      <div id="chat-settings-whisper-feedback" class="chat-settings-feedback" hidden></div>
+                    </div>
+                  </details>
+                </div>
+              </div>
+              <div class="chat-settings-card chat-settings-computer-card">
+                <div class="chat-settings-row chat-settings-row-col" data-settings-item="computer_clocks">
+                  <div class="chat-settings-row-head">
+                    <div class="chat-settings-copy">
+                      <strong data-i18n="chat.computerClocksTitle">最近操作耗时</strong>
+                      <span data-i18n="chat.computerClocksHint">只记录每次动作的耗时和成败，不保存画面、文字或密码。</span>
+                    </div>
+                    <button type="button" id="chat-settings-clocks-refresh" class="chat-settings-mini-btn" data-i18n="chat.computerClocksRefresh">刷新</button>
+                  </div>
+                  <div id="chat-settings-clocks-stats" class="chat-settings-chips"></div>
+                  <div id="chat-settings-clocks-list" class="chat-settings-stack chat-settings-clocks-list"></div>
+                </div>
+              </div>
             </section>
             <section class="chat-settings-panel" data-settings-panel="phone" hidden>
               <div class="chat-settings-card chat-settings-phone-card" data-settings-item="phone_qr">

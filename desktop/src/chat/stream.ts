@@ -89,7 +89,7 @@ export type StreamDeps = {
   onProviderSwitched?: (chatId: string, providerId: string, model: string, notice: string) => void;
   /** Turn ended successfully: fold any open plan steps into done. */
   sealPlanOnTurnEnd: () => void;
-  onTurnCompleted: (text: string, status: string) => void;
+  onTurnCompleted: (text: string, status: string, sessionId?: string) => void;
   onPermissionNeeded: (payload: {
     session_id: string;
     request_id: string;
@@ -355,7 +355,7 @@ export function createStreamController(deps: StreamDeps) {
           } else if (!viewing) {
             deps.setStatus(t("chat.doneElsewhere"), "ok");
           }
-          deps.onTurnCompleted(finalAssistantText, payload.status);
+          deps.onTurnCompleted(finalAssistantText, payload.status, completedSessionId);
           deps.renderSessionList();
           if (viewing) deps.showReplyChanges();
           break;

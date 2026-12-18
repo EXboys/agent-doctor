@@ -14,6 +14,7 @@ pub use voice::{SpeechCapability as SpeechCapabilityDto, SpeechResult as SpeechR
 static LISTEN_EPOCH: AtomicU64 = AtomicU64::new(0);
 static LISTEN_CANCEL_EPOCH: AtomicU64 = AtomicU64::new(0);
 static DICTATE_CANCEL: AtomicU64 = AtomicU64::new(0);
+static DICTATE_ABORT: AtomicU64 = AtomicU64::new(0);
 static DICTATE_EPOCH: AtomicU64 = AtomicU64::new(0);
 static SPEAK_EPOCH: AtomicU64 = AtomicU64::new(0);
 static SPEAK_CANCEL_EPOCH: AtomicU64 = AtomicU64::new(0);
@@ -39,13 +40,22 @@ pub fn cancel_dictation() {
     DICTATE_CANCEL.store(epoch, Ordering::SeqCst);
 }
 
+/// Abort the active dictation without transcribing any buffered audio.
+pub fn abort_dictation() {
+    let epoch = DICTATE_EPOCH.load(Ordering::SeqCst);
+    DICTATE_ABORT.store(epoch, Ordering::SeqCst);
+    DICTATE_CANCEL.store(epoch, Ordering::SeqCst);
+}
+
 pub fn dictate(
     app: AppHandle,
     language: Option<String>,
     route: Option<String>,
 ) -> Result<voice::SpeechResult, SpeechError> {
     let epoch = DICTATE_EPOCH.fetch_add(1, Ordering::SeqCst) + 1;
-    let options = SpeechOptions { language };
+    let options = SpeechOptions {
+        language: language.clone(),
+    };
     let app_partial = app.clone();
     if use_cloud(route.as_deref()) {
         let result = cloud::listen_once(&app, &|| DICTATE_CANCEL.load(Ordering::SeqCst) >= epoch);
@@ -61,6 +71,34 @@ pub fn dictate(
                     },
                 );
             }
+        }
+        return result;
+    }
+    #[cfg(target_os = "macos")]
+    if agent_doctor_core::computer_prefs::load_whisper_local().enabled {
+        let result = whisper_local::dictate_once(
+            language.as_deref(),
+            &|| DICTATE_CANCEL.load(Ordering::SeqCst) >= epoch,
+            &|| DICTATE_ABORT.load(Ordering::SeqCst) >= epoch,
+        );
+        match &result {
+            Ok(ok) => emit_event(
+                &app,
+                SpeechEvent::Final {
+                    text: ok.text.clone(),
+                    confidence: ok.confidence,
+                },
+            ),
+            Err(err) if err.code == voice::SpeechErrorCode::Cancelled => {
+                emit_event(&app, SpeechEvent::Cancelled);
+            }
+            Err(err) => emit_event(
+                &app,
+                SpeechEvent::Error {
+                    code: err.code.as_str().into(),
+                    detail: err.detail.clone(),
+                },
+            ),
         }
         return result;
     }

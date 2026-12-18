@@ -9,6 +9,7 @@ import {
   type AskRuntime,
 } from "../ask-resources";
 import { getLocale, t } from "../i18n";
+import { consumeVoicePttPendingReply, markVoicePttPendingReply } from "./voice/route";
 import { buildDoctorPrompt } from "./context";
 import { appendKnowledgeToPrompt } from "./knowledge-page";
 import { appState } from "../app-state";
@@ -411,6 +412,7 @@ export function createSendController(deps: SendDeps) {
       sendSessionEarly.runtimeThreadId = resumeThreadId;
     }
 
+    let markedVoiceReply = false;
     if (foreground) {
       deps.setVerifyMcpTurn(Boolean(draft.verifyMcp));
       deps.setVerifySawBrowserNavigate(false);
@@ -642,6 +644,10 @@ export function createSendController(deps: SendDeps) {
       // Stop during picture reading clears this chat's run before it exists.
       // Starting anyway would ignore that click.
       if (!stillGoing()) return "started";
+      if (draft.fromVoice || opts?.fromVoice) {
+        markVoicePttPendingReply(chatSessionId);
+        markedVoiceReply = true;
+      }
       let report = await startRound(pictures);
       if (pictures?.sendPaths.length && rejectedPictures(report)) {
         // The provider said no to pictures. Send the words once instead.
@@ -752,6 +758,7 @@ export function createSendController(deps: SendDeps) {
       // Yield so any trailing `completed` / delta events from this invoke are
       // handled before we tear down this chat's run (avoids dropping the rest of the turn).
       await Promise.resolve();
+      if (markedVoiceReply) consumeVoicePttPendingReply(chatSessionId);
       if (channel && draft.channelJobId) endChannelJob(chatSessionId, draft.channelJobId);
       deps.setBusy(false, chatSessionId);
       // 本地会话的回合到这才算完：刷新手机快照并触发会话内容增量上传。

@@ -189,6 +189,16 @@ pub fn island_send_text_command(
     text: String,
     paths: Option<Vec<String>>,
 ) -> Result<(), String> {
+    island_send_text_with_source(app, session_id, text, paths, false)
+}
+
+pub(crate) fn island_send_text_with_source(
+    app: AppHandle,
+    session_id: String,
+    text: String,
+    paths: Option<Vec<String>>,
+    from_voice: bool,
+) -> Result<(), String> {
     let text = text.trim().to_string();
     if text.is_empty() {
         return Ok(());
@@ -210,7 +220,12 @@ pub fn island_send_text_command(
     defer_ui(&app, move |app| {
         let _ = window.emit(
             "island-send-text",
-            serde_json::json!({ "sessionId": session_id, "text": text, "paths": paths }),
+            serde_json::json!({
+                "sessionId": session_id,
+                "text": text,
+                "paths": paths,
+                "fromVoice": from_voice,
+            }),
         );
         let Some(path) = shot_path else {
             return;

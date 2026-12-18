@@ -1,22 +1,29 @@
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { t } from "../i18n";
+import { getLocale, t } from "../i18n";
 import {
   computerAddAppNote,
   computerGetAppNotes,
   computerGetMode,
   computerGetPrivacy,
   computerGetReadiness,
+  computerGetWhisperLocal,
+  computerProbeWhisperLocal,
+  computerRecentClocks,
   computerRemoveAppNote,
   computerSetMode,
   computerSetPrivacy,
+  computerSetWhisperLocal,
   type AppNotesConfig,
+  type ComputerClockRecord,
   type ComputerMode,
   type ComputerPrivacy,
   type ComputerReadiness,
   type ReadinessProblem,
+  type WhisperLocalConfig,
 } from "../ipc";
 import { openMacAccessibility } from "./computer-grant";
+import { readVoicePttAutoSpeak, writeVoicePttAutoSpeak } from "./voice/route";
 
 const modeHintEl = () => document.querySelector<HTMLElement>("#chat-settings-computer-mode-hint");
 const modeFeedbackEl = () => document.querySelector<HTMLElement>("#chat-settings-mode-feedback");
@@ -34,6 +41,19 @@ const noteTextEl = () => document.querySelector<HTMLInputElement>("#chat-setting
 const noteSaveEl = () => document.querySelector<HTMLButtonElement>("#chat-settings-note-save");
 const noteFeedbackEl = () => document.querySelector<HTMLElement>("#chat-settings-note-feedback");
 const notesListEl = () => document.querySelector<HTMLElement>("#chat-settings-notes-list");
+const voiceTtsEl = () => document.querySelector<HTMLInputElement>("#chat-settings-voice-tts");
+const whisperEnabledEl = () =>
+  document.querySelector<HTMLInputElement>("#chat-settings-whisper-enabled");
+const whisperUrlEl = () => document.querySelector<HTMLInputElement>("#chat-settings-whisper-url");
+const whisperSaveEl = () => document.querySelector<HTMLButtonElement>("#chat-settings-whisper-save");
+const whisperProbeEl = () =>
+  document.querySelector<HTMLButtonElement>("#chat-settings-whisper-probe");
+const whisperFeedbackEl = () =>
+  document.querySelector<HTMLElement>("#chat-settings-whisper-feedback");
+const clocksRefreshEl = () =>
+  document.querySelector<HTMLButtonElement>("#chat-settings-clocks-refresh");
+const clocksStatsEl = () => document.querySelector<HTMLElement>("#chat-settings-clocks-stats");
+const clocksListEl = () => document.querySelector<HTMLElement>("#chat-settings-clocks-list");
 const bannerEl = () => document.querySelector<HTMLElement>("#chat-computer-banner");
 
 let currentMode: ComputerMode = "drive";
@@ -45,6 +65,12 @@ let currentPrivacy: ComputerPrivacy = {
   use_default_excludes: true,
   exclude_apps: [],
   strict_single_app: false,
+};
+
+let currentWhisper: WhisperLocalConfig = {
+  enabled: false,
+  base_url: "http://127.0.0.1:8178/v1",
+  language: null,
 };
 
 function modeHintText(mode: ComputerMode): string {
@@ -306,12 +332,179 @@ function renderNotes(cfg: AppNotesConfig): void {
   }
 }
 
+function formatDurationMs(ms: number): string {
+  const safe = Math.max(0, Math.round(ms));
+  if (safe < 1000) return `${safe} ms`;
+  return `${(safe / 1000).toFixed(safe < 10_000 ? 2 : 1)} s`;
+}
+
+function clockToolLabel(tool: string, source: string, zh: boolean): string {
+  if (source === "instant") return zh ? `快捷指令 · ${tool}` : `Instant · ${tool}`;
+  const map: Record<string, [string, string]> = {
+    screen_look: ["看屏幕", "Look"],
+    screen_snapshot: ["截屏", "Snapshot"],
+    screen_state: ["读界面", "Read UI"],
+    screen_apps: ["查应用列表", "List apps"],
+    screen_windows: ["查窗口列表", "List windows"],
+    screen_menus: ["查菜单", "Read menus"],
+    screen_open: ["打开应用", "Open app"],
+    screen_click: ["点击", "Click"],
+    screen_click_label: ["点击按钮", "Click control"],
+    screen_set: ["填写内容", "Set field"],
+    screen_type: ["输入文字", "Type text"],
+    screen_press: ["按键", "Press key"],
+    screen_scroll: ["滚动", "Scroll"],
+    screen_menu: ["点菜单", "Click menu"],
+    screen_point: ["指引位置", "Point"],
+    agent_turn: ["整轮思考", "Turn"],
+  };
+  const pair = map[tool];
+  return pair ? (zh ? pair[0] : pair[1]) : tool;
+}
+
+function clockBreakdown(rec: ComputerClockRecord, zh: boolean): string {
+  const parts: string[] = [];
+  if (typeof rec.observe_ms === "number" && rec.observe_ms > 0) {
+    parts.push(`${zh ? "看屏" : "see"} ${formatDurationMs(rec.observe_ms)}`);
+  }
+  if (typeof rec.infer_ms === "number" && rec.infer_ms > 0) {
+    parts.push(`${zh ? "思考" : "think"} ${formatDurationMs(rec.infer_ms)}`);
+  }
+  if (typeof rec.dispatch_ms === "number" && rec.dispatch_ms > 0) {
+    parts.push(`${zh ? "执行" : "act"} ${formatDurationMs(rec.dispatch_ms)}`);
+  }
+  if (typeof rec.app_ms === "number" && rec.app_ms > 0) {
+    parts.push(`${zh ? "响应" : "app"} ${formatDurationMs(rec.app_ms)}`);
+  }
+  return parts.join(" · ");
+}
+
+function renderClocks(records: ComputerClockRecord[]): void {
+  const stats = clocksStatsEl();
+  const list = clocksListEl();
+  if (!stats || !list) return;
+  const zh = getLocale() === "zh";
+  stats.replaceChildren();
+  list.replaceChildren();
+
+  if (!records.length) {
+    const empty = document.createElement("span");
+    empty.className = "chat-settings-muted";
+    empty.textContent = t("chat.computerClocksEmpty");
+    list.append(empty);
+    return;
+  }
+
+  const okCount = records.filter((r) => r.ok).length;
+  const pct = Math.round((okCount / records.length) * 100);
+  const avg = records.reduce((sum, r) => sum + (r.total_ms || 0), 0) / records.length;
+
+  for (const label of [
+    t("chat.computerClocksStatCount", { n: String(records.length) }),
+    t("chat.computerClocksStatOk", { pct: String(pct) }),
+    t("chat.computerClocksStatAvg", { ms: formatDurationMs(avg) }),
+  ]) {
+    const chip = document.createElement("span");
+    chip.className = "chat-settings-chip";
+    chip.textContent = label;
+    stats.append(chip);
+  }
+
+  for (const rec of records.slice(-15).reverse()) {
+    const row = document.createElement("div");
+    row.className = "chat-settings-clock-row";
+
+    const main = document.createElement("div");
+    main.className = "chat-settings-clock-main";
+    const name = document.createElement("span");
+    name.className = "chat-settings-clock-name";
+    name.textContent = clockToolLabel(rec.tool, rec.source, zh);
+    main.append(name);
+
+    const detail = clockBreakdown(rec, zh);
+    if (detail) {
+      const sub = document.createElement("span");
+      sub.className = "chat-settings-clock-sub";
+      sub.textContent = detail;
+      main.append(sub);
+    }
+
+    const right = document.createElement("div");
+    right.className = "chat-settings-clock-right";
+    const dur = document.createElement("span");
+    dur.textContent = formatDurationMs(rec.total_ms);
+    const badge = document.createElement("span");
+    badge.className = `chat-settings-clock-badge ${rec.ok ? "is-ok" : "is-fail"}`;
+    badge.textContent = rec.ok ? t("chat.computerClocksOk") : t("chat.computerClocksFail");
+    right.append(dur, badge);
+
+    row.append(main, right);
+    list.append(row);
+  }
+}
+
+function showWhisperFeedback(text: string | null, ok = false): void {
+  const el = whisperFeedbackEl();
+  if (!el) return;
+  el.classList.toggle("is-ok", ok);
+  if (!text) {
+    el.hidden = true;
+    el.textContent = "";
+  } else {
+    el.hidden = false;
+    el.textContent = text;
+  }
+}
+
+function renderWhisper(cfg: WhisperLocalConfig): void {
+  currentWhisper = { ...cfg };
+  const enabled = whisperEnabledEl();
+  const url = whisperUrlEl();
+  if (enabled) enabled.checked = Boolean(cfg.enabled);
+  if (url) url.value = cfg.base_url || "http://127.0.0.1:8178/v1";
+}
+
+function saveWhisper(): void {
+  const next: WhisperLocalConfig = {
+    enabled: Boolean(whisperEnabledEl()?.checked),
+    base_url: whisperUrlEl()?.value.trim() || "http://127.0.0.1:8178/v1",
+    language: currentWhisper.language ?? null,
+  };
+  showWhisperFeedback(null);
+  void computerSetWhisperLocal(next)
+    .then((res) => {
+      renderWhisper(res.whisper_local);
+      showWhisperFeedback(t("chat.computerWhisperSaved"), true);
+    })
+    .catch((err) => {
+      showWhisperFeedback(String(err), false);
+    });
+}
+
+function refreshClocks(): void {
+  void computerRecentClocks(50)
+    .then(renderClocks)
+    .catch(() => {
+      const list = clocksListEl();
+      if (list) {
+        const msg = document.createElement("span");
+        msg.className = "chat-settings-muted";
+        msg.textContent = t("chat.computerClocksLoadFailed");
+        list.replaceChildren(msg);
+      }
+    });
+}
+
 export async function syncComputerSettings(): Promise<void> {
+  const tts = voiceTtsEl();
+  if (tts) tts.checked = readVoicePttAutoSpeak();
   await Promise.all([
     computerGetMode().then(renderMode).catch(() => {}),
     computerGetReadiness().then(renderReadiness).catch(() => {}),
     computerGetPrivacy().then(renderPrivacy).catch(() => {}),
     computerGetAppNotes().then(renderNotes).catch(() => {}),
+    computerGetWhisperLocal().then(renderWhisper).catch(() => {}),
+    computerRecentClocks(50).then(renderClocks).catch(() => {}),
   ]);
 }
 
@@ -437,4 +630,34 @@ export function bindComputerSettings(openControlSettings?: () => void): void {
       saveNote();
     }
   });
+
+  voiceTtsEl()?.addEventListener("change", () => {
+    writeVoicePttAutoSpeak(Boolean(voiceTtsEl()?.checked));
+  });
+
+  whisperEnabledEl()?.addEventListener("change", saveWhisper);
+  whisperSaveEl()?.addEventListener("click", saveWhisper);
+  whisperUrlEl()?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      saveWhisper();
+    }
+  });
+  whisperProbeEl()?.addEventListener("click", () => {
+    showWhisperFeedback(t("chat.computerWhisperProbing"), false);
+    const next: WhisperLocalConfig = {
+      enabled: Boolean(whisperEnabledEl()?.checked),
+      base_url: whisperUrlEl()?.value.trim() || "http://127.0.0.1:8178/v1",
+      language: currentWhisper.language ?? null,
+    };
+    void computerSetWhisperLocal(next)
+      .then((res) => {
+        renderWhisper(res.whisper_local);
+        return computerProbeWhisperLocal();
+      })
+      .then((msg) => showWhisperFeedback(msg, true))
+      .catch((err) => showWhisperFeedback(String(err), false));
+  });
+
+  clocksRefreshEl()?.addEventListener("click", refreshClocks);
 }

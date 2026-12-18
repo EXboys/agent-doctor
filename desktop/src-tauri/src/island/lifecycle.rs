@@ -189,6 +189,29 @@ pub(crate) fn set_computer_hud(app: &AppHandle, active: bool) {
     }
 }
 
+/// Temporarily expand the island while global push-to-talk voice is active so
+/// the live transcript and cancel button are visible without forcing the user
+/// to hover first. Restores normal chrome automatically once cleared.
+pub(crate) fn set_voice_peek(app: &AppHandle, active: bool) {
+    let changed = {
+        let host = app.state::<IslandHost>();
+        let mut guard = host.lock();
+        if guard.voice_peek == active {
+            false
+        } else {
+            guard.voice_peek = active;
+            if active {
+                guard.folded = false;
+            }
+            guard.content_height = 0.0;
+            true
+        }
+    };
+    if changed {
+        schedule_apply(app);
+    }
+}
+
 /// Hide the top bar while a screen-region picker is open, and bring it back after.
 pub(crate) fn on_capture_state_changed(app: &AppHandle) {
     let capturing = crate::commands::is_region_capture_open();

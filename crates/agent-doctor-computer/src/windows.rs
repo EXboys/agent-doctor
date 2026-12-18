@@ -62,10 +62,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId,
-    IsWindowVisible, SendMessageTimeoutW, SetForegroundWindow, ShowWindow, WindowFromPoint,
-    SEND_MESSAGE_TIMEOUT_FLAGS, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT, SM_CXVIRTUALSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE, SW_SHOWNORMAL,
-    WM_GETTEXT,
+    IsIconic, IsWindowVisible, SendMessageTimeoutW, SetForegroundWindow, ShowWindow,
+    WindowFromPoint, SEND_MESSAGE_TIMEOUT_FLAGS, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE,
+    SW_SHOWNORMAL, WM_GETTEXT,
 };
 
 use crate::geom::{
@@ -407,6 +407,9 @@ fn screen_look(app: &str) -> Result<Value> {
     }
     let mut desk = hwnd.map(monitor_of).unwrap_or_else(primary_monitor);
     let mut shot = capture_png(&desk)?;
+    if privacy.has_any_exclusion() {
+        mask_excluded_windows(&shot, &desk, &privacy);
+    }
     let mut body = String::new();
     let mut cropped = false;
     if let Some(hwnd) = hwnd {
@@ -1053,6 +1056,90 @@ fn window_frame(hwnd: HWND) -> Option<(i32, i32, i32, i32)> {
         return None;
     }
     Some((rect.left, rect.top, width, height))
+}
+
+struct ExcludedWindowScan<'a> {
+    privacy: &'a agent_doctor_core::computer_prefs::ComputerPrivacy,
+    rects: Vec<(i32, i32, i32, i32)>,
+}
+
+unsafe extern "system" fn collect_excluded_windows(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    let scan = lparam.0 as *mut ExcludedWindowScan<'_>;
+    if scan.is_null() {
+        return BOOL(0);
+    }
+    if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+        return BOOL(1);
+    }
+    let Some(proc_name) = process_name(hwnd) else {
+        return BOOL(1);
+    };
+    if !(*scan).privacy.is_app_excluded(&proc_name) {
+        return BOOL(1);
+    }
+    let mut rect = RECT::default();
+    if GetWindowRect(hwnd, &mut rect).is_ok() {
+        let width = rect.right.saturating_sub(rect.left);
+        let height = rect.bottom.saturating_sub(rect.top);
+        if width > 1 && height > 1 {
+            (*scan).rects.push((rect.left, rect.top, width, height));
+        }
+    }
+    BOOL(1)
+}
+
+fn excluded_window_rects(
+    privacy: &agent_doctor_core::computer_prefs::ComputerPrivacy,
+) -> Vec<(i32, i32, i32, i32)> {
+    let mut scan = ExcludedWindowScan {
+        privacy,
+        rects: Vec::new(),
+    };
+    unsafe {
+        let _ = EnumWindows(
+            Some(collect_excluded_windows),
+            LPARAM(&mut scan as *mut ExcludedWindowScan<'_> as isize),
+        );
+    }
+    scan.rects
+}
+
+fn mask_excluded_windows(
+    shot: &proto::Shot,
+    desk: &Desktop,
+    privacy: &agent_doctor_core::computer_prefs::ComputerPrivacy,
+) {
+    let rects = excluded_window_rects(privacy);
+    if rects.is_empty() {
+        return;
+    }
+    let Ok(img) = image::open(&shot.path) else {
+        return;
+    };
+    let mut rgba = img.to_rgba8();
+    let pic = crate::geom::Picture {
+        origin_x: desk.origin_x as f64,
+        origin_y: desk.origin_y as f64,
+        scale: 1.0,
+        pixel_w: shot.pixels.0,
+        pixel_h: shot.pixels.1,
+    };
+    let mut painted = false;
+    for (x, y, w, h) in rects {
+        if let Some((px, py, pw, ph)) = crop_pixels(pic, x as f64, y as f64, w as f64, h as f64) {
+            let max_x = (px + pw).min(rgba.width());
+            let max_y = (py + ph).min(rgba.height());
+            for row in py..max_y {
+                for col in px..max_x {
+                    rgba.put_pixel(col, row, image::Rgba([0, 0, 0, 255]));
+                }
+            }
+            painted = true;
+        }
+    }
+    if painted {
+        let _ = rgba.save(&shot.path);
+    }
 }
 
 fn crop_to_window(

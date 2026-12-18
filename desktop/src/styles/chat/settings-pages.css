@@ -510,3 +510,87 @@ html[data-theme="dark"] .chat-settings-tabs .chat-mode-btn.is-on {
   color: #c2410c;
 }
 
+.chat-settings-feedback.is-ok {
+  color: #15803d;
+}
+
+.chat-settings-details summary {
+  font-size: 0.82rem;
+  font-weight: 550;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+
+.chat-settings-details-body {
+  margin-top: 8px;
+}
+
+.chat-settings-muted {
+  font-size: 0.78rem;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.chat-settings-clocks-list {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.chat-settings-clock-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-soft);
+  font-size: 0.78rem;
+}
+
+.chat-settings-clock-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.chat-settings-clock-name {
+  font-weight: 550;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.chat-settings-clock-sub {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-settings-clock-right {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-settings-clock-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.chat-settings-clock-badge.is-ok {
+  background: rgba(21, 128, 61, 0.12);
+  color: #15803d;
+}
+
+.chat-settings-clock-badge.is-fail {
+  background: rgba(185, 28, 28, 0.12);
+  color: #b91c1c;
+}
+

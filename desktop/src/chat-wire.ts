@@ -1,4 +1,11 @@
-import { focusMainTab } from "./ipc";
+import { focusMainTab, voiceSpeak } from "./ipc";
+import { getLocale } from "./i18n";
+import {
+  activeVoiceRoute,
+  consumeVoicePttPendingReply,
+  readVoicePttAutoSpeak,
+  summarizeForSpeech,
+} from "./chat/voice/route";
 import { refreshIslandFeed } from "./island/publish";
 import { transcriptImportEntry } from "./chat/transcript-import";
 import { applyBackgroundEvent } from "./chat/background-run";
@@ -852,7 +859,24 @@ export function wireChatControllers(): void {
       flushStorePersist();
       if (chatState.store.activeId === session.id) paintChatPlan(logEl, session.plan);
     },
-    onTurnCompleted: (text, status) => chatState.hosted?.noteTurnCompleted(text, status),
+    onTurnCompleted: (text, status, sessionId) => {
+      chatState.hosted?.noteTurnCompleted(text, status);
+      const wasVoiceTurn = consumeVoicePttPendingReply(sessionId);
+      if (
+        !chatState.hosted?.isActive() &&
+        wasVoiceTurn &&
+        readVoicePttAutoSpeak() &&
+        status === "succeeded"
+      ) {
+        const spoken = summarizeForSpeech(text);
+        if (spoken) {
+          const language = getLocale() === "zh" ? "zh-CN" : "en-US";
+          void activeVoiceRoute()
+            .then((route) => voiceSpeak({ text: spoken, language, route }))
+            .catch(() => {});
+        }
+      }
+    },
     onPermissionNeeded: (payload) => chatState.hosted?.notePermission(payload),
   });
 

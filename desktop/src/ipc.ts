@@ -1448,6 +1448,45 @@ export function computerRemoveAppNote(app: string, index: number): Promise<AppNo
   return invoke("computer_remove_app_note", { app, index });
 }
 
+export type WhisperLocalConfig = {
+  enabled: boolean;
+  base_url: string;
+  language?: string | null;
+};
+
+export function computerGetWhisperLocal(): Promise<WhisperLocalConfig> {
+  return invoke("computer_get_whisper_local");
+}
+
+export function computerSetWhisperLocal(
+  config: WhisperLocalConfig,
+): Promise<{ whisper_local: WhisperLocalConfig }> {
+  return invoke("computer_set_whisper_local", { config });
+}
+
+export function computerProbeWhisperLocal(): Promise<string> {
+  return invoke("computer_probe_whisper_local");
+}
+
+export type ComputerClockRecord = {
+  ts_ms: number;
+  source: string;
+  tool: string;
+  mode: string;
+  ok: boolean;
+  observe_ms?: number | null;
+  transport_ms?: number | null;
+  infer_ms?: number | null;
+  dispatch_ms?: number | null;
+  app_ms?: number | null;
+  feedback_ms?: number | null;
+  total_ms: number;
+};
+
+export function computerRecentClocks(limit?: number): Promise<ComputerClockRecord[]> {
+  return invoke("computer_recent_clocks", { limit });
+}
+
 export function deepDiagnoseChat(args: {
   runtime: string;
   question: string;

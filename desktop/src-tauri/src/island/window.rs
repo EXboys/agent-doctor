@@ -172,9 +172,10 @@ pub(super) fn apply_once(app: &AppHandle) {
                 awake,
             ),
         );
+        let voice_active = enabled && !capturing && guard.voice_peek;
         let chrome = if capturing {
             Chrome::Hidden
-        } else if hud_active {
+        } else if hud_active || voice_active {
             Chrome::Peek
         } else {
             base_chrome

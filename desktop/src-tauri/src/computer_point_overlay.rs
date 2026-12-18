@@ -10,9 +10,9 @@ use std::sync::Mutex;
 
 use anyhow::Result;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use std::thread;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -380,7 +380,26 @@ pub fn show_status(state: &str, global_x: f64, global_y: f64, hint: &str, durati
         });
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        win::show(parsed, global_x, global_y, hint);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_secs_f64(duration_sec));
+            if OVERLAY_GEN.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            if ARMED_KEEP_ALIVE.load(Ordering::SeqCst) && !matches!(parsed, OverlayState::Paused) {
+                let fallback = IDLE_HINT.lock().map(|g| g.clone()).unwrap_or_default();
+                PIN_UNTIL_MS.store(0, Ordering::SeqCst);
+                let (cx, cy) = win::current_cursor_pos().unwrap_or((global_x, global_y));
+                win::show(OverlayState::Thinking, cx, cy, &fallback);
+            } else {
+                win::hide();
+            }
+        });
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (parsed, global_x, global_y, hint, duration_sec, gen);
     }
@@ -397,7 +416,12 @@ pub fn show_persistent(state: &str, global_x: f64, global_y: f64, hint: &str) {
         mac::show(parsed, global_x, global_y, hint);
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        win::show(parsed, global_x, global_y, hint);
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = (parsed, global_x, global_y, hint);
     }
@@ -413,7 +437,10 @@ pub fn move_to(global_x: f64, global_y: f64) {
     #[cfg(target_os = "macos")]
     mac::move_to(global_x, global_y);
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    win::move_to(global_x, global_y);
+
+    #[cfg(not(any(target_os = "macos", windows)))]
     let _ = (global_x, global_y);
 }
 
@@ -423,6 +450,8 @@ pub fn dismiss() {
     PIN_UNTIL_MS.store(0, Ordering::SeqCst);
     #[cfg(target_os = "macos")]
     mac::hide();
+    #[cfg(windows)]
+    win::hide();
 }
 
 #[cfg(target_os = "macos")]
@@ -1354,6 +1383,467 @@ mod mac {
             context: *mut c_void,
             work: extern "C" fn(*mut c_void),
         );
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use std::cell::RefCell;
+    use std::sync::mpsc::{self, Sender};
+    use std::sync::{Mutex, OnceLock};
+    use std::thread;
+
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{
+        COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+    };
+    use windows::Win32::Graphics::Gdi::{
+        BeginPaint, CreateFontW, CreatePen, CreateSolidBrush, DeleteObject, DrawTextW, Ellipse,
+        EndPaint, FillRect, InvalidateRect, RoundRect, SelectObject, SetBkMode, SetTextColor,
+        CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DT_LEFT,
+        DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, FF_SWISS, FW_SEMIBOLD, HGDIOBJ, NULL_BRUSH,
+        OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, TRANSPARENT,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetCursorPos, GetMessageW,
+        GetSystemMetrics, PostMessageW, RegisterClassExW, SetLayeredWindowAttributes,
+        SetWindowDisplayAffinity, SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST,
+        LWA_ALPHA, LWA_COLORKEY, MSG, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
+        WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_DESTROY, WM_PAINT, WNDCLASSEXW, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    };
+
+    use super::{clean_hint, estimate_pill_width, OverlayState, Rgba};
+
+    const WM_SYNC: u32 = WM_APP + 1;
+    // Magenta chroma key (BGR: 0x00FF00FF) for transparent layered background.
+    const KEY_COLOR: COLORREF = COLORREF(0x00FF_00FF);
+    const PAD: i32 = 10;
+    const DOT_SIZE: i32 = 22;
+    const RING_DIAM: i32 = 44;
+    const PILL_H: i32 = 28;
+    const GAP: i32 = 8;
+    const OFFSET_X: i32 = 12;
+    const OFFSET_Y: i32 = 12;
+
+    #[derive(Clone)]
+    struct View {
+        visible: bool,
+        state: OverlayState,
+        x: i32,
+        y: i32,
+        hint: String,
+    }
+
+    impl Default for View {
+        fn default() -> Self {
+            Self {
+                visible: false,
+                state: OverlayState::Idle,
+                x: 0,
+                y: 0,
+                hint: String::new(),
+            }
+        }
+    }
+
+    enum Cmd {
+        Show(OverlayState, f64, f64, String),
+        Move(f64, f64),
+        Hide,
+    }
+
+    struct Handle {
+        tx: Sender<Cmd>,
+        hwnd: isize,
+    }
+
+    static HANDLE: OnceLock<Option<Mutex<Handle>>> = OnceLock::new();
+
+    thread_local! {
+        static VIEW: RefCell<View> = RefCell::new(View::default());
+        static RX: RefCell<Option<mpsc::Receiver<Cmd>>> = const { RefCell::new(None) };
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn rgb(c: Rgba) -> COLORREF {
+        let r = (c.0.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let g = (c.1.clamp(0.0, 1.0) * 255.0).round() as u32;
+        let b = (c.2.clamp(0.0, 1.0) * 255.0).round() as u32;
+        COLORREF(r | (g << 8) | (b << 16))
+    }
+
+    fn layout_for(view: &View) -> (i32, i32, i32, i32, bool) {
+        let pill_w = if view.hint.is_empty() {
+            0
+        } else {
+            estimate_pill_width(&view.hint, 20.0).round() as i32
+        };
+        let (w, h) = if view.state == OverlayState::Point {
+            if pill_w > 0 {
+                (
+                    pill_w.max(RING_DIAM) + PAD * 2,
+                    RING_DIAM + GAP + PILL_H + PAD * 2,
+                )
+            } else {
+                (RING_DIAM + PAD * 2, RING_DIAM + PAD * 2)
+            }
+        } else if pill_w > 0 {
+            (
+                DOT_SIZE + GAP + pill_w + PAD * 2,
+                DOT_SIZE.max(PILL_H) + PAD * 2,
+            )
+        } else {
+            (DOT_SIZE + PAD * 2, DOT_SIZE + PAD * 2)
+        };
+
+        let vx = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
+        let vy = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
+        let vw = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) }.max(1);
+        let vh = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(1);
+
+        let mut pill_left = false;
+        let (mut wx, mut wy) = if view.state == OverlayState::Point {
+            (view.x - w / 2, view.y - PAD - RING_DIAM / 2)
+        } else {
+            let right_x = view.x + OFFSET_X;
+            if pill_w > 0 && right_x + w > vx + vw {
+                pill_left = true;
+                (view.x - OFFSET_X - w, view.y + OFFSET_Y)
+            } else {
+                (right_x, view.y + OFFSET_Y)
+            }
+        };
+        wx = wx.clamp(vx, (vx + vw - w).max(vx));
+        wy = wy.clamp(vy, (vy + vh - h).max(vy));
+        (wx, wy, w, h, pill_left)
+    }
+
+    fn apply_view(hwnd: HWND, view: &View, repaint: bool) {
+        unsafe {
+            if !view.visible {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+                return;
+            }
+            let (wx, wy, w, h, _) = layout_for(view);
+            let flags = if repaint {
+                SWP_NOACTIVATE | SWP_SHOWWINDOW
+            } else {
+                SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW
+            };
+            let _ = SetWindowPos(hwnd, HWND_TOPMOST, wx, wy, w, h, flags);
+            if repaint {
+                let _ = InvalidateRect(hwnd, None, true);
+            }
+        }
+    }
+
+    fn paint(hwnd: HWND) {
+        let view = VIEW.with(|v| v.borrow().clone());
+        unsafe {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            if hdc.is_invalid() {
+                return;
+            }
+            let (_, _, w, h, pill_left) = layout_for(&view);
+            let bg_brush = CreateSolidBrush(KEY_COLOR);
+            let full = RECT {
+                left: 0,
+                top: 0,
+                right: w,
+                bottom: h,
+            };
+            let _ = FillRect(hdc, &full, bg_brush);
+            let _ = DeleteObject(bg_brush);
+
+            let (primary, _, _) = view.state.palette();
+            let accent = rgb(primary);
+            let pill_w = if view.hint.is_empty() {
+                0
+            } else {
+                estimate_pill_width(&view.hint, 20.0).round() as i32
+            };
+
+            let mut pill_rect: Option<RECT> = None;
+            if view.state == OverlayState::Point {
+                let rx = (w - RING_DIAM) / 2;
+                let ry = PAD;
+                let ring_pen = CreatePen(PS_SOLID, 3, accent);
+                let old_pen = SelectObject(hdc, ring_pen);
+                let old_brush = SelectObject(
+                    hdc,
+                    HGDIOBJ(windows::Win32::Graphics::Gdi::GetStockObject(NULL_BRUSH).0),
+                );
+                let _ = Ellipse(hdc, rx, ry, rx + RING_DIAM, ry + RING_DIAM);
+                let _ = SelectObject(hdc, old_pen);
+                let _ = SelectObject(hdc, old_brush);
+                let _ = DeleteObject(ring_pen);
+
+                let dot_brush = CreateSolidBrush(accent);
+                let white_pen = CreatePen(PS_SOLID, 2, COLORREF(0x00FF_FFFF));
+                let op = SelectObject(hdc, white_pen);
+                let ob = SelectObject(hdc, dot_brush);
+                let cx = rx + RING_DIAM - 6;
+                let cy = ry + RING_DIAM - 6;
+                let _ = Ellipse(hdc, cx - 7, cy - 7, cx + 7, cy + 7);
+                let _ = SelectObject(hdc, op);
+                let _ = SelectObject(hdc, ob);
+                let _ = DeleteObject(dot_brush);
+                let _ = DeleteObject(white_pen);
+
+                if pill_w > 0 {
+                    let px = (w - pill_w) / 2;
+                    let py = ry + RING_DIAM + GAP;
+                    pill_rect = Some(RECT {
+                        left: px,
+                        top: py,
+                        right: px + pill_w,
+                        bottom: py + PILL_H,
+                    });
+                }
+            } else {
+                let dy = (h - DOT_SIZE) / 2;
+                let dx = if pill_left && pill_w > 0 {
+                    PAD + pill_w + GAP
+                } else {
+                    PAD
+                };
+                let dot_brush = CreateSolidBrush(accent);
+                let white_pen = CreatePen(PS_SOLID, 2, COLORREF(0x00FF_FFFF));
+                let op = SelectObject(hdc, white_pen);
+                let ob = SelectObject(hdc, dot_brush);
+                let _ = Ellipse(hdc, dx, dy, dx + DOT_SIZE, dy + DOT_SIZE);
+                let _ = SelectObject(hdc, op);
+                let _ = SelectObject(hdc, ob);
+                let _ = DeleteObject(dot_brush);
+                let _ = DeleteObject(white_pen);
+
+                if pill_w > 0 {
+                    let px = if pill_left { PAD } else { PAD + DOT_SIZE + GAP };
+                    let py = (h - PILL_H) / 2;
+                    pill_rect = Some(RECT {
+                        left: px,
+                        top: py,
+                        right: px + pill_w,
+                        bottom: py + PILL_H,
+                    });
+                }
+            }
+
+            if let Some(mut pr) = pill_rect {
+                let pill_brush = CreateSolidBrush(COLORREF(0x00F9_FAFB));
+                let border_pen = CreatePen(PS_SOLID, 1, accent);
+                let op = SelectObject(hdc, border_pen);
+                let ob = SelectObject(hdc, pill_brush);
+                let _ = RoundRect(hdc, pr.left, pr.top, pr.right, pr.bottom, 16, 16);
+                let _ = SelectObject(hdc, op);
+                let _ = SelectObject(hdc, ob);
+                let _ = DeleteObject(pill_brush);
+                let _ = DeleteObject(border_pen);
+
+                let face = wide("Segoe UI");
+                let font = CreateFontW(
+                    -13,
+                    0,
+                    0,
+                    0,
+                    FW_SEMIBOLD.0 as i32,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET.0 as u32,
+                    OUT_DEFAULT_PRECIS.0 as u32,
+                    CLIP_DEFAULT_PRECIS.0 as u32,
+                    CLEARTYPE_QUALITY.0 as u32,
+                    (DEFAULT_PITCH.0 | FF_SWISS.0) as u32,
+                    PCWSTR(face.as_ptr()),
+                );
+                let of = SelectObject(hdc, font);
+                SetBkMode(hdc, TRANSPARENT);
+                SetTextColor(hdc, COLORREF(0x0018_181B));
+                pr.left += 10;
+                pr.right -= 10;
+                let mut text: Vec<u16> = view.hint.encode_utf16().collect();
+                let _ = DrawTextW(
+                    hdc,
+                    &mut text,
+                    &mut pr,
+                    DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                );
+                let _ = SelectObject(hdc, of);
+                let _ = DeleteObject(font);
+            }
+
+            let _ = EndPaint(hwnd, &ps);
+        }
+    }
+
+    unsafe extern "system" fn wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        match msg {
+            WM_SYNC => {
+                let mut repaint = false;
+                let mut changed = false;
+                RX.with(|slot| {
+                    if let Some(rx) = slot.borrow().as_ref() {
+                        VIEW.with(|v| {
+                            let mut view = v.borrow_mut();
+                            while let Ok(cmd) = rx.try_recv() {
+                                changed = true;
+                                match cmd {
+                                    Cmd::Show(state, x, y, hint) => {
+                                        view.visible = true;
+                                        view.state = state;
+                                        view.x = x.round() as i32;
+                                        view.y = y.round() as i32;
+                                        view.hint = hint;
+                                        repaint = true;
+                                    }
+                                    Cmd::Move(x, y) => {
+                                        if view.visible && view.state != OverlayState::Point {
+                                            let nx = x.round() as i32;
+                                            let ny = y.round() as i32;
+                                            if (nx - view.x).abs() >= 1 || (ny - view.y).abs() >= 1
+                                            {
+                                                let old_left = layout_for(&view).4;
+                                                view.x = nx;
+                                                view.y = ny;
+                                                let new_left = layout_for(&view).4;
+                                                if old_left != new_left {
+                                                    repaint = true;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Cmd::Hide => {
+                                        view.visible = false;
+                                        repaint = false;
+                                    }
+                                }
+                            }
+                        });
+                    }
+                });
+                if changed {
+                    let view = VIEW.with(|v| v.borrow().clone());
+                    apply_view(hwnd, &view, repaint);
+                }
+                LRESULT(0)
+            }
+            WM_PAINT => {
+                paint(hwnd);
+                LRESULT(0)
+            }
+            WM_DESTROY => LRESULT(0),
+            _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+        }
+    }
+
+    fn ensure_handle() -> Option<&'static Mutex<Handle>> {
+        HANDLE
+            .get_or_init(|| {
+                let (cmd_tx, cmd_rx) = mpsc::channel::<Cmd>();
+                let (ready_tx, ready_rx) = mpsc::channel::<Option<isize>>();
+                let _ = thread::Builder::new()
+                    .name("drop-overlay-win".into())
+                    .spawn(move || unsafe {
+                        let class_name = wide("AgentDoctorDropOverlay");
+                        let hinst = HINSTANCE::default();
+                        let wc = WNDCLASSEXW {
+                            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                            lpfnWndProc: Some(wnd_proc),
+                            hInstance: hinst,
+                            lpszClassName: PCWSTR(class_name.as_ptr()),
+                            ..Default::default()
+                        };
+                        let _ = RegisterClassExW(&wc);
+                        let ex = WS_EX_LAYERED
+                            | WS_EX_TRANSPARENT
+                            | WS_EX_TOPMOST
+                            | WS_EX_TOOLWINDOW
+                            | WS_EX_NOACTIVATE;
+                        let Ok(hwnd) = CreateWindowExW(
+                            ex,
+                            PCWSTR(class_name.as_ptr()),
+                            PCWSTR::null(),
+                            WS_POPUP,
+                            0,
+                            0,
+                            1,
+                            1,
+                            HWND::default(),
+                            None,
+                            hinst,
+                            None,
+                        ) else {
+                            let _ = ready_tx.send(None);
+                            return;
+                        };
+                        let _ = SetLayeredWindowAttributes(
+                            hwnd,
+                            KEY_COLOR,
+                            240,
+                            LWA_COLORKEY | LWA_ALPHA,
+                        );
+                        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+                        RX.with(|slot| *slot.borrow_mut() = Some(cmd_rx));
+                        let _ = ready_tx.send(Some(hwnd.0 as isize));
+
+                        let mut msg = MSG::default();
+                        while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
+                            let _ = TranslateMessage(&msg);
+                            DispatchMessageW(&msg);
+                        }
+                    });
+                let hwnd = ready_rx.recv().ok().flatten()?;
+                Some(Mutex::new(Handle { tx: cmd_tx, hwnd }))
+            })
+            .as_ref()
+    }
+
+    fn send(cmd: Cmd) {
+        let Some(lock) = ensure_handle() else {
+            return;
+        };
+        if let Ok(guard) = lock.lock() {
+            if guard.tx.send(cmd).is_ok() {
+                unsafe {
+                    let _ = PostMessageW(
+                        HWND(guard.hwnd as *mut core::ffi::c_void),
+                        WM_SYNC,
+                        WPARAM(0),
+                        LPARAM(0),
+                    );
+                }
+            }
+        }
+    }
+
+    pub fn show(state: OverlayState, global_x: f64, global_y: f64, hint: &str) {
+        send(Cmd::Show(state, global_x, global_y, clean_hint(hint)));
+    }
+
+    pub fn move_to(global_x: f64, global_y: f64) {
+        send(Cmd::Move(global_x, global_y));
+    }
+
+    pub fn hide() {
+        send(Cmd::Hide);
+    }
+
+    pub fn current_cursor_pos() -> Option<(f64, f64)> {
+        let mut pt = POINT::default();
+        unsafe { GetCursorPos(&mut pt) }.ok()?;
+        Some((f64::from(pt.x), f64::from(pt.y)))
     }
 }
 

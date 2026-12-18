@@ -1539,9 +1539,10 @@ function bootChatTail(): void {
     if (!requestId || !text) return;
     void applyChannelAnswer(requestId, text).catch(() => {});
   });
-  void listen<{ sessionId?: string; text?: string; paths?: string[] }>("island-send-text", (event) => {
+  void listen<{ sessionId?: string; text?: string; paths?: string[]; fromVoice?: boolean }>("island-send-text", (event) => {
     const text = event.payload?.text?.trim() ?? "";
     const sessionId = event.payload?.sessionId || chatState.store?.activeId || "";
+    const fromVoice = Boolean(event.payload?.fromVoice);
     const report = (status: "sent" | "queued" | "busy" | "failed") => {
       void emit("island-send-result", { sessionId, status }).catch(() => {});
     };
@@ -1558,9 +1559,9 @@ function bootChatTail(): void {
         name: fileNameFromPath(path),
         kind: isImagePath(path) ? ("image" as const) : ("file" as const),
       }));
-    const draft = { id: crypto.randomUUID(), sessionId, text, attachments, mentions: [] };
+    const draft = { id: crypto.randomUUID(), sessionId, text, attachments, mentions: [], fromVoice };
     if (isChatRunning(sessionId)) {
-      void chatState.send.sendAsk({ draft });
+      void chatState.send.sendAsk({ draft, fromVoice });
       report("queued");
       return;
     }
@@ -1569,7 +1570,7 @@ function bootChatTail(): void {
       return;
     }
     // Start this chat without leaving the one on screen. Both can run together.
-    void chatState.send.sendAsk({ draft });
+    void chatState.send.sendAsk({ draft, fromVoice });
     report("sent");
   });
 
