@@ -4,6 +4,7 @@
 //! Tool names, argument checks and reply shapes live in
 //! [`crate::common`]; this file is the macOS way of doing them.
 
+#[cfg(target_os = "macos")]
 use std::cell::Cell;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
@@ -12,13 +13,16 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::thread;
+#[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
 use crate::common as proto;
-use crate::geom::{crop_pixels, point_inside, window_has_control, window_has_field};
+#[cfg(target_os = "macos")]
+use crate::geom::{crop_pixels, window_has_control};
+use crate::geom::{point_inside, window_has_field};
 
 pub fn spawn() {
     proto::spawn(serve);
@@ -1243,6 +1247,11 @@ fn remember_origin(x: f64, y: f64) {
 #[cfg(target_os = "macos")]
 fn last_origin() -> (f64, f64) {
     *LAST_ORIGIN.lock().unwrap_or_else(|err| err.into_inner())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn last_origin() -> (f64, f64) {
+    (0.0, 0.0)
 }
 
 fn remember_size(width: f64, height: f64) {

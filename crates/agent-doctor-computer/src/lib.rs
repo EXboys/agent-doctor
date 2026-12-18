@@ -6,7 +6,7 @@
 //! through [`Hooks`] so this crate stays independent of Tauri.
 
 mod common;
-#[cfg_attr(windows, allow(dead_code, unused_imports))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 mod contrl;
 mod geom;
 #[cfg(unix)]
