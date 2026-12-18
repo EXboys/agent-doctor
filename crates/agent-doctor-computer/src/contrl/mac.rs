@@ -168,6 +168,25 @@ pub fn scroll_point(x: f64, y: f64, lines: i32) -> Result<(), String> {
     Ok(())
 }
 
+/// Scroll at the current mouse pointer without moving the cursor.
+pub fn scroll_cursor(lines: i32) -> Result<(), String> {
+    unsafe {
+        let source = CGEventSourceCreate(1);
+        if !source.is_null() {
+            CGEventSourceSetLocalEventsSuppressionInterval(source, 0.0);
+        }
+        let event = CGEventCreateScrollWheelEvent(source, 1, 1, lines);
+        if !event.is_null() {
+            CGEventPost(0, event);
+            CFRelease(event as *const c_void);
+        }
+        if !source.is_null() {
+            CFRelease(source as *const c_void);
+        }
+    }
+    Ok(())
+}
+
 pub fn click_point(x: f64, y: f64) -> Result<(), String> {
     unsafe {
         let source = CGEventSourceCreate(1);
@@ -179,6 +198,29 @@ pub fn click_point(x: f64, y: f64) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(20));
         post_mouse(1, point, source);
         std::thread::sleep(Duration::from_millis(80));
+        post_mouse(2, point, source);
+        if !source.is_null() {
+            CFRelease(source as *const c_void);
+        }
+    }
+    Ok(())
+}
+
+/// Click at the current pointer location without moving the mouse.
+pub fn click_cursor() -> Result<(), String> {
+    unsafe {
+        let probe = CGEventCreate(std::ptr::null());
+        if probe.is_null() {
+            return Err("无法读取当前鼠标位置。".into());
+        }
+        let point = CGEventGetLocation(probe);
+        CFRelease(probe as *const c_void);
+        let source = CGEventSourceCreate(1);
+        if !source.is_null() {
+            CGEventSourceSetLocalEventsSuppressionInterval(source, 0.0);
+        }
+        post_mouse(1, point, source);
+        std::thread::sleep(Duration::from_millis(60));
         post_mouse(2, point, source);
         if !source.is_null() {
             CFRelease(source as *const c_void);
@@ -423,7 +465,7 @@ unsafe fn collect_controls(el: &El, depth: u8, out: &mut Vec<Control>) {
             continue;
         };
         let role = child.string("AXRole").unwrap_or_default();
-        if role == "AXMenu" || role == "AXMenuBar" {
+        if role == "AXMenu" || role == "AXMenuBar" || is_secure_field(&child, &role) {
             continue;
         }
         if let Some(kind) = control_kind(&role) {
@@ -455,7 +497,7 @@ unsafe fn find_labeled(el: &El, want: &str, depth: u8) -> Option<El> {
             continue;
         };
         let role = child.string("AXRole").unwrap_or_default();
-        if role == "AXMenu" || role == "AXMenuBar" {
+        if role == "AXMenu" || role == "AXMenuBar" || is_secure_field(&child, &role) {
             continue;
         }
         if control_kind(&role).is_some() {
@@ -498,7 +540,15 @@ unsafe fn find_menu_item(parent: &El, want: &str, top: bool) -> Option<El> {
     None
 }
 
+unsafe fn is_secure_field(el: &El, role: &str) -> bool {
+    role == "AXSecureTextField" || el.string("AXSubrole").as_deref() == Some("AXSecureTextField")
+}
+
 unsafe fn label_of(el: &El) -> Option<String> {
+    let role = el.string("AXRole").unwrap_or_default();
+    if is_secure_field(el, &role) {
+        return None;
+    }
     el.string("AXTitle")
         .filter(|label| !label.is_empty())
         .or_else(|| el.string("AXDescription"))
@@ -709,6 +759,8 @@ extern "C" {
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
+    fn CGEventCreate(source: *const c_void) -> *mut c_void;
+    fn CGEventGetLocation(event: *const c_void) -> CGPoint;
     fn CGEventSourceCreate(state_id: u32) -> *mut c_void;
     fn CGEventSourceSetLocalEventsSuppressionInterval(source: *mut c_void, seconds: f64);
     fn CGEventSetIntegerValueField(event: *mut c_void, field: u32, value: i64);

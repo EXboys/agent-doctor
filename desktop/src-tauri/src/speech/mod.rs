@@ -2,6 +2,7 @@
 //! Recognition and synthesis run on blocking threads; this module only emits events.
 
 mod cloud;
+pub mod whisper_local;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

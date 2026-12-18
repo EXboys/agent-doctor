@@ -176,10 +176,12 @@ export function applyBackgroundEvent(ctx: BackgroundRunCtx, chatId: string, payl
           }
         }
       }
-      const escStopped = payload.status === "cancelled" && consumeComputerEscStop(chatId);
-      const allowStopped = !escStopped && payload.status === "cancelled" && consumeAllowStop(chatId);
-      const stopNotice = escStopped
-        ? t("chat.computerEscStopped")
+      const computerStop = payload.status === "cancelled" ? consumeComputerEscStop(chatId) : null;
+      const allowStopped = !computerStop && payload.status === "cancelled" && consumeAllowStop(chatId);
+      const stopNotice = computerStop
+        ? computerStop === "takeover"
+          ? t("chat.computerTakeoverStopped")
+          : t("chat.computerEscStopped")
         : allowStopped
           ? t("chat.permissionAllowStopped")
           : null;

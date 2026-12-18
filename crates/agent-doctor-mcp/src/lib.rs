@@ -29,7 +29,9 @@ pub use smoke::{parse_browser_family, smoke_browser_navigate, SmokeOptions, Smok
 pub use status::{
     browser_mcp_status, browser_mcp_status_with_probe, BrowserMcpStatus, DEFAULT_BROWSER_MCP_PORT,
 };
-pub use tools::computer::{call_computer_tool, run_computer_mcp_server};
+pub use tools::computer::{
+    call_computer_tool, lookup_computer_target_label, run_computer_mcp_server,
+};
 pub use tools::BrowserContext;
 pub use wire::{
     wire_browser_mcp, wire_browser_mcp_defaults, wiring_next_steps_for_runtime,

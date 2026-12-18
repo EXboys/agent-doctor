@@ -1040,7 +1040,9 @@ pub fn run() {
             #[cfg(any(unix, windows))]
             agent_doctor_computer::spawn(agent_doctor_computer::Hooks {
                 before_tool: computer_esc_stop::note_computer_tool,
+                after_tool: computer_esc_stop::after_computer_tool,
                 show_point: computer_point_overlay::show_point,
+                show_status: computer_point_overlay::show_status,
                 #[cfg(target_os = "macos")]
                 prompt_accessibility: commands::prompt_accessibility,
                 #[cfg(not(target_os = "macos"))]
@@ -1051,6 +1053,7 @@ pub fn run() {
                 reveal_accessibility_settings: || {},
             });
             computer_esc_stop::spawn(app.handle().clone());
+            let _ = commands::refresh_readiness_file();
             app.manage(DeepDiagnoseState::default());
             app.manage(IslandHost::default());
             // Paint the main window first. Seeding a workspace can hit macOS
@@ -1318,6 +1321,20 @@ pub fn run() {
             voice_listen_stop_command,
             voice_speak_command,
             voice_speak_stop_command,
+            computer_get_mode,
+            computer_set_mode,
+            computer_get_privacy,
+            computer_set_privacy,
+            computer_get_app_notes,
+            computer_add_app_note,
+            computer_remove_app_note,
+            computer_clear_app_notes,
+            computer_set_app_notes_enabled,
+            computer_get_whisper_local,
+            computer_set_whisper_local,
+            computer_probe_whisper_local,
+            computer_recent_clocks,
+            computer_get_readiness,
             voice_hosted_reduce_command,
             voice_turn_end_command,
             read_image_texts_command,

@@ -30,24 +30,27 @@ export function permissionHoldKind(message: string): "allow" | "answer" {
   return /需要你/.test(message) ? "answer" : "allow";
 }
 
+export type ComputerStopReason = "esc" | "takeover";
+
 const allowStops = new Set<string>();
-const computerEscStops = new Set<string>();
+const computerEscStops = new Map<string, ComputerStopReason>();
 
 /** This chat is about to be stopped because an automatic allow did not go through. */
 export function requestAllowStop(chatId: string): void {
   if (chatId.trim()) allowStops.add(chatId);
 }
 
-/** This chat was stopped by pressing Esc twice during a desktop computer-use turn. */
-export function markComputerEscStop(chatId: string): void {
-  if (chatId.trim()) computerEscStops.add(chatId);
+/** This chat was stopped by pressing Esc twice or user takeover during a computer-use turn. */
+export function markComputerEscStop(chatId: string, reason: ComputerStopReason = "esc"): void {
+  if (chatId.trim()) computerEscStops.set(chatId, reason);
 }
 
-export function consumeComputerEscStop(chatId: string | null | undefined): boolean {
+export function consumeComputerEscStop(chatId: string | null | undefined): ComputerStopReason | null {
   const key = chatId?.trim() ?? "";
-  if (!key || !computerEscStops.has(key)) return false;
-  computerEscStops.delete(key);
-  return true;
+  if (!key) return null;
+  const reason = computerEscStops.get(key) ?? null;
+  if (reason) computerEscStops.delete(key);
+  return reason;
 }
 
 export function consumeAllowStop(chatId: string): boolean {

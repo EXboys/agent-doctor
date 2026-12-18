@@ -31,10 +31,30 @@ pub fn parse(spec: &str) -> Result<Chord, String> {
         "escape" | "esc" => 53,
         "tab" => 48,
         "space" => 49,
+        "backspace" | "bksp" | "bs" | "退格" => 51,
+        "delete" | "del" | "删除" => 117,
+        "home" => 115,
+        "end" => 119,
+        "pageup" | "page_up" | "pgup" | "page up" => 116,
+        "pagedown" | "page_down" | "pgdn" | "page down" => 121,
         "up" => 126,
         "down" => 125,
         "left" => 123,
         "right" => 124,
+        "=" | "equal" | "equals" | "plus" => 24,
+        "-" | "minus" | "dash" => 27,
+        "[" | "lbracket" | "leftbracket" => 33,
+        "]" | "rbracket" | "rightbracket" => 30,
+        "0" => 29,
+        "1" => 18,
+        "2" => 19,
+        "3" => 20,
+        "4" => 21,
+        "5" => 23,
+        "6" => 22,
+        "7" => 26,
+        "8" => 28,
+        "9" => 25,
         "a" => 0,
         "b" => 11,
         "c" => 8,
@@ -97,6 +117,15 @@ mod tests {
         assert_eq!(chord.flags, 0x0010_0000);
         assert_eq!(chord.code, 8);
         assert_eq!(parse("return").unwrap().code, 36);
+        assert_eq!(parse("command+=").unwrap().code, 24);
+        assert_eq!(parse("command+-").unwrap().code, 27);
+        assert_eq!(parse("command+0").unwrap().code, 29);
+        assert_eq!(parse("command+[").unwrap().code, 33);
+        assert_eq!(parse("command+]").unwrap().code, 30);
+        assert_eq!(parse("backspace").unwrap().code, 51);
+        assert_eq!(parse("delete").unwrap().code, 117);
+        assert_eq!(parse("pageup").unwrap().code, 116);
+        assert_eq!(parse("pagedown").unwrap().code, 121);
         assert!(parse("").is_err());
         assert!(parse("command+").is_err());
     }

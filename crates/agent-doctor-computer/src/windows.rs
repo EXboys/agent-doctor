@@ -253,6 +253,13 @@ impl proto::Hand for WinHand {
         click_at(x, y)
     }
 
+    fn click_cursor(&self) -> Result<()> {
+        send_input(0, 0, 0, MOUSEEVENTF_LEFTDOWN)?;
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        send_input(0, 0, 0, MOUSEEVENTF_LEFTUP)?;
+        Ok(())
+    }
+
     fn press_key(&self, key: &str) -> Result<()> {
         press_key(key)
     }
@@ -382,7 +389,22 @@ unsafe extern "system" fn collect_desks(
 }
 
 fn screen_look(app: &str) -> Result<Value> {
+    let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
+    let want = app.trim();
+    if !want.is_empty() && privacy.is_app_excluded(want) {
+        bail!("「{want}」在隐私保护名单里，不会读取或截图。");
+    }
     let hwnd = window_for(app);
+    if !want.is_empty() && privacy.strict_single_app && hwnd.is_none() {
+        bail!("找不到「{want}」的窗口，隐私单应用模式下不会截取整个屏幕。");
+    }
+    if let Some(h) = hwnd {
+        if let Some(proc_name) = process_name(h) {
+            if privacy.is_app_excluded(&proc_name) {
+                bail!("「{proc_name}」在隐私保护名单里，不会读取或截图。");
+            }
+        }
+    }
     let mut desk = hwnd.map(monitor_of).unwrap_or_else(primary_monitor);
     let mut shot = capture_png(&desk)?;
     let mut body = String::new();
@@ -760,7 +782,16 @@ fn control_role(kind: i32) -> Option<&'static str> {
     }
 }
 
+fn is_password_element(element: &IUIAutomationElement) -> bool {
+    unsafe { element.CurrentIsPassword() }
+        .map(|flag| flag.as_bool())
+        .unwrap_or(false)
+}
+
 fn element_name(element: &IUIAutomationElement) -> Option<String> {
+    if is_password_element(element) {
+        return None;
+    }
     let name: BSTR = unsafe { element.CurrentName() }.ok()?;
     let text = name.to_string();
     let text = text.trim();
@@ -1250,6 +1281,21 @@ fn scroll_view(args: &Value) -> Result<Value> {
         .and_then(Value::as_i64)
         .unwrap_or(4)
         .clamp(1, 12);
+    let delta = if direction.eq_ignore_ascii_case("up") {
+        amount * 120
+    } else {
+        -amount * 120
+    };
+    let at_cursor = args
+        .get("at_cursor")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let has_xy = args.get("x").and_then(Value::as_f64).is_some()
+        && args.get("y").and_then(Value::as_f64).is_some();
+    if at_cursor || (!has_xy && saved_screen().is_err()) {
+        send_input(0, 0, delta as i32, MOUSEEVENTF_WHEEL)?;
+        return Ok(json!({ "scrolled": direction, "at_cursor": true, "amount": amount }));
+    }
     let desk = saved_screen()?;
     let (point_w, point_h) = point_size(&desk);
     let (x, y) = match (
@@ -1262,11 +1308,6 @@ fn scroll_view(args: &Value) -> Result<Value> {
     if !point_inside(x, y, point_w, point_h) {
         bail!("这个位置不在刚才的画面里。先看一眼屏幕，再用画面里的点。");
     }
-    let delta = if direction.eq_ignore_ascii_case("up") {
-        amount * 120
-    } else {
-        -amount * 120
-    };
     let (virt_x, virt_y, virt_w, virt_h) = virtual_screen();
     let px = pixel_of(x, desk.origin_x, desk.scale);
     let py = pixel_of(y, desk.origin_y, desk.scale);

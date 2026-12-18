@@ -377,6 +377,77 @@ html[data-theme="dark"] .chat-hands-notice {
   background: rgba(212, 160, 72, 0.16);
 }
 
+.chat-computer-banner {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 8px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: rgba(52, 120, 246, 0.1);
+  color: inherit;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.chat-computer-banner[hidden] {
+  display: none !important;
+}
+
+.chat-computer-banner.is-armed {
+  background: rgba(217, 130, 43, 0.14);
+}
+
+.chat-computer-banner-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chat-computer-banner-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #2f6fe4;
+}
+
+.chat-computer-banner.is-armed .chat-computer-banner-dot {
+  background: #d9822b;
+}
+
+.chat-computer-banner-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-computer-banner-btn {
+  border: 1px solid rgba(127, 127, 127, 0.28);
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.chat-computer-banner-btn:hover {
+  background: rgba(127, 127, 127, 0.12);
+}
+
+html[data-theme="dark"] .chat-computer-banner {
+  background: rgba(96, 154, 255, 0.16);
+}
+
+html[data-theme="dark"] .chat-computer-banner.is-armed {
+  background: rgba(235, 155, 68, 0.2);
+}
+
 .chat-composer {
   display: flex;
   flex-direction: column;

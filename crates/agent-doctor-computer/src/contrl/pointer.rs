@@ -15,6 +15,18 @@ pub fn click_point(x: f64, y: f64) -> Result<(), String> {
     }
 }
 
+/// Click at the current pointer location without warping the cursor.
+pub fn click_cursor() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        super::mac::click_cursor()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Err("目前只在 Mac 上。".into())
+    }
+}
+
 /// `lines` above zero moves the list toward earlier rows. Below zero reveals later rows.
 pub fn scroll_point(x: f64, y: f64, lines: i32) -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -24,6 +36,19 @@ pub fn scroll_point(x: f64, y: f64, lines: i32) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (x, y, lines);
+        Err("目前只在 Mac 上。".into())
+    }
+}
+
+/// Scroll at the current pointer location without warping the cursor.
+pub fn scroll_cursor(lines: i32) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        super::mac::scroll_cursor(lines)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = lines;
         Err("目前只在 Mac 上。".into())
     }
 }

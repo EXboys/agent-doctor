@@ -562,6 +562,68 @@
                   />
                 </div>
               </div>
+              <div class="chat-settings-card chat-settings-computer-card">
+                <div class="chat-settings-row" data-settings-item="computer_mode">
+                  <div class="chat-settings-copy">
+                    <strong data-i18n="chat.computerModeTitle">操作方式</strong>
+                    <span id="chat-settings-computer-mode-hint">像你一样点按和打字；动一下鼠标或连按两次 Esc 就能立刻停下。</span>
+                    <div id="chat-settings-mode-feedback" class="chat-settings-feedback" hidden></div>
+                  </div>
+                  <div class="chat-mode chat-settings-tabs" role="tablist" aria-label="操作方式">
+                    <button type="button" class="chat-mode-btn is-on" role="tab" data-computer-mode="drive" aria-selected="true" data-i18n="chat.computerModeDrive">正常</button>
+                    <button type="button" class="chat-mode-btn" role="tab" data-computer-mode="background" aria-selected="false" data-i18n="chat.computerModeBackground">后台</button>
+                    <button type="button" class="chat-mode-btn" role="tab" data-computer-mode="guide" aria-selected="false" data-i18n="chat.computerModeGuide">只指不点</button>
+                    <button type="button" class="chat-mode-btn" role="tab" data-computer-mode="dry-run" aria-selected="false" data-i18n="chat.computerModeDryRun">试运行</button>
+                  </div>
+                </div>
+                <div class="chat-settings-row chat-settings-row-col" data-settings-item="computer_readiness">
+                  <div class="chat-settings-row-head">
+                    <div class="chat-settings-copy">
+                      <strong data-i18n="chat.computerReadinessTitle">权限状态</strong>
+                      <span id="chat-settings-readiness-summary"></span>
+                    </div>
+                    <button type="button" id="chat-settings-readiness-refresh" class="chat-settings-mini-btn" data-i18n="chat.computerReadinessRefresh">重新检查</button>
+                  </div>
+                  <div id="chat-settings-readiness-list" class="chat-settings-stack"></div>
+                </div>
+              </div>
+              <div class="chat-settings-card chat-settings-computer-card">
+                <div class="chat-settings-row chat-settings-row-col" data-settings-item="computer_privacy">
+                  <div class="chat-settings-copy">
+                    <strong data-i18n="chat.computerPrivacyTitle">不看也不点的软件</strong>
+                    <span data-i18n="chat.computerPrivacyHint">名单里的软件不会被截图或读取内容；露在屏幕角落时会自动涂黑。</span>
+                  </div>
+                  <label class="chat-settings-check">
+                    <input id="chat-settings-privacy-defaults" type="checkbox" checked />
+                    <span data-i18n="chat.computerPrivacyDefaults">自动保护常见密码软件（如 1Password、钥匙串访问）</span>
+                  </label>
+                  <label class="chat-settings-check">
+                    <input id="chat-settings-privacy-strict" type="checkbox" />
+                    <span data-i18n="chat.computerPrivacyStrict">指定单个软件时，找不到就停下，不截整个屏幕</span>
+                  </label>
+                  <div class="chat-settings-inline">
+                    <input id="chat-settings-privacy-input" class="chat-settings-input" type="text" placeholder="输入软件名，如 微信" />
+                    <button type="button" id="chat-settings-privacy-add" class="chat-settings-mini-btn" data-i18n="chat.computerPrivacyAdd">添加</button>
+                  </div>
+                  <div id="chat-settings-privacy-feedback" class="chat-settings-feedback" hidden></div>
+                  <div id="chat-settings-privacy-chips" class="chat-settings-chips"></div>
+                </div>
+              </div>
+              <div class="chat-settings-card chat-settings-computer-card">
+                <div class="chat-settings-row chat-settings-row-col" data-settings-item="computer_notes">
+                  <div class="chat-settings-copy">
+                    <strong data-i18n="chat.computerNotesTitle">单个软件的小习惯</strong>
+                    <span data-i18n="chat.computerNotesHint">只有在操作对应软件时才会参考这些话，不会跳过确认弹窗。</span>
+                  </div>
+                  <div class="chat-settings-inline">
+                    <input id="chat-settings-note-app" class="chat-settings-input chat-settings-input-sm" type="text" placeholder="软件名（如 微信）" />
+                    <input id="chat-settings-note-text" class="chat-settings-input" type="text" placeholder="例如：回复尽量简短" />
+                    <button type="button" id="chat-settings-note-save" class="chat-settings-mini-btn" data-i18n="chat.computerNotesSave">保存</button>
+                  </div>
+                  <div id="chat-settings-note-feedback" class="chat-settings-feedback" hidden></div>
+                  <div id="chat-settings-notes-list" class="chat-settings-stack"></div>
+                </div>
+              </div>
             </section>
             <section class="chat-settings-panel" data-settings-panel="phone" hidden>
               <div class="chat-settings-card chat-settings-phone-card" data-settings-item="phone_qr">
@@ -1296,6 +1358,7 @@
             <button type="button" id="chat-proactive-toast-open" class="chat-proactive-toast-open" data-i18n="chat.proactiveToastOpen">去看看</button>
             <button type="button" id="chat-proactive-toast-dismiss" class="chat-proactive-toast-dismiss" data-i18n="chat.proactiveToastDismiss">先不管</button>
           </div>
+          <div id="chat-computer-banner" class="chat-computer-banner" hidden role="status" aria-live="polite"></div>
           <div id="chat-hands-notice" class="chat-hands-notice" hidden></div>
           <div id="chat-decision-dock" class="chat-decision-dock" hidden role="region" aria-live="assertive">
             <div class="chat-decision-dock-body">

@@ -543,11 +543,44 @@ impl RepairToolExecutor {
                 "screen tools are not available in this session".to_string(),
             ));
         }
+        let started = std::time::Instant::now();
         match call_computer_tool(&computer.tool, &computer.arguments) {
             Ok(value) => {
+                let elapsed_ms = started.elapsed().as_millis() as u64;
+                agent_doctor_core::computer_clock::record_clock(
+                    &agent_doctor_core::computer_clock::ClockRecord {
+                        ts_ms: agent_doctor_core::computer_clock::ClockRecord::now_ms(),
+                        source: "agent".to_string(),
+                        tool: computer.tool.clone(),
+                        mode: agent_doctor_core::computer_prefs::effective_computer_mode()
+                            .as_str()
+                            .to_string(),
+                        ok: true,
+                        transport_ms: Some(elapsed_ms),
+                        total_ms: elapsed_ms,
+                        ..Default::default()
+                    },
+                );
                 let mut snippet_vault = SecretVault::default();
-                let rendered =
+                let mut rendered =
                     serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
+                if matches!(
+                    computer.tool.as_str(),
+                    "screen_snapshot" | "screen_state" | "screen_open"
+                ) {
+                    if let Some(app_name) =
+                        Self::detect_active_app_name(&computer.arguments, &value)
+                    {
+                        let notes = agent_doctor_core::computer_prefs::load_app_notes()
+                            .notes_for_app(&app_name);
+                        if !notes.is_empty() {
+                            rendered.push_str(&format!(
+                                "\n\n[app notes for {app_name} (never skip confirmations): {}]",
+                                notes.join("；")
+                            ));
+                        }
+                    }
+                }
                 let masked = snippet_vault.mask_text(&rendered);
                 self.vault.absorb(snippet_vault);
                 Ok(ok(RepairToolKind::Screen, !read_only_screen, None, masked))
@@ -558,6 +591,41 @@ impl RepairToolExecutor {
                 format!("{error:#}"),
             )),
         }
+    }
+
+    fn detect_active_app_name(
+        args: &serde_json::Value,
+        value: &serde_json::Value,
+    ) -> Option<String> {
+        if let Some(app) = args.get("app").and_then(|v| v.as_str()) {
+            let trimmed = app.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        if let Some(app) = value.get("app").and_then(|v| v.as_str()) {
+            let trimmed = app.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        if let Some(opened) = value.get("opened").and_then(|v| v.as_str()) {
+            let trimmed = opened.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        if let Some(text) = value.get("text").and_then(|v| v.as_str()) {
+            for line in text.lines().take(12) {
+                if let Some(rest) = line.strip_prefix("front app:") {
+                    let trimmed = rest.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_string());
+                    }
+                }
+            }
+        }
+        None
     }
 
     fn resolve_path(

@@ -185,10 +185,21 @@ entitlements="$SRC_TAURI/Entitlements.plist"
 # time. System Settings still shows the switch on, and Accessibility stays
 # denied. Dev builds skip the timestamp; notarized releases keep theirs.
 sign_identity="-"
+sign_keychain=""
 if command -v security >/dev/null 2>&1; then
   found=$(security find-identity -v -p codesigning 2>/dev/null | awk '/Apple Development/ { print $2; exit }')
   if [ -z "${found:-}" ]; then
     found=$(security find-identity -v -p codesigning 2>/dev/null | awk '/Developer ID Application/ { print $2; exit }')
+  fi
+  if [ -z "${found:-}" ] && [ "${AGENT_DOCTOR_LOCAL_SIGN:-1}" != "0" ] && [ -f "$SCRIPT_DIR/macos-local-identity.sh" ]; then
+    local_id="$(bash "$SCRIPT_DIR/macos-local-identity.sh" --ensure 2>/dev/null || true)"
+    if [ -n "$local_id" ]; then
+      found="$local_id"
+      local_kc="${AGENT_DOCTOR_LOCAL_KEYCHAIN:-$HOME/Library/Keychains/agent-doctor-dev.keychain-db}"
+      if [ -f "$local_kc" ]; then
+        sign_keychain="$local_kc"
+      fi
+    fi
   fi
   if [ -n "${found:-}" ]; then
     sign_identity="$found"
@@ -196,11 +207,14 @@ if command -v security >/dev/null 2>&1; then
 fi
 if command -v codesign >/dev/null 2>&1; then
   echo "▸ Signing $bundle_dir ($sign_identity)"
-  if [ -f "$entitlements" ]; then
-    codesign --force --deep --timestamp=none --sign "$sign_identity" --entitlements "$entitlements" "$bundle_dir"
-  else
-    codesign --force --deep --timestamp=none --sign "$sign_identity" "$bundle_dir"
+  sign_args=(--force --deep --timestamp=none --sign "$sign_identity")
+  if [ -n "$sign_keychain" ]; then
+    sign_args+=(--keychain "$sign_keychain")
   fi
+  if [ -f "$entitlements" ]; then
+    sign_args+=(--entitlements "$entitlements")
+  fi
+  codesign "${sign_args[@]}" "$bundle_dir"
 fi
 
 # The app outlives this script (launchd is its parent), so its stdout/stderr

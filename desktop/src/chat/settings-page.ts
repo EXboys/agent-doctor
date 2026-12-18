@@ -15,6 +15,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { publishLocale } from "../locale-sync";
 import { checkForAppUpdates, readAppVersion } from "../updater";
 import { isMac, openMacAccessibility } from "./computer-grant";
+import { bindComputerSettings, syncComputerSettings } from "./computer-settings";
 import { readAutoApproveDefault, writeAutoApproveDefault } from "./confirm-pref";
 import { readImageTextEnabled, setReadImageTextEnabled } from "./image-text";
 import { bindKnowledgeSyncSettings, refreshVisibleKnowledgeSync } from "./knowledge-sync";
@@ -389,6 +390,7 @@ function syncChatSettings(): void {
   refreshReadImage();
   syncBrowserSwitch();
   void syncComputerSwitch();
+  void syncComputerSettings();
   syncKnowledgeSwitch();
   syncVoiceChoice();
   syncIslandSwitch();
@@ -464,8 +466,11 @@ export function bindChatSettings(applyI18n: () => void): void {
     if (!input) return;
     applyComputerUse(input.checked);
   });
+  bindComputerSettings(() => openChatSettings("control", "computer"));
   window.addEventListener("focus", () => {
-    if (!isChatSettingsOpen() || !readComputerUseEnabled()) return;
+    if (!isChatSettingsOpen()) return;
+    void syncComputerSettings();
+    if (!readComputerUseEnabled()) return;
     void syncComputerSwitch().then((access) => {
       if (access?.step === "screen" && !offeredScreenGrant) openComputerGrant(access);
     });

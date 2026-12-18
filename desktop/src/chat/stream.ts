@@ -123,11 +123,15 @@ export function createStreamController(deps: StreamDeps) {
     holder.__adPromptSessionUnlisten = undefined;
     holder.__adComputerEscStopUnlisten?.();
     holder.__adComputerEscStopUnlisten = undefined;
-    const escUnlisten = await getCurrentWebviewWindow().listen<{ client_run_id?: string }>(
+    const escUnlisten = await getCurrentWebviewWindow().listen<{
+      client_run_id?: string;
+      reason?: "esc" | "takeover";
+    }>(
       "computer-esc-stopped",
       (event) => {
         const runId = event.payload?.client_run_id?.trim();
-        if (runId) markComputerEscStop(runId);
+        const reason = event.payload?.reason === "takeover" ? "takeover" : "esc";
+        if (runId) markComputerEscStop(runId, reason);
       },
     );
     holder.__adComputerEscStopUnlisten = escUnlisten;
@@ -323,8 +327,12 @@ export function createStreamController(deps: StreamDeps) {
             deps.getUnseenCompletedSessionIds().add(completedSessionId);
           }
           if (payload.status === "cancelled") {
-            if (consumeComputerEscStop(completedSessionId)) {
-              const notice = t("chat.computerEscStopped");
+            const computerStop = consumeComputerEscStop(completedSessionId);
+            if (computerStop) {
+              const notice =
+                computerStop === "takeover"
+                  ? t("chat.computerTakeoverStopped")
+                  : t("chat.computerEscStopped");
               if (viewing) deps.appendBubble("meta", notice, { persist: true });
               deps.setStatus(notice, "warn");
             } else if (consumeAllowStop(completedSessionId)) {

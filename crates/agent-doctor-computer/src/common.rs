@@ -8,10 +8,15 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
+
+use agent_doctor_core::computer_clock::{record_clock, ClockRecord};
+use agent_doctor_core::computer_prefs::{
+    effective_computer_mode, load_computer_privacy, ComputerMode,
+};
 
 use crate::geom::picture_changed;
 
@@ -22,8 +27,14 @@ pub struct Hooks {
     /// Called before executing any `screen_*` tool (for example, the double-Esc
     /// emergency stop latch). Returning `Err` aborts the tool call.
     pub before_tool: fn(tool: &str, args: &Value) -> Result<()>,
+    /// Called right after a `screen_*` tool finishes (paired with `before_tool`
+    /// so user-takeover detection can suppress briefly after agent input).
+    pub after_tool: fn(tool: &str),
     /// Draw a click-through guide ring on screen without clicking.
     pub show_point: fn(x: f64, y: f64, hint: &str, duration_sec: f64) -> Result<()>,
+    /// Show a multi-state companion indicator (`point` | `working` | `done` |
+    /// `paused` | `error` | `listening` | `thinking`) at `(x, y)` in global points.
+    pub show_status: fn(state: &str, x: f64, y: f64, hint: &str, duration_sec: f64),
     /// macOS: prompt the system Accessibility trust dialog on the main thread.
     pub prompt_accessibility: fn() -> bool,
     /// macOS: open System Settings → Privacy & Security → Accessibility.
@@ -34,7 +45,9 @@ impl Default for Hooks {
     fn default() -> Self {
         Self {
             before_tool: |_, _| Ok(()),
+            after_tool: |_| {},
             show_point: |_, _, _, _| Ok(()),
+            show_status: |_, _, _, _, _| {},
             prompt_accessibility: || false,
             reveal_accessibility_settings: || {},
         }
@@ -55,9 +68,23 @@ pub(crate) fn before_tool(tool: &str, args: &Value) -> Result<()> {
     (hooks().before_tool)(tool, args)
 }
 
+struct AfterToolGuard {
+    tool: String,
+}
+
+impl Drop for AfterToolGuard {
+    fn drop(&mut self) {
+        (hooks().after_tool)(&self.tool);
+    }
+}
+
 #[cfg(unix)]
 pub(crate) fn show_point(x: f64, y: f64, hint: &str, duration_sec: f64) -> Result<()> {
     (hooks().show_point)(x, y, hint, duration_sec)
+}
+
+pub(crate) fn show_status(state: &str, x: f64, y: f64, hint: &str, duration_sec: f64) {
+    (hooks().show_status)(state, x, y, hint, duration_sec);
 }
 
 #[cfg(target_os = "macos")]
@@ -107,10 +134,19 @@ pub(crate) trait Hand {
     }
 
     fn click_at(&self, x: f64, y: f64) -> Result<()>;
+    /// Click at the current pointer location without moving the mouse.
+    fn click_cursor(&self) -> Result<()> {
+        bail!("click at cursor is not supported on this platform")
+    }
     /// Draw a click-through guide ring without clicking or stealing focus.
     fn point_at(&self, x: f64, y: f64, hint: &str, duration_sec: f64) -> Result<()> {
         let _ = (x, y, hint, duration_sec);
         Ok(())
+    }
+    /// Show a multi-state companion indicator using screenshot-local `(x, y)`,
+    /// translating to global display coordinates on multi-monitor setups.
+    fn show_status_at(&self, state: &str, x: f64, y: f64, hint: &str, duration_sec: f64) {
+        show_status(state, x, y, hint, duration_sec);
     }
     fn press_key(&self, key: &str) -> Result<()>;
     /// The point guard, the wheel event, and the reply.
@@ -128,12 +164,192 @@ pub(crate) trait Hand {
     fn look(&self, app: &str) -> Result<Value>;
 }
 
+/// True when a hand tool only observes or guides without injecting input.
+fn is_read_or_guide_tool(tool: &str) -> bool {
+    matches!(
+        tool,
+        "screen_point"
+            | "screen_look"
+            | "screen_snapshot"
+            | "screen_apps"
+            | "screen_windows"
+            | "screen_state"
+            | "screen_menus"
+    )
+}
+
+fn filter_excluded_apps(apps: Vec<String>) -> Vec<String> {
+    let privacy = load_computer_privacy();
+    if !privacy.has_any_exclusion() {
+        return apps;
+    }
+    apps.into_iter()
+        .filter(|name| !privacy.is_app_excluded(name))
+        .collect()
+}
+
+fn filter_excluded_windows(value: Value) -> Value {
+    let privacy = load_computer_privacy();
+    if !privacy.has_any_exclusion() {
+        return value;
+    }
+    let Some(items) = value.get("windows").and_then(Value::as_array) else {
+        return value;
+    };
+    let kept: Vec<Value> = items
+        .iter()
+        .filter(|item| {
+            let app = item.get("app").and_then(Value::as_str).unwrap_or("");
+            !privacy.is_app_excluded(app)
+        })
+        .cloned()
+        .collect();
+    json!({ "windows": kept })
+}
+
+/// Tools that work in the background via Accessibility without moving the
+/// user's pointer or stealing focus.
+fn is_background_safe_tool(tool: &str) -> bool {
+    is_read_or_guide_tool(tool)
+        || matches!(tool, "screen_click_label" | "screen_set" | "screen_menu")
+}
+
+/// Look up a named control's global center point via `window_state` for dry-run
+/// preview rings without injecting any input.
+fn locate_control_global(hand: &dyn Hand, app: &str, want_label: &str) -> Option<(f64, f64)> {
+    let state = hand.window_state(app).ok()?;
+    let controls = state.get("controls")?.as_array()?;
+    let want = want_label.trim();
+    for item in controls {
+        let label = item
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let first_line = label.lines().next().unwrap_or("").trim();
+        if label.eq_ignore_ascii_case(want) || first_line.eq_ignore_ascii_case(want) {
+            let x = item.get("x").and_then(Value::as_f64)?;
+            let y = item.get("y").and_then(Value::as_f64)?;
+            return Some((x, y));
+        }
+    }
+    None
+}
+
 /// One request line, dispatched. This is the whole tool contract.
 pub(crate) fn handle_line(hand: &dyn Hand, line: &str) -> Result<Value> {
+    let started = Instant::now();
     let req: Value = serde_json::from_str(line).context("bad request")?;
     let tool = req.get("tool").and_then(Value::as_str).unwrap_or("");
     let args = req.get("args").cloned().unwrap_or(json!({}));
-    before_tool(tool, &args)?;
+    let mode = effective_computer_mode();
+    let outcome = dispatch_line(hand, tool, &args, mode, started);
+    let total_ms = started.elapsed().as_millis() as u64;
+    if !tool.is_empty() {
+        let mut rec = ClockRecord {
+            ts_ms: ClockRecord::now_ms(),
+            source: "hand".to_string(),
+            tool: tool.to_string(),
+            mode: mode.as_str().to_string(),
+            ok: outcome.is_ok(),
+            total_ms,
+            ..Default::default()
+        };
+        if matches!(
+            tool,
+            "screen_look"
+                | "screen_snapshot"
+                | "screen_state"
+                | "screen_apps"
+                | "screen_windows"
+                | "screen_menus"
+        ) {
+            rec.observe_ms = Some(total_ms);
+        } else {
+            rec.dispatch_ms = Some(total_ms);
+        }
+        record_clock(&rec);
+    }
+    outcome
+}
+
+fn dispatch_line(
+    hand: &dyn Hand,
+    tool: &str,
+    args: &Value,
+    mode: ComputerMode,
+    _started: Instant,
+) -> Result<Value> {
+    let privacy = load_computer_privacy();
+    if let Some(target_app) = args.get("app").and_then(Value::as_str) {
+        let trimmed = target_app.trim();
+        if !trimmed.is_empty() && privacy.is_app_excluded(trimmed) {
+            bail!("「{trimmed}」在隐私保护名单里，不会读取或操作它。");
+        }
+    }
+
+    if !is_read_or_guide_tool(tool) {
+        match mode {
+            ComputerMode::Guide => {
+                bail!("当前是只指不点模式，不会点击或输入。请改用引导圈提示用户。");
+            }
+            ComputerMode::Background if !is_background_safe_tool(tool) => {
+                bail!("当前是后台模式，不会移动鼠标或抢占前台窗口。请改用按控件名点击/填写/菜单工具，或切回正常模式。");
+            }
+            ComputerMode::DryRun => {
+                if tool == "screen_click" {
+                    if let (Some(x), Some(y)) = (
+                        args.get("x").and_then(Value::as_f64),
+                        args.get("y").and_then(Value::as_f64),
+                    ) {
+                        let _ = hand.point_at(x, y, "试运行：将点这里", 5.0);
+                        return Ok(json!({
+                            "dry_run": true,
+                            "would": "click",
+                            "x": x,
+                            "y": y
+                        }));
+                    }
+                } else if matches!(tool, "screen_click_label" | "screen_set") {
+                    let app = args.get("app").and_then(Value::as_str).unwrap_or("");
+                    let label = args
+                        .get("label")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if !label.is_empty() {
+                        if let Some((gx, gy)) = locate_control_global(hand, app, label) {
+                            let hint = if tool == "screen_set" {
+                                "试运行：将填这里"
+                            } else {
+                                "试运行：将点这里"
+                            };
+                            // `window_state` already returns global display coordinates.
+                            show_status("point", gx, gy, hint, 5.0);
+                            return Ok(json!({
+                                "dry_run": true,
+                                "would": tool,
+                                "label": label,
+                                "x": gx,
+                                "y": gy
+                            }));
+                        }
+                    }
+                }
+                return Ok(json!({
+                    "dry_run": true,
+                    "would": tool,
+                    "args": args
+                }));
+            }
+            ComputerMode::Drive | ComputerMode::Background => {}
+        }
+    }
+
+    before_tool(tool, args)?;
+    let _guard = AfterToolGuard {
+        tool: tool.to_string(),
+    };
     if tool == "screen_point" {
         let x = args.get("x").and_then(Value::as_f64).context("missing x")?;
         let y = args.get("y").and_then(Value::as_f64).context("missing y")?;
@@ -146,23 +362,36 @@ pub(crate) fn handle_line(hand: &dyn Hand, line: &str) -> Result<Value> {
         hand.point_at(x, y, hint, duration_sec)?;
         return Ok(json!({ "pointed": "point", "x": x, "y": y, "hint": hint }));
     }
-    if let Some(done) = try_cua(hand, tool, &args) {
+    if let Some(done) = try_cua(hand, tool, args) {
         return Ok(done);
     }
     hand.ensure_trusted()?;
     match tool {
         "screen_click" => {
+            if args.get("at_cursor").and_then(Value::as_bool) == Some(true) {
+                hand.click_cursor()?;
+                return Ok(json!({ "clicked": "cursor" }));
+            }
             let x = args.get("x").and_then(Value::as_f64).context("missing x")?;
             let y = args.get("y").and_then(Value::as_f64).context("missing y")?;
-            hand.click_at(x, y)?;
-            Ok(json!({ "clicked": "point", "x": x, "y": y }))
+            hand.show_status_at("working", x, y, "正在点击", 1.5);
+            match hand.click_at(x, y) {
+                Ok(()) => {
+                    hand.show_status_at("done", x, y, "", 0.8);
+                    Ok(json!({ "clicked": "point", "x": x, "y": y }))
+                }
+                Err(err) => {
+                    hand.show_status_at("error", x, y, "没能点到", 2.0);
+                    Err(err)
+                }
+            }
         }
         "screen_press" => {
             let key = args.get("key").and_then(Value::as_str).unwrap_or("");
             hand.press_key(key)?;
             Ok(json!({ "pressed": key }))
         }
-        "screen_scroll" => hand.scroll_view(&args),
+        "screen_scroll" => hand.scroll_view(args),
         "screen_type" => {
             let text = args.get("text").and_then(Value::as_str).unwrap_or("");
             if text.is_empty() {
@@ -172,11 +401,11 @@ pub(crate) fn handle_line(hand: &dyn Hand, line: &str) -> Result<Value> {
             Ok(json!({ "typed": text.chars().count() }))
         }
         "screen_menus" => Ok(json!({ "text": hand.menu_text()? })),
-        "screen_apps" => Ok(json!({ "apps": hand.app_names()? })),
+        "screen_apps" => Ok(json!({ "apps": filter_excluded_apps(hand.app_names()?) })),
         "screen_open" => hand.open_named(args.get("app").and_then(Value::as_str).unwrap_or("")),
-        "screen_windows" => {
-            hand.list_windows(args.get("app").and_then(Value::as_str).unwrap_or(""))
-        }
+        "screen_windows" => Ok(filter_excluded_windows(
+            hand.list_windows(args.get("app").and_then(Value::as_str).unwrap_or(""))?,
+        )),
         "screen_state" => hand.window_state(args.get("app").and_then(Value::as_str).unwrap_or("")),
         "screen_click_label" => hand.click_label(
             args.get("app").and_then(Value::as_str).unwrap_or(""),
@@ -206,7 +435,7 @@ pub(crate) fn handle_line(hand: &dyn Hand, line: &str) -> Result<Value> {
 fn try_cua(hand: &dyn Hand, tool: &str, args: &Value) -> Option<Value> {
     match tool {
         "screen_apps" => {
-            let apps = crate::contrl::cua::running_apps()?;
+            let apps = filter_excluded_apps(crate::contrl::cua::running_apps()?);
             Some(json!({ "apps": apps }))
         }
         "screen_open" => hand.cua_open(args),
@@ -221,7 +450,7 @@ fn try_cua(hand: &dyn Hand, tool: &str, args: &Value) -> Option<Value> {
         "screen_windows" => {
             let app = args.get("app").and_then(Value::as_str).unwrap_or("");
             let windows = crate::contrl::cua::windows(app)?;
-            Some(json!({ "windows": windows }))
+            Some(filter_excluded_windows(json!({ "windows": windows })))
         }
         _ => None,
     }

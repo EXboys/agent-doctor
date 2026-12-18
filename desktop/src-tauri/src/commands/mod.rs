@@ -1,6 +1,7 @@
 mod capture;
 mod chat_store;
 mod cluster;
+mod computer_prefs;
 mod deep_diagnose;
 mod knowledge;
 mod knowledge_sync;
@@ -24,6 +25,7 @@ pub use capture::*;
 pub use chat_store::*;
 pub(crate) use cluster::ensure_local_compute_allowed;
 pub use cluster::*;
+pub use computer_prefs::*;
 pub use deep_diagnose::*;
 pub use knowledge::*;
 pub use knowledge_sync::*;

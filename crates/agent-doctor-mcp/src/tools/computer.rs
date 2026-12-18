@@ -549,6 +549,9 @@ fn write_pipe(pipe: windows::Win32::Foundation::HANDLE, bytes: &[u8]) -> Result<
 }
 
 fn screen_click(args: &Value) -> Result<Value> {
+    if args.get("at_cursor").and_then(Value::as_bool) == Some(true) {
+        return ask_hand("screen_click", &json!({ "at_cursor": true }));
+    }
     if let (Some(x), Some(y)) = (
         args.get("x").and_then(Value::as_f64),
         args.get("y").and_then(Value::as_f64),
@@ -571,8 +574,19 @@ fn screen_click(args: &Value) -> Result<Value> {
     }
     let refer = args.get("ref").and_then(Value::as_str).unwrap_or("");
     let (x, y, label) = lookup(refer)?;
-    ask_hand("screen_click", &json!({ "x": x, "y": y }))?;
-    Ok(json!({ "clicked": refer, "label": label }))
+    let response = ask_hand("screen_click", &json!({ "x": x, "y": y }))?;
+    Ok(finish_ref_click(response, refer, &label))
+}
+
+fn finish_ref_click(mut response: Value, refer: &str, label: &str) -> Value {
+    if response.get("dry_run").and_then(Value::as_bool) == Some(true) {
+        if let Some(obj) = response.as_object_mut() {
+            obj.insert("ref".into(), json!(refer));
+            obj.insert("label".into(), json!(label));
+        }
+        return response;
+    }
+    json!({ "clicked": refer, "label": label })
 }
 
 fn screen_point(args: &Value) -> Result<Value> {
@@ -686,7 +700,8 @@ fn screen_scroll(args: &Value) -> Result<Value> {
             "direction": direction,
             "x": args.get("x").and_then(Value::as_f64),
             "y": args.get("y").and_then(Value::as_f64),
-            "amount": args.get("amount").and_then(Value::as_i64)
+            "amount": args.get("amount").and_then(Value::as_i64),
+            "at_cursor": args.get("at_cursor").and_then(Value::as_bool)
         }),
     )
 }
@@ -697,6 +712,15 @@ fn screen_press(key: &str) -> Result<Value> {
         bail!("key is empty");
     }
     ask_hand("screen_press", &json!({ "key": key }))
+}
+
+/// Resolve a cached snapshot target ref (e.g. `@e5`) to its human-readable label
+/// for pre-execution safety checks without triggering any OS call.
+pub fn lookup_computer_target_label(refer: &str) -> Option<String> {
+    lookup(refer)
+        .ok()
+        .map(|(_, _, label)| label)
+        .filter(|label| !label.trim().is_empty())
 }
 
 fn lookup(refer: &str) -> Result<(f64, f64, String)> {
@@ -752,7 +776,7 @@ fn write_response(response: &McpResponse, content_length: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{number_controls, parse_hand_reply, tool_result_blocks};
+    use super::{finish_ref_click, number_controls, parse_hand_reply, tool_result_blocks};
     use serde_json::json;
 
     #[test]
@@ -820,5 +844,22 @@ mod tests {
             .as_str()
             .unwrap()
             .contains(&format!("Image pixels: {send_w}x")));
+    }
+
+    #[test]
+    fn finish_ref_click_preserves_dry_run_payload() {
+        let dry = finish_ref_click(
+            json!({ "dry_run": true, "would": "click", "x": 10.0, "y": 20.0 }),
+            "@e5",
+            "删除",
+        );
+        assert_eq!(dry["dry_run"], json!(true));
+        assert_eq!(dry["would"], json!("click"));
+        assert_eq!(dry["ref"], json!("@e5"));
+        assert_eq!(dry["label"], json!("删除"));
+        assert!(dry.get("clicked").is_none());
+
+        let normal = finish_ref_click(json!({ "clicked": "point" }), "@e5", "删除");
+        assert_eq!(normal, json!({ "clicked": "@e5", "label": "删除" }));
     }
 }

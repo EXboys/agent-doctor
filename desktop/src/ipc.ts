@@ -1319,6 +1319,76 @@ export function computerUsePrompt(): Promise<boolean> {
   return invoke("computer_use_prompt_command");
 }
 
+export type ComputerMode = "drive" | "background" | "guide" | "dry-run";
+
+export type ComputerPrivacy = {
+  use_default_excludes: boolean;
+  exclude_apps: string[];
+  strict_single_app: boolean;
+};
+
+export type AppNotesConfig = {
+  enabled: boolean;
+  apps: Record<string, string[]>;
+};
+
+export type ReadinessProblem = {
+  id: string;
+  label: string;
+  summary: string;
+  settings_url: string | null;
+  requires_restart: boolean;
+};
+
+export type ComputerReadiness = {
+  platform: string;
+  checked_at_ms: number;
+  mode: ComputerMode;
+  accessibility: boolean;
+  screen_recording: boolean;
+  input_monitoring: boolean;
+  ready: boolean;
+  problems: ReadinessProblem[];
+};
+
+export function computerGetMode(): Promise<ComputerMode> {
+  return invoke("computer_get_mode");
+}
+
+export type SetComputerModeResult = {
+  mode: ComputerMode;
+  effective_mode: ComputerMode;
+  env_override: boolean;
+};
+
+export function computerSetMode(mode: ComputerMode): Promise<SetComputerModeResult> {
+  return invoke("computer_set_mode", { mode });
+}
+
+export function computerGetPrivacy(): Promise<ComputerPrivacy> {
+  return invoke("computer_get_privacy");
+}
+
+export function computerSetPrivacy(privacy: ComputerPrivacy): Promise<{ privacy: ComputerPrivacy }> {
+  return invoke("computer_set_privacy", { privacy });
+}
+
+export function computerGetReadiness(): Promise<ComputerReadiness> {
+  return invoke("computer_get_readiness");
+}
+
+export function computerGetAppNotes(): Promise<AppNotesConfig> {
+  return invoke("computer_get_app_notes");
+}
+
+export function computerAddAppNote(app: string, note: string): Promise<AppNotesConfig> {
+  return invoke("computer_add_app_note", { app, note });
+}
+
+export function computerRemoveAppNote(app: string, index: number): Promise<AppNotesConfig> {
+  return invoke("computer_remove_app_note", { app, index });
+}
+
 export function deepDiagnoseChat(args: {
   runtime: string;
   question: string;

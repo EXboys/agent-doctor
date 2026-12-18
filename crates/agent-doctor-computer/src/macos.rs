@@ -79,8 +79,24 @@ impl proto::Hand for MacHand {
         click_at(x, y)
     }
 
+    fn click_cursor(&self) -> Result<()> {
+        #[cfg(target_os = "macos")]
+        {
+            crate::contrl::click_cursor().map_err(anyhow::Error::msg)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            bail!("目前只在 Mac 上。")
+        }
+    }
+
     fn point_at(&self, x: f64, y: f64, hint: &str, duration_sec: f64) -> Result<()> {
         point_at(x, y, hint, duration_sec)
+    }
+
+    fn show_status_at(&self, state: &str, x: f64, y: f64, hint: &str, duration_sec: f64) {
+        let (origin_x, origin_y) = last_origin();
+        proto::show_status(state, x + origin_x, y + origin_y, hint, duration_sec);
     }
 
     fn press_key(&self, key: &str) -> Result<()> {
@@ -102,6 +118,16 @@ impl proto::Hand for MacHand {
         } else {
             -amount
         };
+        let at_cursor = args
+            .get("at_cursor")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let has_xy = args.get("x").and_then(Value::as_f64).is_some()
+            && args.get("y").and_then(Value::as_f64).is_some();
+        if at_cursor || (!has_xy && last_size().0 <= 0.0) {
+            scroll_at_cursor(lines)?;
+            return Ok(json!({ "scrolled": direction, "at_cursor": true, "amount": amount }));
+        }
         let (x, y) = scroll_point(args)?;
         require_point(x, y)?;
         scroll_at(x, y, lines)?;
@@ -136,6 +162,10 @@ impl proto::Hand for MacHand {
 
     fn window_state(&self, app: &str) -> Result<Value> {
         let state = crate::contrl::window_state(app).map_err(anyhow::Error::msg)?;
+        let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
+        if privacy.is_app_excluded(&state.app) {
+            bail!("「{}」在隐私保护名单里，不会读取它的内容。", state.app);
+        }
         proto::remember_field(
             state
                 .controls
@@ -258,9 +288,35 @@ struct Look {
 }
 
 fn screen_look(app: &str) -> Result<Value> {
+    let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
+    let want = app.trim();
+    if !want.is_empty() && privacy.is_app_excluded(want) {
+        bail!("「{want}」在隐私保护名单里，不会读取或截图。");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if !want.is_empty() && privacy.strict_single_app {
+            let found = unsafe { app_element_named(want) };
+            match found {
+                Some(el) => unsafe { CFRelease(el) },
+                None => {
+                    bail!("找不到「{want}」的窗口，隐私单应用模式下不会截取整个屏幕。");
+                }
+            }
+        }
+        if let Some(front_name) = front_app_title() {
+            if want.is_empty() && privacy.is_app_excluded(&front_name) {
+                bail!("当前前台是「{front_name}」（隐私保护名单内），不会读取或截图。");
+            }
+        }
+    }
     // A missing picture must fail the tool. Returning the menu names alone
     // makes the assistant click without seeing the screen.
     let shot = capture_png(app)?;
+    #[cfg(target_os = "macos")]
+    if privacy.has_any_exclusion() {
+        mask_excluded_windows(&shot, &privacy);
+    }
     let look = look_text(app)?;
     proto::remember_field(window_has_field(&look.text));
     let (shot, cropped) = fit_window(shot, &look);
@@ -287,8 +343,11 @@ fn look_text(app: &str) -> Result<Look> {
 
 #[cfg(target_os = "macos")]
 unsafe fn ax_look(want: &str) -> Result<Look> {
+    let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
     let app = if want.is_empty() {
         front_app_element()
+    } else if privacy.strict_single_app {
+        app_element_named(want)
     } else {
         app_element_named(want).or_else(|| front_app_element())
     };
@@ -298,6 +357,10 @@ unsafe fn ax_look(want: &str) -> Result<Look> {
     let mut out = String::new();
     let mut frame = None;
     if let Some(name) = attr_string(app, "AXTitle").filter(|name| !name.is_empty()) {
+        if privacy.is_app_excluded(&name) {
+            CFRelease(app);
+            bail!("「{name}」在隐私保护名单里，不会读取它的内容。");
+        }
         out.push_str(&format!("front app: {name}\n"));
     }
     if let Some(windows) = copy_attr(app, "AXWindows") {
@@ -383,6 +446,22 @@ unsafe fn append_controls(
         }
         let role = attr_string(child, "AXRole").unwrap_or_default();
         if role == "AXMenu" || role == "AXMenuBar" {
+            continue;
+        }
+        // Never read values or descend into password fields.
+        let is_secure = role == "AXSecureTextField"
+            || attr_string(child, "AXSubrole").as_deref() == Some("AXSecureTextField");
+        if is_secure {
+            if let Some((left, top, width, height)) = attr_box(child) {
+                if width > 1.0
+                    && height > 1.0
+                    && !box_outside_window((left, top, width, height), window_frame)
+                {
+                    *seen += 1;
+                    let (x, y) = shot_point(left + width / 2.0, top + height / 2.0);
+                    out.push_str(&format!("password field\t[密码已隐藏]\t{x}\t{y}\n"));
+                }
+            }
             continue;
         }
         // Skip scrolled-out rows/cells completely so long chat lists do not
@@ -876,6 +955,131 @@ fn fit_window(shot: proto::Shot, look: &Look) -> (proto::Shot, bool) {
         let _ = look;
         (shot, false)
     }
+}
+
+#[cfg(target_os = "macos")]
+fn front_app_title() -> Option<String> {
+    unsafe {
+        let app = front_app_element()?;
+        let name = attr_string(app, "AXTitle").filter(|s| !s.is_empty());
+        CFRelease(app);
+        name
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn mask_excluded_windows(
+    shot: &proto::Shot,
+    privacy: &agent_doctor_core::computer_prefs::ComputerPrivacy,
+) {
+    let rects = excluded_window_rects(privacy);
+    if rects.is_empty() {
+        return;
+    }
+    let Ok(img) = image::open(&shot.path) else {
+        return;
+    };
+    let mut rgba = img.to_rgba8();
+    let (origin_x, origin_y) = last_origin();
+    let pic = crate::geom::Picture {
+        origin_x,
+        origin_y,
+        scale: shot.scale,
+        pixel_w: shot.pixels.0,
+        pixel_h: shot.pixels.1,
+    };
+    let mut painted = false;
+    for (x, y, w, h) in rects {
+        if let Some((px, py, pw, ph)) = crop_pixels(pic, x, y, w, h) {
+            let max_x = (px + pw).min(rgba.width());
+            let max_y = (py + ph).min(rgba.height());
+            for row in py..max_y {
+                for col in px..max_x {
+                    rgba.put_pixel(col, row, image::Rgba([0, 0, 0, 255]));
+                }
+            }
+            painted = true;
+        }
+    }
+    if painted {
+        let _ = rgba.save(&shot.path);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn excluded_window_rects(
+    privacy: &agent_doctor_core::computer_prefs::ComputerPrivacy,
+) -> Vec<(f64, f64, f64, f64)> {
+    // kCGWindowListOptionOnScreenOnly (1) | kCGWindowListExcludeDesktopElements (16)
+    const OPTIONS: u32 = 1 | 16;
+    let mut rects = Vec::new();
+    unsafe {
+        let list = CGWindowListCopyWindowInfo(OPTIONS, 0);
+        if list.is_null() {
+            return rects;
+        }
+        let owner_key = cf_string("kCGWindowOwnerName");
+        let bounds_key = cf_string("kCGWindowBounds");
+        let layer_key = cf_string("kCGWindowLayer");
+        if let (Some(ok), Some(bk), Some(lk)) = (owner_key, bounds_key, layer_key) {
+            let count = CFArrayGetCount(list);
+            for i in 0..count {
+                let dict = CFArrayGetValueAtIndex(list, i);
+                if dict.is_null() {
+                    continue;
+                }
+                let layer_val = CFDictionaryGetValue(dict, lk);
+                if !layer_val.is_null() {
+                    let mut layer: i64 = 0;
+                    if CFNumberGetValue(
+                        layer_val,
+                        4,
+                        &mut layer as *mut i64 as *mut std::ffi::c_void,
+                    ) && layer != 0
+                    {
+                        continue;
+                    }
+                }
+                let owner_val = CFDictionaryGetValue(dict, ok);
+                if owner_val.is_null() {
+                    continue;
+                }
+                let Some(owner) = cf_string_value(owner_val) else {
+                    continue;
+                };
+                if !privacy.is_app_excluded(&owner) {
+                    continue;
+                }
+                let bounds_val = CFDictionaryGetValue(dict, bk);
+                if bounds_val.is_null() {
+                    continue;
+                }
+                let mut rect = CGRect {
+                    origin: CGPoint { x: 0.0, y: 0.0 },
+                    size: CGSize {
+                        width: 0.0,
+                        height: 0.0,
+                    },
+                };
+                if CGRectMakeWithDictionaryRepresentation(bounds_val, &mut rect)
+                    && rect.size.width > 1.0
+                    && rect.size.height > 1.0
+                {
+                    rects.push((
+                        rect.origin.x,
+                        rect.origin.y,
+                        rect.size.width,
+                        rect.size.height,
+                    ));
+                }
+            }
+            CFRelease(ok);
+            CFRelease(bk);
+            CFRelease(lk);
+        }
+        CFRelease(list);
+    }
+    rects
 }
 
 #[cfg(target_os = "macos")]
@@ -1496,6 +1700,18 @@ fn scroll_at(x: f64, y: f64, lines: i32) -> Result<()> {
     }
 }
 
+fn scroll_at_cursor(lines: i32) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::contrl::scroll_cursor(lines).map_err(anyhow::Error::msg)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = lines;
+        bail!("目前只在 Mac 上。");
+    }
+}
+
 fn click_at(x: f64, y: f64) -> Result<()> {
     require_point(x, y)?;
     #[cfg(target_os = "macos")]
@@ -1619,6 +1835,25 @@ extern "C" {
     fn CFGetTypeID(value: *const std::ffi::c_void) -> usize;
     fn CFBooleanGetTypeID() -> usize;
     fn CFBooleanGetValue(value: *const std::ffi::c_void) -> u8;
+    fn CFDictionaryGetValue(
+        dict: *const std::ffi::c_void,
+        key: *const std::ffi::c_void,
+    ) -> *const std::ffi::c_void;
+    fn CFNumberGetValue(
+        number: *const std::ffi::c_void,
+        the_type: isize,
+        value_ptr: *mut std::ffi::c_void,
+    ) -> bool;
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *const std::ffi::c_void;
+    fn CGRectMakeWithDictionaryRepresentation(
+        dict: *const std::ffi::c_void,
+        rect: *mut CGRect,
+    ) -> bool;
 }
 
 #[cfg(target_os = "macos")]

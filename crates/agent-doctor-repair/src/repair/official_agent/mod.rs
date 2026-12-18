@@ -10,15 +10,21 @@
 //! allowlist, runtime config files are only ever written by the repair flow
 //! (backup → typed actions → re-probe → audit).
 
+mod instant;
 mod plan;
 mod recover;
+mod safety_gate;
 mod text;
 
+pub use instant::{
+    parse_instant, try_run_instant_command, InstantAction, LastScroll, ScrollDirection,
+};
 pub use plan::{
     parse_plan_steps, planning_control_for, update_plan_tool_definition, PlanState, PlanStep,
     PlanningControl,
 };
 pub use recover::{is_recoverable_write_tool, recover_truncated_arguments};
+pub use safety_gate::{assess_screen_action, RiskCategory, RiskFinding};
 pub use text::{head_tail, process_tool_result, READ_FILE_RESULT_MAX_CHARS, TOOL_RESULT_MAX_CHARS};
 
 use std::path::{Path, PathBuf};
@@ -387,6 +393,7 @@ pub fn run_official_agent_turn(
 
         let turn = {
             let mut saw_text = false;
+            let infer_started = std::time::Instant::now();
             let call_result = {
                 let mut on_delta = |delta: LlmStreamDelta| match delta {
                     LlmStreamDelta::Text(text) => {
@@ -399,6 +406,23 @@ pub fn run_official_agent_turn(
                 };
                 chat_with_tool_set_stream(config, &messages, Some(&tools), &mut on_delta)
             };
+            if computer_enabled {
+                let infer_ms = infer_started.elapsed().as_millis() as u64;
+                agent_doctor_core::computer_clock::record_clock(
+                    &agent_doctor_core::computer_clock::ClockRecord {
+                        ts_ms: agent_doctor_core::computer_clock::ClockRecord::now_ms(),
+                        source: "infer".to_string(),
+                        tool: format!("llm:{}", config.model),
+                        mode: agent_doctor_core::computer_prefs::effective_computer_mode()
+                            .as_str()
+                            .to_string(),
+                        ok: call_result.is_ok(),
+                        infer_ms: Some(infer_ms),
+                        total_ms: infer_ms,
+                        ..Default::default()
+                    },
+                );
+            }
             streamed_any = streamed_any || saw_text;
             match call_result {
                 Ok(turn) => turn,
@@ -600,8 +624,37 @@ pub fn run_official_agent_turn(
             let screen_outside = parsed.computer.as_ref().is_some_and(|computer| {
                 screen_action_outside(&screen_task.allowed, &computer.arguments)
             });
+            let screen_risk = parsed.computer.as_ref().and_then(|computer| {
+                let has_label = computer
+                    .arguments
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.trim().is_empty());
+                if !has_label {
+                    if let Some(refer) = computer.arguments.get("ref").and_then(Value::as_str) {
+                        if let Some(resolved) =
+                            agent_doctor_mcp::lookup_computer_target_label(refer)
+                        {
+                            let mut enriched = computer.arguments.clone();
+                            if let Some(obj) = enriched.as_object_mut() {
+                                obj.insert("label".to_string(), Value::String(resolved));
+                            }
+                            return assess_screen_action(&computer.tool, &enriched);
+                        }
+                    }
+                }
+                assess_screen_action(&computer.tool, &computer.arguments)
+            });
+            let mode = agent_doctor_core::computer_prefs::effective_computer_mode();
+            let mode_executes = matches!(
+                mode,
+                agent_doctor_core::computer_prefs::ComputerMode::Drive
+                    | agent_doctor_core::computer_prefs::ComputerMode::Background
+            );
             let requires_approval = if parsed.kind == RepairToolKind::Screen {
-                screen_action && (!screen_task.open || screen_outside)
+                mode_executes
+                    && ((screen_action && (!screen_task.open || screen_outside))
+                        || screen_risk.is_some())
             } else {
                 needs_permission(parsed.kind)
             };
@@ -622,14 +675,28 @@ pub fn run_official_agent_turn(
                 confirmation_seq += 1;
                 let request_id = format!("oc-{confirmation_seq}");
                 let detail = match parsed.computer.as_ref() {
-                    Some(computer) => screen_confirm_detail(
-                        prompt,
-                        &screen_task.allowed,
-                        &computer.arguments,
-                        !screen_task.open,
-                        screen_outside,
-                        zh,
-                    ),
+                    Some(computer) => {
+                        let base = screen_confirm_detail(
+                            prompt,
+                            &screen_task.allowed,
+                            &computer.arguments,
+                            !screen_task.open,
+                            screen_outside,
+                            zh,
+                        );
+                        if let Some(risk) = screen_risk {
+                            if zh {
+                                format!("注意：这一步{}，需要你再次确认。\n{base}", risk.reason_zh)
+                            } else {
+                                format!(
+                                    "Heads up: this step {}, please confirm again.\n{base}",
+                                    risk.reason_en
+                                )
+                            }
+                        } else {
+                            base
+                        }
+                    }
                     None => permission_detail(
                         parsed.kind,
                         parsed.path.as_deref(),
@@ -737,7 +804,25 @@ pub fn run_official_agent_turn(
                 on_event(OfficialAgentEvent::Reasoning { text });
             }
         };
+        let infer_started = std::time::Instant::now();
         let call_result = chat_with_tool_set_stream(config, &messages, None, &mut on_delta);
+        if computer_enabled {
+            let infer_ms = infer_started.elapsed().as_millis() as u64;
+            agent_doctor_core::computer_clock::record_clock(
+                &agent_doctor_core::computer_clock::ClockRecord {
+                    ts_ms: agent_doctor_core::computer_clock::ClockRecord::now_ms(),
+                    source: "infer".to_string(),
+                    tool: format!("llm:{}", config.model),
+                    mode: agent_doctor_core::computer_prefs::effective_computer_mode()
+                        .as_str()
+                        .to_string(),
+                    ok: call_result.is_ok(),
+                    infer_ms: Some(infer_ms),
+                    total_ms: infer_ms,
+                    ..Default::default()
+                },
+            );
+        }
         streamed_any = streamed_any || saw_text;
         call_result?
     };
@@ -1217,14 +1302,53 @@ fn system_prompt(
         }
     }
     if computer_enabled {
+        let mode = agent_doctor_core::computer_prefs::effective_computer_mode();
         if zh {
             prompt.push_str(
                 "\n- 你可以操作这台电脑上的软件（用户已打开「操作这台电脑」开关）。一件事只问一次：打开、点击、输入、发送都算同一件事。换了软件或换了要输入的内容，才再问。screen_open 用软件全名打开或切换（微信不是微信开发者工具；不要点 Dock、Spotlight、启动台）。screen_snapshot 会返回当前窗口截图和编号好的控件（@e1、@e2…，含按钮、输入框、列表行），点击和输入前必须先看，界面变化后再看。优先用 @eN 或控件名点击，只有清单里没列出的自绘控件才按截图坐标点。如果用户问「某个按钮在哪」「怎么开」「指给我看」，先用 screen_point 在屏幕上圈出来并附一句简短提示，不要直接替他点。给某人发消息时，用这个软件的搜索对上对方名字，核对截图里已经切到对方聊天框后再输入并发送。只看窗口用 screen_snapshot / screen_state / screen_apps / screen_windows，不要为了看而点击。",
             );
+            match mode {
+                agent_doctor_core::computer_prefs::ComputerMode::Background => prompt.push_str(
+                    "\n- 【当前模式：后台模式（Background）】不要移动用户的真实鼠标或抢占前台窗口。只用按控件名操作的工具（screen_click_label / screen_set / screen_menu），避免调用裸坐标 screen_click、screen_type、screen_press 或 screen_open。",
+                ),
+                agent_doctor_core::computer_prefs::ComputerMode::Guide => prompt.push_str(
+                    "\n- 【当前模式：只指不点（Guide）】系统已禁止所有点击、输入、按键、滚屏和打开应用工具。你只能看屏并用 screen_point 在屏幕上画圈附短提示，由用户自己操作。",
+                ),
+                agent_doctor_core::computer_prefs::ComputerMode::DryRun => prompt.push_str(
+                    "\n- 【当前模式：试运行（Dry-run）】系统不会发送任何真实鼠标或键盘事件。你可以正常规划并调用工具预览，点击操作只会画圈展示「将点这里」，请告诉用户这只是预览。",
+                ),
+                agent_doctor_core::computer_prefs::ComputerMode::Drive => {}
+            }
         } else {
             prompt.push_str(
                 "\n- You can operate apps on this computer (the person turned Use this computer on). One task asks once: opening, clicking, typing, and sending are the same task. Ask again only for a different app or different words. screen_open uses the app's exact name (WeChat is not WeChat DevTools; never the Dock, Spotlight, or Launchpad). screen_snapshot returns the window screenshot plus numbered controls (@e1, @e2…, including buttons, fields, and rows); look before clicking or typing, and look again after the window changes. Prefer @eN or control name; use screenshot x,y only for custom controls not listed. When the person asks where a button or setting is or asks you to show them how, call screen_point to circle it on screen with a short hint instead of clicking for them. To message someone, search and match their name, confirm in the screenshot that their chat is active, then type and send. Looking uses screen_snapshot / screen_state / screen_apps / screen_windows and does not click.",
             );
+            match mode {
+                agent_doctor_core::computer_prefs::ComputerMode::Background => prompt.push_str(
+                    "\n- [Mode: Background] Do not move the user's cursor or steal focus. Use named Accessibility tools (screen_click_label / screen_set / screen_menu); avoid raw screen_click, screen_type, screen_press, or screen_open.",
+                ),
+                agent_doctor_core::computer_prefs::ComputerMode::Guide => prompt.push_str(
+                    "\n- [Mode: Guide (point-only)] All clicking, typing, key presses, scrolling, and opening tools are blocked. Only inspect the screen and call screen_point to circle targets with a short hint so the user can act.",
+                ),
+                agent_doctor_core::computer_prefs::ComputerMode::DryRun => prompt.push_str(
+                    "\n- [Mode: Dry-run (preview)] No real mouse or keyboard input will be sent. Clicks only draw a preview ring on screen. Tell the user this is a dry-run preview.",
+                ),
+                agent_doctor_core::computer_prefs::ComputerMode::Drive => {}
+            }
+        }
+        let notes_cfg = agent_doctor_core::computer_prefs::load_app_notes();
+        let matched = notes_cfg.matching_apps_in_text(&options.prompt);
+        if !matched.is_empty() {
+            if zh {
+                prompt.push_str("\n- 以下仅适用于本次提到的对应应用（不能用来跳过任何确认弹窗）：");
+            } else {
+                prompt.push_str(
+                    "\n- Per-app notes (apply only to the named app; never skip confirmations):",
+                );
+            }
+            for (app, notes) in matched {
+                prompt.push_str(&format!("\n  - {app}: {}", notes.join("；")));
+            }
         }
     }
     if let Some(extra) = &options.system_extra {

@@ -1,0 +1,423 @@
+import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { t } from "../i18n";
+import {
+  computerAddAppNote,
+  computerGetAppNotes,
+  computerGetMode,
+  computerGetPrivacy,
+  computerGetReadiness,
+  computerRemoveAppNote,
+  computerSetMode,
+  computerSetPrivacy,
+  type AppNotesConfig,
+  type ComputerMode,
+  type ComputerPrivacy,
+  type ComputerReadiness,
+  type ReadinessProblem,
+} from "../ipc";
+import { openMacAccessibility } from "./computer-grant";
+
+const modeHintEl = () => document.querySelector<HTMLElement>("#chat-settings-computer-mode-hint");
+const modeFeedbackEl = () => document.querySelector<HTMLElement>("#chat-settings-mode-feedback");
+const readinessSummaryEl = () => document.querySelector<HTMLElement>("#chat-settings-readiness-summary");
+const readinessListEl = () => document.querySelector<HTMLElement>("#chat-settings-readiness-list");
+const readinessRefreshEl = () => document.querySelector<HTMLButtonElement>("#chat-settings-readiness-refresh");
+const privacyDefaultsEl = () => document.querySelector<HTMLInputElement>("#chat-settings-privacy-defaults");
+const privacyStrictEl = () => document.querySelector<HTMLInputElement>("#chat-settings-privacy-strict");
+const privacyInputEl = () => document.querySelector<HTMLInputElement>("#chat-settings-privacy-input");
+const privacyAddEl = () => document.querySelector<HTMLButtonElement>("#chat-settings-privacy-add");
+const privacyFeedbackEl = () => document.querySelector<HTMLElement>("#chat-settings-privacy-feedback");
+const privacyChipsEl = () => document.querySelector<HTMLElement>("#chat-settings-privacy-chips");
+const noteAppEl = () => document.querySelector<HTMLInputElement>("#chat-settings-note-app");
+const noteTextEl = () => document.querySelector<HTMLInputElement>("#chat-settings-note-text");
+const noteSaveEl = () => document.querySelector<HTMLButtonElement>("#chat-settings-note-save");
+const noteFeedbackEl = () => document.querySelector<HTMLElement>("#chat-settings-note-feedback");
+const notesListEl = () => document.querySelector<HTMLElement>("#chat-settings-notes-list");
+const bannerEl = () => document.querySelector<HTMLElement>("#chat-computer-banner");
+
+let currentMode: ComputerMode = "drive";
+let computerArmed = false;
+let openControlSettingsHandler: (() => void) | null = null;
+let armedListenerBound = false;
+
+let currentPrivacy: ComputerPrivacy = {
+  use_default_excludes: true,
+  exclude_apps: [],
+  strict_single_app: false,
+};
+
+function modeHintText(mode: ComputerMode): string {
+  switch (mode) {
+    case "background":
+      return t("chat.computerModeHintBackground");
+    case "guide":
+      return t("chat.computerModeHintGuide");
+    case "dry-run":
+      return t("chat.computerModeHintDryRun");
+    default:
+      return t("chat.computerModeHintDrive");
+  }
+}
+
+function bannerText(mode: ComputerMode, armed: boolean): string | null {
+  if (mode === "drive") {
+    return armed ? t("chat.computerBannerArmedDrive") : null;
+  }
+  const base =
+    mode === "dry-run"
+      ? t("chat.computerBannerDryRun")
+      : mode === "guide"
+        ? t("chat.computerBannerGuide")
+        : t("chat.computerBannerBackground");
+  return armed ? `${base}${t("chat.computerBannerEscHint")}` : base;
+}
+
+function renderBanner(): void {
+  const el = bannerEl();
+  if (!el) return;
+  const text = bannerText(currentMode, computerArmed);
+  if (!text) {
+    el.hidden = true;
+    el.classList.remove("is-armed");
+    el.replaceChildren();
+    return;
+  }
+  el.hidden = false;
+  el.classList.toggle("is-armed", computerArmed);
+
+  const copy = document.createElement("span");
+  copy.className = "chat-computer-banner-copy";
+  const dot = document.createElement("span");
+  dot.className = "chat-computer-banner-dot";
+  dot.setAttribute("aria-hidden", "true");
+  const label = document.createElement("span");
+  label.textContent = text;
+  copy.append(dot, label);
+
+  const actions = document.createElement("span");
+  actions.className = "chat-computer-banner-actions";
+  if (currentMode !== "drive") {
+    const reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "chat-computer-banner-btn";
+    reset.textContent = t("chat.computerBannerBackToDrive");
+    reset.addEventListener("click", () => {
+      void computerSetMode("drive")
+        .then((res) => {
+          renderMode(res.effective_mode);
+          if (res.env_override) {
+            showFeedback(modeFeedbackEl(), t("chat.computerModeEnvOverride"));
+            openControlSettingsHandler?.();
+          } else {
+            showFeedback(modeFeedbackEl(), null);
+          }
+        })
+        .catch(() => {
+          openControlSettingsHandler?.();
+        });
+    });
+    actions.append(reset);
+  }
+  if (openControlSettingsHandler) {
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "chat-computer-banner-btn";
+    open.textContent = t("chat.computerBannerSettings");
+    open.addEventListener("click", () => openControlSettingsHandler?.());
+    actions.append(open);
+  }
+  el.replaceChildren(copy, actions);
+}
+
+function renderMode(mode: ComputerMode): void {
+  currentMode = mode;
+  document.querySelectorAll<HTMLButtonElement>("[data-computer-mode]").forEach((btn) => {
+    const on = btn.dataset.computerMode === mode;
+    btn.classList.toggle("is-on", on);
+    btn.setAttribute("aria-selected", on ? "true" : "false");
+  });
+  const hint = modeHintEl();
+  if (hint) hint.textContent = modeHintText(mode);
+  renderBanner();
+}
+
+function showFeedback(el: HTMLElement | null, msg: string | null): void {
+  if (!el) return;
+  if (!msg) {
+    el.hidden = true;
+    el.textContent = "";
+    return;
+  }
+  el.hidden = false;
+  el.textContent = msg;
+}
+
+function readinessCopy(item: ReadinessProblem): { label: string; summary: string } {
+  switch (item.id) {
+    case "accessibility":
+      return {
+        label: t("chat.computerReadinessAccessibilityLabel"),
+        summary: t("chat.computerReadinessAccessibilitySummary"),
+      };
+    case "screen_recording":
+      return {
+        label: t("chat.computerReadinessScreenRecordingLabel"),
+        summary: t("chat.computerReadinessScreenRecordingSummary"),
+      };
+    case "input_monitoring":
+      return {
+        label: t("chat.computerReadinessInputMonitoringLabel"),
+        summary: t("chat.computerReadinessInputMonitoringSummary"),
+      };
+    default:
+      return { label: item.label, summary: item.summary };
+  }
+}
+
+function renderReadiness(data: ComputerReadiness): void {
+  const summary = readinessSummaryEl();
+  const list = readinessListEl();
+  if (summary) {
+    summary.textContent = data.ready ? t("chat.computerReadinessOk") : "";
+  }
+  if (!list) return;
+  list.replaceChildren();
+  for (const item of data.problems) {
+    const row = document.createElement("div");
+    row.className = "chat-settings-readiness-item";
+
+    const text = readinessCopy(item);
+    const copy = document.createElement("div");
+    const strong = document.createElement("strong");
+    strong.textContent = text.label;
+    const desc = document.createElement("span");
+    desc.textContent = ` · ${text.summary}`;
+    copy.append(strong, desc);
+    row.append(copy);
+
+    if (item.settings_url || item.id === "accessibility") {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "chat-settings-mini-btn";
+      btn.textContent = t("chat.computerReadinessOpen");
+      btn.addEventListener("click", () => {
+        if (item.id === "accessibility") {
+          void openMacAccessibility();
+        } else if (item.settings_url) {
+          void openUrl(item.settings_url);
+        }
+      });
+      row.append(btn);
+    }
+    list.append(row);
+  }
+}
+
+function renderPrivacy(privacy: ComputerPrivacy): void {
+  currentPrivacy = privacy;
+  const defaults = privacyDefaultsEl();
+  const strict = privacyStrictEl();
+  const input = privacyInputEl();
+  const chips = privacyChipsEl();
+  if (defaults) defaults.checked = privacy.use_default_excludes;
+  if (strict) strict.checked = privacy.strict_single_app;
+  if (input) input.placeholder = t("chat.computerPrivacyPlaceholder");
+  if (!chips) return;
+  chips.replaceChildren();
+  for (const app of privacy.exclude_apps) {
+    const chip = document.createElement("span");
+    chip.className = "chat-settings-chip";
+    const label = document.createElement("span");
+    label.textContent = app;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", app);
+    remove.addEventListener("click", () => {
+      const next: ComputerPrivacy = {
+        ...currentPrivacy,
+        exclude_apps: currentPrivacy.exclude_apps.filter((item) => item !== app),
+      };
+      savePrivacy(next);
+    });
+    chip.append(label, remove);
+    chips.append(chip);
+  }
+}
+
+function savePrivacy(next: ComputerPrivacy, onSuccess?: () => void): void {
+  const previous = currentPrivacy;
+  showFeedback(privacyFeedbackEl(), null);
+  void computerSetPrivacy(next)
+    .then((res) => {
+      renderPrivacy(res.privacy);
+      onSuccess?.();
+    })
+    .catch(() => {
+      renderPrivacy(previous);
+      showFeedback(privacyFeedbackEl(), t("chat.computerPrivacySaveFailed"));
+    });
+}
+
+function showNoteFeedback(msg: string | null): void {
+  showFeedback(noteFeedbackEl(), msg);
+}
+
+function renderNotes(cfg: AppNotesConfig): void {
+  const appInput = noteAppEl();
+  const textInput = noteTextEl();
+  const list = notesListEl();
+  if (appInput) appInput.placeholder = t("chat.computerNotesAppPlaceholder");
+  if (textInput) textInput.placeholder = t("chat.computerNotesTextPlaceholder");
+  if (!list) return;
+  list.replaceChildren();
+  const entries = Object.entries(cfg.apps).filter(([, notes]) => notes.length > 0);
+  if (entries.length === 0) {
+    const empty = document.createElement("span");
+    empty.className = "chat-empty-projects-hint";
+    empty.textContent = t("chat.computerNotesEmpty");
+    list.append(empty);
+    return;
+  }
+  for (const [app, notes] of entries) {
+    notes.forEach((note, index) => {
+      const row = document.createElement("div");
+      row.className = "chat-settings-note-row";
+      const copy = document.createElement("div");
+      const strong = document.createElement("strong");
+      strong.textContent = app;
+      const span = document.createElement("span");
+      span.textContent = `：${note}`;
+      copy.append(strong, span);
+      const del = document.createElement("button");
+      del.type = "button";
+      del.textContent = "×";
+      del.setAttribute("aria-label", `${app} ${note}`);
+      del.addEventListener("click", () => {
+        showNoteFeedback(null);
+        void computerRemoveAppNote(app, index)
+          .then(renderNotes)
+          .catch(() => showNoteFeedback(t("chat.computerNotesDeleteFailed")));
+      });
+      row.append(copy, del);
+      list.append(row);
+    });
+  }
+}
+
+export async function syncComputerSettings(): Promise<void> {
+  await Promise.all([
+    computerGetMode().then(renderMode).catch(() => {}),
+    computerGetReadiness().then(renderReadiness).catch(() => {}),
+    computerGetPrivacy().then(renderPrivacy).catch(() => {}),
+    computerGetAppNotes().then(renderNotes).catch(() => {}),
+  ]);
+}
+
+function addExcludedApp(): void {
+  const input = privacyInputEl();
+  const name = input?.value.trim() ?? "";
+  if (!name) return;
+  const next: ComputerPrivacy = {
+    ...currentPrivacy,
+    exclude_apps: [...currentPrivacy.exclude_apps, name],
+  };
+  savePrivacy(next, () => {
+    if (input) input.value = "";
+  });
+}
+
+function saveNote(): void {
+  const appInput = noteAppEl();
+  const textInput = noteTextEl();
+  const app = appInput?.value.trim() ?? "";
+  const note = textInput?.value.trim() ?? "";
+  if (!app || !note) return;
+  showNoteFeedback(null);
+  void computerAddAppNote(app, note)
+    .then((cfg) => {
+      renderNotes(cfg);
+      if (textInput) textInput.value = "";
+    })
+    .catch((err) => {
+      showNoteFeedback(String(err));
+    });
+}
+
+function bindArmedListener(): void {
+  if (armedListenerBound) return;
+  armedListenerBound = true;
+  try {
+    void listen<{ armed?: boolean }>("computer-control-armed", (event) => {
+      computerArmed = Boolean(event.payload?.armed);
+      renderBanner();
+    }).catch(() => {});
+  } catch {
+    // Non-Tauri environments (e.g. unit tests) have no active Tauri runtime.
+  }
+}
+
+export function bindComputerSettings(openControlSettings?: () => void): void {
+  if (openControlSettings) openControlSettingsHandler = openControlSettings;
+  bindArmedListener();
+  void computerGetMode().then(renderMode).catch(() => {});
+
+  const panel = document.querySelector<HTMLElement>("[data-settings-panel='control']");
+  if (!panel || panel.dataset.computerExtraBound === "1") return;
+  panel.dataset.computerExtraBound = "1";
+
+  panel.addEventListener("click", (event) => {
+    const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-computer-mode]");
+    const next = btn?.dataset.computerMode as ComputerMode | undefined;
+    if (!next) return;
+    renderMode(next);
+    showFeedback(modeFeedbackEl(), null);
+    void computerSetMode(next)
+      .then((res) => {
+        renderMode(res.effective_mode);
+        if (res.env_override) {
+          showFeedback(modeFeedbackEl(), t("chat.computerModeEnvOverride"));
+        }
+      })
+      .catch(() => {
+        showFeedback(modeFeedbackEl(), t("chat.computerModeSaveFailed"));
+        void computerGetMode().then(renderMode).catch(() => {});
+      });
+  });
+
+  readinessRefreshEl()?.addEventListener("click", () => {
+    void computerGetReadiness()
+      .then(renderReadiness)
+      .catch(() => {
+        const summary = readinessSummaryEl();
+        if (summary) summary.textContent = t("chat.computerReadinessFailed");
+      });
+  });
+
+  privacyDefaultsEl()?.addEventListener("change", () => {
+    const checked = Boolean(privacyDefaultsEl()?.checked);
+    savePrivacy({ ...currentPrivacy, use_default_excludes: checked });
+  });
+
+  privacyStrictEl()?.addEventListener("change", () => {
+    const checked = Boolean(privacyStrictEl()?.checked);
+    savePrivacy({ ...currentPrivacy, strict_single_app: checked });
+  });
+
+  privacyAddEl()?.addEventListener("click", addExcludedApp);
+  privacyInputEl()?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      addExcludedApp();
+    }
+  });
+
+  noteSaveEl()?.addEventListener("click", saveNote);
+  noteTextEl()?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      saveNote();
+    }
+  });
+}

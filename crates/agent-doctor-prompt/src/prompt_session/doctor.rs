@@ -11,7 +11,8 @@ use anyhow::{bail, Result};
 
 use agent_doctor_core::session_launch::resolve_session_cwd;
 use agent_doctor_repair::official_agent::{
-    run_official_agent_turn, OfficialAgentEvent, OfficialAgentOptions, PermissionGate,
+    run_official_agent_turn, try_run_instant_command, OfficialAgentEvent, OfficialAgentOptions,
+    PermissionGate,
 };
 use agent_doctor_repair::official_llm_config_for;
 use agent_doctor_repair::OFFICIAL_AGENT_RUNTIME_ID;
@@ -211,6 +212,13 @@ fn run_doctor(
 
     let thread_id = doctor_thread_id(options.resume_thread_id.as_deref());
     let (full_prompt, current_turn) = split_doctor_prompt(&prompt);
+    // Instant local commands always inspect only the latest user utterance,
+    // even when `parked` is empty and the LLM path falls back to `full_prompt`.
+    let instant_text = current_turn
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&full_prompt)
+        .to_string();
     let fingerprint = doctor_fingerprint(options, &cwd);
     let parked = load_parked(&thread_id, &fingerprint);
     // A parked transcript already holds the earlier sentences and tool results.
@@ -253,119 +261,73 @@ fn run_doctor(
         control,
         cancel: cancel.clone(),
     };
-    // The chat's pin decides: a personal provider, the gift line, or the
-    // official model line; no pin rides the gift.
-    let config =
-        match official_llm_config_for(options.provider_id.as_deref(), options.model.as_deref()) {
-            Ok(config) => config,
-            Err(error) => {
-                let text = format!("{error:#}");
-                // Missing official row = not signed in; anything else keeps the
-                // historical provider-setup guidance.
-                let code = if text.contains("official_provider_missing") {
-                    DOCTOR_NEEDS_LOGIN
-                } else {
-                    DOCTOR_NO_PROVIDER
-                };
-                return Ok(fail_run(
-                    &session_id,
-                    &runtime,
-                    &cwd,
-                    started,
-                    &format!("{code}: {text}"),
-                    on_event,
-                    Some(&thread_id),
-                ));
-            }
-        };
-    // Every request of this turn carries the same turn id: the gateway bills
-    // the monthly gift once per turn, not once per LLM round.
-    let mut config = config;
-    config.turn_id = Some(session_id.clone());
-    let result = run_official_agent_turn(
-        &agent_options,
-        &config,
-        &cancel.handle(),
-        |event| match event {
-            OfficialAgentEvent::Thinking { round } => on_event(PromptSessionEvent::Status {
-                session_id: session_id.clone(),
-                phase: "thinking".to_string(),
-                message: format!("第 {round} 轮…"),
-            }),
-            OfficialAgentEvent::Tool { id, tool, target } => {
-                // The structured step alone drives the row; a text status here
-                // would file a second, generic row (工具 N次 …) next to it.
-                let step = doctor_step(&session_id, &id, &tool, target.as_deref(), "running");
-                open_step_id = step.id.clone();
-                open_tool = tool.clone();
-                on_event(PromptSessionEvent::Tool {
-                    session_id: session_id.clone(),
-                    step: Box::new(step),
-                });
-            }
-            OfficialAgentEvent::Reasoning { text } => {
-                // One folded row per round, interleaved with the round's tool
-                // rows — the industry-standard transcript layout.
-                on_event(PromptSessionEvent::Thinking {
-                    session_id: session_id.clone(),
-                    text,
-                });
-            }
-            OfficialAgentEvent::Delta { text } => {
-                _streamed_text = true;
-                on_event(PromptSessionEvent::Delta {
-                    session_id: session_id.clone(),
-                    text,
-                });
-            }
-            OfficialAgentEvent::ToolResult { id, success, .. } => {
-                if open_step_id.is_empty() {
-                    return;
+    // Fast path for unambiguous local computer-use commands (scroll, switch tab,
+    // zoom, open app, safe shortcut, repeat scroll) with zero LLM round-trip.
+    let instant_result = if options.image_paths.is_empty() {
+        try_run_instant_command(&instant_text, &agent_options, &cancel.handle(), |event| {
+            forward_doctor_event(
+                &session_id,
+                event,
+                &mut open_step_id,
+                &mut open_tool,
+                &mut _streamed_text,
+                on_event,
+            )
+        })
+    } else {
+        None
+    };
+
+    let result = if let Some(instant) = instant_result {
+        instant
+    } else {
+        // The chat's pin decides: a personal provider, the gift line, or the
+        // official model line; no pin rides the gift.
+        let config =
+            match official_llm_config_for(options.provider_id.as_deref(), options.model.as_deref())
+            {
+                Ok(config) => config,
+                Err(error) => {
+                    let text = format!("{error:#}");
+                    // Missing official row = not signed in; anything else keeps the
+                    // historical provider-setup guidance.
+                    let code = if text.contains("official_provider_missing") {
+                        DOCTOR_NEEDS_LOGIN
+                    } else {
+                        DOCTOR_NO_PROVIDER
+                    };
+                    return Ok(fail_run(
+                        &session_id,
+                        &runtime,
+                        &cwd,
+                        started,
+                        &format!("{code}: {text}"),
+                        on_event,
+                        Some(&thread_id),
+                    ));
                 }
-                // The same step id as the start: the desktop folds the outcome
-                // onto the existing row instead of filing a second, bare one.
-                let status = if success { "done" } else { "failed" };
-                let mut step = doctor_step(&session_id, &id, &open_tool, None, status);
-                step.id = open_step_id.clone();
-                on_event(PromptSessionEvent::Tool {
-                    session_id: session_id.clone(),
-                    step: Box::new(step),
-                });
-            }
-            OfficialAgentEvent::Plan { steps } => {
-                on_event(PromptSessionEvent::Plan {
-                    session_id: session_id.clone(),
-                    items: steps
-                        .into_iter()
-                        .map(|step| PlanStep {
-                            text: step.title,
-                            state: if step.completed {
-                                PlanStepState::Done
-                            } else {
-                                PlanStepState::Pending
-                            },
-                        })
-                        .collect(),
-                });
-            }
-            OfficialAgentEvent::Confirmation {
-                request_id,
-                tool,
-                detail,
-            } => {
-                on_event(PromptSessionEvent::PermissionRequest {
-                    session_id: session_id.to_string(),
-                    request_id,
-                    tool_name: format!("doctor·{tool}"),
-                    detail,
-                    input_json: String::new(),
-                    input_mode: "choice".to_string(),
-                    suggestions_json: None,
-                });
-            }
-        },
-        &mut gate,
-    );
+            };
+        // Every request of this turn carries the same turn id: the gateway bills
+        // the monthly gift once per turn, not once per LLM round.
+        let mut config = config;
+        config.turn_id = Some(session_id.clone());
+        run_official_agent_turn(
+            &agent_options,
+            &config,
+            &cancel.handle(),
+            |event| {
+                forward_doctor_event(
+                    &session_id,
+                    event,
+                    &mut open_step_id,
+                    &mut open_tool,
+                    &mut _streamed_text,
+                    on_event,
+                )
+            },
+            &mut gate,
+        )
+    };
 
     let duration_ms = started.elapsed().as_millis() as u64;
     match result {
@@ -449,6 +411,96 @@ fn run_doctor(
                 duration_ms,
                 runtime_thread_id: Some(thread_id),
             })
+        }
+    }
+}
+
+fn forward_doctor_event<F>(
+    session_id: &str,
+    event: OfficialAgentEvent,
+    open_step_id: &mut String,
+    open_tool: &mut String,
+    streamed_text: &mut bool,
+    on_event: &mut F,
+) where
+    F: FnMut(PromptSessionEvent) + ?Sized,
+{
+    match event {
+        OfficialAgentEvent::Thinking { round } => on_event(PromptSessionEvent::Status {
+            session_id: session_id.to_string(),
+            phase: "thinking".to_string(),
+            message: format!("第 {round} 轮…"),
+        }),
+        OfficialAgentEvent::Tool { id, tool, target } => {
+            // The structured step alone drives the row; a text status here
+            // would file a second, generic row (工具 N次 …) next to it.
+            let step = doctor_step(session_id, &id, &tool, target.as_deref(), "running");
+            *open_step_id = step.id.clone();
+            *open_tool = tool;
+            on_event(PromptSessionEvent::Tool {
+                session_id: session_id.to_string(),
+                step: Box::new(step),
+            });
+        }
+        OfficialAgentEvent::Reasoning { text } => {
+            // One folded row per round, interleaved with the round's tool
+            // rows — the industry-standard transcript layout.
+            on_event(PromptSessionEvent::Thinking {
+                session_id: session_id.to_string(),
+                text,
+            });
+        }
+        OfficialAgentEvent::Delta { text } => {
+            *streamed_text = true;
+            on_event(PromptSessionEvent::Delta {
+                session_id: session_id.to_string(),
+                text,
+            });
+        }
+        OfficialAgentEvent::ToolResult { id, success, .. } => {
+            if open_step_id.is_empty() {
+                return;
+            }
+            // The same step id as the start: the desktop folds the outcome
+            // onto the existing row instead of filing a second, bare one.
+            let status = if success { "done" } else { "failed" };
+            let mut step = doctor_step(session_id, &id, open_tool, None, status);
+            step.id = open_step_id.clone();
+            on_event(PromptSessionEvent::Tool {
+                session_id: session_id.to_string(),
+                step: Box::new(step),
+            });
+        }
+        OfficialAgentEvent::Plan { steps } => {
+            on_event(PromptSessionEvent::Plan {
+                session_id: session_id.to_string(),
+                items: steps
+                    .into_iter()
+                    .map(|step| PlanStep {
+                        text: step.title,
+                        state: if step.completed {
+                            PlanStepState::Done
+                        } else {
+                            PlanStepState::Pending
+                        },
+                    })
+                    .collect(),
+            });
+        }
+        OfficialAgentEvent::Confirmation {
+            request_id,
+            tool,
+            detail,
+        } => {
+            on_event(PromptSessionEvent::PermissionRequest {
+                session_id: session_id.to_string(),
+                request_id,
+                tool_name: format!("doctor·{tool}"),
+                detail,
+                input_json: String::new(),
+                input_mode: "choice".to_string(),
+                suggestions_json: None,
+            });
         }
     }
 }

@@ -148,28 +148,82 @@ pub fn compute_overlay_layout(
     }
 }
 
+/// Visual state of the click-through companion ring overlay.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OverlayState {
+    #[default]
+    Point,
+    Working,
+    Done,
+    Paused,
+    Error,
+    Listening,
+    Thinking,
+}
+
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+pub type Rgba = (f64, f64, f64, f64);
+
+impl OverlayState {
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "working" => Self::Working,
+            "done" => Self::Done,
+            "paused" => Self::Paused,
+            "error" => Self::Error,
+            "listening" => Self::Listening,
+            "thinking" => Self::Thinking,
+            _ => Self::Point,
+        }
+    }
+
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+    pub fn ring_rgba(self) -> (Rgba, Rgba) {
+        match self {
+            Self::Point => ((1.0, 0.35, 0.21, 0.96), (1.0, 0.35, 0.21, 0.14)),
+            Self::Working => ((0.20, 0.56, 1.0, 0.96), (0.20, 0.56, 1.0, 0.16)),
+            Self::Done => ((0.18, 0.78, 0.45, 0.96), (0.18, 0.78, 0.45, 0.16)),
+            Self::Paused => ((0.96, 0.68, 0.14, 0.96), (0.96, 0.68, 0.14, 0.18)),
+            Self::Error => ((0.94, 0.24, 0.24, 0.96), (0.94, 0.24, 0.24, 0.20)),
+            Self::Listening => ((0.10, 0.72, 0.92, 0.96), (0.10, 0.72, 0.92, 0.16)),
+            Self::Thinking => ((0.58, 0.42, 0.96, 0.96), (0.58, 0.42, 0.96, 0.16)),
+        }
+    }
+}
+
 /// Show a click-through guide ring at global top-left coordinates `(global_x, global_y)`.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn show_point(global_x: f64, global_y: f64, hint: &str, duration_sec: f64) -> Result<()> {
-    let duration_sec = duration_sec.clamp(2.0, 15.0);
+    show_status(
+        "point",
+        global_x,
+        global_y,
+        hint,
+        duration_sec.clamp(2.0, 15.0),
+    );
+    Ok(())
+}
+
+/// Show a multi-state click-through companion ring at global top-left coordinates.
+pub fn show_status(state: &str, global_x: f64, global_y: f64, hint: &str, duration_sec: f64) {
+    let parsed = OverlayState::parse(state);
+    let duration_sec = duration_sec.clamp(0.5, 15.0);
     let gen = OVERLAY_GEN.fetch_add(1, Ordering::SeqCst) + 1;
 
     #[cfg(target_os = "macos")]
     {
-        mac::show(global_x, global_y, hint);
+        mac::show(parsed, global_x, global_y, hint);
         thread::spawn(move || {
             thread::sleep(Duration::from_secs_f64(duration_sec));
             if OVERLAY_GEN.load(Ordering::SeqCst) == gen {
                 mac::hide();
             }
         });
-        Ok(())
     }
 
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (global_x, global_y, hint, duration_sec, gen);
-        Ok(())
+        let _ = (parsed, global_x, global_y, hint, duration_sec, gen);
     }
 }
 
@@ -196,13 +250,15 @@ mod mac {
     static PANEL_PTR: AtomicUsize = AtomicUsize::new(0);
 
     struct ShowPayload {
+        state: super::OverlayState,
         global_x: f64,
         global_y: f64,
         hint: String,
     }
 
-    pub fn show(global_x: f64, global_y: f64, hint: &str) {
+    pub fn show(state: super::OverlayState, global_x: f64, global_y: f64, hint: &str) {
         let payload = Box::new(ShowPayload {
+            state,
             global_x,
             global_y,
             hint: hint.to_string(),
@@ -271,6 +327,10 @@ mod mac {
         unsafe {
             // NSStatusWindowLevel (25) floats above normal app windows and menus.
             let _: () = msg_send![win, setLevel: 25isize];
+            // CanJoinAllSpaces (1<<0) | Stationary (1<<4) | IgnoresCycle (1<<6) | FullScreenAuxiliary (1<<8)
+            // so the ring remains visible on fullscreen apps and secondary macOS Spaces.
+            let behavior: usize = (1 << 0) | (1 << 4) | (1 << 6) | (1 << 8);
+            let _: () = msg_send![win, setCollectionBehavior: behavior];
             if let Some(color_cls) = AnyClass::get(c"NSColor") {
                 let clear: *mut AnyObject = msg_send![color_cls, clearColor];
                 let _: () = msg_send![win, setBackgroundColor: clear];
@@ -303,7 +363,11 @@ mod mac {
         msg_send![str_cls, stringWithUTF8String: cstr.as_ptr()]
     }
 
-    fn build_content_view(mtm: MainThreadMarker, layout: &OverlayLayout) -> Retained<NSView> {
+    fn build_content_view(
+        mtm: MainThreadMarker,
+        layout: &OverlayLayout,
+        state: super::OverlayState,
+    ) -> Retained<NSView> {
         let root_rect = CGRect::new(
             CGPoint::new(0.0, 0.0),
             CGSize::new(layout.panel.w, layout.panel.h),
@@ -320,8 +384,9 @@ mod mac {
             let layer: *mut AnyObject = msg_send![&*ring, layer];
             if !layer.is_null() {
                 let radius = layout.ring.w / 2.0;
-                let border_cg = make_color_cg(1.0, 0.35, 0.21, 0.96);
-                let fill_cg = make_color_cg(1.0, 0.35, 0.21, 0.14);
+                let ((br, bg, bb, ba), (fr, fg, fb, fa)) = state.ring_rgba();
+                let border_cg = make_color_cg(br, bg, bb, ba);
+                let fill_cg = make_color_cg(fr, fg, fb, fa);
                 let _: () = msg_send![layer, setCornerRadius: radius];
                 let _: () = msg_send![layer, setBorderWidth: 3.5f64];
                 if !border_cg.is_null() {
@@ -408,7 +473,7 @@ mod mac {
             return;
         }
         let win: &NSWindow = unsafe { &*(panel_ptr as *const NSWindow) };
-        let content = build_content_view(mtm, &layout);
+        let content = build_content_view(mtm, &layout, payload.state);
         win.setContentView(Some(&content));
         unsafe {
             let _: () = msg_send![win, setFrame: cg_rect(&layout.panel), display: true];

@@ -20,7 +20,7 @@ mod windows;
 pub use apps::{bring_to_front, list_apps};
 pub use keys::{hotkey, press};
 pub use menu::invoke as invoke_menu;
-pub use pointer::{click_control, click_point, scroll_point};
+pub use pointer::{click_control, click_cursor, click_point, scroll_cursor, scroll_point};
 pub use text::{set_value, type_text};
 pub use windows::{list_windows, window_state};
 

@@ -182,6 +182,10 @@ pub(crate) fn parse_key(key: &str) -> Result<KeyPress, String> {
         "down" => (0x28, true),
         "left" => (0x25, true),
         "right" => (0x27, true),
+        "=" | "equal" | "equals" | "plus" => (0xBB, false),
+        "-" | "minus" | "dash" => (0xBD, false),
+        "[" | "lbracket" | "leftbracket" => (0xDB, false),
+        "]" | "rbracket" | "rightbracket" => (0xDD, false),
         other if other.len() == 1 && other.as_bytes()[0].is_ascii_digit() => {
             (other.as_bytes()[0] as u16, false)
         }
