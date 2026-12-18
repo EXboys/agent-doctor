@@ -4,12 +4,20 @@ import {
   evaluateAuditReport,
 } from "../scripts/npm-audit.mjs";
 
+const sampleAllowed = {
+  "GHSA-fc5q-39xc-vjpf": {
+    package: "picomatch",
+    reason: "build-time only via vite -> tinyglobby -> fdir",
+  },
+};
+
 // 1. Clean report passes and flags unused ignore entries as non-fatal warnings.
 {
-  const res = evaluateAuditReport({ vulnerabilities: {} }, IGNORED_DEV_ADVISORIES);
+  const res = evaluateAuditReport({ vulnerabilities: {} }, sampleAllowed);
   assert.equal(res.ok, true);
   assert.deepEqual(res.failures, []);
   assert.ok(res.staleIgnores.includes("GHSA-fc5q-39xc-vjpf"));
+  assert.equal(Object.keys(IGNORED_DEV_ADVISORIES).length, 0);
 }
 
 // 2. Unpatched picomatch dev chain (force-fix downgrades vite 8 -> 6.2.7) passes
@@ -53,7 +61,7 @@ const picomatchUnpatchedReport = {
 };
 
 {
-  const devRes = evaluateAuditReport(picomatchUnpatchedReport, IGNORED_DEV_ADVISORIES);
+  const devRes = evaluateAuditReport(picomatchUnpatchedReport, sampleAllowed);
   assert.equal(devRes.ok, true);
   assert.equal(devRes.ignoredHits.length, 1);
   assert.equal(devRes.ignoredHits[0].ghsaId, "GHSA-fc5q-39xc-vjpf");
@@ -69,7 +77,7 @@ const picomatchUnpatchedReport = {
   const npm10Shape = structuredClone(picomatchUnpatchedReport);
   npm10Shape.vulnerabilities.fdir.fixAvailable = true;
   npm10Shape.vulnerabilities.tinyglobby.fixAvailable = true;
-  const npm10Res = evaluateAuditReport(npm10Shape, IGNORED_DEV_ADVISORIES);
+  const npm10Res = evaluateAuditReport(npm10Shape, sampleAllowed);
   assert.equal(npm10Res.ok, true);
 }
 
@@ -77,7 +85,7 @@ const picomatchUnpatchedReport = {
 {
   const fixable = structuredClone(picomatchUnpatchedReport);
   fixable.vulnerabilities.picomatch.fixAvailable = true;
-  const res = evaluateAuditReport(fixable, IGNORED_DEV_ADVISORIES);
+  const res = evaluateAuditReport(fixable, sampleAllowed);
   assert.equal(res.ok, false);
   assert.ok(res.failures.some((f) => f.includes("non-breaking upstream fix")));
 }
@@ -92,7 +100,7 @@ const picomatchUnpatchedReport = {
     severity: "high",
     range: "<8.3.9",
   });
-  const res = evaluateAuditReport(mixed, IGNORED_DEV_ADVISORIES);
+  const res = evaluateAuditReport(mixed, sampleAllowed);
   assert.equal(res.ok, false);
   assert.ok(res.failures.some((f) => f.includes("GHSA-1111-2222-3333")));
 }

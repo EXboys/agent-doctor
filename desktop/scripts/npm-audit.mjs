@@ -12,21 +12,7 @@ import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const IGNORED_DEV_ADVISORIES = {
-  // picomatch <= 4.0.7 ReDoS on crafted extglobs (+(*) / +(*a)).
-  // Reaches desktop/ only in devDependencies: vite -> tinyglobby -> fdir ->
-  // picomatch, where globs come from local build config and never ship in the
-  // Tauri app. Upstream has no patched release > 4.0.7 yet
-  // (first_patched_version: null); `npm audit fix --force` proposes
-  // downgrading vite 8 -> 6.2.7 only because vite <= 6.2 bundled picomatch
-  // inline instead of declaring it in dependencies.
-  // Drop once picomatch ships a patched release.
-  "GHSA-fc5q-39xc-vjpf": {
-    package: "picomatch",
-    reason:
-      "build-time only via vite -> tinyglobby -> fdir; upstream picomatch has no release > 4.0.7 yet (force-fix downgrades vite 8 -> 6.2.7, which merely bundles picomatch inline)",
-  },
-};
+export const IGNORED_DEV_ADVISORIES = {};
 
 const HIGH_SEVERITIES = new Set(["high", "critical"]);
 const GHSA_RE = /GHSA-[0-9a-z]{4}-[0-9a-z]{4}-[0-9a-z]{4}/i;
