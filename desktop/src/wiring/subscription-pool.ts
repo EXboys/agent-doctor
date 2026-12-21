@@ -57,7 +57,12 @@ const subscriptionSandboxUseEl = document.querySelector<HTMLButtonElement>("#sub
 
 export function createSubscriptionPoolController() {
   let poolRows: SubscriptionPoolRow[] = [];
-  let sandboxState: SandboxConfig = { enabled: false, claude_account: null, codex_account: null };
+  let sandboxState: SandboxConfig = {
+    enabled: false,
+    claude_account: null,
+    codex_account: null,
+    blocker: null,
+  };
   let selectedPoolName: string | null = null;
   let loginRuntime = "";
   let geminiMode: "api" | "cloud" = "api";

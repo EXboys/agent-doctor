@@ -29,10 +29,17 @@ const NO_PROXY: &str = "这个订阅号还没填出口代理。";
 const MISSING_ACCOUNT: &str = "这台电脑上没有这个订阅号。";
 const DISABLED: &str = "这个号已经停用。";
 const NOT_LOGGED_IN: &str = "这个号还没在这台电脑登录。";
-const NO_SKILLLITE: &str = "这台电脑还没装 SkillLite。";
-const UNSUPPORTED_OS: &str = "订阅号沙箱只在 macOS 和 Linux 上。";
+const NO_SKILLLITE: &str = "这台电脑还没装 SkillLite，先装好再开沙箱。";
+const UNSUPPORTED_OS: &str = "这台电脑的系统还不能用沙箱，请换 macOS 或 Linux。";
 const MISSING_WORK_DIR: &str = "先选一个存在的项目文件夹。";
 const SANDBOX_TIMEOUT_SEC: u64 = 600;
+
+/// Machine-readable readiness codes for the settings switch hint.
+const BLOCKER_UNSUPPORTED_OS: &str = "unsupported_os";
+const BLOCKER_NO_SKILLLITE: &str = "no_skilllite";
+const BLOCKER_NO_ACCOUNT: &str = "no_account";
+const BLOCKER_NO_PROXY: &str = "no_proxy";
+const BLOCKER_NO_LOGIN: &str = "no_login";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SandboxDecision {
@@ -58,6 +65,9 @@ pub struct SandboxConfig {
     pub claude_account: Option<String>,
     /// Account name Codex will use in the sandbox (selected, or first ready).
     pub codex_account: Option<String>,
+    /// Why the sandbox cannot run yet (`unsupported_os` / `no_skilllite` /
+    /// `no_account` / `no_proxy` / `no_login`). `None` means ready.
+    pub blocker: Option<String>,
 }
 
 fn account_meta_key(doctor_runtime: &str) -> &'static str {
@@ -99,20 +109,28 @@ pub fn sandbox_enabled() -> bool {
 
 pub fn sandbox_config() -> SandboxConfig {
     let enabled = sandbox_enabled();
-    if !team_pool_build() {
-        return SandboxConfig {
+    let accounts = if team_pool_build() {
+        load_reported_subscriptions().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let mut cfg = if team_pool_build() {
+        build_sandbox_config(
+            enabled,
+            &accounts,
+            saved_account("claude-code").as_deref(),
+            saved_account("codex").as_deref(),
+        )
+    } else {
+        SandboxConfig {
             enabled,
             claude_account: None,
             codex_account: None,
-        };
-    }
-    let accounts = load_reported_subscriptions().unwrap_or_default();
-    build_sandbox_config(
-        enabled,
-        &accounts,
-        saved_account("claude-code").as_deref(),
-        saved_account("codex").as_deref(),
-    )
+            blocker: None,
+        }
+    };
+    cfg.blocker = sandbox_blocker(&accounts).map(str::to_string);
+    cfg
 }
 
 fn build_sandbox_config(
@@ -125,6 +143,48 @@ fn build_sandbox_config(
         enabled,
         claude_account: effective_account_name(accounts, "claude-code", saved_claude),
         codex_account: effective_account_name(accounts, "codex", saved_codex),
+        blocker: None,
+    }
+}
+
+/// First hard stop that would make turning the switch on look useless.
+fn sandbox_blocker(accounts: &[ReportedSubscription]) -> Option<&'static str> {
+    if !cfg!(any(target_os = "macos", target_os = "linux")) {
+        return Some(BLOCKER_UNSUPPORTED_OS);
+    }
+    if discover_binary("skilllite").binary_path.is_none() {
+        return Some(BLOCKER_NO_SKILLLITE);
+    }
+    if team_pool_build() {
+        team_sandbox_blocker(accounts)
+    } else {
+        personal_sandbox_blocker()
+    }
+}
+
+fn team_sandbox_blocker(accounts: &[ReportedSubscription]) -> Option<&'static str> {
+    let matched: Vec<_> = accounts
+        .iter()
+        .filter(|account| {
+            !account.disabled
+                && (runtime_matches(account, "claude-code") || runtime_matches(account, "codex"))
+        })
+        .collect();
+    if matched.is_empty() {
+        return Some(BLOCKER_NO_ACCOUNT);
+    }
+    let any_proxy = matched.iter().any(|account| has_proxy(account));
+    if !any_proxy {
+        return Some(BLOCKER_NO_PROXY);
+    }
+    None
+}
+
+fn personal_sandbox_blocker() -> Option<&'static str> {
+    if personal_login_dir("claude-code").is_dir() || personal_login_dir("codex").is_dir() {
+        None
+    } else {
+        Some(BLOCKER_NO_LOGIN)
     }
 }
 
@@ -627,7 +687,30 @@ mod tests {
                 enabled: true,
                 claude_account: Some("c2".into()),
                 codex_account: Some("x1".into()),
+                blocker: None,
             }
+        );
+    }
+
+    #[test]
+    fn team_blocker_names_the_missing_piece() {
+        assert_eq!(team_sandbox_blocker(&[]), Some(BLOCKER_NO_ACCOUNT));
+        assert_eq!(
+            team_sandbox_blocker(&[account("work", "claude-code", None, false)]),
+            Some(BLOCKER_NO_PROXY)
+        );
+        assert_eq!(
+            team_sandbox_blocker(&[account(
+                "work",
+                "claude-code",
+                Some("127.0.0.1:8080"),
+                false
+            )]),
+            None
+        );
+        assert_eq!(
+            team_sandbox_blocker(&[account("gone", "gemini", Some("127.0.0.1:8080"), false)]),
+            Some(BLOCKER_NO_ACCOUNT)
         );
     }
 

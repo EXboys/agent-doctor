@@ -185,6 +185,7 @@ const islandIdleEl = () => document.querySelector<HTMLInputElement>("#chat-setti
 const versionEl = () => document.querySelector<HTMLElement>("#chat-settings-version");
 const autoApproveDefaultEl = () => document.querySelector<HTMLInputElement>("#chat-settings-auto-approve");
 const sandboxEl = () => document.querySelector<HTMLInputElement>("#chat-settings-sandbox");
+const sandboxHintEl = () => document.querySelector<HTMLElement>("#chat-settings-sandbox-hint");
 const readImageEl = () => document.querySelector<HTMLInputElement>("#chat-settings-read-image");
 const browserEl = () => document.querySelector<HTMLInputElement>("#chat-settings-browser");
 const browserHintEl = () => document.querySelector<HTMLElement>("#chat-settings-browser-hint");
@@ -210,6 +211,31 @@ function refreshReadImage(): void {
   input.setAttribute("aria-label", t("chat.readImageText"));
 }
 
+function sandboxHintText(blocker: string | null | undefined, enabled: boolean): string {
+  switch (blocker) {
+    case "unsupported_os":
+      return t("chat.settingsSandboxBlockedOs");
+    case "no_skilllite":
+      return t("chat.settingsSandboxBlockedSkilllite");
+    case "no_account":
+      return t("chat.settingsSandboxBlockedNoAccount");
+    case "no_proxy":
+      return t("chat.settingsSandboxBlockedNoProxy");
+    case "no_login":
+      return t("chat.settingsSandboxBlockedNoLogin");
+    default:
+      return enabled ? t("chat.settingsSandboxReady") : t("chat.settingsSandboxHint");
+  }
+}
+
+function paintSandboxHint(blocker: string | null | undefined, enabled: boolean): void {
+  const hint = sandboxHintEl();
+  if (!hint) return;
+  const blocked = Boolean(blocker);
+  hint.textContent = sandboxHintText(blocker, enabled);
+  hint.classList.toggle("is-warn", blocked);
+}
+
 function syncSandboxSwitch(): void {
   const input = sandboxEl();
   if (!input) return;
@@ -217,8 +243,11 @@ function syncSandboxSwitch(): void {
   void sandboxConfig()
     .then((cfg) => {
       input.checked = cfg.enabled;
+      paintSandboxHint(cfg.blocker, cfg.enabled);
     })
-    .catch(() => {});
+    .catch(() => {
+      paintSandboxHint(null, Boolean(input.checked));
+    });
 }
 
 function syncIslandSwitch(): void {
@@ -503,9 +532,11 @@ export function bindChatSettings(applyI18n: () => void): void {
     void setSandboxEnabled(on)
       .then((cfg) => {
         input.checked = cfg.enabled;
+        paintSandboxHint(cfg.blocker, cfg.enabled);
       })
       .catch(() => {
         input.checked = !on;
+        paintSandboxHint(null, Boolean(input.checked));
       })
       .finally(() => {
         input.disabled = false;

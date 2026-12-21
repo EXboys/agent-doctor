@@ -166,6 +166,8 @@ export interface SandboxConfig {
   enabled: boolean;
   claude_account: string | null;
   codex_account: string | null;
+  /** Why the sandbox cannot run yet; null means ready. */
+  blocker: string | null;
 }
 
 export interface SubscriptionPoolRow {

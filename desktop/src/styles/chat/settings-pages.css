@@ -186,6 +186,10 @@
   line-height: 1.4;
 }
 
+.chat-settings-copy span.is-warn {
+  color: var(--warn);
+}
+
 .chat-settings-card .chat-settings-row + .chat-settings-row {
   border-top: 1px solid var(--line);
 }
