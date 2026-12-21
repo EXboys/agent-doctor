@@ -12,9 +12,6 @@ use crate::setup::{
     EVOTOWN_URL_ENV,
 };
 
-const ENGINE_ID_ENV: &str = "EVOTOWN_ENGINE_ID";
-const ENGINE_INGEST_ENV: &str = "EVOTOWN_ENGINE_INGEST_TOKEN";
-
 pub fn migrate_legacy_into(store: &SettingsStore) -> Result<()> {
     migrate_team_from_env_files(store)?;
     migrate_personal_providers(store)?;
@@ -120,22 +117,13 @@ fn apply_team_env_map(store: &SettingsStore, map: &HashMap<String, String>) -> R
     if team.skills_dir.is_none() {
         team.skills_dir = map.get(EVOTOWN_SKILLS_DIR_ENV).cloned();
     }
-    if team.engine_id.is_none() {
-        team.engine_id = map.get(ENGINE_ID_ENV).cloned();
-    }
+    // Do not migrate retired control-plane register fields (engine_id / ingest).
     store.set_team_settings(&team)?;
 
     if store.get_team_api_key()?.is_none() {
         if let Some(key) = map.get(EVOTOWN_API_KEY_ENV) {
             if !key.trim().is_empty() {
                 store.set_team_api_key(key.trim())?;
-            }
-        }
-    }
-    if store.get_team_engine_ingest_token()?.is_none() {
-        if let Some(token) = map.get(ENGINE_INGEST_ENV) {
-            if !token.trim().is_empty() {
-                store.set_team_engine_ingest_token(token.trim())?;
             }
         }
     }

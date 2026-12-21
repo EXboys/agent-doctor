@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::secrets::{
     personal_api_key_account, subscription_gemini_secret_account, SecretBackend,
     SECRET_CUSTOM_SKILLS_TOKEN, SECRET_OVERLAY_API_KEY, SECRET_TEAMUPS_LICENSE,
-    SECRET_TEAM_API_KEY, SECRET_TEAM_ENGINE_INGEST,
+    SECRET_TEAM_API_KEY,
 };
 
 pub const SCHEMA_VERSION: i64 = 1;
@@ -85,6 +85,7 @@ pub struct TeamSettings {
     pub runtime: Option<String>,
     pub bundle_id: Option<String>,
     pub skills_dir: Option<String>,
+    /// Retired control-plane register id. Kept in the schema for old DBs; unused.
     pub engine_id: Option<String>,
 }
 
@@ -482,14 +483,6 @@ impl SettingsStore {
 
     pub fn get_team_api_key(&self) -> Result<Option<String>> {
         self.secrets.get(SECRET_TEAM_API_KEY)
-    }
-
-    pub fn set_team_engine_ingest_token(&self, token: &str) -> Result<()> {
-        self.secrets.set(SECRET_TEAM_ENGINE_INGEST, token)
-    }
-
-    pub fn get_team_engine_ingest_token(&self) -> Result<Option<String>> {
-        self.secrets.get(SECRET_TEAM_ENGINE_INGEST)
     }
 
     pub fn set_teamups_license(&self, license: &str) -> Result<()> {

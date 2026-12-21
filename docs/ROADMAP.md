@@ -61,7 +61,6 @@
 - [x] Desktop tray workspace switch + tooltip
 - [x] `workspace use --restart-gateways` — Hermes/OpenClaw gateway restart
 
-- [ ] Local policy evaluate before ingest
 - [x] OpenClaw install via repair loop / playbook when `openclaw` binary missing
 - [x] OpenClaw repair playbook: config schema, env permissions, gateway from profile, API key scaffold
 - [x] OpenClaw MCP/skills path reference checks in workspace doctor

@@ -237,81 +237,6 @@ pub fn evotown_agent_env_path() -> Option<PathBuf> {
     dirs::config_dir().map(|base| base.join("evotown").join("evotown.agent.env"))
 }
 
-/// Upsert a single `KEY=value` line in `evotown.agent.env` without wiping other keys.
-pub fn upsert_evotown_agent_env_key(path: &Path, key: &str, value: &str) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create {}", parent.display()))?;
-    }
-
-    let mut lines: Vec<String> = if path.exists() {
-        fs::read_to_string(path)
-            .with_context(|| format!("failed to read {}", path.display()))?
-            .lines()
-            .map(|l| l.to_string())
-            .collect()
-    } else {
-        vec!["# Evotown employee agent config — written by Agent Doctor".to_string()]
-    };
-
-    let mut replaced = false;
-    for line in lines.iter_mut() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || !trimmed.contains('=') {
-            continue;
-        }
-        let Some((k, _)) = trimmed.split_once('=') else {
-            continue;
-        };
-        if k.trim() == key {
-            *line = format!("{key}={value}");
-            replaced = true;
-            break;
-        }
-    }
-    if !replaced {
-        lines.push(format!("{key}={value}"));
-    }
-
-    fs::write(path, lines.join("\n") + "\n")
-        .with_context(|| format!("failed to write {}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(())
-}
-
-/// Remove KEY=… lines (used when retiring legacy `EVOTOWN_INGEST_TOKEN`).
-pub fn remove_evotown_agent_env_key(path: &Path, key: &str) -> Result<()> {
-    if !path.exists() {
-        return Ok(());
-    }
-    let lines: Vec<String> = fs::read_to_string(path)?
-        .lines()
-        .filter(|line| {
-            let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') || !trimmed.contains('=') {
-                return true;
-            }
-            trimmed
-                .split_once('=')
-                .map(|(k, _)| k.trim() != key)
-                .unwrap_or(true)
-        })
-        .map(|l| l.to_string())
-        .collect();
-    fs::write(path, lines.join("\n") + "\n")
-        .with_context(|| format!("failed to write {}", path.display()))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(())
-}
-
 pub fn default_evotown_skills_dir() -> PathBuf {
     // Brand-neutral default; keep legacy path as fallback when it already has content.
     let modern = crate::store::default_skills_cache_dir();
@@ -355,38 +280,14 @@ pub fn write_evotown_agent_env(
             .with_context(|| format!("failed to create {}", parent.display()))?;
     }
 
-    // Preserve engine register credentials across setup rewrites.
-    let existing = if path.exists() {
-        fs::read_to_string(&path).unwrap_or_default()
-    } else {
-        String::new()
-    };
-    let preserve_keys = [
-        "EVOTOWN_ENGINE_ID",
-        "EVOTOWN_ENGINE_INGEST_TOKEN",
-        "EVOTOWN_TEAM_ID",
-        "EVOTOWN_ENGINE_NAME",
-        "EVOTOWN_DEPLOYMENT_KIND",
-    ];
-    let mut preserved: Vec<String> = Vec::new();
-    for line in existing.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || !trimmed.contains('=') {
-            continue;
-        }
-        let Some((key, _)) = trimmed.split_once('=') else {
-            continue;
-        };
-        if preserve_keys.contains(&key.trim()) {
-            preserved.push(trimmed.to_string());
-        }
-    }
-
+    // Company gateway projection only. Do not keep retired control-plane
+    // register keys (engine id / ingest token / deployment kind).
     let base = base_url.trim().trim_end_matches('/');
     let skills_dir = crate::store::default_skills_cache_dir();
-    let mut lines = vec![
-        "# Evotown employee agent config — written by Agent Doctor setup".to_string(),
-        "# Prefer settings.db + keychain; this file is a legacy/compat projection.".to_string(),
+    let lines = vec![
+        "# Company gateway profile — written by Agent Doctor setup".to_string(),
+        "# Prefer settings.db + the local secrets file; this file is a legacy/compat projection."
+            .to_string(),
         format!("{EVOTOWN_URL_ENV}={base}"),
         format!("{EVOTOWN_API_KEY_ENV}={api_key}"),
         format!("{EVOTOWN_RUNTIME_ENV}={runtime_target}"),
@@ -395,7 +296,6 @@ pub fn write_evotown_agent_env(
         format!("# Gateway for OpenAI-compatible clients: {base}/api/gateway/v1"),
         format!("# Gateway for Claude Code: {base}/api/gateway/anthropic"),
     ];
-    lines.extend(preserved);
 
     fs::write(&path, lines.join("\n") + "\n")
         .with_context(|| format!("failed to write {}", path.display()))?;
@@ -421,7 +321,7 @@ pub fn write_company_profile_with_gateway(
     let mut file = fs::File::create(path).context("failed to create profile.env")?;
     writeln!(
         file,
-        "# Agent Doctor company profile — written by agent-doctor setup (Evotown)"
+        "# Agent Doctor company profile — written by agent-doctor setup"
     )?;
     writeln!(
         file,

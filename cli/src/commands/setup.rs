@@ -72,5 +72,4 @@ fn print_setup_report(report: &SetupReport) {
     );
     println!("\nVerify: agent-doctor doctor");
     println!("Sync skills: agent-doctor sync");
-    println!("Pull policies: agent-doctor policy pull");
 }

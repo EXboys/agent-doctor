@@ -73,7 +73,7 @@ npm run tauri:dev:team       # 团队版
 
 桌面自动更新（国内 CDN 优先）：见 [desktop-auto-update.md](../desktop-auto-update.md)。
 
-尚未交付：合规报告导出、远程 SSH 修复、自动填入密钥。详见 [ROADMAP.md](../ROADMAP.md)。
+尚未交付：远程 SSH 修复、自动填入密钥。团队版不接外部控制面，也不做合规报告导出。详见 [ROADMAP.md](../ROADMAP.md)。
 
 ## 常用命令
 

@@ -183,7 +183,7 @@ pub fn read_agent_profile() -> Result<Option<AgentProfile>> {
     }))
 }
 
-/// Durable team baseline for compliance / workspace drift.
+/// Durable team baseline for workspace drift checks.
 ///
 /// Prefers `company-profile.env`. Falls back to `profile.env` only when it is
 /// a company (non-personal) overlay — never when personal is active.
@@ -212,7 +212,7 @@ pub fn read_company_baseline() -> Result<Option<CompanyProfile>> {
 
 /// Active gateway/key from `profile.env` (personal or company).
 ///
-/// Prefer [`read_company_baseline`] for team compliance checks, and
+/// Prefer [`read_company_baseline`] for team baseline drift checks, and
 /// [`read_agent_profile`] when you need provider kind.
 pub fn read_company_profile() -> Result<Option<CompanyProfile>> {
     Ok(read_agent_profile()?.map(|p| CompanyProfile {

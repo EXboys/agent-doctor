@@ -9,7 +9,7 @@ Agent Doctor treats repair as a controlled enterprise workflow, not as a free-fo
 - **Typed actions only**: repair execution is limited to known action kinds such as backup, config patch, install/update, symlink cleanup, verify, and manual review.
 - **Confirmation for writes**: file changes, reinstalls, and destructive operations require explicit confirmation.
 - **Rollback metadata**: every real repair run must produce a backup snapshot and audit report.
-- **Policy gates**: enterprise policy can block raw log upload, raw config upload, destructive actions, or non-approved gateways.
+- **Local gates**: raw logs and configs stay on this computer by default; destructive actions need an explicit confirm.
 
 ## Diagnostic Data Classes
 
@@ -43,14 +43,14 @@ Agent Doctor treats repair as a controlled enterprise workflow, not as a free-fo
 
 ## Enterprise Controls
 
-Teams can require:
+Team builds keep the same local repair rules:
 
-- Company gateway only for AI diagnosis.
-- No raw secrets, logs, or config values outside the local machine.
+- Prefer the company gateway for AI diagnosis when one is configured.
+- No raw secrets, logs, or config values leave this computer.
 - Mandatory backup snapshot before repair.
 - Mandatory diff preview before config writes.
-- High-risk actions disabled unless policy explicitly allows them.
-- Local audit reports for IT support or control-plane ingestion.
+- High-risk actions stay behind an explicit confirm.
+- Local audit reports stay on disk for IT support.
 
 `agent-doctor repair <runtime>` runs read-only probes and prints the safe repair preview.
 

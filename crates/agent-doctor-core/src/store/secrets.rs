@@ -23,7 +23,6 @@ use serde::{Deserialize, Serialize};
 pub const KEYRING_SERVICE: &str = "agent-doctor";
 
 pub const SECRET_TEAM_API_KEY: &str = "team.api_key";
-pub const SECRET_TEAM_ENGINE_INGEST: &str = "team.engine_ingest_token";
 pub const SECRET_TEAMUPS_LICENSE: &str = "teamups.license";
 pub const SECRET_CUSTOM_SKILLS_TOKEN: &str = "skills.custom.token";
 pub const SECRET_OVERLAY_API_KEY: &str = "overlay.active_api_key";
