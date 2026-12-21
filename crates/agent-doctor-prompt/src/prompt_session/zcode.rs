@@ -18,6 +18,7 @@ use super::backend::AskBackend;
 use super::claude::ask_private_dir;
 use super::control::PromptSessionControl;
 use super::plan::{tool_carries_plan, PlanBoard};
+use super::resume::resolve_runtime_thread_id;
 use super::tool_step::{tool_result_text, tool_step, tool_step_result};
 use super::util::{
     combine_output, format_tool_status, is_runtime_log_line, stderr_event, summarize,
@@ -125,12 +126,11 @@ fn run_zcode(
                 .text
                 .filter(|text| !text.trim().is_empty())
                 .unwrap_or_default();
-            let runtime_thread_id = stream
-                .session_id
-                .or_else(|| resume_session_id.map(str::to_string));
             if status == PromptSessionStatus::Succeeded && stream.error.is_some() {
                 status = PromptSessionStatus::Failed;
             }
+            let runtime_thread_id =
+                resolve_runtime_thread_id(&status, stream.session_id, resume_session_id, false);
             let failed = status != PromptSessionStatus::Succeeded
                 && status != PromptSessionStatus::Cancelled
                 && status != PromptSessionStatus::TimedOut;
@@ -219,7 +219,12 @@ fn run_zcode(
                 summary: summary.clone(),
                 log_excerpt: summary,
                 duration_ms,
-                runtime_thread_id: resume_session_id.map(str::to_string),
+                runtime_thread_id: resolve_runtime_thread_id(
+                    &PromptSessionStatus::Failed,
+                    None,
+                    resume_session_id,
+                    false,
+                ),
             }
         }
     };

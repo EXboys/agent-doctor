@@ -14,6 +14,7 @@ use super::backend::AskBackend;
 use super::control::PromptSessionControl;
 use super::mcp_ensure::wire_hands;
 use super::plan::{tool_carries_plan, PlanBoard};
+use super::resume::{resolve_runtime_thread_id, resume_thread_rejected};
 use super::tool_step::{tool_result_text, tool_step, tool_step_result, ToolStep};
 use super::util::{
     combine_output, command_from_cli, force_stop_child, format_tool_status,
@@ -263,13 +264,6 @@ fn run_claude(
         overlay: &overlay,
     };
     let screen_proxy = maybe_screen_proxy_url(hands.computer, &overlay);
-    let mut cmd = build_claude_command_with_proxy(
-        &effective_prompt,
-        &launch,
-        resume_session_id,
-        screen_proxy.as_deref(),
-    )?;
-    let command_display = format_command_display(&cmd);
     let fingerprint = if warm::enabled() {
         build_claude_command_with_proxy("", &launch, None, screen_proxy.as_deref())
             .ok()
@@ -278,119 +272,200 @@ fn run_claude(
         None
     };
 
-    on_event(PromptSessionEvent::Started {
-        session_id: session_id.clone(),
-        runtime: runtime.clone(),
-        cwd: cwd.display().to_string(),
-        command: command_display,
-        client_run_id: String::new(),
-    });
-
     let started = Instant::now();
     let writer = control.clone().unwrap_or_default();
     let user_msg = claude_user_message(&effective_prompt, &images);
 
-    let mut reused = None;
-    if let (Some(fp), Some(sid)) = (fingerprint, resume_session_id) {
-        if let Some(parked) = warm::take("claude-code", sid, fp) {
-            let warm::WarmProcess {
-                child,
-                stdin,
-                pipes,
-                ..
-            } = parked;
-            writer.close();
-            writer.attach_stdin(stdin);
-            if writer.write_line(&user_msg).is_ok() {
-                reused = Some((child, pipes));
-            } else {
+    let display_text = Arc::new(Mutex::new(String::new()));
+    let held_errors: Arc<Mutex<Vec<PromptSessionEvent>>> = Arc::new(Mutex::new(Vec::new()));
+
+    let mut active_resume = resume_session_id.map(str::to_string);
+    let mut dropped_resume = false;
+    let mut allow_fresh_start = active_resume.is_some();
+    let mut announced = false;
+
+    let (pump, background, child, pipes, park_cmd) = loop {
+        let resume_for_attempt = active_resume.clone();
+        let mut cmd = build_claude_command_with_proxy(
+            &effective_prompt,
+            &launch,
+            resume_for_attempt.as_deref(),
+            screen_proxy.as_deref(),
+        )?;
+        if !announced {
+            announced = true;
+            on_event(PromptSessionEvent::Started {
+                session_id: session_id.clone(),
+                runtime: runtime.clone(),
+                cwd: cwd.display().to_string(),
+                command: format_command_display(&cmd),
+                client_run_id: String::new(),
+            });
+        }
+
+        let mut reused = None;
+        if let (Some(fp), Some(sid)) = (fingerprint, resume_for_attempt.as_deref()) {
+            if let Some(parked) = warm::take("claude-code", sid, fp) {
+                let warm::WarmProcess {
+                    child,
+                    stdin,
+                    pipes,
+                    ..
+                } = parked;
                 writer.close();
-                warm::retire_without_stdin(child, pipes);
+                writer.attach_stdin(stdin);
+                if writer.write_line(&user_msg).is_ok() {
+                    reused = Some((child, pipes));
+                } else {
+                    writer.close();
+                    warm::retire_without_stdin(child, pipes);
+                }
             }
         }
-    }
-    let (mut child, mut pipes) = match reused {
-        Some(live) => live,
-        None => {
-            if let Some(ready) = fingerprint.and_then(|fp| warm::take_standby("claude-code", fp)) {
-                writer.close();
-                writer.attach_stdin(ready.stdin);
-                if stream_input {
-                    if let Err(err) = writer.write_line(&user_msg) {
-                        writer.close();
-                        warm::retire_without_stdin(ready.child, ready.pipes);
-                        return Err(err).context("failed to send Claude ask prompt on stdin");
-                    }
-                }
-                (ready.child, ready.pipes)
-            } else {
-                let mut child = cmd.spawn().context("failed to spawn claude-code")?;
-                let pipes = match LivePipes::attach(&mut child) {
-                    Ok(pipes) => pipes,
-                    Err(err) => {
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        return Err(err);
-                    }
-                };
-                if stream_input {
-                    if let Some(stdin) = child.stdin.take() {
-                        writer.close();
-                        writer.attach_stdin(stdin);
+        let (mut child, mut pipes) = match reused {
+            Some(live) => live,
+            None => {
+                if let Some(ready) =
+                    fingerprint.and_then(|fp| warm::take_standby("claude-code", fp))
+                {
+                    writer.close();
+                    writer.attach_stdin(ready.stdin);
+                    if stream_input {
                         if let Err(err) = writer.write_line(&user_msg) {
                             writer.close();
-                            warm::retire_without_stdin(child, pipes);
+                            warm::retire_without_stdin(ready.child, ready.pipes);
                             return Err(err).context("failed to send Claude ask prompt on stdin");
                         }
                     }
-                }
-                (child, pipes)
-            }
-        }
-    };
-
-    let display_text = Arc::new(Mutex::new(String::new()));
-    let display_for_cb = Arc::clone(&display_text);
-    let mut emit = |event: PromptSessionEvent| {
-        match &event {
-            PromptSessionEvent::Delta { text, .. } => {
-                if let Ok(mut guard) = display_for_cb.lock() {
-                    guard.push_str(text);
-                }
-            }
-            PromptSessionEvent::StdoutLine { line, .. } => {
-                if let Ok(mut guard) = display_for_cb.lock() {
-                    if !guard.is_empty() {
-                        guard.push('\n');
+                    (ready.child, ready.pipes)
+                } else {
+                    let mut child = cmd.spawn().context("failed to spawn claude-code")?;
+                    let pipes = match LivePipes::attach(&mut child) {
+                        Ok(pipes) => pipes,
+                        Err(err) => {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            return Err(err);
+                        }
+                    };
+                    if stream_input {
+                        if let Some(stdin) = child.stdin.take() {
+                            writer.close();
+                            writer.attach_stdin(stdin);
+                            if let Err(err) = writer.write_line(&user_msg) {
+                                writer.close();
+                                warm::retire_without_stdin(child, pipes);
+                                return Err(err)
+                                    .context("failed to send Claude ask prompt on stdin");
+                            }
+                        }
                     }
-                    guard.push_str(line);
+                    (child, pipes)
                 }
             }
-            _ => {}
-        }
-        on_event(event);
-    };
+        };
 
-    let result = pump_claude(
-        &session_id,
-        &mut child,
-        &mut pipes,
-        timeout_sec,
-        cancel.handle(),
-        stream_input.then_some(&writer),
-        fingerprint.is_some(),
-        &mut emit,
-    );
-    let (pump, background) = match result {
-        Ok((pump, background)) => (Ok(pump), background),
-        Err(err) => (Err(err), BackgroundTasks::default()),
+        if let Ok(mut guard) = display_text.lock() {
+            guard.clear();
+        }
+        if let Ok(mut guard) = held_errors.lock() {
+            guard.clear();
+        }
+
+        let display_for_cb = Arc::clone(&display_text);
+        let held_for_cb = Arc::clone(&held_errors);
+        let suppress_errors = allow_fresh_start && resume_for_attempt.is_some();
+        let mut emit = |event: PromptSessionEvent| {
+            match &event {
+                PromptSessionEvent::Delta { text, .. } => {
+                    if let Ok(mut guard) = display_for_cb.lock() {
+                        guard.push_str(text);
+                    }
+                }
+                PromptSessionEvent::StdoutLine { line, .. } => {
+                    if let Ok(mut guard) = display_for_cb.lock() {
+                        if !guard.is_empty() {
+                            guard.push('\n');
+                        }
+                        guard.push_str(line);
+                    }
+                }
+                PromptSessionEvent::TurnError { .. } | PromptSessionEvent::StderrLine { .. }
+                    if suppress_errors =>
+                {
+                    if let Ok(mut guard) = held_for_cb.lock() {
+                        guard.push(event);
+                    }
+                    return;
+                }
+                _ => {}
+            }
+            on_event(event);
+        };
+
+        let result = pump_claude(
+            &session_id,
+            &mut child,
+            &mut pipes,
+            timeout_sec,
+            cancel.handle(),
+            stream_input.then_some(&writer),
+            fingerprint.is_some(),
+            &mut emit,
+        );
+        let (pump, background) = match result {
+            Ok((pump, background)) => (Ok(pump), background),
+            Err(err) => (Err(err), BackgroundTasks::default()),
+        };
+
+        let rejected = match &pump {
+            Ok((status, _, stdout, stderr, _)) => {
+                resume_for_attempt.is_some()
+                    && *status == PromptSessionStatus::Failed
+                    && resume_thread_rejected(&combine_output(stdout, stderr))
+            }
+            Err(err) => resume_for_attempt.is_some() && resume_thread_rejected(&format!("{err:#}")),
+        };
+
+        if rejected && allow_fresh_start {
+            writer.close();
+            warm::retire_without_stdin(child, pipes);
+            allow_fresh_start = false;
+            dropped_resume = true;
+            active_resume = None;
+            if let Ok(mut guard) = held_errors.lock() {
+                guard.clear();
+            }
+            if let Ok(mut guard) = display_text.lock() {
+                guard.clear();
+            }
+            on_event(PromptSessionEvent::Status {
+                session_id: session_id.clone(),
+                phase: "session".into(),
+                message: "上次对话接不上，正在新开一轮。".into(),
+            });
+            continue;
+        }
+
+        if let Ok(mut guard) = held_errors.lock() {
+            for event in guard.drain(..) {
+                on_event(event);
+            }
+        }
+        break (pump, background, child, pipes, cmd);
     };
 
     let pending = background.pending();
     let park_as = match (&pump, fingerprint) {
         (Ok((PromptSessionStatus::Succeeded, _, stdout, _, _)), Some(fp)) => {
             let sid = extract_claude_session_id(stdout)
-                .or_else(|| resume_session_id.map(str::to_string))
+                .or_else(|| {
+                    if dropped_resume {
+                        None
+                    } else {
+                        active_resume.clone()
+                    }
+                })
                 .or_else(|| pending.then(|| format!("ad-bg-{}", child.id())));
             sid.map(|sid| (sid, fp))
         }
@@ -403,13 +478,14 @@ fn run_claude(
         watch_background_work(child, &writer, pipes, background);
     } else {
         let policy = warm::ParkPolicy {
-            bound_to_app_provider: warm::command_uses_app_provider(&cmd),
+            bound_to_app_provider: warm::command_uses_app_provider(&park_cmd),
             work_probe: pending.then(|| background_work_probe(background)),
         };
         warm::keep_or_close("claude-code", park_as, child, pipes, &writer, policy);
     }
 
     let duration_ms = started.elapsed().as_millis() as u64;
+    let resume_for_report = active_resume.as_deref();
     let report = match pump {
         Ok((status, exit_code, stdout, stderr, timeout)) => {
             let recovered = if display_text
@@ -425,7 +501,7 @@ fn run_claude(
                 if let Ok(mut guard) = display_text.lock() {
                     *guard = text.clone();
                 }
-                emit(PromptSessionEvent::Delta {
+                on_event(PromptSessionEvent::Delta {
                     session_id: session_id.clone(),
                     text: text.clone(),
                 });
@@ -442,9 +518,13 @@ fn run_claude(
                 display
             };
             let summary = summarize(&readable, &status, &runtime);
-            let runtime_thread_id = extract_claude_session_id(&stdout)
-                .or_else(|| resume_session_id.map(str::to_string));
-            emit(PromptSessionEvent::Completed {
+            let runtime_thread_id = resolve_runtime_thread_id(
+                &status,
+                extract_claude_session_id(&stdout),
+                resume_for_report,
+                dropped_resume,
+            );
+            on_event(PromptSessionEvent::Completed {
                 session_id: session_id.clone(),
                 status: status.clone(),
                 exit_code,
@@ -466,8 +546,8 @@ fn run_claude(
         }
         Err(err) => {
             let summary = format!("{err:#}");
-            emit(turn_error(&session_id, &summary));
-            emit(PromptSessionEvent::Completed {
+            on_event(turn_error(&session_id, &summary));
+            on_event(PromptSessionEvent::Completed {
                 session_id: session_id.clone(),
                 status: PromptSessionStatus::Failed,
                 exit_code: None,
@@ -484,7 +564,12 @@ fn run_claude(
                 summary: summary.clone(),
                 log_excerpt: summary,
                 duration_ms,
-                runtime_thread_id: resume_session_id.map(str::to_string),
+                runtime_thread_id: resolve_runtime_thread_id(
+                    &PromptSessionStatus::Failed,
+                    None,
+                    resume_for_report,
+                    dropped_resume,
+                ),
             }
         }
     };
@@ -2891,6 +2976,119 @@ mod tests {
             e,
             PromptSessionEvent::StdoutLine { line, .. } if line == "line-one"
         )));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn dropped_resume_starts_fresh_in_the_same_turn() {
+        let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempdir().unwrap();
+        let bin = write_fake_bin(
+            dir.path(),
+            "fake-claude-resume-miss",
+            r##"#!/usr/bin/env python3
+import json, sys
+if "--resume" in sys.argv:
+    print(
+        "No conversation found with session ID: d9b64b8e-822f-4eb1-bd52-ab3ea9dea83e",
+        file=sys.stderr,
+    )
+    sys.exit(1)
+sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+print(json.dumps({
+    "type": "assistant",
+    "session_id": sid,
+    "message": {"content": [{"type": "text", "text": "fresh-ok"}]},
+}), flush=True)
+print(json.dumps({
+    "type": "result",
+    "session_id": sid,
+    "is_error": False,
+    "result": "fresh-ok",
+}), flush=True)
+"##,
+        );
+        std::env::set_var("AGENT_DOCTOR_CLAUDE_BIN", &bin);
+        let events = StdMutex::new(Vec::new());
+        let report = ClaudeAskBackend
+            .run(
+                &PromptSessionOptions {
+                    runtime: "claude-code".into(),
+                    prompt: "continue".into(),
+                    cwd: Some(dir.path().to_path_buf()),
+                    timeout_sec: 30,
+                    dangerously_skip_permissions: true,
+                    full_auto: false,
+                    resume_thread_id: Some("d9b64b8e-822f-4eb1-bd52-ab3ea9dea83e".into()),
+                    selected_mcps: Vec::new(),
+                    image_paths: Vec::new(),
+                    workspace_name: None,
+                    provider_id: None,
+                    model: None,
+                    browser_tools_enabled: None,
+                    computer_use_enabled: None,
+                },
+                PromptSessionCancel::new(),
+                None,
+                &mut |ev| events.lock().unwrap().push(ev),
+            )
+            .expect("session");
+        std::env::remove_var("AGENT_DOCTOR_CLAUDE_BIN");
+        assert_eq!(report.status, PromptSessionStatus::Succeeded);
+        assert_eq!(
+            report.runtime_thread_id.as_deref(),
+            Some("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+        );
+        let evs = events.lock().unwrap();
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            PromptSessionEvent::Status { message, .. }
+                if message.contains("新开一轮")
+        )));
+        assert!(
+            !evs.iter()
+                .any(|e| matches!(e, PromptSessionEvent::TurnError { .. })),
+            "the rejected resume must not surface as a turn error"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_resume_does_not_echo_the_dead_thread_id() {
+        let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempdir().unwrap();
+        let bin = write_fake_bin(
+            dir.path(),
+            "fake-claude-fail",
+            "#!/bin/bash\necho boom >&2\nexit 1\n",
+        );
+        std::env::set_var("AGENT_DOCTOR_CLAUDE_BIN", &bin);
+        let report = ClaudeAskBackend
+            .run(
+                &PromptSessionOptions {
+                    runtime: "claude-code".into(),
+                    prompt: "hello".into(),
+                    cwd: Some(dir.path().to_path_buf()),
+                    timeout_sec: 30,
+                    dangerously_skip_permissions: true,
+                    full_auto: false,
+                    resume_thread_id: Some("d9b64b8e-822f-4eb1-bd52-ab3ea9dea83e".into()),
+                    selected_mcps: Vec::new(),
+                    image_paths: Vec::new(),
+                    workspace_name: None,
+                    provider_id: None,
+                    model: None,
+                    browser_tools_enabled: None,
+                    computer_use_enabled: None,
+                },
+                PromptSessionCancel::new(),
+                None,
+                &mut |_| {},
+            )
+            .expect("session");
+        std::env::remove_var("AGENT_DOCTOR_CLAUDE_BIN");
+        assert_eq!(report.status, PromptSessionStatus::Failed);
+        assert_eq!(report.runtime_thread_id, None);
     }
 
     #[cfg(unix)]

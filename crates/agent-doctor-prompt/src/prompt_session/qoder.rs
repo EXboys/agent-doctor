@@ -24,6 +24,7 @@ use super::claude::{
 };
 use super::control::PromptSessionControl;
 use super::mcp_ensure::wire_hands;
+use super::resume::{resolve_runtime_thread_id, resume_thread_rejected};
 use super::util::{combine_output, command_from_cli, summarize, turn_error};
 use super::vision::prepare_turn_images;
 use super::warm::LivePipes;
@@ -162,7 +163,7 @@ fn run_qoder(
                 if can_retry_resume
                     && turn.status == PromptSessionStatus::Failed
                     && turn.display.trim().is_empty()
-                    && is_missing_qoder_resume(&combine_output(&turn.stdout, &turn.stderr)) =>
+                    && resume_thread_rejected(&combine_output(&turn.stdout, &turn.stderr)) =>
             {
                 active_resume = None;
                 on_event(PromptSessionEvent::Status {
@@ -214,8 +215,13 @@ fn run_qoder(
                 on_event(turn_error(&session_id, readable.trim()));
             }
             let summary = summarize(&readable, &turn.status, &runtime);
-            let runtime_thread_id = extract_claude_session_id(&turn.stdout)
-                .or_else(|| active_resume.map(str::to_string));
+            let dropped_resume = resume_session_id.is_some() && active_resume.is_none();
+            let runtime_thread_id = resolve_runtime_thread_id(
+                &turn.status,
+                extract_claude_session_id(&turn.stdout),
+                active_resume,
+                dropped_resume,
+            );
             on_event(PromptSessionEvent::Completed {
                 session_id: session_id.clone(),
                 status: turn.status.clone(),
@@ -344,7 +350,7 @@ fn run_qoder_attempt(
     let is_resume_miss = suppress_errors_for_retry
         && status == PromptSessionStatus::Failed
         && display.trim().is_empty()
-        && is_missing_qoder_resume(&combine_output(&stdout, &stderr));
+        && resume_thread_rejected(&combine_output(&stdout, &stderr));
     if !is_resume_miss {
         if let Ok(mut guard) = held_errors.lock() {
             for event in guard.drain(..) {
@@ -480,13 +486,6 @@ fn write_qoder_ask_settings(settings: &serde_json::Value) -> Result<PathBuf> {
         }
     }
     Ok(path)
-}
-
-fn is_missing_qoder_resume(output: &str) -> bool {
-    let lower = output.to_ascii_lowercase();
-    lower.contains("error resuming session")
-        || lower.contains("invalid session identifier")
-        || lower.contains("no conversation found")
 }
 
 #[cfg(all(test, unix))]

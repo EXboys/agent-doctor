@@ -16,6 +16,7 @@ use anyhow::{bail, Context, Result};
 use super::backend::AskBackend;
 use super::control::PromptSessionControl;
 use super::plan::{tool_carries_plan, PlanBoard};
+use super::resume::resolve_runtime_thread_id;
 use super::tool_step::{tool_result_text, tool_step, tool_step_result};
 use super::util::{
     combine_output, command_from_cli, format_tool_status, summarize, tool_activity_detail,
@@ -213,12 +214,13 @@ fn run_hermes(
             } else {
                 String::new()
             };
-            let runtime_thread_id = stream
+            let extracted = stream
                 .session_id
                 .or_else(|| extract_hermes_session_id(&stderr))
                 .or_else(|| extract_hermes_session_id(&stdout))
-                .or_else(|| extract_hermes_session_id(&combine_output(&stdout, &stderr)))
-                .or_else(|| resume_session_id.map(str::to_string));
+                .or_else(|| extract_hermes_session_id(&combine_output(&stdout, &stderr)));
+            let runtime_thread_id =
+                resolve_runtime_thread_id(&status, extracted, resume_session_id, false);
 
             let error = if failed && hermes_rejected_stream_format(&stderr, &stdout) {
                 Some((HERMES_TOO_OLD.to_string(), true))
@@ -301,7 +303,12 @@ fn run_hermes(
                 summary: summary.clone(),
                 log_excerpt: summary,
                 duration_ms,
-                runtime_thread_id: resume_session_id.map(str::to_string),
+                runtime_thread_id: resolve_runtime_thread_id(
+                    &PromptSessionStatus::Failed,
+                    None,
+                    resume_session_id,
+                    false,
+                ),
             }
         }
     };

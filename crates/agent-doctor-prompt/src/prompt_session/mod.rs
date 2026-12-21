@@ -21,6 +21,7 @@ mod pi;
 mod plan;
 mod pump;
 mod qoder;
+mod resume;
 mod sandbox_ask;
 mod tool_step;
 mod util;

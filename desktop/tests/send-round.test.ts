@@ -328,7 +328,8 @@ await check("a thread that cannot be resumed is dropped, so the next send starts
     providerTag: "p1",
   });
   const { api, promptEl } = newController({ sessions: [session], providerTag: "p1" });
-  startReply = async () => okReport({ status: "failed" });
+  // Backend contract: a failed resume reports no thread id (never echoes the dead one).
+  startReply = async () => okReport({ status: "failed", runtime_thread_id: null });
   promptEl.value = "hello";
 
   await api.sendAsk();
@@ -340,6 +341,16 @@ await check("a thread that cannot be resumed is dropped, so the next send starts
   );
   eq(session.runtimeThreadId, null, "dead thread dropped");
   eq(session.interrupted?.status, "failed", "chat marked as not finished");
+
+  startReply = async () => okReport({ status: "succeeded", runtime_thread_id: "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff" });
+  promptEl.value = "again";
+  await api.sendAsk();
+  eq(roundCalls()[1].args.resumeThreadId, null, "the next round must not carry the dead id");
+  eq(
+    session.runtimeThreadId,
+    "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff",
+    "the fresh thread is saved",
+  );
 });
 
 console.log("\nsend: auto-approve and limits");
