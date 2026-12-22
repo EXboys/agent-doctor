@@ -1,6 +1,7 @@
 import { emit, listen } from "@tauri-apps/api/event";
 import { activeVoiceRoute } from "../chat/voice/route";
 import { t, type MessageKey } from "../i18n";
+import { islandComputerChrome } from "./computer-chrome";
 import {
   computerGetMode,
   computerLiveState,
@@ -40,6 +41,7 @@ let stoppedAtMs: number | null = null;
 let steps: ComputerStep[] = [];
 let taskTitle = "";
 let modeNotice = "";
+let modesOpen = false;
 let lingerDismissed = false;
 let lingerTimer: number | null = null;
 let timerId: number | null = null;
@@ -80,6 +82,7 @@ function applyVoiceState(raw: unknown): void {
     return;
   }
   voiceState = { phase: nextPhase, text: nextText, error: nextError };
+  if (nextPhase === "listening") modesOpen = false;
   refreshIslandComputerBar();
 }
 
@@ -101,6 +104,17 @@ function isValidPhase(raw: unknown): raw is ComputerPhase {
 
 function modeEntry(mode: ComputerMode) {
   return MODES.find((item) => item.id === mode) ?? MODES[MODES.length - 1]!;
+}
+
+function hasRecentNow(): boolean {
+  return (
+    !lingerDismissed &&
+    (steps.length > 0 ||
+      phase === "paused" ||
+      phase === "done" ||
+      phase === "error" ||
+      stopReason === "esc")
+  );
 }
 
 function phaseLabel(current: ComputerPhase | "listening"): string {
@@ -208,9 +222,10 @@ function createDropIcon(): SVGElement {
 function createGearIcon(): SVGElement {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("viewBox", "0 0 20 20");
-  svg.setAttribute("width", "13");
-  svg.setAttribute("height", "13");
+  // Path + stroke extend past 0–20, especially the bottom teeth (y≈21.9).
+  svg.setAttribute("viewBox", "-1 -1 22 24");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
   svg.setAttribute("aria-hidden", "true");
 
   const path = document.createElementNS(ns, "path");
@@ -546,23 +561,103 @@ function renderNowCard(): HTMLElement | null {
   return wrap;
 }
 
-function renderBar(): void {
-  const bar = barEl();
-  if (!bar) return;
-  const listening = voiceState.phase === "listening";
-  const displayPhase: ComputerPhase | "listening" = listening
-    ? "listening"
-    : armed
-      ? phase
-      : lingerDismissed
-        ? "idle"
-        : phase;
-  bar.hidden = false;
-  bar.classList.toggle("is-armed", armed);
-  bar.classList.toggle("is-voice-listening", listening);
-  bar.dataset.phase = displayPhase;
+function createGearButton(): HTMLButtonElement {
+  const gear = document.createElement("button");
+  gear.type = "button";
+  gear.className = "island-computer-gear";
+  const settingsLabel = t("island.computerSettings");
+  gear.title = settingsLabel;
+  gear.setAttribute("aria-label", settingsLabel);
+  gear.append(createGearIcon());
+  gear.addEventListener("click", (event) => {
+    event.stopPropagation();
+    modesOpen = false;
+    void emit("island-open-computer-settings", {}).catch(() => {});
+  });
+  return gear;
+}
 
-  // Header: Drop mark + title | live phase badge + settings gear
+function createModeChip(): HTMLButtonElement {
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = "island-computer-mode-chip";
+  chip.classList.toggle("is-open", modesOpen);
+  chip.classList.toggle("is-alt", currentMode !== "drive");
+  const name = t(modeEntry(currentMode).labelKey);
+  chip.textContent = name;
+  const aria = t("island.computerModeChipAria", { name });
+  chip.title = aria;
+  chip.setAttribute("aria-label", aria);
+  chip.setAttribute("aria-expanded", modesOpen ? "true" : "false");
+  chip.addEventListener("click", (event) => {
+    event.stopPropagation();
+    modesOpen = !modesOpen;
+    refreshIslandComputerBar();
+  });
+  return chip;
+}
+
+function renderModePicker(): HTMLElement[] {
+  const group = document.createElement("div");
+  group.className = "island-computer-modes";
+  group.setAttribute("role", "tablist");
+  group.setAttribute("aria-label", t("chat.computerModeTitle"));
+
+  for (const item of MODES) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "island-computer-mode-btn";
+    btn.setAttribute("role", "tab");
+    const active = item.id === currentMode;
+    btn.classList.toggle("is-on", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+    btn.textContent = t(item.labelKey);
+    btn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      if (item.id === currentMode) {
+        modesOpen = false;
+        refreshIslandComputerBar();
+        return;
+      }
+      currentMode = item.id;
+      modeNotice = "";
+      modesOpen = false;
+      refreshIslandComputerBar();
+      void computerSetMode(item.id)
+        .then((res) => {
+          currentMode = res.effective_mode;
+          modeNotice = res.env_override ? t("chat.computerModeEnvOverride") : "";
+          refreshIslandComputerBar();
+        })
+        .catch(() => {
+          modeNotice = t("chat.computerModeSaveFailed");
+          modesOpen = true;
+          void computerGetMode()
+            .then((saved) => {
+              if (isValidMode(saved)) currentMode = saved;
+              refreshIslandComputerBar();
+            })
+            .catch(() => refreshIslandComputerBar());
+        });
+    });
+    group.append(btn);
+  }
+
+  const desc = document.createElement("p");
+  desc.className = "island-computer-desc";
+  desc.textContent = t(modeEntry(currentMode).hintKey);
+
+  const nodes: HTMLElement[] = [group, desc];
+  if (modeNotice) {
+    const notice = document.createElement("p");
+    notice.className = "island-computer-notice";
+    notice.textContent = modeNotice;
+    nodes.push(notice);
+  }
+  return nodes;
+}
+
+function renderLiveHeader(displayPhase: ComputerPhase | "listening"): HTMLElement {
   const header = document.createElement("div");
   header.className = "island-computer-head";
 
@@ -587,81 +682,58 @@ function renderBar(): void {
   sText.textContent = phaseLabel(displayPhase);
   status.append(sDot, sText);
 
-  const gear = document.createElement("button");
-  gear.type = "button";
-  gear.className = "island-computer-gear";
-  const settingsLabel = t("island.computerSettings");
-  gear.title = settingsLabel;
-  gear.setAttribute("aria-label", settingsLabel);
-  gear.append(createGearIcon());
-  gear.addEventListener("click", (event) => {
-    event.stopPropagation();
-    void emit("island-open-computer-settings", {}).catch(() => {});
-  });
-
   const hudBadge = document.createElement("span");
   hudBadge.className = "island-computer-hud-badge";
   hudBadge.textContent = t("island.computerHudBadge");
 
-  right.append(status, hudBadge, gear);
+  right.append(status, hudBadge, createGearButton());
   header.append(brand, right);
+  return header;
+}
 
-  // Mode segmented control
-  const group = document.createElement("div");
-  group.className = "island-computer-modes";
-  group.setAttribute("role", "tablist");
-  group.setAttribute("aria-label", t("chat.computerModeTitle"));
+function renderIdleRow(showModeChip: boolean): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "island-computer-idle";
+  row.append(renderVoiceStrip());
+  if (showModeChip) row.append(createModeChip());
+  row.append(createGearButton());
+  return row;
+}
 
-  for (const item of MODES) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "island-computer-mode-btn";
-    btn.setAttribute("role", "tab");
-    const active = item.id === currentMode;
-    btn.classList.toggle("is-on", active);
-    btn.setAttribute("aria-selected", active ? "true" : "false");
-    btn.textContent = t(item.labelKey);
-    btn.addEventListener("click", (event) => {
-      event.stopPropagation();
-      if (item.id === currentMode) return;
-      currentMode = item.id;
-      modeNotice = "";
-      refreshIslandComputerBar();
-      void computerSetMode(item.id)
-        .then((res) => {
-          currentMode = res.effective_mode;
-          modeNotice = res.env_override ? t("chat.computerModeEnvOverride") : "";
-          refreshIslandComputerBar();
-        })
-        .catch(() => {
-          modeNotice = t("chat.computerModeSaveFailed");
-          void computerGetMode()
-            .then((saved) => {
-              if (isValidMode(saved)) currentMode = saved;
-              refreshIslandComputerBar();
-            })
-            .catch(() => refreshIslandComputerBar());
-        });
-    });
-    group.append(btn);
-  }
+function renderBar(): void {
+  const bar = barEl();
+  if (!bar) return;
+  const listening = voiceState.phase === "listening";
+  const hasRecent = hasRecentNow();
+  const chrome = islandComputerChrome({ armed, listening, modesOpen, hasRecent });
+  const displayPhase: ComputerPhase | "listening" = listening
+    ? "listening"
+    : armed
+      ? phase
+      : lingerDismissed
+        ? "idle"
+        : phase;
+  bar.hidden = false;
+  bar.classList.toggle("is-armed", armed);
+  bar.classList.toggle("is-voice-listening", listening);
+  bar.classList.toggle("is-compact", !chrome.showLiveHeader && !chrome.showModePicker);
+  bar.classList.toggle("is-modes-open", chrome.showModePicker);
+  bar.dataset.phase = displayPhase;
 
-  // One-line mode hint underneath
-  const desc = document.createElement("p");
-  desc.className = "island-computer-desc";
-  desc.textContent = t(modeEntry(currentMode).hintKey);
-
-  const nodes: HTMLElement[] = [header, renderVoiceStrip(), group, desc];
-
-  if (modeNotice) {
+  const nodes: HTMLElement[] = [];
+  if (chrome.showLiveHeader) nodes.push(renderLiveHeader(displayPhase));
+  if (chrome.showIdleRow) nodes.push(renderIdleRow(chrome.showModeChip));
+  if (chrome.showModePicker) nodes.push(...renderModePicker());
+  else if (modeNotice && chrome.showIdleRow) {
     const notice = document.createElement("p");
     notice.className = "island-computer-notice";
     notice.textContent = modeNotice;
     nodes.push(notice);
   }
-
-  const nowCard = renderNowCard();
-  if (nowCard) nodes.push(nowCard);
+  if (chrome.showNowCard) {
+    const nowCard = renderNowCard();
+    if (nowCard) nodes.push(nowCard);
+  }
 
   bar.replaceChildren(...nodes);
   if (resizeCallback) {
@@ -748,6 +820,7 @@ export function bindIslandComputerBar(options?: { onResize?: () => void }): void
       if (nextArmed) {
         clearLingerTimer();
         armed = true;
+        modesOpen = false;
         phase = isValidPhase(payload.phase) ? payload.phase : "thinking";
         stopReason = null;
         lingerDismissed = false;

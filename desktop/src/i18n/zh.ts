@@ -887,6 +887,7 @@ export const zh = {
     "island.computerLiveHintEsc": "连按两次 Esc 可停下",
     "island.computerStop": "停止",
     "island.computerTagArmed": "控制中",
+    "island.computerModeChipAria": "更改操作方式，当前是{name}",
     "island.voicePlaceholder": "说一句，让它帮你做…",
     "island.voiceListening": "正在听… 松开发送，Esc 取消",
     "island.voiceSent": "已发送：",

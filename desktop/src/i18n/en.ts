@@ -887,6 +887,7 @@ export const en = {
     "island.computerLiveHintEsc": "Press Esc twice to stop",
     "island.computerStop": "Stop",
     "island.computerTagArmed": "Acting",
+    "island.computerModeChipAria": "Change how it acts. Currently {name}",
     "island.voicePlaceholder": "Say what you want done…",
     "island.voiceListening": "Listening… release to send, Esc to cancel",
     "island.voiceSent": "Sent: ",
