@@ -35,8 +35,23 @@ const HINT_MAX_WIDTH: f64 = 272.0;
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 const MAX_HINT_CHARS: usize = 28;
 /// Small offset so the companion drop sits neatly beside the system pointer hotspot.
+/// Expanding rings stay on the hotspot; only the teardrop uses this nudge.
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 const CURSOR_NUDGE: f64 = 4.0;
+
+/// Local tip of the 40°-tilted teardrop (`rot_drop(0, 1)`), as a fraction of
+/// [`DROP_SIZE`]. Expanding rings ignore this; companion `move_to` uses it.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn drop_tip_in_local(size: f64) -> (f64, f64) {
+    // Keep in sync with `mac::rot_drop` / the Windows teardrop path.
+    const COS_T: f64 = 0.766_044_443_118_978;
+    const SIN_T: f64 = 0.642_787_609_686_539_3;
+    let half = size * 0.5;
+    let scale = size * 0.48;
+    let rx = -SIN_T;
+    let ry = COS_T;
+    (half + rx * scale, half + ry * scale)
+}
 
 static OVERLAY_GEN: AtomicU64 = AtomicU64::new(0);
 static ARMED_KEEP_ALIVE: AtomicBool = AtomicBool::new(false);
@@ -64,7 +79,9 @@ pub struct Rect {
 pub struct OverlayLayout {
     /// Window frame in AppKit bottom-left screen coordinates.
     pub panel: Rect,
-    /// Optional target ring frame inside the panel (centered on the anchor).
+    /// Optional pulse/target ring inside the panel.
+    /// Point mode: centered on the guide target. Companion modes: centered on
+    /// the real cursor hotspot (the teardrop tip sits `CURSOR_NUDGE` beside it).
     pub ring: Option<Rect>,
     /// Teardrop glyph frame inside the panel (AppKit view coordinates).
     pub drop: Rect,
@@ -242,28 +259,32 @@ pub fn compute_overlay_layout(
         };
     }
 
-    // Companion layout: teardrop tip anchored right beside (global_x, global_y),
-    // with an optional frosted white floating pill nestled behind its side.
-    let tip_in_drop_x = DROP_SIZE * 0.16;
-    let tip_in_drop_y = DROP_SIZE * 0.84;
+    // Companion layout (Skydive-style): expanding rings sit on the real cursor
+    // hotspot `(global_x, global_y)`. The teardrop tip perches `CURSOR_NUDGE`
+    // down-right of that hotspot, with an optional frosted pill beside it.
+    let (tip_in_drop_x, tip_in_drop_y) = drop_tip_in_local(DROP_SIZE);
 
     if hint_text.is_empty() {
         let body = RING_SIZE.max(DROP_SIZE);
         let size = body + PANEL_PAD * 2.0;
         let drop_x = PANEL_PAD + (body - DROP_SIZE) / 2.0;
         let drop_y = PANEL_PAD + (body - DROP_SIZE) / 2.0;
-        let anchor_x = drop_x + tip_in_drop_x;
-        let anchor_y = drop_y + tip_in_drop_y;
+        // Anchor = tip inside the panel (used by lightweight `move_to`).
+        let tip_x = drop_x + tip_in_drop_x;
+        let tip_y = drop_y + tip_in_drop_y;
+        // Hotspot is tip minus the companion nudge (AppKit y grows up).
+        let hot_x = tip_x - CURSOR_NUDGE;
+        let hot_y = tip_y + CURSOR_NUDGE;
         return OverlayLayout {
             panel: Rect {
-                x: global_x + CURSOR_NUDGE - anchor_x,
-                y: appkit_y - CURSOR_NUDGE - anchor_y,
+                x: global_x + CURSOR_NUDGE - tip_x,
+                y: appkit_y - CURSOR_NUDGE - tip_y,
                 w: size,
                 h: size,
             },
             ring: Some(Rect {
-                x: anchor_x - RING_SIZE / 2.0,
-                y: anchor_y - RING_SIZE / 2.0,
+                x: hot_x - RING_SIZE / 2.0,
+                y: hot_y - RING_SIZE / 2.0,
                 w: RING_SIZE,
                 h: RING_SIZE,
             }),
@@ -275,8 +296,8 @@ pub fn compute_overlay_layout(
             },
             hint: None,
             pill_left: false,
-            anchor_x,
-            anchor_y,
+            anchor_x: tip_x,
+            anchor_y: tip_y,
             hint_text,
         };
     }
@@ -295,19 +316,21 @@ pub fn compute_overlay_layout(
     };
     let drop_y = PANEL_PAD + (content_h - DROP_SIZE) / 2.0;
     let pill_y = PANEL_PAD + (content_h - HINT_HEIGHT) / 2.0;
-    let anchor_x = drop_x + tip_in_drop_x;
-    let anchor_y = drop_y + tip_in_drop_y;
+    let tip_x = drop_x + tip_in_drop_x;
+    let tip_y = drop_y + tip_in_drop_y;
+    let hot_x = tip_x - CURSOR_NUDGE;
+    let hot_y = tip_y + CURSOR_NUDGE;
 
     OverlayLayout {
         panel: Rect {
-            x: global_x + CURSOR_NUDGE - anchor_x,
-            y: appkit_y - CURSOR_NUDGE - anchor_y,
+            x: global_x + CURSOR_NUDGE - tip_x,
+            y: appkit_y - CURSOR_NUDGE - tip_y,
             w: panel_w,
             h: panel_h,
         },
         ring: Some(Rect {
-            x: anchor_x - RING_SIZE / 2.0,
-            y: anchor_y - RING_SIZE / 2.0,
+            x: hot_x - RING_SIZE / 2.0,
+            y: hot_y - RING_SIZE / 2.0,
             w: RING_SIZE,
             h: RING_SIZE,
         }),
@@ -324,8 +347,8 @@ pub fn compute_overlay_layout(
             h: HINT_HEIGHT,
         }),
         pill_left: flip_left,
-        anchor_x,
-        anchor_y,
+        anchor_x: tip_x,
+        anchor_y: tip_y,
         hint_text,
     }
 }
@@ -2566,6 +2589,41 @@ mod tests {
         assert!(near_right.pill_left);
         let pill = near_right.hint.expect("pill rect");
         assert!(pill.x < near_right.drop.x);
+    }
+
+    #[test]
+    fn working_ring_centers_on_real_cursor_hotspot() {
+        let gx = 400.0;
+        let gy = 300.0;
+        let screen_h = 900.0;
+        let appkit_y = screen_h - gy;
+        for hint in ["", "正在点击"] {
+            let layout =
+                compute_overlay_layout(OverlayState::Working, gx, gy, 1440.0, screen_h, hint);
+            let ring = layout.ring.expect("working ring");
+            let center_x = layout.panel.x + ring.x + ring.w / 2.0;
+            let center_y = layout.panel.y + ring.y + ring.h / 2.0;
+            assert!(
+                (center_x - gx).abs() < 0.01,
+                "ring x {center_x} should match hotspot {gx} (hint={hint:?})"
+            );
+            assert!(
+                (center_y - appkit_y).abs() < 0.01,
+                "ring y {center_y} should match hotspot {appkit_y} (hint={hint:?})"
+            );
+            // Teardrop tip stays CURSOR_NUDGE down-right of the hotspot.
+            let tip_x = layout.panel.x + layout.anchor_x;
+            let tip_y = layout.panel.y + layout.anchor_y;
+            assert!((tip_x - (gx + CURSOR_NUDGE)).abs() < 0.01);
+            assert!((tip_y - (appkit_y - CURSOR_NUDGE)).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn drop_tip_matches_rotated_teardrop_path() {
+        let (x, y) = drop_tip_in_local(DROP_SIZE);
+        assert!((x / DROP_SIZE - 0.191_461_947_350_461_2).abs() < 1e-9);
+        assert!((y / DROP_SIZE - 0.867_701_332_697_109_5).abs() < 1e-9);
     }
 
     #[test]
