@@ -68,6 +68,9 @@ pub struct InitWorkspaceReport {
     pub path: PathBuf,
     pub config_path: PathBuf,
     pub bindings: Vec<RuntimeBindReport>,
+    /// Skill folders skipped because they are junctions or shortcuts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_links: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -352,15 +355,15 @@ pub fn init_workspace(
     let config_path = save_workspaces(&doc)?;
 
     let mut init_bindings = bindings;
-    if snapshot.mcp_saved || snapshot.skills_saved {
+    if snapshot.mcp_saved || snapshot.skills_saved || !snapshot.skipped_links.is_empty() {
         init_bindings.push(RuntimeBindReport {
             runtime_id: "snapshot",
             action: "save MCP/skills snapshot".to_string(),
-            detail: format!(
-                "mcp={} skills={} dir={}",
+            detail: snapshot_bind_detail(
                 snapshot.mcp_saved,
                 snapshot.skills_saved,
-                snapshot::snapshot_dir(&data_root).display()
+                &snapshot.skipped_links,
+                &snapshot::snapshot_dir(&data_root),
             ),
             isolation_tier: "L3 (project-scoped MCP/skills)",
         });
@@ -371,7 +374,16 @@ pub fn init_workspace(
         path: project_path,
         config_path,
         bindings: init_bindings,
+        skipped_links: snapshot.skipped_links,
     })
+}
+
+fn snapshot_bind_detail(mcp: bool, skills: bool, skipped_links: &[String], dir: &Path) -> String {
+    let mut detail = format!("mcp={mcp} skills={skills} dir={}", dir.display());
+    if !skipped_links.is_empty() {
+        detail.push_str(&format!(" skipped_links={}", skipped_links.len()));
+    }
+    detail
 }
 
 pub fn use_workspace(name: &str) -> Result<UseWorkspaceReport> {
@@ -430,14 +442,18 @@ pub fn use_workspace_with_options(
     };
 
     let mut use_bindings = bindings;
-    if snapshot.mcp_applied || snapshot.skills_applied {
+    if snapshot.mcp_applied || snapshot.skills_applied || !snapshot.skipped_links.is_empty() {
+        let mut detail = format!(
+            "mcp={} skills={}",
+            snapshot.mcp_applied, snapshot.skills_applied
+        );
+        if !snapshot.skipped_links.is_empty() {
+            detail.push_str(&format!(" skipped_links={}", snapshot.skipped_links.len()));
+        }
         use_bindings.push(RuntimeBindReport {
             runtime_id: "snapshot",
             action: "apply MCP/skills snapshot".to_string(),
-            detail: format!(
-                "mcp={} skills={}",
-                snapshot.mcp_applied, snapshot.skills_applied
-            ),
+            detail,
             isolation_tier: "L3 (project-scoped MCP/skills)",
         });
     }

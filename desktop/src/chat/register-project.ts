@@ -354,7 +354,12 @@ export async function registerProjectFromAsk(deps: RegisterProjectDeps): Promise
     deps.renderSessionList();
     deps.syncSessionWorkspaceUi();
     deps.startNewSession(report.name);
-    deps.setStatus(t("chat.addProjectDone", { name: report.name }), "ok");
+    deps.setStatus(
+      report.skipped_links?.length
+        ? `${t("chat.addProjectDone", { name: report.name })} ${t("chat.addProjectSkippedLinks")}`
+        : t("chat.addProjectDone", { name: report.name }),
+      "ok",
+    );
   } catch (error) {
     const detail = String(error ?? "");
     const existing = detail.match(/already registered as workspace '([^']+)'/i);

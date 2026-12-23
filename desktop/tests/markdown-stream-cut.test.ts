@@ -51,6 +51,37 @@ assert.equal(
   assert.equal(info.fenced, false);
 }
 
+// Four backticks wrap a three-backtick line. The inner line stays inside the
+// fence for both the streaming cut and the final render.
+{
+  const open = "intro\n\n````md\n```\ninner\n```\nmore";
+  const info = markdownCutInfo(open);
+  assert.equal(info.cut, "intro\n".length);
+  assert.equal(info.fenced, true);
+
+  const closed = "intro\n\n````md\n```\ninner\n```\n````\n\nafter the fence";
+  const closedInfo = markdownCutInfo(closed);
+  assert.equal(closedInfo.cut, "intro\n\n````md\n```\ninner\n```\n````\n".length);
+  assert.equal(closedInfo.fenced, false);
+
+  const html = renderMarkdown(closed);
+  assert.match(html, /<pre><code class="language-md">/);
+  assert.match(html, /```\ninner\n```/);
+  assert.match(html, /<p>after the fence<\/p>/);
+  assert.equal((html.match(/<pre>/g) ?? []).length, 1);
+}
+
+// A closer must use the same marker and be at least as long.
+{
+  const mixed = "intro\n\n~~~js\n```\nstill code\n~~~\n\nafter";
+  const info = markdownCutInfo(mixed);
+  assert.equal(info.fenced, false);
+  const html = renderMarkdown(mixed);
+  assert.match(html, /```\nstill code/);
+  assert.match(html, /<p>after<\/p>/);
+  assert.equal((html.match(/<pre>/g) ?? []).length, 1);
+}
+
 // Phone archive once stripped newlines; restore mid-line ## / 1. markers.
 {
   const flat =

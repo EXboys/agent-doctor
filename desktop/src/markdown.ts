@@ -13,6 +13,39 @@ export type MarkdownOptions = {
   wikiLinks?: boolean;
 };
 
+export type FenceOpen = {
+  marker: "`" | "~";
+  length: number;
+  info: string;
+};
+
+/**
+ * CommonMark fence: up to 3 leading spaces, then 3+ backticks or tildes.
+ * A backtick opener cannot carry backticks in the info string.
+ */
+export function parseFenceOpen(line: string): FenceOpen | null {
+  const match = /^( {0,3})(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!match) return null;
+  const run = match[2];
+  const marker = run[0] as "`" | "~";
+  const rest = match[3] ?? "";
+  if (marker === "`" && rest.includes("`")) return null;
+  return { marker, length: run.length, info: rest.trim() };
+}
+
+/** Closer uses the same marker, is at least as long, and has no info string. */
+export function isFenceClose(line: string, open: FenceOpen): boolean {
+  const match = /^( {0,3})(`{3,}|~{3,})[ \t]*$/.exec(line);
+  if (!match) return false;
+  const run = match[2];
+  return run[0] === open.marker && run.length >= open.length;
+}
+
+export function fenceLanguage(info: string): string {
+  const word = info.split(/\s+/)[0] ?? "";
+  return /^[\w+-]+$/.test(word) ? word : "text";
+}
+
 function inlineMarkdown(text: string, opts: MarkdownOptions = {}): string {
   let s = escapeHtml(text);
   // code
@@ -56,14 +89,18 @@ export function markdownCutInfo(raw: string): { cut: number; fenced: boolean } {
   const isContinuation = (line: string): boolean =>
     /^\s{0,3}(?:[-*+]\s|\d+[.)]\s|>\s?|\|)/.test(line);
   const lines = raw.split("\n");
-  let fence = false;
+  let fence: FenceOpen | null = null;
   let cut = 0;
   let offset = 0;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     const start = offset;
     offset += line.length + 1;
-    if (/^```/.test(line)) fence = !fence;
+    if (fence) {
+      if (isFenceClose(line, fence)) fence = null;
+    } else {
+      fence = parseFenceOpen(line);
+    }
     if (fence || line.trim() !== "") continue;
     let prev = i - 1;
     while (prev >= 0 && lines[prev].trim() === "") prev -= 1;
@@ -76,7 +113,7 @@ export function markdownCutInfo(raw: string): { cut: number; fenced: boolean } {
     if (isContinuation(lines[j]) && prev >= 0 && isContinuation(lines[prev])) continue;
     cut = start;
   }
-  return { cut, fenced: fence };
+  return { cut, fenced: fence != null };
 }
 
 export function safeMarkdownCut(raw: string): number {
@@ -105,7 +142,7 @@ export function renderMarkdown(source: string, opts: MarkdownOptions = {}): stri
   const lines = restoreCollapsedMarkdown(source).split("\n");
   const out: string[] = [];
   let i = 0;
-  let inCode: string | null = null;
+  let inCode: FenceOpen | null = null;
   let codeBuf: string[] = [];
   let listType: "ul" | "ol" | null = null;
 
@@ -129,25 +166,25 @@ export function renderMarkdown(source: string, opts: MarkdownOptions = {}): stri
   while (i < lines.length) {
     const line = lines[i];
 
-    const fence = line.match(/^```([\w-]*)\s*$/);
-    if (fence) {
-      if (inCode != null) {
+    if (inCode != null) {
+      if (isFenceClose(line, inCode)) {
         out.push(
-          `<pre><code class="language-${escapeHtml(inCode)}">${escapeHtml(codeBuf.join("\n"))}</code></pre>`,
+          `<pre><code class="language-${escapeHtml(fenceLanguage(inCode.info))}">${escapeHtml(codeBuf.join("\n"))}</code></pre>`,
         );
         inCode = null;
         codeBuf = [];
       } else {
-        closeList();
-        inCode = fence[1] || "text";
-        codeBuf = [];
+        codeBuf.push(line);
       }
       i += 1;
       continue;
     }
 
-    if (inCode != null) {
-      codeBuf.push(line);
+    const fence = parseFenceOpen(line);
+    if (fence) {
+      closeList();
+      inCode = fence;
+      codeBuf = [];
       i += 1;
       continue;
     }
@@ -249,7 +286,8 @@ export function renderMarkdown(source: string, opts: MarkdownOptions = {}): stri
     while (
       i < lines.length &&
       lines[i].trim() &&
-      !/^(#{1,3}\s|[-*+]\s|\d+\.\s|>\s?|```|---+$)/.test(lines[i]) &&
+      !/^(#{1,3}\s|[-*+]\s|\d+\.\s|>\s?|---+$)/.test(lines[i]) &&
+      parseFenceOpen(lines[i]) == null &&
       !(lines[i].includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1]))
     ) {
       para.push(lines[i]);
@@ -259,7 +297,9 @@ export function renderMarkdown(source: string, opts: MarkdownOptions = {}): stri
   }
 
   if (inCode != null) {
-    out.push(`<pre><code>${escapeHtml(codeBuf.join("\n"))}</code></pre>`);
+    out.push(
+      `<pre><code class="language-${escapeHtml(fenceLanguage(inCode.info))}">${escapeHtml(codeBuf.join("\n"))}</code></pre>`,
+    );
   }
   closeList();
   return out.join("");

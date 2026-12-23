@@ -254,7 +254,9 @@ async function registerWorkspace() {
       name: null,
       gitRoot: true,
     });
-    workspaceHintEl.textContent = t("workspaces.registered", { name: report.name });
+    workspaceHintEl.textContent = report.skipped_links?.length
+      ? `${t("workspaces.registered", { name: report.name })} ${t("workspaces.skippedLinks")}`
+      : t("workspaces.registered", { name: report.name });
     await loadWorkspaces();
   } catch (error) {
     workspaceHintEl.textContent = withErrorDetail(t("workspaces.actionFailed"), error);

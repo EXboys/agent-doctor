@@ -1018,7 +1018,7 @@ export function initWorkspace(args: {
   gitRoot: boolean;
   /** When true (default), switch global default project after register — main window flow. */
   activate?: boolean | null;
-}): Promise<{ name: string }> {
+}): Promise<{ name: string; skipped_links?: string[] }> {
   return invoke("init_workspace_command", args);
 }
 
