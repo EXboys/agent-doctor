@@ -10,7 +10,7 @@ import {
 } from "../ask-resources";
 import { getLocale, t } from "../i18n";
 import { consumeVoicePttPendingReply, markVoicePttPendingReply } from "./voice/route";
-import { buildDoctorPrompt } from "./context";
+import { buildDoctorPrompt, buildResumeFallback } from "./context";
 import { appendKnowledgeToPrompt } from "./knowledge-page";
 import { appState } from "../app-state";
 import {
@@ -29,6 +29,7 @@ import type {
   SessionStore,
 } from "./types";
 import { noteIslandUserText } from "../island/publish";
+import { clearSessionDraft } from "./session-drafts";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   askImageSupport,
@@ -351,6 +352,7 @@ export function createSendController(deps: SendDeps) {
           }
           enqueueFollowUp(targetId, queued);
           clearComposer();
+          clearSessionDraft(targetId);
           deps.setStatus(t("chat.queuedStatus"), "muted");
           deps.refreshComposer();
           return "queued";
@@ -501,7 +503,10 @@ export function createSendController(deps: SendDeps) {
       deps.touchSession(sendSessionEarly);
       deps.saveStore();
     }
-    if (!opts?.draft && foreground) clearComposer();
+    if (!opts?.draft && foreground) {
+      clearComposer();
+      clearSessionDraft(chatSessionId);
+    }
 
     // Direct in-chat UI customization: apply immediately without leaving the chat
     // and attach a one-click "Undo" button right below the assistant's reply.
@@ -632,6 +637,7 @@ export function createSendController(deps: SendDeps) {
         // asking. This chat answers Allow itself, so Codex never gets it.
         fullAuto: runtimeForTurn === "openclaw" && elevated,
         resumeThreadId,
+        resumeFallback: resumeThreadId ? buildResumeFallback(sendSession) : null,
         selectedMcps,
         imagePaths: turn?.sendPaths ?? [],
         clientRunId: chatSessionId,

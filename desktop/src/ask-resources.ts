@@ -370,7 +370,6 @@ export async function loadKnowledgeMentions(projectPath: string | null): Promise
 export function promptRequestsBrowserMcp(text: string): boolean {
   const lower = text.toLowerCase();
   if (
-    text.includes("浏览器") ||
     lower.includes("browser mcp") ||
     lower.includes("@mcp:browser") ||
     lower.includes("browser_navigate") ||
@@ -400,7 +399,8 @@ export function promptRequestsBrowserMcp(text: string): boolean {
     text.includes("必应") ||
     text.includes("网站") ||
     text.includes("网页") ||
-    text.includes("网址");
+    text.includes("网址") ||
+    text.includes("浏览器");
   const asksToOpen =
     lower.includes("open ") ||
     lower.includes("visit ") ||
@@ -521,6 +521,8 @@ export class AskResourcesController {
   selectedMentions: MentionRef[] = [];
   resourcesTab: ResourcesTab = "all";
   resourcesQuery = "";
+  /** Fired after the chosen skills or tools change, so the open chat can keep its draft. */
+  mentionsChanged: (() => void) | null = null;
 
   constructor(
     private dom: AskResourcesDom,
@@ -571,12 +573,14 @@ export class AskResourcesController {
     this.selectedMentions.push(mention);
     this.renderMentions();
     this.renderResourceChips();
+    this.mentionsChanged?.();
   }
 
   removeMention(kind: MentionKind, id: string): void {
     this.selectedMentions = this.selectedMentions.filter((m) => !(m.kind === kind && m.id === id));
     this.renderMentions();
     this.renderResourceChips();
+    this.mentionsChanged?.();
   }
 
   toggleMention(mention: MentionRef): void {
@@ -584,10 +588,17 @@ export class AskResourcesController {
     else this.upsertMention(mention);
   }
 
+  replaceMentions(mentions: MentionRef[]): void {
+    this.selectedMentions = mentions.map((item) => ({ ...item }));
+    this.renderMentions();
+    this.renderResourceChips();
+  }
+
   clearMentions(): void {
     this.selectedMentions = [];
     this.renderMentions();
     this.renderResourceChips();
+    this.mentionsChanged?.();
   }
 
   renderMentions(): void {

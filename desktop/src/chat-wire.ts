@@ -157,6 +157,7 @@ import {
 } from "./chat/model-picker";
 import { createDecisionController } from "./chat/decision";
 import { createAttachmentsController } from "./chat/attachments";
+import { appendSessionDraftAttachments } from "./chat/session-drafts";
 import { createScreenshotController } from "./chat/screenshot";
 import { createContextMeterController } from "./chat/context-meter";
 import { createShellUiController } from "./chat/shell-ui";
@@ -358,6 +359,7 @@ export function wireChatControllers(): void {
 
   chatState.screenshot = createScreenshotController({
     getAttachments: () => chatState.attachments,
+    getActiveSessionId: () => chatState.store.activeId,
     promptEl,
     autoResizePrompt: () => autoResizePrompt(),
     isComposerLocked: () => isComposerLocked(),
@@ -372,8 +374,15 @@ export function wireChatControllers(): void {
     setPendingAttachments: (items) => {
       chatState.pendingAttachments = items;
     },
+    getActiveSessionId: () => chatState.store.activeId,
     setStatus: (text, tone) => setStatus(text, tone),
-    onChanged: () => chatState.screenshot.renderChips(),
+    onChanged: () => {
+      chatState.screenshot.renderChips();
+      chatState.sessions?.saveComposerDraft();
+    },
+    onDeferredAttachments: (sessionId, items) => {
+      appendSessionDraftAttachments(sessionId, items);
+    },
   });
 
   chatState.voiceInput = createVoiceInputController({
@@ -671,8 +680,14 @@ export function wireChatControllers(): void {
     setToolGroupEl: (el) => {
       chatState.toolGroupEl = el;
     },
+    getPendingAttachments: () => chatState.pendingAttachments,
     setPendingAttachments: (items) => {
       chatState.pendingAttachments = items;
+    },
+    autoResizePrompt: () => autoResizePrompt(),
+    getMentions: () => askResources.selectedMentions,
+    setMentions: (items) => {
+      askResources.replaceMentions(items as typeof askResources.selectedMentions);
     },
     touchSession: (session) => touchSession(session),
     isComposerLocked: () => isComposerLocked(),
@@ -689,6 +704,9 @@ export function wireChatControllers(): void {
     },
     syncAskChrome: (showNewWorkspace) => syncAskChrome(showNewWorkspace),
   });
+  askResources.mentionsChanged = () => {
+    chatState.sessions?.saveComposerDraft();
+  };
 
   chatState.stream = createStreamController({
     getStore: () => chatState.store,

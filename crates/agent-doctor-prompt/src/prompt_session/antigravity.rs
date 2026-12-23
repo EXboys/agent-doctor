@@ -355,6 +355,7 @@ for raw in sys.stdin:
             model: None,
             browser_tools_enabled: None,
             computer_use_enabled: None,
+            resume_fallback: None,
         };
         let report = AntigravityAskBackend
             .run(&opts, PromptSessionCancel::new(), None, &mut |_| {})

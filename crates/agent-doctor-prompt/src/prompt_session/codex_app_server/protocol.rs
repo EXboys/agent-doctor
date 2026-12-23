@@ -272,6 +272,13 @@ pub(crate) fn handle_notification<F>(
     F: FnMut(PromptSessionEvent),
 {
     let params = params.cloned().unwrap_or(Value::Null);
+    // A subthread can stream its own reply and finish while the main turn is
+    // still open. Those notifications must not rewrite this answer or mark it
+    // done. Approval requests stay on `handle_server_request` and are still
+    // answered, including when they come from a subthread.
+    if notification_is_other_thread(state, &params) {
+        return;
+    }
     match method {
         // One per model call; `last` is that call alone, `total` the whole thread.
         "thread/tokenUsage/updated" => {
@@ -557,6 +564,34 @@ pub(crate) fn handle_notification<F>(
         }
         _ => {}
     }
+}
+
+fn notification_thread_id(params: &Value) -> Option<&str> {
+    [
+        params.get("threadId"),
+        params.get("thread_id"),
+        params.pointer("/turn/threadId"),
+        params.pointer("/turn/thread_id"),
+        params.pointer("/item/threadId"),
+        params.pointer("/item/thread_id"),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|value| value.as_str())
+    .map(str::trim)
+    .filter(|id| !id.is_empty())
+}
+
+fn notification_is_other_thread(state: &PumpState, params: &Value) -> bool {
+    let Some(main) = state
+        .thread_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    else {
+        return false;
+    };
+    notification_thread_id(params).is_some_and(|found| found != main)
 }
 
 fn emit_turn_error_once<F>(state: &mut PumpState, raw: &str, on_event: &mut F)
@@ -1045,4 +1080,94 @@ pub(crate) fn shorten_tool_label(raw: &str) -> String {
         return parts[2..].join(" ");
     }
     t.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prompt_session::util::{ThinkingLine, ToolWatch};
+    use std::time::Instant;
+
+    fn state() -> PumpState {
+        PumpState {
+            session_id: "s1".into(),
+            waiting_thread: None,
+            waiting_turn: None,
+            thread_id: Some("thr_main".into()),
+            thread_open_error: None,
+            thread_wait_started: Instant::now(),
+            turn_done: false,
+            interactive: true,
+            cwd: "/tmp".into(),
+            sandbox_roots: Vec::new(),
+            prompt: "hi".into(),
+            images: Vec::new(),
+            approval_policy: json!("on-request"),
+            saw_agent_delta: false,
+            streamed_message_ids: std::collections::HashSet::new(),
+            open_message_has_text: false,
+            tools: ToolWatch::default(),
+            thinking: ThinkingLine::default(),
+            account_model: None,
+            resumed: false,
+            model_update_rpc: None,
+            last_turn_error: None,
+        }
+    }
+
+    #[test]
+    fn a_subthread_delta_does_not_rewrite_the_main_reply() {
+        let mut state = state();
+        let mut events = Vec::new();
+        handle_notification(
+            "item/agentMessage/delta",
+            Some(&json!({"threadId": "thr_sub", "delta": "子线程"})),
+            &mut state,
+            &mut |event| events.push(event),
+        );
+        handle_notification(
+            "turn/completed",
+            Some(&json!({"threadId": "thr_sub", "turn": {"status": "completed"}})),
+            &mut state,
+            &mut |event| events.push(event),
+        );
+        assert!(events.is_empty());
+        assert!(!state.turn_done);
+        assert!(!state.saw_agent_delta);
+
+        handle_notification(
+            "item/agentMessage/delta",
+            Some(&json!({"threadId": "thr_main", "delta": "主回复"})),
+            &mut state,
+            &mut |event| events.push(event),
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [PromptSessionEvent::Delta { text, .. }] if text == "主回复"
+        ));
+    }
+
+    #[test]
+    fn a_subthread_approval_is_still_answered() {
+        let mut state = state();
+        let control = PromptSessionControl::new();
+        let mut events = Vec::new();
+        handle_rpc_line(
+            json!({
+                "id": 4,
+                "method": "item/commandExecution/requestApproval",
+                "params": {"threadId": "thr_sub", "command": "ls"}
+            })
+            .to_string(),
+            &control,
+            &mut state,
+            &mut |event| events.push(event),
+        )
+        .unwrap();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            PromptSessionEvent::PermissionRequest { request_id, .. } if request_id == "4"
+        )));
+        assert!(!state.turn_done);
+    }
 }

@@ -63,9 +63,8 @@ pub(crate) fn prompt_requests_browser_mcp(prompt: &str) -> bool {
         return true;
     }
     // Natural-language browser automation (Chinese / English).
-    if prompt.contains("浏览器") {
-        return true;
-    }
+    // Naming the browser is not enough: 「浏览器是什么」 is a question.
+    // An action plus the browser, a page, or a site is a request.
     if lower.contains("open browser")
         || lower.contains("launch browser")
         || lower.contains("use the browser")
@@ -104,7 +103,8 @@ pub(crate) fn prompt_requests_browser_mcp(prompt: &str) -> bool {
         || lower.contains(".net")
         || prompt.contains("网站")
         || prompt.contains("网页")
-        || prompt.contains("网址");
+        || prompt.contains("网址")
+        || prompt.contains("浏览器");
     let asks_to_open = lower.contains("open ")
         || lower.contains("visit ")
         || lower.contains("go to ")
@@ -577,6 +577,7 @@ mod tests {
             model: None,
             browser_tools_enabled: None,
             computer_use_enabled: None,
+            resume_fallback: None,
         };
         assert!(wants_browser_mcp(&opts));
         opts.selected_mcps.clear();
@@ -594,6 +595,10 @@ mod tests {
         // 打开 without a site hint stays non-browser.
         opts.prompt = "打开这个项目文件夹里的文件".into();
         assert!(!wants_browser_mcp(&opts));
+        opts.prompt = "浏览器是什么".into();
+        assert!(!wants_browser_mcp(&opts));
+        opts.prompt = "帮我打开浏览器看看订单".into();
+        assert!(wants_browser_mcp(&opts));
         opts.prompt = "Conversation so far:\n\nUser: 打开浏览器访问百度\n\nAssistant: opened\n\nUser: 你好\n\nAssistant:".into();
         assert!(!wants_browser_mcp(&opts));
         assert_eq!(last_user_prompt_for_intent(&opts.prompt), "你好");

@@ -102,7 +102,6 @@ import {
 } from "./chat/session-workspace";
 import {
   ASK_VERIFY_DRAFT_KEY,
-  MAX_SESSIONS,
   type ChatAttachment,
   type ChatMessage,
   type ChatRole,
@@ -292,6 +291,7 @@ export async function hydrateDurableChatStore(): Promise<void> {
     renderSessionList();
     renderActiveMessages();
     titleEl.textContent = sessionTitle(activeSession());
+    chatState.sessions?.restoreComposerDraft();
   } catch (error) {
     console.warn("Ask: redraw after chat db load failed", error);
   }
@@ -686,7 +686,7 @@ export function touchSession(session: ChatSession): void {
   chatState.store.sessions = [
     session,
     ...chatState.store.sessions.filter((s) => s.id !== session.id),
-  ].slice(0, MAX_SESSIONS);
+  ];
 }
 
 export function applyI18n(): void {

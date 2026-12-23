@@ -13,9 +13,12 @@ export type AttachmentsDeps = {
   isComposerLocked: () => boolean;
   getPendingAttachments: () => ChatAttachment[];
   setPendingAttachments: (items: ChatAttachment[]) => void;
+  getActiveSessionId?: () => string;
   setStatus: (text: string, tone?: "ok" | "warn" | "error" | "muted") => void;
   /** Fired after any pending-attachment render, so side UI (screenshot chips) can follow. */
   onChanged?: () => void;
+  /** A file chosen for a chat the user already left is stored on that chat's draft. */
+  onDeferredAttachments?: (sessionId: string, items: ChatAttachment[]) => void;
 };
 
 export type AttachmentsApi = ReturnType<typeof createAttachmentsController>;
@@ -76,7 +79,24 @@ export function createAttachmentsController(deps: AttachmentsDeps) {
     return deps.getPendingAttachments().some((item) => item.kind === "image");
   }
 
-  function addAttachmentPaths(paths: string[], allowWhileLocked = false): void {
+  function addAttachmentPaths(paths: string[], allowWhileLocked = false, sessionId?: string): void {
+    const activeId = deps.getActiveSessionId?.() ?? "";
+    if (sessionId && activeId && sessionId !== activeId) {
+      const items: ChatAttachment[] = [];
+      for (const path of paths) {
+        const trimmed = path.trim();
+        if (!trimmed) continue;
+        if (items.some((item) => item.path === trimmed)) continue;
+        items.push({
+          id: uid(),
+          path: trimmed,
+          name: fileNameFromPath(trimmed),
+          kind: isImagePath(trimmed) ? "image" : "file",
+        });
+      }
+      if (items.length) deps.onDeferredAttachments?.(sessionId, items);
+      return;
+    }
     if ((!allowWhileLocked && deps.isComposerLocked()) || paths.length === 0) return;
     let pending = [...deps.getPendingAttachments()];
     let added = 0;
@@ -105,6 +125,7 @@ export function createAttachmentsController(deps: AttachmentsDeps) {
 
   async function pickAttachments(): Promise<void> {
     if (deps.isComposerLocked()) return;
+    const sessionId = deps.getActiveSessionId?.() ?? "";
     try {
       const selected = await open({
         multiple: true,
@@ -112,7 +133,7 @@ export function createAttachmentsController(deps: AttachmentsDeps) {
       });
       if (!selected) return;
       const paths = (Array.isArray(selected) ? selected : [selected]).filter(Boolean);
-      addAttachmentPaths(paths);
+      addAttachmentPaths(paths, false, sessionId || undefined);
     } catch (error) {
       const detail = String(error ?? "");
       if (/not allowed|forbidden|acl|capability/i.test(detail)) {

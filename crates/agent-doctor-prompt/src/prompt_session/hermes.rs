@@ -545,7 +545,6 @@ fn hermes_text(value: &serde_json::Value) -> Option<String> {
     ["text", "delta", "content", "message"]
         .iter()
         .find_map(|key| value.get(*key).and_then(|v| v.as_str()))
-        .map(str::trim)
         .filter(|text| !text.is_empty())
         .map(str::to_string)
 }
@@ -691,14 +690,14 @@ fn extract_hermes_reply(stdout: &str) -> String {
         }
         kept.push(line);
     }
-    // Trim leading/trailing blank lines only.
+    // Trim leading/trailing blank lines only. Keep the indent of the reply.
     while kept.first().is_some_and(|l| l.trim().is_empty()) {
         kept.remove(0);
     }
     while kept.last().is_some_and(|l| l.trim().is_empty()) {
         kept.pop();
     }
-    kept.join("\n").trim().to_string()
+    kept.join("\n")
 }
 
 fn extract_hermes_box_reply(text: &str) -> Option<String> {
@@ -715,15 +714,23 @@ fn extract_hermes_box_reply(text: &str) -> Option<String> {
         }
         if inside {
             let content = if let Some(rest) = trimmed.strip_prefix('│') {
-                rest.trim_end()
+                // The box draws one padding space after the border. Anything
+                // past that is the reply, including code indent.
+                rest.strip_prefix(' ').unwrap_or(rest).trim_end()
             } else {
                 line.trim_end()
             };
-            parts.push(content.trim_start().to_string());
+            parts.push(content.to_string());
         }
     }
-    let joined = parts.join("\n").trim().to_string();
-    if joined.is_empty() {
+    while parts.first().is_some_and(|line| line.trim().is_empty()) {
+        parts.remove(0);
+    }
+    while parts.last().is_some_and(|line| line.trim().is_empty()) {
+        parts.pop();
+    }
+    let joined = parts.join("\n");
+    if joined.trim().is_empty() {
         None
     } else {
         Some(joined)
@@ -889,6 +896,20 @@ Session: 20260814223955a98b96
     }
 
     #[test]
+    fn boxed_reply_keeps_code_indent() {
+        let boxed = "╭─ ⚕ Hermes ─╮\n│ fn main() {\n│     return;\n│ }\n╰────────────╯\n";
+        assert_eq!(extract_hermes_reply(boxed), "fn main() {\n    return;\n}");
+        assert_eq!(
+            hermes_text(&serde_json::json!({"delta": "\n"})).as_deref(),
+            Some("\n")
+        );
+        assert_eq!(
+            hermes_text(&serde_json::json!({"text": "    indented"})).as_deref(),
+            Some("    indented")
+        );
+    }
+
+    #[test]
     fn prepare_hermes_home_writes_model_pointer_and_env() {
         use agent_doctor_core::session_env::prepare_hermes_home;
         use std::collections::HashMap;
@@ -972,6 +993,7 @@ exit 0
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
+                    resume_fallback: None,
                 },
                 PromptSessionCancel::new(),
                 None,
@@ -1057,6 +1079,7 @@ exit 1
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
+                    resume_fallback: None,
                 },
                 PromptSessionCancel::new(),
                 None,
@@ -1126,6 +1149,7 @@ exit 1
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
+                    resume_fallback: None,
                 },
                 PromptSessionCancel::new(),
                 None,
@@ -1234,6 +1258,7 @@ exit 1
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
+                    resume_fallback: None,
                 },
                 PromptSessionCancel::new(),
                 None,
@@ -1295,6 +1320,7 @@ exit 2
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
+                    resume_fallback: None,
                 },
                 PromptSessionCancel::new(),
                 None,

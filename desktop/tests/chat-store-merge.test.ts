@@ -24,7 +24,7 @@ Object.defineProperty(globalThis, "document", {
   value: { documentElement: { lang: "zh" } },
 });
 
-const { mergeChatStores, stripContextCompactSummaries } = await import("../src/chat/store");
+const { mergeChatStores, noteSessionDropped, stripContextCompactSummaries } = await import("../src/chat/store");
 
 function assert(cond: boolean, msg: string) {
   if (!cond) throw new Error(msg);
@@ -131,3 +131,13 @@ const englishSummary = store("a", [
 ]);
 assert(stripContextCompactSummaries(englishSummary), "an English compact summary is removed");
 assert(englishSummary.sessions[0].messages.length === 0, "the English summary does not stay as a message");
+
+noteSessionDropped("gone");
+const staleLocal = store("gone", [
+  session("gone", 40, [message("g1", "user", "删掉的旧缓存", 1)]),
+  session("keep", 50, [message("k1", "user", "还在", 2)]),
+]);
+const diskWithoutGone = store("keep", [session("keep", 50, [message("k1", "user", "还在", 2)])]);
+const afterDelete = mergeChatStores(diskWithoutGone, staleLocal);
+assert(!afterDelete?.sessions.some((item) => item.id === "gone"), "a deleted chat does not come back from the old browser copy");
+assert(afterDelete?.sessions.some((item) => item.id === "keep"), "the chats that were not deleted stay");

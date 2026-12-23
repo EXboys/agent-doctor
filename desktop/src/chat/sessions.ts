@@ -5,6 +5,12 @@ import { listInstalledAskAgents } from "../ipc";
 import { isAskRuntime, runtimeDisplayName } from "./runtime";
 import { createEmptySession, noteSessionDropped } from "./store";
 import {
+  clearSessionDraft,
+  readSessionDraft,
+  writeSessionDraft,
+  type SessionDraftMention,
+} from "./session-drafts";
+import {
   defaultWorkspaceName,
   listProjectGroupsForSidebar,
   projectDisplayLabel,
@@ -32,7 +38,7 @@ import { closeChatSettings } from "./settings-page";
 import { backgroundChoiceCount, isChatRunning, runningCount } from "./live-runs";
 import {
   COMPACT_KEEP_TURNS,
-  MAX_SESSIONS,
+  type ChatAttachment,
   type ChatSession,
   type PendingPermission,
   type SessionStore,
@@ -95,7 +101,11 @@ export type SessionsDeps = {
   setLifecycleActivityEl: (el: HTMLElement | null) => void;
   getToolGroupEl: () => HTMLDetailsElement | null;
   setToolGroupEl: (el: HTMLDetailsElement | null) => void;
-  setPendingAttachments: (items: import("./types").ChatAttachment[]) => void;
+  getPendingAttachments: () => ChatAttachment[];
+  setPendingAttachments: (items: ChatAttachment[]) => void;
+  autoResizePrompt?: () => void;
+  getMentions?: () => SessionDraftMention[];
+  setMentions?: (items: SessionDraftMention[]) => void;
   touchSession: (session: ChatSession) => void;
   isComposerLocked: () => boolean;
   getWorkspaceDoc: () => WorkspaceDoc | null;
@@ -904,6 +914,28 @@ export function createSessionsController(deps: SessionsDeps) {
     return sessions.some((item) => item.id === id);
   }
 
+  function snapshotComposer() {
+    return {
+      text: deps.promptEl.value,
+      attachments: deps.getPendingAttachments().map((item) => ({ ...item })),
+      mentions: (deps.getMentions?.() ?? []).map((item) => ({ ...item })),
+    };
+  }
+
+  function saveComposerDraft(sessionId = deps.getStore().activeId): void {
+    if (!sessionId) return;
+    writeSessionDraft(sessionId, snapshotComposer());
+  }
+
+  function restoreComposerDraft(sessionId = deps.getStore().activeId): void {
+    const draft = sessionId ? readSessionDraft(sessionId) : { text: "", attachments: [], mentions: [] };
+    deps.promptEl.value = draft.text;
+    deps.setPendingAttachments(draft.attachments.map((item) => ({ ...item })));
+    deps.setMentions?.(draft.mentions.map((item) => ({ ...item })));
+    deps.renderPendingAttachments();
+    deps.autoResizePrompt?.();
+  }
+
   function switchSession(id: string, focus = true): void {
     const hadOverlay = leaveChatOverlayPages();
     closeChatSettings();
@@ -919,6 +951,7 @@ export function createSessionsController(deps: SessionsDeps) {
     }
     const session = deps.getStore().sessions.find((s) => s.id === id);
     if (!session) return;
+    saveComposerDraft(deps.getStore().activeId);
 
     const leavingRunning = isChatRunning(deps.getStore().activeId);
     const enteringRunning = isChatRunning(id);
@@ -957,6 +990,7 @@ export function createSessionsController(deps: SessionsDeps) {
     } else {
       deps.setStatus("");
     }
+    restoreComposerDraft(id);
     deps.syncComposerUi();
     deps.syncSessionWorkspaceUi();
     deps.titleEl.textContent = deps.sessionTitle(session);
@@ -971,7 +1005,10 @@ export function createSessionsController(deps: SessionsDeps) {
       return;
     }
     if (!window.confirm(t("chat.deleteSessionConfirm"))) return;
+    const deletingActive = deps.getStore().activeId === id;
+    if (!deletingActive) saveComposerDraft(deps.getStore().activeId);
     noteSessionDropped(id);
+    clearSessionDraft(id);
     deps.getUnseenCompletedSessionIds().delete(id);
     const remaining = deps.getStore().sessions.filter((s) => s.id !== id);
     if (remaining.length === 0) {
@@ -995,11 +1032,10 @@ export function createSessionsController(deps: SessionsDeps) {
     } else {
       deps.setAssistantBubble(null);
     }
-    deps.setPendingAttachments([]);
+    if (deletingActive) restoreComposerDraft(deps.getStore().activeId);
     deps.setActivityEl(null);
     deps.setLifecycleActivityEl(null);
     deps.setToolGroupEl(null);
-    deps.renderPendingAttachments();
     deps.renderActiveMessages();
     if (deps.isViewingRunningSession()) {
       reattachLiveUi();
@@ -1168,16 +1204,15 @@ export function createSessionsController(deps: SessionsDeps) {
       workspaceName?.trim() ||
       defaultWorkspaceName(deps.getWorkspaceDoc()) ||
       undefined;
+    saveComposerDraft(deps.getStore().activeId);
     const session = createEmptySession(chosen, pinned);
     deps.getStore().sessions.unshift(session);
     deps.getStore().activeId = session.id;
-    deps.getStore().sessions = deps.getStore().sessions.slice(0, MAX_SESSIONS);
     deps.saveStore();
-    deps.setPendingAttachments([]);
+    restoreComposerDraft(session.id);
     deps.setActivityEl(null);
     deps.setLifecycleActivityEl(null);
     deps.setToolGroupEl(null);
-    deps.renderPendingAttachments();
     deps.renderActiveMessages();
     deps.syncComposerUi();
     deps.syncSessionWorkspaceUi();
@@ -1215,8 +1250,8 @@ export function createSessionsController(deps: SessionsDeps) {
       deps.setAssistantBubble(null);
     }
     deps.setActivityEl(null);
-    deps.setPendingAttachments([]);
-    deps.renderPendingAttachments();
+    clearSessionDraft(session.id);
+    restoreComposerDraft(session.id);
     deps.renderActiveMessages();
     renderSessionList();
     deps.titleEl.textContent = deps.sessionTitle(session);
@@ -1279,5 +1314,7 @@ export function createSessionsController(deps: SessionsDeps) {
     startNewSession,
     clearActiveSession,
     compactActiveSession,
+    saveComposerDraft,
+    restoreComposerDraft,
   };
 }

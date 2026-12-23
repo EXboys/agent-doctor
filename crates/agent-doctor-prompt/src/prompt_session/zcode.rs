@@ -410,13 +410,29 @@ fn handle_zcode_stream_line(
     let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
         return;
     };
-    if let Some(found) = text_field(&value, &["sessionId", "session_id"]) {
-        turn.session_id = Some(found);
-    }
     let Some(kind) = value.get("type").and_then(Value::as_str) else {
         return;
     };
     let payload = value.get("payload").cloned().unwrap_or(Value::Null);
+    let found = text_field(&value, &["sessionId", "session_id"])
+        .or_else(|| text_field(&payload, &["sessionId", "session_id"]));
+    if let (Some(locked), Some(found)) = (turn.session_id.as_deref(), found.as_deref()) {
+        if locked != found {
+            // Another session's body, tools, or ending must not rewrite this turn.
+            return;
+        }
+    }
+    if turn.session_id.is_none() {
+        if let Some(found) = found {
+            // Prefer a session-start event. A stream that never sends one still
+            // locks the first id it shows, so later foreign events stay out.
+            if matches!(kind, "session.created" | "session.resumed" | "turn.started")
+                || turn.session_id.is_none()
+            {
+                turn.session_id = Some(found);
+            }
+        }
+    }
     match kind {
         "session.created" | "session.resumed" | "turn.started" => {
             on_event(PromptSessionEvent::Status {
@@ -463,7 +479,9 @@ fn emit_stream_delta(
     on_event: &mut dyn FnMut(PromptSessionEvent),
 ) {
     let stream_kind = payload.get("kind").and_then(Value::as_str).unwrap_or("");
-    let delta = text_field(payload, &["delta", "text"]).unwrap_or_default();
+    // Keep a lone newline or a leading space. Trimming here drops code indent
+    // and collapses a chunk that is only a line break.
+    let delta = raw_text_field(payload, &["delta", "text"]).unwrap_or_default();
     if delta.is_empty() {
         return;
     }
@@ -588,6 +606,13 @@ fn text_field(value: &Value, keys: &[&str]) -> Option<String> {
         .map(str::to_string)
 }
 
+fn raw_text_field(value: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .find_map(|key| value.get(*key).and_then(Value::as_str))
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
 fn payload_message(payload: &Value) -> Option<String> {
     if let Some(text) = text_field(payload, &["message", "reason", "text"]) {
         return Some(text);
@@ -659,6 +684,64 @@ mod tests {
         ));
         assert_eq!(turn.session_id.as_deref(), Some("sess_1"));
         assert_eq!(turn.text, "你好");
+    }
+
+    #[test]
+    fn a_lone_newline_and_an_indented_chunk_stay_in_the_reply() {
+        let mut turn = ZcodeTurn::default();
+        let mut plan = PlanBoard::default();
+        let mut tools = ToolWatch::default();
+        let mut events = Vec::new();
+        for line in [
+            r#"{"type":"model.streaming","sessionId":"sess_1","payload":{"kind":"text_delta","delta":"fn main() {"}}"#,
+            r#"{"type":"model.streaming","sessionId":"sess_1","payload":{"kind":"text_delta","delta":"\n"}}"#,
+            r#"{"type":"model.streaming","sessionId":"sess_1","payload":{"kind":"text_delta","delta":"    return;"}}"#,
+        ] {
+            handle_zcode_stream_line(
+                "ps-test",
+                line,
+                &mut turn,
+                &mut plan,
+                &mut tools,
+                &mut |event| events.push(event),
+            );
+        }
+        assert_eq!(turn.text, "fn main() {\n    return;");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            PromptSessionEvent::Delta { text, .. } if text == "\n"
+        )));
+    }
+
+    #[test]
+    fn another_session_does_not_rewrite_this_turn() {
+        let mut turn = ZcodeTurn::default();
+        let mut plan = PlanBoard::default();
+        let mut tools = ToolWatch::default();
+        let mut events = Vec::new();
+        for line in [
+            r#"{"type":"session.created","sessionId":"sess_main"}"#,
+            r#"{"type":"model.streaming","sessionId":"sess_other","payload":{"kind":"text_delta","delta":"别人的话"}}"#,
+            r#"{"type":"turn.failed","sessionId":"sess_other","payload":{"message":"别人的错"}}"#,
+            r#"{"type":"model.streaming","payload":{"kind":"text_delta","delta":"旧事件"}}"#,
+            r#"{"type":"model.streaming","sessionId":"sess_main","payload":{"kind":"text_delta","delta":"本轮"}}"#,
+        ] {
+            handle_zcode_stream_line(
+                "ps-test",
+                line,
+                &mut turn,
+                &mut plan,
+                &mut tools,
+                &mut |event| events.push(event),
+            );
+        }
+        assert_eq!(turn.session_id.as_deref(), Some("sess_main"));
+        assert_eq!(turn.text, "旧事件本轮");
+        assert!(turn.error.is_none());
+        assert!(!events.iter().any(|event| matches!(
+            event,
+            PromptSessionEvent::Delta { text, .. } if text == "别人的话"
+        )));
     }
 
     #[test]

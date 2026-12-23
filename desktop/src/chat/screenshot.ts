@@ -7,6 +7,7 @@ import type { AttachmentsApi } from "./attachments";
 
 export type ScreenshotDeps = {
   getAttachments: () => AttachmentsApi | undefined;
+  getActiveSessionId?: () => string;
   promptEl: HTMLTextAreaElement;
   autoResizePrompt: () => void;
   isComposerLocked: () => boolean;
@@ -24,12 +25,18 @@ const CHIPS = [
 ] as const;
 
 export function createScreenshotController(deps: ScreenshotDeps) {
+  let captureSessionId = "";
   /** The picker reports back here, because the overlay webview cannot reach
    * the composer on its own. */
   async function setupScreenshotEvents(): Promise<void> {
     try {
       await listen<{ path: string }>("screenshot-captured", (event) => {
-        deps.getAttachments()?.addAttachmentPaths([event.payload.path], true);
+        deps.getAttachments()?.addAttachmentPaths(
+          [event.payload.path],
+          true,
+          captureSessionId || undefined,
+        );
+        captureSessionId = "";
       });
       await listen("screenshot-cancelled", () => {
         deps.setStatus(t("chat.screenshotCancelled"), "muted");
@@ -54,9 +61,11 @@ export function createScreenshotController(deps: ScreenshotDeps) {
       return;
     }
     try {
+      captureSessionId = deps.getActiveSessionId?.() ?? "";
       await startRegionCapture();
       deps.setStatus(t("chat.screenshotRegionHint"), "muted");
     } catch (error) {
+      captureSessionId = "";
       deps.setStatus(withErrorDetail(t("chat.screenshotFailed"), error), "error");
     }
   }

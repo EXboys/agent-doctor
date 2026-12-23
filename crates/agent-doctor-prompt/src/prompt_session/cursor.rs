@@ -330,6 +330,7 @@ for raw in sys.stdin:
             model: None,
             browser_tools_enabled: None,
             computer_use_enabled: None,
+            resume_fallback: None,
         };
         let first = CursorAskBackend
             .run(

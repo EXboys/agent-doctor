@@ -369,6 +369,7 @@ async fn prewarm_prompt_session_command(
             .filter(|s| !s.is_empty()),
         browser_tools_enabled,
         computer_use_enabled,
+        resume_fallback: None,
     };
     tauri::async_runtime::spawn_blocking(move || prewarm_prompt_session(&chat_id, &options))
         .await
@@ -399,6 +400,7 @@ async fn start_prompt_session_command(
     model: Option<String>,
     browser_tools_enabled: Option<bool>,
     computer_use_enabled: Option<bool>,
+    resume_fallback: Option<String>,
 ) -> Result<PromptSessionReport, String> {
     let owner_label = window.label().to_string();
     // Chat sessions pass their own id so several can run together. Callers
@@ -455,6 +457,9 @@ async fn start_prompt_session_command(
                 .filter(|s| !s.is_empty()),
             browser_tools_enabled,
             computer_use_enabled,
+            resume_fallback: resume_fallback
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
         };
 
         let run_result = tauri::async_runtime::spawn_blocking(move || {
@@ -552,6 +557,9 @@ async fn start_prompt_session_command(
             .filter(|s| !s.is_empty()),
         browser_tools_enabled,
         computer_use_enabled,
+        resume_fallback: resume_fallback
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
     };
 
     // The window's Allow button writes through this control. DeepSeek always

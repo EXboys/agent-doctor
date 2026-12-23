@@ -55,6 +55,7 @@ class FakeElement {
   children: FakeElement[] = [];
   attrs = new Map<string, string>();
   focused = 0;
+  value = "";
   private ownText = "";
 
   constructor(tagName: string) {
@@ -186,7 +187,6 @@ Object.defineProperty(globalThis, "window", {
 const { createSessionsController } = await import("../src/chat/sessions.ts");
 const { beginLiveRun, endLiveRun } = await import("../src/chat/live-runs.ts");
 const { runtimeDisplayName } = await import("../src/chat/runtime.ts");
-const { MAX_SESSIONS } = await import("../src/chat/types.ts");
 const { t } = await import("../src/i18n.ts");
 
 let failures = 0;
@@ -338,7 +338,14 @@ function newController(opts: {
     setLifecycleActivityEl: () => {},
     getToolGroupEl: () => null,
     setToolGroupEl: () => {},
-    setPendingAttachments: () => {},
+    getPendingAttachments: () => pendingAttachments,
+    setPendingAttachments: (items: unknown[]) => {
+      pendingAttachments = items;
+    },
+    getMentions: () => pendingMentions,
+    setMentions: (items: unknown[]) => {
+      pendingMentions = items;
+    },
     touchSession: () => {},
     isComposerLocked: () => false,
     getWorkspaceDoc: () => null,
@@ -358,6 +365,9 @@ function newController(opts: {
   const api = createSessionsController(deps as never);
   return { api, state, calls, unseen, sessionListEl, titleEl, promptEl, getStore: () => store };
 }
+
+let pendingAttachments: unknown[] = [];
+let pendingMentions: unknown[] = [];
 
 /** Chats this test marked as working; mirrors live-runs for isViewingRunningSession. */
 const beginRunIds = new Set<string>();
@@ -532,14 +542,40 @@ check("a new chat while another works says the other one keeps going", () => {
   stopRuns();
 });
 
-check("the chat list stays capped", () => {
-  const many = Array.from({ length: MAX_SESSIONS }, (_, i) => makeSession(`s${i}`));
+check("a new chat keeps the older chats", () => {
+  const many = Array.from({ length: 40 }, (_, i) => makeSession(`s${i}`));
   const { api, getStore } = newController({ sessions: many });
 
   api.startNewSession();
 
-  eq(getStore().sessions.length, MAX_SESSIONS, "count");
-  ok(!getStore().sessions.some((s) => s.id === `s${MAX_SESSIONS - 1}`), "oldest dropped");
+  eq(getStore().sessions.length, 41, "count");
+  ok(getStore().sessions.some((s) => s.id === "s39"), "oldest chat stays");
+});
+
+check("switching chats keeps each draft with its own chat", () => {
+  pendingAttachments = [];
+  pendingMentions = [];
+  const { api, promptEl } = newController({
+    sessions: [makeSession("a"), makeSession("b")],
+  });
+  promptEl.value = "还没发出去";
+  pendingAttachments = [{ id: "f1", path: "/tmp/a.txt", name: "a.txt", kind: "file" }];
+
+  api.switchSession("b");
+  eq(promptEl.value, "", "the other chat starts empty");
+  eq(pendingAttachments, [], "the other chat has no leftover file");
+
+  promptEl.value = "乙的草稿";
+  api.switchSession("a");
+  eq(promptEl.value, "还没发出去", "the first draft comes back");
+  eq(
+    pendingAttachments,
+    [{ id: "f1", path: "/tmp/a.txt", name: "a.txt", kind: "file" }],
+    "the first file comes back",
+  );
+
+  api.switchSession("b");
+  eq(promptEl.value, "乙的草稿", "the second draft comes back");
 });
 
 check("a working chat cannot be deleted, and says why", () => {

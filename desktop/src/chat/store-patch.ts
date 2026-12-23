@@ -72,6 +72,9 @@ type StampCache = {
   content: string;
   step: string;
   detail: string;
+  allowed: string;
+  answer: string;
+  feedback: string;
   at: number;
   role: string;
   log: boolean;
@@ -80,9 +83,19 @@ type StampCache = {
 
 const stampCache = new WeakMap<ChatMessage, StampCache>();
 
+function permissionAllowedStamp(message: ChatMessage): string {
+  if (!message.permission) return "";
+  if (message.permission.allowed === true) return "1";
+  if (message.permission.allowed === false) return "0";
+  return "n";
+}
+
 function stampMessage(message: ChatMessage): string {
   const step = message.step?.output ?? "";
   const detail = message.permission?.detail ?? "";
+  const allowed = permissionAllowedStamp(message);
+  const answer = message.permission?.answer ?? "";
+  const feedback = message.feedback ?? "";
   const log = Boolean(message.log);
   const hit = stampCache.get(message);
   if (
@@ -90,6 +103,9 @@ function stampMessage(message: ChatMessage): string {
     hit.content === message.content &&
     hit.step === step &&
     hit.detail === detail &&
+    hit.allowed === allowed &&
+    hit.answer === answer &&
+    hit.feedback === feedback &&
     hit.at === message.at &&
     hit.role === message.role &&
     hit.log === log
@@ -104,11 +120,17 @@ function stampMessage(message: ChatMessage): string {
     textHash(message.content),
     textHash(step),
     textHash(detail),
+    allowed,
+    textHash(answer),
+    feedback,
   ].join("\t");
   stampCache.set(message, {
     content: message.content,
     step,
     detail,
+    allowed,
+    answer,
+    feedback,
     at: message.at,
     role: message.role,
     log,

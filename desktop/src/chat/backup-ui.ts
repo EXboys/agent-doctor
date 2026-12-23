@@ -1,6 +1,7 @@
 import { t } from "../i18n";
 import {
   backupStoreRaw,
+  forgetDroppedSessions,
   hasRestorableChatBackup,
   parseStoreRaw,
 } from "./store";
@@ -46,6 +47,7 @@ export function createBackupUiController(deps: BackupUiDeps) {
       deps.setStatus(t("chat.restoreBackupNone"), "warn");
       return false;
     }
+    forgetDroppedSessions(loaded.sessions.map((session) => session.id));
     deps.setStore(loaded);
     deps.flushStorePersist();
     deps.renderActiveMessages();

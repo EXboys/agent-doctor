@@ -776,7 +776,9 @@ fn normalize_openclaw_reply_text(text: &str) -> Option<String> {
     {
         return None;
     }
-    Some(trimmed.to_string())
+    // The trimmed form is only for the empty check and the no-reply markers.
+    // The reply itself keeps its indent and line breaks.
+    Some(text.to_string())
 }
 
 fn extract_openclaw_reply(value: &Value) -> Option<String> {
@@ -1052,6 +1054,17 @@ Bind: loopback); resolved command secrets locally.";
     }
 
     #[test]
+    fn reply_segments_keep_indent_and_newlines() {
+        let value = serde_json::json!({
+            "payloads": [{"text": "    indented"}, {"text": "next\n"}]
+        });
+        assert_eq!(
+            extract_openclaw_reply(&value).as_deref(),
+            Some("    indented\nnext\n")
+        );
+    }
+
+    #[test]
     fn last_turn_tools_from_openclaw_session_jsonl() {
         let raw = r#"
 {"type":"message","message":{"role":"user","content":"old turn with browser_navigate"}}
@@ -1280,6 +1293,7 @@ Bind: loopback); resolved command secrets locally.";
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
+                    resume_fallback: None,
                 },
                 PromptSessionCancel::new(),
                 None,
@@ -1332,6 +1346,7 @@ exit 1\n",
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
+                    resume_fallback: None,
                 },
                 PromptSessionCancel::new(),
                 None,

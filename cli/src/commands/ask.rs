@@ -38,6 +38,7 @@ pub fn run(
         model: None,
         browser_tools_enabled: None,
         computer_use_enabled: None,
+        resume_fallback: None,
     };
 
     let report = run_prompt_session_with_cancel(&options, cancel, None, |event| {

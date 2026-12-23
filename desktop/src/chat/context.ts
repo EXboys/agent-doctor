@@ -188,6 +188,33 @@ export function buildPromptWithHistory(
   return parts.join("\n\n");
 }
 
+const RESUME_FALLBACK_CHARS = 8000;
+
+/**
+ * Recent turns kept aside for a resume that fails. The live prompt stays
+ * turn-only while the old thread is still expected to answer.
+ */
+export function buildResumeFallback(session: ChatSession): string | null {
+  const prior = session.messages
+    .filter((m) => m.role === "user" || m.role === "assistant")
+    .filter((m) => m.content.trim() || m.attachments?.length)
+    .slice(0, -1)
+    .slice(-MAX_CONTEXT_MESSAGES);
+  if (prior.length === 0) return null;
+  const transcript = prior
+    .map((m) => {
+      const body = m.content.trim() || "(attachments only)";
+      const files = attachmentSummary(m.attachments);
+      return files
+        ? `${m.role === "user" ? "User" : "Assistant"}: ${body}\nAttachments:\n${files}`
+        : `${m.role === "user" ? "User" : "Assistant"}: ${body}`;
+    })
+    .join("\n\n");
+  const text = `Conversation so far:\n\n${transcript}`;
+  if (text.length <= RESUME_FALLBACK_CHARS) return text;
+  return text.slice(text.length - RESUME_FALLBACK_CHARS);
+}
+
 /**
  * Built-in agent prompt: the full transcript, then this sentence alone.
  * The lengths are UTF-8 bytes. The model sees only one side — the parked

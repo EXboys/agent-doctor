@@ -138,6 +138,7 @@ fn handle_start(ctx: LinkRpcContext) -> LinkMethodOutcome {
             .get("browser_tools_enabled")
             .and_then(|v| v.as_bool()),
         computer_use_enabled: params.get("computer_use_enabled").and_then(|v| v.as_bool()),
+        resume_fallback: param_str(&params, "resume_fallback"),
     };
 
     let needs_control = {

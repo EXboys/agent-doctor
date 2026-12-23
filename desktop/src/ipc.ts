@@ -149,6 +149,11 @@ export type StartPromptSessionArgs = {
   browserToolsEnabled?: boolean | null;
   /** Settings switch for controlling this computer. Omitted uses the saved switch. */
   computerUseEnabled?: boolean | null;
+  /**
+   * Recent questions and answers. Codex uses this only when the saved thread
+   * cannot be resumed and the new turn has not started.
+   */
+  resumeFallback?: string | null;
 };
 
 export function runSync(): Promise<SyncReport> {

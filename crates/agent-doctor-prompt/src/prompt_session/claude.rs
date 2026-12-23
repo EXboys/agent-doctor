@@ -2025,8 +2025,7 @@ pub(crate) fn extract_claude_result_text(stdout: &str) -> Option<String> {
         if let Some(text) = value
             .get("result")
             .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.trim().is_empty())
         {
             return Some(text.to_string());
         }
@@ -2051,8 +2050,7 @@ pub(crate) fn extract_claude_result_text(stdout: &str) -> Option<String> {
             if let Some(text) = block
                 .get("text")
                 .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
+                .filter(|s| !s.trim().is_empty())
             {
                 parts.push(text.to_string());
             }
@@ -2496,6 +2494,23 @@ mod tests {
         assert_eq!(
             extract_claude_result_text(stdout).as_deref(),
             Some("最终合同摘要")
+        );
+    }
+
+    #[test]
+    fn fallback_text_keeps_indent_and_newlines() {
+        let result = "{\"type\":\"result\",\"is_error\":false,\"result\":\"    indented\\n\"}\n";
+        assert_eq!(
+            extract_claude_result_text(result).as_deref(),
+            Some("    indented\n")
+        );
+        let blocks = concat!(
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"    code\\n\"}]}}\n",
+            "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"tail\"}]}}\n",
+        );
+        assert_eq!(
+            extract_claude_result_text(blocks).as_deref(),
+            Some("    code\n\n\ntail")
         );
     }
 
@@ -2963,6 +2978,7 @@ mod tests {
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
+                    resume_fallback: None,
                 },
                 PromptSessionCancel::new(),
                 None,
@@ -3027,6 +3043,7 @@ print(json.dumps({
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
+                    resume_fallback: None,
                 },
                 PromptSessionCancel::new(),
                 None,
@@ -3080,6 +3097,7 @@ print(json.dumps({
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
+                    resume_fallback: None,
                 },
                 PromptSessionCancel::new(),
                 None,
@@ -3152,6 +3170,7 @@ print(json.dumps({"type":"result","is_error":False,"result":"allowed-ok"}), flus
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
+                    resume_fallback: None,
                 },
                 PromptSessionCancel::new(),
                 Some(control),

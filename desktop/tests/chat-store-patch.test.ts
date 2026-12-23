@@ -65,3 +65,37 @@ assert(openA === openB, "which chat is open is not part of the transcript stamp"
 const edited = base.sessions[0]!.messages[0]!;
 edited.content = "你好！";
 assert(chatBodyStamp(base) !== openA, "editing a line changes the transcript stamp");
+
+const permissionStore = store("p", [
+  session("p", 1, [
+    {
+      id: "perm",
+      role: "permission",
+      content: "允许改文件？",
+      at: 1,
+      permission: {
+        requestId: "r1",
+        toolName: "Write",
+        detail: "a.txt",
+        allowed: null,
+      },
+    },
+  ]),
+]);
+const permissionMemory = memoryFromStore(permissionStore);
+permissionStore.sessions[0]!.messages[0]!.permission!.allowed = true;
+const permissionPatch = diffChatWrite(permissionStore, permissionMemory).patch;
+assert(permissionPatch?.sessions[0]?.fromSeq === 0, "approving a card rewrites that row");
+assert(
+  permissionPatch?.sessions[0]?.messages[0]?.permission?.allowed === true,
+  "the saved row carries the approval",
+);
+
+const ratedStore = store("r", [
+  session("r", 1, [{ id: "ans", role: "assistant", content: "好了", at: 1 }]),
+]);
+const ratedMemory = memoryFromStore(ratedStore);
+ratedStore.sessions[0]!.messages[0]!.feedback = "up";
+const ratedPatch = diffChatWrite(ratedStore, ratedMemory).patch;
+assert(ratedPatch?.sessions[0]?.fromSeq === 0, "rating a reply rewrites that row");
+assert(ratedPatch?.sessions[0]?.messages[0]?.feedback === "up", "the saved row carries the rating");

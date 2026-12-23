@@ -1,6 +1,6 @@
 import { perfMark } from "./perf-probe";
 import { placeChannelSession } from "./channel-route";
-import { MAX_SESSIONS, type ChatMessage, type ChatSession, type SessionStore } from "./types";
+import type { ChatMessage, ChatSession, SessionStore } from "./types";
 import { isChatRunning } from "./live-runs";
 
 /**
@@ -213,7 +213,7 @@ function applyChannelSyncNow(payload: unknown): void {
   const merged = mergeSyncedConversation(session, conversation);
   if (placed.created) {
     if (!merged) return;
-    store.sessions = placed.sessions.slice(0, MAX_SESSIONS);
+    store.sessions = placed.sessions;
   }
   session.channelSyncedAt = Math.max(session.channelSyncedAt ?? 0, conversation.updatedAt);
   if (!merged) return;

@@ -194,7 +194,7 @@ import {
   projectDisplayLabel,
   sessionWorkspacePath,
 } from "./chat/session-workspace";
-import { MAX_SESSIONS, ChatSession } from "./chat/types";
+import type { ChatSession } from "./chat/types";
 import type { SendAskResult } from "./chat/send";
 import { bindLayoutResize } from "./chat/layout-resize";
 import { bindTuneMenu } from "./chat/tune-menu";
@@ -334,7 +334,7 @@ export function bootChat(): void {
       const session = createEmptySession(named, pinned);
       session.title = prompt.replace(/\s+/g, " ").trim().slice(0, 28) || t("chat.scheduleModeOnce");
       session.channelKey = `phone:task-${session.id.slice(0, 8)}`;
-      store.sessions = [session, ...store.sessions].slice(0, MAX_SESSIONS);
+      store.sessions = [session, ...store.sessions];
       saveStore();
       renderSessionList();
       const result = await chatState.send.sendAsk({
@@ -371,6 +371,7 @@ export function bootChat(): void {
   try {
     renderSessionList();
     renderActiveMessages();
+    chatState.sessions.restoreComposerDraft();
   } catch (error) {
     console.error("Ask: early paint failed", error);
   }
@@ -554,6 +555,7 @@ function bootChatTail(): void {
     if (promptEl.dataset.composing === "1") return;
     mentionMenu.renderMentionMenu();
     updateContextMeter();
+    chatState.sessions.saveComposerDraft();
   });
   contextMeterEl?.addEventListener("click", (event) => {
     event.preventDefault();
@@ -1176,7 +1178,7 @@ function bootChatTail(): void {
       }
     }
     if (placed.created) {
-      store.sessions = placed.sessions.slice(0, MAX_SESSIONS);
+      store.sessions = placed.sessions;
       saveStore();
       renderSessionList();
     }

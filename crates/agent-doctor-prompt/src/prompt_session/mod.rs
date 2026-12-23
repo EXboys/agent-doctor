@@ -215,6 +215,11 @@ pub struct PromptSessionOptions {
     /// Desktop "操作这台电脑" switch. `Some(true)` wires the computer MCP tools.
     #[serde(default)]
     pub computer_use_enabled: Option<bool>,
+    /// Recent questions and answers, length-capped. Codex attaches this only
+    /// after a resume has failed and the new thread has not started yet.
+    /// A successful resume already has the thread history, so this stays unused.
+    #[serde(default)]
+    pub resume_fallback: Option<String>,
 }
 
 fn default_timeout_sec() -> u64 {
@@ -860,6 +865,7 @@ mod tests {
                 model: None,
                 browser_tools_enabled: None,
                 computer_use_enabled: None,
+                resume_fallback: None,
             },
             |_| {},
         )
@@ -882,6 +888,7 @@ mod tests {
                 model: None,
                 browser_tools_enabled: None,
                 computer_use_enabled: None,
+                resume_fallback: None,
             },
             |_| {},
         )
@@ -956,6 +963,7 @@ time.sleep(30)
                 model: None,
                 browser_tools_enabled: None,
                 computer_use_enabled: None,
+                resume_fallback: None,
             },
             cancel,
             None,
@@ -1047,6 +1055,7 @@ time.sleep(30)
             model: Some("claude-sonnet".into()),
             browser_tools_enabled: None,
             computer_use_enabled: None,
+            resume_fallback: None,
         };
         let choice = agent_doctor_core::setup::FailoverSwitch {
             id: "fallback-b".into(),

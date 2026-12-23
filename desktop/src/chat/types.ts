@@ -221,6 +221,10 @@ export const OPEN_CHAT_KEY = `${STORAGE_KEY}.open`;
 export const STORAGE_BACKUP_KEY = "agent-doctor.chat.sessions.v2.backup";
 /** Which chats the browser copy holds only in part, and how many rows it kept. */
 export const STORAGE_PARTIAL_KEY = "agent-doctor.chat.sessions.v2.partial";
+/** Session ids the user deleted. An old browser copy must not bring them back. */
+export const STORAGE_DELETED_KEY = "agent-doctor.chat.sessions.v2.deleted";
+/** Unsent composer text and attachments, keyed by session id. */
+export const STORAGE_DRAFTS_KEY = "agent-doctor.chat.drafts.v1";
 export const LEGACY_STORAGE_KEY = "agent-doctor.chat.sessions.v1";
 /**
  * The webview keeps a localStorage value as UTF-16, so a string of N
@@ -244,6 +248,7 @@ export const CHAT_THEME_KEY = "ad.ask.theme";
 export const ASK_VERIFY_DRAFT_KEY = "agent-doctor.ask.verifyDraft";
 
 export const MAX_MESSAGES_PER_SESSION = 120;
+/** Browser-copy budget only. The live chat list and the database keep every session. */
 export const MAX_SESSIONS = 40;
 export const MAX_CONTEXT_MESSAGES = 12;
 /** Keep this many user/assistant turns after one-click compact. */

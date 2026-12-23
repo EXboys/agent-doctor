@@ -404,7 +404,23 @@ fn run_codex_app_server(
         on_event(event);
     };
 
-    let agent_prompt = hands.prompt(prompt);
+    let mut agent_prompt = hands.prompt(prompt);
+    let resume_fallback = options
+        .resume_fallback
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string);
+    let mut attached_fallback = false;
+    let attach_resume_fallback = |agent_prompt: &mut String, attached: &mut bool| {
+        if *attached {
+            return;
+        }
+        if let Some(fallback) = resume_fallback.as_deref() {
+            *agent_prompt = prompt_with_resume_fallback(agent_prompt, fallback);
+            *attached = true;
+        }
+    };
     let prepared = super::vision::prepare_turn_images("codex", &options.image_paths, &overlay);
     let images: Vec<String> = prepared
         .paths
@@ -413,30 +429,31 @@ fn run_codex_app_server(
         .collect();
     // Temp files stay until this function returns (Codex reads them during the turn).
     let _keep_images = prepared.keep;
-    let new_state = |thread_id: Option<String>, waiting_thread: Option<u64>| PumpState {
-        session_id: session_id.clone(),
-        waiting_thread,
-        waiting_turn: None,
-        thread_id,
-        thread_open_error: None,
-        thread_wait_started: Instant::now(),
-        turn_done: false,
-        interactive,
-        cwd: cwd.display().to_string(),
-        sandbox_roots: ask_sandbox_roots(&overlay),
-        prompt: agent_prompt.clone(),
-        images: images.clone(),
-        approval_policy: approval_policy.clone(),
-        saw_agent_delta: false,
-        streamed_message_ids: std::collections::HashSet::new(),
-        open_message_has_text: false,
-        tools: ToolWatch::default(),
-        thinking: ThinkingLine::default(),
-        account_model: account_model.clone(),
-        resumed: false,
-        model_update_rpc: None,
-        last_turn_error: None,
-    };
+    let new_state =
+        |thread_id: Option<String>, waiting_thread: Option<u64>, prompt: String| PumpState {
+            session_id: session_id.clone(),
+            waiting_thread,
+            waiting_turn: None,
+            thread_id,
+            thread_open_error: None,
+            thread_wait_started: Instant::now(),
+            turn_done: false,
+            interactive,
+            cwd: cwd.display().to_string(),
+            sandbox_roots: ask_sandbox_roots(&overlay),
+            prompt,
+            images: images.clone(),
+            approval_policy: approval_policy.clone(),
+            saw_agent_delta: false,
+            streamed_message_ids: std::collections::HashSet::new(),
+            open_message_has_text: false,
+            tools: ToolWatch::default(),
+            thinking: ThinkingLine::default(),
+            account_model: account_model.clone(),
+            resumed: false,
+            model_update_rpc: None,
+            last_turn_error: None,
+        };
 
     let fingerprint =
         warm::enabled().then(|| warm::fingerprint(&cmd, &codex_config_files(&cwd, &overlay)));
@@ -453,7 +470,7 @@ fn run_codex_app_server(
             } = parked;
             control.close();
             control.attach_stdin(stdin);
-            let mut state = new_state(Some(thread_id.to_string()), None);
+            let mut state = new_state(Some(thread_id.to_string()), None, agent_prompt.clone());
             state.resumed = true;
             if start_turn(&control, &mut state, &mut emit).is_ok() {
                 let outcome = pump_app_server(
@@ -490,6 +507,7 @@ fn run_codex_app_server(
             stop_app_server_child(&control, &mut child, &mut pipes);
             dropped_resume = true;
             resume_thread_id = None;
+            attach_resume_fallback(&mut agent_prompt, &mut attached_fallback);
             None
         }
         Some((Ok(done), _, mut child, mut pipes))
@@ -499,6 +517,7 @@ fn run_codex_app_server(
             exec_retries_left = 0;
             dropped_resume = true;
             resume_thread_id = None;
+            attach_resume_fallback(&mut agent_prompt, &mut attached_fallback);
             None
         }
         Some((Ok(done), false, mut child, mut pipes))
@@ -598,7 +617,11 @@ fn run_codex_app_server(
                         .to_string(),
                     )?;
 
-                    let mut state = new_state(resume_for_attempt.clone(), Some(thread_id_rpc));
+                    let mut state = new_state(
+                        resume_for_attempt.clone(),
+                        Some(thread_id_rpc),
+                        agent_prompt.clone(),
+                    );
                     state.resumed = resume_for_attempt.is_some();
                     let outcome = pump_app_server(
                         &mut child,
@@ -620,6 +643,10 @@ fn run_codex_app_server(
                         allow_fresh_start = false;
                         dropped_resume = true;
                         resume_attempt = None;
+                        // The short prompt assumed the old thread still held
+                        // the recent turns. Attach them only now, before the
+                        // fresh thread starts.
+                        attach_resume_fallback(&mut agent_prompt, &mut attached_fallback);
                         continue;
                     }
                     Ok((outcome, _))
@@ -631,6 +658,7 @@ fn run_codex_app_server(
                         allow_fresh_start = false;
                         dropped_resume = true;
                         resume_attempt = None;
+                        attach_resume_fallback(&mut agent_prompt, &mut attached_fallback);
                         continue;
                     }
                     other => break (other, child, pipes),
@@ -786,6 +814,16 @@ fn pin_single_local_executor(cmd: &mut Command) {
 /// The process died before any reply because it could not pick one executor.
 /// A short machine code (`[AD Codex] CODEX_EXEC_AMBIGUOUS`) is that failure,
 /// as are Codex's own sentences for the same situation.
+/// Put the capped recent transcript in front of the turn prompt.
+/// Used only after resume has failed, so a live thread does not see it twice.
+pub(crate) fn prompt_with_resume_fallback(prompt: &str, fallback: &str) -> String {
+    let fallback = fallback.trim();
+    if fallback.is_empty() || prompt.contains(fallback) {
+        return prompt.to_string();
+    }
+    format!("{fallback}\n\n{prompt}")
+}
+
 fn is_exec_selection_failure(raw: &str) -> bool {
     let text = raw.trim();
     if text.is_empty() {
@@ -1114,6 +1152,15 @@ mod tests {
             json!({"type": "localImage", "path": "/tmp/a.png"})
         );
         assert_eq!(protocol::turn_input("hi", &[]).as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn resume_fallback_is_prefixed_only_when_present() {
+        assert_eq!(
+            prompt_with_resume_fallback("这一句", "Conversation so far:\n\nUser: 上一句"),
+            "Conversation so far:\n\nUser: 上一句\n\n这一句"
+        );
+        assert_eq!(prompt_with_resume_fallback("这一句", "  "), "这一句");
     }
 
     #[test]
@@ -1584,6 +1631,7 @@ time.sleep(5)
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
+                    resume_fallback: None,
                 },
                 PromptSessionCancel::new(),
                 Some(control),
@@ -1736,6 +1784,7 @@ time.sleep(5)
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
+                    resume_fallback: None,
                 },
                 PromptSessionCancel::new(),
                 Some(control),
@@ -1858,6 +1907,7 @@ sys.exit(0)
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
+                    resume_fallback: None,
                 },
                 PromptSessionCancel::new(),
                 Some(PromptSessionControl::new()),
@@ -1953,6 +2003,7 @@ sys.exit(0)
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: Some(true),
+                    resume_fallback: None,
                 },
                 PromptSessionCancel::new(),
                 Some(control),

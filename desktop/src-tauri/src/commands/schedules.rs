@@ -241,6 +241,7 @@ fn polish_via_cli(
             .map(str::to_string),
         browser_tools_enabled: Some(false),
         computer_use_enabled: Some(false),
+        resume_fallback: None,
     };
     let mut streamed = String::new();
     let report =

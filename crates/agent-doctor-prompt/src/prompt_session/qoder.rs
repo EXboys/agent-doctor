@@ -598,6 +598,7 @@ sys.stdout.flush()
             model: None,
             browser_tools_enabled: Some(false),
             computer_use_enabled: Some(false),
+            resume_fallback: None,
         };
         let report = QoderAskBackend
             .run(&opts, PromptSessionCancel::new(), None, &mut |_| {})

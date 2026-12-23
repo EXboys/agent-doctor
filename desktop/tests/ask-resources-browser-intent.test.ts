@@ -50,6 +50,7 @@ async function main() {
     "搜索一下本地配置里的 model 字段",
     "你好",
     "打开微信",
+    "浏览器是什么",
   ];
   for (const text of negatives) {
     assert(!promptRequestsBrowserMcp(text), `should not request browser: ${text}`);

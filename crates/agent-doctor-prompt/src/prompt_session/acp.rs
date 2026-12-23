@@ -14,7 +14,7 @@ use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use serde_json::{json, Value};
@@ -177,6 +177,12 @@ where
         )?;
     }
 
+    // After the end packet or the process exit, the reader can still deliver a
+    // tail frame. Keep draining until the pipe goes quiet or this cap, so a
+    // resident agent that stays open still finishes the turn.
+    let mut finishing: Option<(PromptSessionStatus, Instant)> = None;
+    let mut last_pipe_data = Instant::now();
+
     let status = loop {
         if cancel.load(Ordering::SeqCst) {
             if let Some(sid) = state.acp_session.clone() {
@@ -199,8 +205,10 @@ where
         }
 
         let drained = pipes.drain();
-        if !drained.is_empty() {
+        let pipe_idle = drained.is_empty();
+        if !pipe_idle {
             clock.touch();
+            last_pipe_data = Instant::now();
         }
         for (is_stdout, line) in drained {
             if !is_stdout {
@@ -231,25 +239,47 @@ where
             }
         }
 
-        if state.prompt_done {
-            break PromptSessionStatus::Succeeded;
+        if finishing.is_none() {
+            if state.prompt_done {
+                finishing = Some((PromptSessionStatus::Succeeded, Instant::now()));
+            } else if state.failed.is_some()
+                && !state.waiting.values().any(|kind| *kind == Waiting::Prompt)
+            {
+                force_stop_child(child, pid);
+                finishing = Some((PromptSessionStatus::Failed, Instant::now()));
+            } else {
+                match child.try_wait() {
+                    Ok(Some(_)) => {
+                        let ended = if state.prompt_done {
+                            PromptSessionStatus::Succeeded
+                        } else if cancel.load(Ordering::SeqCst) {
+                            PromptSessionStatus::Cancelled
+                        } else {
+                            PromptSessionStatus::Failed
+                        };
+                        finishing = Some((ended, Instant::now()));
+                    }
+                    Ok(None) => {}
+                    Err(error) => return Err(error).context("failed waiting for the ACP agent"),
+                }
+            }
+        }
+        if let Some((ended, started)) = finishing.as_ref() {
+            let ended = if state.prompt_done {
+                PromptSessionStatus::Succeeded
+            } else {
+                ended.clone()
+            };
+            if acp_drain_finished(last_pipe_data.elapsed(), started.elapsed(), pipe_idle) {
+                break ended;
+            }
+            thread::sleep(Duration::from_millis(40));
+            continue;
         }
         advance_handshake(cwd, control, prompt, resume_id, &mut state)?;
-        if state.failed.is_some() && !state.waiting.values().any(|kind| *kind == Waiting::Prompt) {
-            force_stop_child(child, pid);
-            break PromptSessionStatus::Failed;
-        }
         match child.try_wait() {
-            Ok(Some(_)) => {
-                break if state.prompt_done {
-                    PromptSessionStatus::Succeeded
-                } else if cancel.load(Ordering::SeqCst) {
-                    PromptSessionStatus::Cancelled
-                } else {
-                    PromptSessionStatus::Failed
-                };
-            }
             Ok(None) => thread::sleep(Duration::from_millis(40)),
+            Ok(Some(_)) => {}
             Err(error) => return Err(error).context("failed waiting for the ACP agent"),
         }
     };
@@ -888,6 +918,12 @@ fn tool_arguments(raw: &Value) -> String {
     }
 }
 
+/// Close the drain once the pipe has been quiet, or once the cap is reached.
+/// A frame that just arrived resets the quiet clock in the read loop.
+pub(crate) fn acp_drain_finished(quiet: Duration, waited: Duration, pipe_idle: bool) -> bool {
+    waited >= Duration::from_millis(1500) || (pipe_idle && quiet >= Duration::from_millis(200))
+}
+
 fn chunk_text(update: &Value) -> Option<String> {
     let content = update.get("content")?;
     let text = content.get("text").and_then(|v| v.as_str())?;
@@ -895,5 +931,34 @@ fn chunk_text(update: &Value) -> Option<String> {
         None
     } else {
         Some(text.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drain_waits_for_quiet_or_the_cap() {
+        assert!(!acp_drain_finished(
+            Duration::from_millis(40),
+            Duration::from_millis(40),
+            true
+        ));
+        assert!(acp_drain_finished(
+            Duration::from_millis(200),
+            Duration::from_millis(240),
+            true
+        ));
+        assert!(!acp_drain_finished(
+            Duration::from_millis(400),
+            Duration::from_millis(400),
+            false
+        ));
+        assert!(acp_drain_finished(
+            Duration::from_millis(10),
+            Duration::from_millis(1500),
+            false
+        ));
     }
 }

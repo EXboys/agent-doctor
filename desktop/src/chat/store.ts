@@ -11,6 +11,7 @@ import {
   MAX_SESSIONS,
   OPEN_CHAT_KEY,
   STORAGE_BACKUP_KEY,
+  STORAGE_DELETED_KEY,
   STORAGE_KEY,
   STORAGE_PARTIAL_KEY,
   storageBytes,
@@ -146,7 +147,7 @@ function isConversationMessage(message: ChatMessage | undefined): boolean {
 }
 
 export function trimStoreForSize(data: SessionStore): SessionStore {
-  const sessions = data.sessions.slice(0, MAX_SESSIONS).map((session) => ({
+  const sessions = data.sessions.map((session) => ({
     ...session,
     messages: trimSessionMessages(session.messages ?? []),
   }));
@@ -210,6 +211,7 @@ export function readActiveSessionRuntime(): string | null {
 export function loadStoreFromLocalKeys(): SessionStore | null {
   const keys = [STORAGE_KEY, STORAGE_BACKUP_KEY, LEGACY_STORAGE_KEY];
   readPartialCopies();
+  readDroppedSessionIds();
   for (const key of keys) {
     const raw = localStorage.getItem(key);
     if (!raw) continue;
@@ -548,15 +550,67 @@ export function restoreChatStoreFromBackup(): SessionStore | null {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(loaded));
   rememberOpenChat(loaded.activeId);
   forgetChatMirror();
+  forgetDroppedSessions(loaded.sessions.map((session) => session.id));
   return loaded;
 }
 
-const droppedBeforeDurable = new Set<string>();
+const droppedSessionIds = new Set<string>();
+let droppedLoaded = false;
 let durableReady = false;
 
-/** A delete that happens before the on-disk log has been read must not come back. */
+function readDroppedSessionIds(): void {
+  droppedLoaded = true;
+  droppedSessionIds.clear();
+  try {
+    const raw = localStorage.getItem(STORAGE_DELETED_KEY);
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    if (!Array.isArray(parsed)) return;
+    for (const id of parsed) {
+      if (typeof id === "string" && id.trim()) droppedSessionIds.add(id);
+    }
+  } catch {
+    /* a broken marker must not hide the chats that are still here */
+  }
+}
+
+function writeDroppedSessionIds(): void {
+  try {
+    if (droppedSessionIds.size) {
+      localStorage.setItem(STORAGE_DELETED_KEY, JSON.stringify([...droppedSessionIds]));
+    } else {
+      localStorage.removeItem(STORAGE_DELETED_KEY);
+    }
+  } catch {
+    /* the in-memory set still filters this visit */
+  }
+}
+
+function ensureDroppedSessionIds(): ReadonlySet<string> {
+  if (!droppedLoaded) readDroppedSessionIds();
+  return droppedSessionIds;
+}
+
+/** A deleted chat must not come back from an old browser copy, including after restart. */
 export function noteSessionDropped(id: string): void {
-  if (!durableReady) droppedBeforeDurable.add(id);
+  const trimmed = id.trim();
+  if (!trimmed) return;
+  ensureDroppedSessionIds();
+  droppedSessionIds.add(trimmed);
+  writeDroppedSessionIds();
+}
+
+/** A manual restore puts those chats back, so their delete marks have to go. */
+export function forgetDroppedSessions(ids: Iterable<string>): void {
+  ensureDroppedSessionIds();
+  let changed = false;
+  for (const id of ids) {
+    if (droppedSessionIds.delete(id)) changed = true;
+  }
+  if (changed) writeDroppedSessionIds();
+}
+
+export function droppedSessionIdSet(): ReadonlySet<string> {
+  return ensureDroppedSessionIds();
 }
 
 export function isChatStoreDurableReady(): boolean {
@@ -565,7 +619,6 @@ export function isChatStoreDurableReady(): boolean {
 
 export function markChatStoreDurableReady(): void {
   durableReady = true;
-  droppedBeforeDurable.clear();
 }
 
 /**
@@ -584,14 +637,14 @@ export function mergeChatStores(
   partialIds?: ReadonlySet<string>,
 ): SessionStore | null {
   if (!disk && !local) return null;
-  if (!disk) return local;
-  if (!local) return disk;
-  if (isFreshEmptyWindow(local, disk)) return disk;
-  const dropped = droppedIds ?? droppedBeforeDurable;
+  const dropped = droppedIds ?? droppedSessionIdSet();
+  if (!disk) return withoutDroppedSessions(local, dropped);
+  if (!local) return withoutDroppedSessions(disk, dropped);
+  if (isFreshEmptyWindow(local, disk)) return withoutDroppedSessions(disk, dropped);
   const partial = partialIds ?? partialCopies;
   const byId = new Map<string, ChatSession>();
   const absorb = (session: ChatSession) => {
-    if (dropped.has(session.id) && !local.sessions.some((item) => item.id === session.id)) return;
+    if (dropped.has(session.id)) return;
     const prev = byId.get(session.id);
     byId.set(
       session.id,
@@ -610,6 +663,20 @@ export function mergeChatStores(
     activeId: sessions.some((session) => session.id === activeId) ? activeId : sessions[0].id,
     sessions,
   };
+}
+
+function withoutDroppedSessions(
+  store: SessionStore | null,
+  dropped: ReadonlySet<string>,
+): SessionStore | null {
+  if (!store) return null;
+  if (!dropped.size) return store;
+  const sessions = store.sessions.filter((session) => !dropped.has(session.id));
+  if (!sessions.length) return null;
+  const activeId = sessions.some((session) => session.id === store.activeId)
+    ? store.activeId
+    : sessions[0]!.id;
+  return { activeId, sessions };
 }
 
 function isFreshEmptyWindow(local: SessionStore, disk: SessionStore): boolean {
