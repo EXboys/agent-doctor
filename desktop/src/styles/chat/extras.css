@@ -292,29 +292,15 @@
   color: #fff;
 }
 .chat-archive-restore {
+  min-height: 32px;
+  padding: 0 8px;
   border: 0;
+  border-radius: 8px;
   background: transparent;
   color: var(--accent, #2f6fed);
   font: inherit;
   font-size: 0.78rem;
   cursor: pointer;
-}
-.chat-settings-archived {
-  display: grid;
-  gap: 8px;
-  margin-top: 8px;
-}
-.chat-settings-archived-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.chat-settings-archived-row span {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .chat-bubble.is-search-hit {
   outline: 2px solid var(--accent, #2f6fed);

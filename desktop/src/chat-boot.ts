@@ -1,5 +1,10 @@
 import { closeSearch } from "./chat/sidebar-search";
 import { showQuitPromptIfNeeded } from "./chat/quit-guard";
+import { bindPhraseMenu } from "./chat/phrases";
+import { applyReadComfort } from "./chat/read-comfort";
+import { composerPlaceholder, shouldSendOnEnter } from "./chat/send-keys";
+import { bindNarrowChat } from "./chat/narrow-chat";
+import { bindWindowPresence, toggleMainWindow, toggleResourcesWindow } from "./chat/window-presence";
 import { installChatFileActions } from "./chat/file-actions";
 import { captureReadingAnchor, saveReadingAnchor } from "./chat/reading-position";
 import { fileLinkRoot } from "./chat/file-links";
@@ -78,8 +83,6 @@ import {
   activateSelectedWorkspace,
   assignActiveSessionWorkspace,
   syncSessionWorkspaceUi,
-  openMainWorkspace,
-  openMainResources,
   closeContextPopover,
   positionContextPopover,
   toggleContextPopover,
@@ -270,6 +273,14 @@ export function bootChat(): void {
       });
     });
   bindChatSettings(() => applyI18n());
+  applyReadComfort();
+  bindPhraseMenu();
+  bindNarrowChat();
+  bindWindowPresence();
+  document.addEventListener("chat-composer-pref", () => {
+    promptEl.placeholder = composerPlaceholder(false);
+    applyI18n();
+  });
   bindSidebarCollapse();
   bindLayoutResize();
   bindAccountBar();
@@ -364,7 +375,7 @@ export function bootChat(): void {
     askResources,
     reload: () => loadAskResources(),
     openManage: () => {
-      void openMainResources();
+      void toggleResourcesWindow();
     },
     closeSidePanel: () => askResources.setResourcesOpen(false),
   });
@@ -544,7 +555,7 @@ function bootChatTail(): void {
   openResourcesEl.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
-    void openMainResources();
+    void toggleResourcesWindow();
   });
   workspaceAddEl.addEventListener("click", () => addProjectFromAsk());
   workspaceActivateEl.addEventListener("click", () => void activateSelectedWorkspace());
@@ -557,7 +568,7 @@ function bootChatTail(): void {
     assignActiveSessionWorkspace(name);
     syncWorkspaceActivateButton();
   });
-  workspaceHintEl.addEventListener("dblclick", () => void openMainWorkspace());
+  workspaceHintEl.addEventListener("dblclick", () => void toggleMainWindow());
   elevatedEl.addEventListener("change", () => {
     setActiveSessionAutoApprove(elevatedEl.checked);
   });
@@ -642,10 +653,21 @@ function bootChatTail(): void {
       }
     }
     if (event.key !== "Enter") return;
-    // Shift+Enter keeps a newline for multi-line prompts.
-    if (event.shiftKey) return;
     // IME candidate confirm (Chinese etc.): Enter commits the composition, not send.
-    if (event.isComposing || event.keyCode === 229 || promptEl.dataset.composing === "1") return;
+    if (
+      !shouldSendOnEnter({
+        key: event.key,
+        shiftKey: event.shiftKey,
+        metaKey: event.metaKey,
+        ctrlKey: event.ctrlKey,
+        altKey: event.altKey,
+        isComposing: event.isComposing,
+        keyCode: event.keyCode,
+        composing: promptEl.dataset.composing === "1",
+      })
+    ) {
+      return;
+    }
     event.preventDefault();
     void sendAsk();
   });

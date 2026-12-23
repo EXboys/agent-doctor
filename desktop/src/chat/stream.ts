@@ -87,6 +87,7 @@ export type StreamDeps = {
   renderSessionList: () => void;
   showReplyChanges: () => void;
   onPlan: (items: PlanStep[]) => void;
+  updateContextMeter: () => void;
   onProviderSwitched?: (chatId: string, providerId: string, model: string, notice: string) => void;
   /** Turn ended successfully: fold any open plan steps into done. */
   sealPlanOnTurnEnd: () => void;
@@ -153,6 +154,7 @@ export function createStreamController(deps: StreamDeps) {
         payload.type === "permission_request" ||
         payload.type === "permission_resolved" ||
         payload.type === "plan" ||
+        payload.type === "usage" ||
         payload.type === "provider_switched";
       if (
         payload.type !== "thinking" &&
@@ -211,6 +213,25 @@ export function createStreamController(deps: StreamDeps) {
         case "tool":
           deps.pushToolStep(payload.step);
           break;
+        case "usage": {
+          const session = deps.getStore().sessions.find((item) => item.id === chatId);
+          if (session) {
+            const tokens =
+              (payload.usage.input ?? 0) +
+              (payload.usage.cache_read ?? 0) +
+              (payload.usage.cache_write ?? 0);
+            if (tokens > 0) {
+              session.lastContextUsage = {
+                tokens,
+                measured: true,
+                model: payload.model ?? session.model ?? null,
+                at: Date.now(),
+              };
+            }
+          }
+          deps.updateContextMeter();
+          break;
+        }
         case "plan":
           deps.onPlan(payload.items);
           break;

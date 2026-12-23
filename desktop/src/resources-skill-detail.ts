@@ -12,6 +12,7 @@ import {
   mallItemPriceMeta,
 } from "./resources-skills";
 import { paintSkillIcon } from "./skill-icon";
+import { skillSourceLine } from "./skill-source";
 import { paintVideoKeyForm } from "./video-key";
 
 const detailEl = document.querySelector<HTMLElement>("#skill-detail");
@@ -188,6 +189,7 @@ function paintDetail(): void {
 
   if (metaEl) {
     const bits: string[] = [];
+    if (skill) bits.push(skillSourceLine(skill));
     const author = entry.mallItem?.author?.trim();
     if (author) bits.push(t("resources.detailAuthor", { author }));
     const downloads = entry.mallItem?.downloads ?? skill?.download_count ?? null;

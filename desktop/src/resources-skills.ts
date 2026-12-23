@@ -7,6 +7,7 @@ import { classifySkillCategory, skillCategoryLabelKey, SKILL_CATEGORY_ORDER } fr
 import type { SkillCategoryId } from "./skill-categories";
 import { agentFilterRuntimeIds, runtimeLabel, skillMountRuntimeIds } from "./runtime-catalog";
 import type { ResourceRow, SkillAgentUsage, SkillInventoryItem, SkillsInventoryReport, TeamupsCatalogItem } from "./types";
+import { skillSourceLine } from "./skill-source";
 import { resourcesState, skillsPanelEl, skillFiltersEl, agentBarEl, agentFiltersEl, agentHintEl, searchEl, listEl, emptyEl, personalEdition } from "./resources-state";
 import type { SkillFilter, MallFilter, UnifiedSkillEntry } from "./resources-state";
 import { renderResourcesList, setSection, setSkillsFootnote, skillsPanelActive, syncSkillsFootnote } from "./resources";
@@ -15,6 +16,8 @@ import { canInstallMallItem, filteredMallItems, installMallItem, isMallToolItem,
 import { unmountSyncedSkills, mountSyncedSkills, listSkillsInventory, skillMountRuntimeIds as fetchSkillMountRuntimeIds } from "./ipc";
 import { openSkillDetail, refreshOpenSkillDetail } from "./resources-skill-detail";
 import { paintSkillIcon } from "./skill-icon";
+
+export { skillSourceLine };
 
 export function agentChipLabel(runtime: string): string {
   return runtimeLabel(runtime);
@@ -76,7 +79,7 @@ export function entryFromLocalSkill(skill: NonNullable<SkillsInventoryReport["sk
     category,
     badgeLabel: t(skillCategoryLabelKey(category) as MessageKey),
     sub: skill.name && skill.name !== displayName ? skill.name : "",
-    meta: "",
+    meta: skillSourceLine(skill),
     tone: needsMount ? "warn" : anyUnmounted ? "warn" : "ok",
     issue: needsMount,
     skillId: skill.skill_id,

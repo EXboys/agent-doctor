@@ -1,5 +1,6 @@
 import { t } from "../i18n";
 import { chatState } from "../chat-state";
+import { searchChatStore } from "../ipc";
 import { formatTime } from "./copy-ui";
 import {
   isKnowledgePageOpen,
@@ -21,6 +22,8 @@ const RECENT_LIMIT = 6;
 let scope: Scope = "all";
 let rows: Row[] = [];
 let selected = 0;
+let diskHits = new Map<string, { messageId: string; snippet: string }>();
+let searchSeq = 0;
 
 const layerEl = () => document.querySelector<HTMLElement>("#chat-search");
 const inputEl = () => document.querySelector<HTMLInputElement>("#chat-search-input");
@@ -61,7 +64,25 @@ function bodyHit(session: ChatSession, query: string): { messageId: string; snip
     const snippet = `${start > 0 ? "…" : ""}${text.slice(start, start + 42)}${start + 42 < text.length ? "…" : ""}`;
     return { messageId: message.id, snippet };
   }
-  return null;
+  return diskHits.get(session.id) ?? null;
+}
+
+async function refreshDiskHits(): Promise<void> {
+  const query = queryText();
+  const seq = ++searchSeq;
+  if (!query) {
+    diskHits = new Map();
+    return;
+  }
+  try {
+    const raw = await searchChatStore(query);
+    if (seq !== searchSeq) return;
+    const hits = JSON.parse(raw) as Array<{ sessionId: string; messageId: string; snippet: string }>;
+    diskHits = new Map(hits.map((hit) => [hit.sessionId, { messageId: hit.messageId, snippet: hit.snippet }]));
+  } catch {
+    if (seq !== searchSeq) return;
+    diskHits = new Map();
+  }
 }
 
 function jumpToMessage(messageId: string): void {
@@ -268,7 +289,15 @@ function activate(row: Row): void {
   closeSearch();
   if (row.kind === "chat") {
     chatState.sessions.switchSession(row.id);
-    if (row.messageId) jumpToMessage(row.messageId);
+    if (row.messageId) {
+      const messageId = row.messageId;
+      const sessionId = row.id;
+      void (async () => {
+        await chatState.sessions.ensureSessionBody?.(sessionId);
+        jumpToMessage(messageId);
+        window.setTimeout(() => jumpToMessage(messageId), 250);
+      })();
+    }
     return;
   }
   if (row.kind === "project") {
@@ -338,6 +367,7 @@ export function bindSidebarSearch(): void {
   inputEl()?.addEventListener("input", () => {
     selected = 0;
     paint();
+    void refreshDiskHits().then(() => paint());
   });
   layerEl()?.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {

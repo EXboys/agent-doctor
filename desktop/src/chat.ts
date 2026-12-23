@@ -90,6 +90,9 @@ import {
   type WorkspaceDoc,
 } from "./ask-resources";
 import { getLocale, t, type MessageKey } from "./i18n";
+import { composerPlaceholder } from "./chat/send-keys";
+import { paintPhraseMenu } from "./chat/phrases";
+import { refreshWindowPresence } from "./chat/window-presence";
 import { installsDesktopAndCli } from "./agent-catalog-groups";
 import { withErrorDetail } from "./friendly-error";
 
@@ -127,6 +130,7 @@ import {
   isChatStoreDurableReady,
   markChatStoreDurableReady,
   mergeChatStores,
+  normalizeSessionMessages,
   parseStoreRaw,
   partialCopySessionIds,
   persistStore,
@@ -139,6 +143,7 @@ import { sessionHasChatContent } from "./chat/empty-start";
 import {
   buildPromptWithHistory as buildPromptWithHistoryBase,
   contextUsagePercent as contextUsagePercentBase,
+  contextUsageSnapshot as contextUsageSnapshotBase,
 } from "./chat/context";
 import type { PictureTurn } from "./chat/picture-route";
 import {
@@ -147,7 +152,7 @@ import {
   withTimeoutChat,
 } from "./chat/verify";
 import { refreshIslandFeed } from "./island/publish";
-import { cancelPromptSession, loadChatStore, openSession, prewarmPromptSession, removeWorkspace, saveChatStore, setWorkspaceTitle } from "./ipc";
+import { cancelPromptSession, listChatStore, loadChatSession, openSession, prewarmPromptSession, removeWorkspace, saveChatStore, setWorkspaceTitle } from "./ipc";
 import { resumeThreadForRuntime } from "./chat/send";
 
 export function applyChatTheme(theme: ChatTheme, persist = true): void {
@@ -248,6 +253,38 @@ async function drainDurableWrites(): Promise<void> {
   }
 }
 
+const sessionBodyLoads = new Map<string, Promise<void>>();
+
+/** Read one chat's messages the first time it is opened or searched. */
+export function ensureChatSessionBody(id: string): Promise<void> {
+  const session = chatState.store.sessions.find((item) => item.id === id);
+  if (!session || session.bodyLoaded !== false) return Promise.resolve();
+  const pending = sessionBodyLoads.get(id);
+  if (pending) return pending;
+  const load = (async () => {
+    try {
+      const raw = await loadChatSession(id);
+      const current = chatState.store.sessions.find((item) => item.id === id);
+      if (!current) return;
+      if (!raw) {
+        current.bodyLoaded = true;
+        return;
+      }
+      const parsed = JSON.parse(raw) as ChatSession;
+      current.messages = normalizeSessionMessages(parsed.messages ?? []);
+      current.messageCount = current.messages.length;
+      current.bodyLoaded = true;
+      if (parsed.lastContextUsage) current.lastContextUsage = parsed.lastContextUsage;
+    } catch (error) {
+      console.warn("Ask: chat body unavailable", error);
+    } finally {
+      sessionBodyLoads.delete(id);
+    }
+  })();
+  sessionBodyLoads.set(id, load);
+  return load;
+}
+
 /** How many times the disk read was retried before giving up for this window. */
 let durableHydrateAttempts = 0;
 
@@ -256,7 +293,7 @@ export async function hydrateDurableChatStore(): Promise<void> {
   perfMark("durable-hydrate");
   let disk: SessionStore | null = null;
   try {
-    const raw = await loadChatStore();
+    const raw = await listChatStore();
     disk = raw ? parseStoreRaw(raw) : null;
   } catch (error) {
     // The disk could not be read. Writing to it now would look like every
@@ -289,6 +326,7 @@ export async function hydrateDurableChatStore(): Promise<void> {
   rememberOpenChatId(chatState.store.activeId);
   try {
     renderSessionList();
+    await ensureChatSessionBody(chatState.store.activeId);
     renderActiveMessages();
     titleEl.textContent = sessionTitle(activeSession());
     chatState.sessions?.restoreComposerDraft();
@@ -348,6 +386,10 @@ export function buildPromptWithHistory(
 
 export function contextUsagePercent(session: ChatSession, draft = ""): number {
   return contextUsagePercentBase(session, draft, session.model || chatState.wiredProvider?.model);
+}
+
+export function contextUsageSnapshot(session: ChatSession, draft = "") {
+  return contextUsageSnapshotBase(session, draft, session.model || chatState.wiredProvider?.model);
 }
 
 export function expireLivePermissionCards(): void {
@@ -695,7 +737,7 @@ export function applyI18n(): void {
     const key = el.dataset.i18n as MessageKey | undefined;
     if (key) el.textContent = t(key);
   });
-  promptEl.placeholder = t(isComposerLocked() ? "chat.placeholderBusy" : "chat.placeholder");
+  promptEl.placeholder = composerPlaceholder(isComposerLocked());
   attachEl.title = t("chat.attach");
   attachEl.setAttribute("aria-label", t("chat.attach"));
   screenshotEl.title = t("chat.screenshot");
@@ -727,6 +769,8 @@ export function applyI18n(): void {
   syncKnowledgeLabels();
   syncResourcesPageLabels();
   syncScheduleLabels();
+  paintPhraseMenu();
+  void refreshWindowPresence();
   if (contextCompactEl) {
     contextCompactEl.textContent = t("chat.contextCompact");
     contextCompactEl.title = t("chat.contextCompactHint");
@@ -820,7 +864,7 @@ export function syncComposerUi(): void {
   const locked = isComposerLocked();
   promptEl.disabled = false;
   promptEl.readOnly = false;
-  promptEl.placeholder = t(locked ? "chat.placeholderBusy" : "chat.placeholder");
+  promptEl.placeholder = composerPlaceholder(locked);
   elevatedEl.disabled = false;
   modelBtnEl.disabled = locked || !chatState.modelPicker?.hasChoices();
   chatState.modelPicker?.renderModelPickerLabel();

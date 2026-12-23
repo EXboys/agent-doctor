@@ -694,14 +694,20 @@ function isFreshEmptyWindow(local: SessionStore, disk: SessionStore): boolean {
 function mergeChatSession(left: ChatSession, right: ChatSession, partial = false): ChatSession {
   const newer = right.updatedAt >= left.updatedAt ? right : left;
   const older = newer === right ? left : right;
+  const unloaded = left.bodyLoaded === false || right.bodyLoaded === false;
+  const loaded = left.bodyLoaded === true || right.bodyLoaded === true;
   return {
     ...older,
     ...newer,
+    // A list header is not a full body. Keep it unloaded so a later save cannot
+    // rewrite the on-disk messages from a browser tail.
+    bodyLoaded: unloaded ? false : loaded ? true : newer.bodyLoaded,
+    messageCount: Math.max(left.messageCount ?? 0, right.messageCount ?? 0, left.messages?.length ?? 0, right.messages?.length ?? 0),
     messages: mergeSessionMessages(
       older.messages ?? [],
       newer.messages ?? [],
       newer.updatedAt === older.updatedAt,
-      partial,
+      partial || unloaded,
     ),
   };
 }

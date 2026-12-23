@@ -65,6 +65,99 @@ impl ChatLog {
 
     /// `None` when nothing has been saved yet.
     pub fn load(&self) -> Result<Option<Value>> {
+        self.load_with_bodies(true)
+    }
+
+    /// Session headers only. Bodies stay on disk until `load_session`.
+    pub fn list(&self) -> Result<Option<Value>> {
+        self.load_with_bodies(false)
+    }
+
+    /// One session with its messages. `None` when that id is not saved.
+    pub fn load_session(&self, session_id: &str) -> Result<Option<Value>> {
+        let header: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT header_json FROM sessions WHERE id = ?1",
+                [session_id],
+                |row| row.get(0),
+            )
+            .ok();
+        let Some(header) = header else {
+            return Ok(None);
+        };
+        let Ok(mut session) = serde_json::from_str::<Value>(&header) else {
+            return Ok(None);
+        };
+        let Some(obj) = session.as_object_mut() else {
+            return Ok(None);
+        };
+        strip_runtime_fields(obj);
+        obj.insert("id".into(), json!(session_id));
+        let messages = self.events_for(session_id)?;
+        let count = messages.as_array().map(|items| items.len()).unwrap_or(0);
+        obj.insert("messages".into(), messages);
+        obj.insert("messageCount".into(), json!(count));
+        obj.insert("bodyLoaded".into(), json!(true));
+        Ok(Some(session))
+    }
+
+    /// First user or assistant line in each session that contains `query`.
+    pub fn search(&self, query: &str) -> Result<Value> {
+        let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return Ok(json!([]));
+        }
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id FROM sessions ORDER BY position ASC")?;
+        let ids = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut hits = Vec::new();
+        for id in ids {
+            let id = id?;
+            let messages = self.events_for(&id)?;
+            let Some(items) = messages.as_array() else {
+                continue;
+            };
+            for message in items {
+                let role = message
+                    .get("role")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                if role != "user" && role != "assistant" {
+                    continue;
+                }
+                let text = message
+                    .get("content")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let lower = text.to_lowercase();
+                let Some(at) = lower.find(&needle) else {
+                    continue;
+                };
+                let start = at.saturating_sub(12);
+                let snippet = text.chars().skip(start).take(42).collect::<String>();
+                let prefix = if start > 0 { "…" } else { "" };
+                let suffix = if start + 42 < text.chars().count() {
+                    "…"
+                } else {
+                    ""
+                };
+                hits.push(json!({
+                    "sessionId": id,
+                    "messageId": message.get("id").and_then(|value| value.as_str()).unwrap_or(""),
+                    "snippet": format!("{prefix}{snippet}{suffix}"),
+                }));
+                break;
+            }
+        }
+        Ok(Value::Array(hits))
+    }
+
+    fn load_with_bodies(&self, bodies: bool) -> Result<Option<Value>> {
         let mut stmt = self
             .conn
             .prepare("SELECT id, header_json FROM sessions ORDER BY position ASC")?;
@@ -80,8 +173,19 @@ impl ChatLog {
             let Some(obj) = session.as_object_mut() else {
                 continue;
             };
-            obj.insert("id".into(), json!(id));
-            obj.insert("messages".into(), self.events_for(&id)?);
+            strip_runtime_fields(obj);
+            obj.insert("id".into(), json!(id.clone()));
+            if bodies {
+                let messages = self.events_for(&id)?;
+                let count = messages.as_array().map(|items| items.len()).unwrap_or(0);
+                obj.insert("messages".into(), messages);
+                obj.insert("messageCount".into(), json!(count));
+                obj.insert("bodyLoaded".into(), json!(true));
+            } else {
+                obj.insert("messages".into(), json!([]));
+                obj.insert("messageCount".into(), json!(self.message_count(&id)?));
+                obj.insert("bodyLoaded".into(), json!(false));
+            }
             sessions.push(session);
         }
         if sessions.is_empty() {
@@ -115,6 +219,15 @@ impl ChatLog {
         })))
     }
 
+    fn message_count(&self, session_id: &str) -> Result<i64> {
+        let count = self.conn.query_row(
+            "SELECT COUNT(*) FROM events WHERE session_id = ?1",
+            [session_id],
+            |row| row.get(0),
+        )?;
+        Ok(count)
+    }
+
     /// Replace the saved projection. A failed write rolls back, so the previous commit stays.
     pub fn save(&self, store: &Value) -> Result<()> {
         let sessions = store
@@ -133,6 +246,10 @@ impl ChatLog {
             let Some((id, updated_at, header, messages)) = split_session(session) else {
                 continue;
             };
+            let mut header = header;
+            if let Some(obj) = header.as_object_mut() {
+                strip_runtime_fields(obj);
+            }
             tx.execute(
                 "INSERT INTO sessions (id, position, updated_at, header_json) VALUES (?1, ?2, ?3, ?4)",
                 params![id, position as i64, updated_at, header.to_string()],
@@ -177,10 +294,19 @@ impl ChatLog {
             tx.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
         }
         for session in sessions {
-            let Some((id, updated_at, from_seq, header, messages)) = split_patch_session(session)
+            let Some((id, updated_at, from_seq, header, messages, header_only)) =
+                split_patch_session(session)
             else {
                 continue;
             };
+            tx.execute(
+                "INSERT INTO sessions (id, position, updated_at, header_json) VALUES (?1, 0, ?2, ?3)
+                 ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, header_json = excluded.header_json",
+                params![id, updated_at, header.to_string()],
+            )?;
+            if header_only {
+                continue;
+            }
             let existing: i64 = tx.query_row(
                 "SELECT COUNT(*) FROM events WHERE session_id = ?1",
                 [&id],
@@ -189,11 +315,6 @@ impl ChatLog {
             if from_seq > existing {
                 anyhow::bail!("chat patch starts past the saved messages for {id}");
             }
-            tx.execute(
-                "INSERT INTO sessions (id, position, updated_at, header_json) VALUES (?1, 0, ?2, ?3)
-                 ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at, header_json = excluded.header_json",
-                params![id, updated_at, header.to_string()],
-            )?;
             tx.execute(
                 "DELETE FROM events WHERE session_id = ?1 AND seq >= ?2",
                 params![id, from_seq],
@@ -250,13 +371,25 @@ fn string_list(value: Option<&Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn split_patch_session(session: &Value) -> Option<(String, i64, i64, Value, Vec<Value>)> {
+fn split_patch_session(session: &Value) -> Option<(String, i64, i64, Value, Vec<Value>, bool)> {
     let (id, updated_at, mut header, messages) = split_session(session)?;
     let from_seq = header.get("fromSeq").and_then(json_i64).unwrap_or(0).max(0);
+    let header_only = header
+        .get("headerOnly")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
     if let Some(obj) = header.as_object_mut() {
         obj.remove("fromSeq");
+        strip_runtime_fields(obj);
     }
-    Some((id, updated_at, from_seq, header, messages))
+    Some((id, updated_at, from_seq, header, messages, header_only))
+}
+
+fn strip_runtime_fields(obj: &mut serde_json::Map<String, Value>) {
+    obj.remove("bodyLoaded");
+    obj.remove("messageCount");
+    obj.remove("headerOnly");
+    obj.remove("fromSeq");
 }
 
 fn split_session(session: &Value) -> Option<(String, i64, Value, Vec<Value>)> {
@@ -496,6 +629,66 @@ mod tests {
         let messages = loaded["sessions"][0]["messages"].as_array().unwrap();
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[1]["content"], "更完整的回复");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn list_keeps_bodies_on_disk_until_one_session_is_opened() {
+        let (path, log) = temp_db();
+        log.save(&json!({
+            "activeId": "b",
+            "sessions": [{
+                "id": "a",
+                "title": "甲",
+                "updatedAt": 1,
+                "messages": [
+                    {"id": "m1", "role": "user", "content": "找得到的正文", "at": 1}
+                ]
+            }, {
+                "id": "b",
+                "title": "乙",
+                "updatedAt": 2,
+                "messages": [
+                    {"id": "m2", "role": "user", "content": "另一段", "at": 1}
+                ]
+            }]
+        }))
+        .unwrap();
+
+        let listed = log.list().unwrap().unwrap();
+        assert_eq!(
+            listed["sessions"][0]["messages"].as_array().unwrap().len(),
+            0
+        );
+        assert_eq!(listed["sessions"][0]["messageCount"], 1);
+        assert_eq!(listed["sessions"][0]["bodyLoaded"], false);
+
+        let opened = log.load_session("a").unwrap().unwrap();
+        assert_eq!(opened["messages"][0]["content"], "找得到的正文");
+        assert_eq!(opened["bodyLoaded"], true);
+
+        let hits = log.search("找得到").unwrap();
+        assert_eq!(hits[0]["sessionId"], "a");
+        assert_eq!(hits[0]["messageId"], "m1");
+
+        log.apply_patch(&json!({
+            "v": 2,
+            "activeId": "b",
+            "order": ["a", "b"],
+            "deletedIds": [],
+            "sessions": [{
+                "id": "a",
+                "title": "甲改名",
+                "updatedAt": 3,
+                "headerOnly": true,
+                "fromSeq": 0,
+                "messages": []
+            }]
+        }))
+        .unwrap();
+        let kept = log.load_session("a").unwrap().unwrap();
+        assert_eq!(kept["title"], "甲改名");
+        assert_eq!(kept["messages"][0]["content"], "找得到的正文");
         let _ = std::fs::remove_file(&path);
     }
 }

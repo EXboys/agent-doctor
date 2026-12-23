@@ -1610,6 +1610,44 @@ pub async fn close_diagnose_window_command(
     .await
 }
 
+#[derive(Serialize)]
+pub struct CompanionWindowsState {
+    pub main: bool,
+    pub resources: bool,
+}
+
+#[tauri::command]
+pub async fn companion_windows_state_command(
+    app: AppHandle,
+) -> Result<CompanionWindowsState, String> {
+    let app_for_ui = app.clone();
+    run_on_main_thread(&app, move || {
+        Ok(CompanionWindowsState {
+            main: app_for_ui
+                .get_webview_window("main")
+                .and_then(|window| window.is_visible().ok())
+                .unwrap_or(false),
+            resources: app_for_ui
+                .get_webview_window(RESOURCES_WINDOW_LABEL)
+                .and_then(|window| window.is_visible().ok())
+                .unwrap_or(false),
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn hide_main_window_command(app: AppHandle) -> Result<(), String> {
+    let app_for_ui = app.clone();
+    run_on_main_thread(&app, move || {
+        if let Some(window) = app_for_ui.get_webview_window("main") {
+            let _ = window.hide();
+        }
+        Ok(())
+    })
+    .await
+}
+
 /// Focus the main window and ask it to open a tab (e.g. `resources`).
 #[tauri::command]
 pub async fn focus_main_tab_command(app: AppHandle, tab: Option<String>) -> Result<(), String> {

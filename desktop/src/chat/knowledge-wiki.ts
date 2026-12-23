@@ -12,6 +12,7 @@ import {
   knowledgePages,
   knowledgePrepare,
   knowledgeReadPage,
+  knowledgeReadRules,
   knowledgeSavePage,
   knowledgeSaveOrder,
   listWorkspaceDir,
@@ -35,6 +36,7 @@ import { syncKnowledgeFolder } from "./knowledge-sync";
 import { wikiRunProgress } from "./wiki-progress";
 import { attachPointerReorder } from "./skill-drag";
 import { reorderPagePaths, type PageDropPosition } from "./knowledge-order";
+import { readCollapsedFolders, writeCollapsedFolders } from "./wiki-fold-pref";
 
 /** Chat ignores prompt-session events whose client run id starts with this. */
 export const KNOWLEDGE_RUN_PREFIX = "knowledge:";
@@ -139,7 +141,7 @@ function stateFor(key: string): WikiState {
       pendingDelete: null,
       pendingClear: false,
       starters: null,
-      collapsedFolders: new Set(),
+      collapsedFolders: readCollapsedFolders(key),
     };
     states.set(key, state);
   }
@@ -153,12 +155,44 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, te
   return node;
 }
 
-function button(label: string, className: string, onClick: () => void, disabled = false): HTMLButtonElement {
+function button(
+  label: string,
+  className: string,
+  onClick: (event: MouseEvent) => void,
+  disabled = false,
+): HTMLButtonElement {
   const node = el("button", className, label);
   node.type = "button";
   node.disabled = disabled;
   node.addEventListener("click", onClick);
   return node;
+}
+
+let wikiMenusBound = false;
+
+function closeWikiMoreMenus(): void {
+  document.querySelectorAll<HTMLElement>(".kw-more-menu").forEach((menu) => {
+    menu.hidden = true;
+  });
+  document.querySelectorAll<HTMLButtonElement>(".kw-more > .kw-btn").forEach((button) => {
+    button.setAttribute("aria-expanded", "false");
+  });
+}
+
+function bindWikiMenus(): void {
+  if (wikiMenusBound) return;
+  wikiMenusBound = true;
+  document.addEventListener("click", (event) => {
+    const target = event.target;
+    const node = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+    if (node?.closest(".kw-more")) return;
+    closeWikiMoreMenus();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    closeWikiMoreMenus();
+    document.querySelector(".kw-rules-overlay")?.remove();
+  });
 }
 
 function agentName(runtime: string): string {
@@ -806,12 +840,28 @@ function toolbar(m: { scope: WikiScope; deps: WikiDeps }, state: WikiState): HTM
     button(t("chat.wikiNewPage"), "kw-btn", () => startNewPage(m.scope), busy),
   );
   bar.append(sources);
+  const actions = el("div", "kw-bar-end");
+  actions.append(button(t("chat.wikiRules"), "kw-btn", () => void openRules(m.scope), busy));
   if (state.pages.length) {
-    const actions = el("div", "kw-bar-end");
+    const more = el("div", "kw-more");
+    const moreBtn = button(t("chat.wikiMore"), "kw-btn", (event) => {
+      event.stopPropagation();
+      const menu = more.querySelector<HTMLElement>(".kw-more-menu");
+      if (!menu) return;
+      const open = menu.hidden;
+      closeWikiMoreMenus();
+      menu.hidden = !open;
+      moreBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    }, busy);
+    moreBtn.setAttribute("aria-haspopup", "true");
+    moreBtn.setAttribute("aria-expanded", "false");
+    const menu = el("div", "kw-more-menu");
+    menu.hidden = true;
+    menu.setAttribute("role", "menu");
     if (state.pages.length > 1) {
-      actions.append(button(t("chat.wikiMerge"), "kw-btn", () => void mergeDuplicates(m.scope, m.deps), busy));
+      menu.append(button(t("chat.wikiMerge"), "kw-btn", () => void mergeDuplicates(m.scope, m.deps), busy));
     }
-    actions.append(button(t("chat.wikiRebuild"), "kw-btn kw-btn-solid", () => void rebuild(m.scope, m.deps), busy));
+    menu.append(button(t("chat.wikiRebuild"), "kw-btn", () => void rebuild(m.scope, m.deps), busy));
     const wipe = button(
       state.pendingClear ? t("chat.wikiDeleteAllConfirm") : t("chat.wikiDeleteAll"),
       "kw-btn kw-btn-danger",
@@ -819,10 +869,36 @@ function toolbar(m: { scope: WikiScope; deps: WikiDeps }, state: WikiState): HTM
       busy,
     );
     wipe.classList.toggle("is-armed", state.pendingClear);
-    actions.append(wipe);
-    bar.append(actions);
+    menu.append(wipe);
+    more.append(moreBtn, menu);
+    actions.append(more);
   }
+  bar.append(actions);
   return bar;
+}
+
+async function openRules(scope: WikiScope): Promise<void> {
+  if (document.querySelector(".kw-rules-overlay")) return;
+  const overlay = el("div", "kw-rules-overlay");
+  const card = el("div", "kw-rules-card");
+  const head = el("div", "kw-rules-head");
+  head.append(el("strong", "", t("chat.wikiRulesTitle")));
+  const close = button(t("chat.wikiRulesClose"), "kw-btn", () => overlay.remove());
+  head.append(close);
+  card.append(head, el("p", "kw-hint", t("chat.wikiRulesHint")));
+  const body = el("pre", "kw-rules-body", t("chat.wikiLoading"));
+  card.append(body);
+  overlay.append(card);
+  overlay.addEventListener("click", (event) => {
+    if (event.target === overlay) overlay.remove();
+  });
+  document.body.append(overlay);
+  try {
+    await knowledgePrepare({ projectPath: scope.projectPath });
+    body.textContent = await knowledgeReadRules({ projectPath: scope.projectPath });
+  } catch {
+    body.textContent = t("chat.wikiRulesMissing");
+  }
 }
 
 function noticeLine(scope: WikiScope, state: WikiState): HTMLElement | null {
@@ -975,6 +1051,7 @@ function navList(m: { scope: WikiScope; deps: WikiDeps }, state: WikiState): HTM
       if (q) return;
       if (state.collapsedFolders.has(group.key)) state.collapsedFolders.delete(group.key);
       else state.collapsedFolders.add(group.key);
+      writeCollapsedFolders(m.scope.key, state.collapsedFolders);
       rerender();
     });
     const arrow = el("span", "kw-tree-arrow", "⌄");
@@ -1604,6 +1681,7 @@ function render(m: { host: HTMLElement; scope: WikiScope; deps: WikiDeps }): voi
 }
 
 export function mountWiki(host: HTMLElement, scope: WikiScope, deps: WikiDeps): void {
+  bindWikiMenus();
   mounted = { host, scope, deps };
   const state = stateFor(scope.key);
   render(mounted);

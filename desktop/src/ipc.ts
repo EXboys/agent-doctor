@@ -965,6 +965,10 @@ export function knowledgeReadPage(args: { projectPath: string | null; path: stri
   return invoke("knowledge_read_page_command", args);
 }
 
+export function knowledgeReadRules(args: { projectPath: string | null }): Promise<string> {
+  return invoke("knowledge_read_rules_command", args);
+}
+
 export function knowledgePrepare(args: { projectPath: string | null }): Promise<string> {
   return invoke("knowledge_prepare_command", args);
 }
@@ -1502,6 +1506,17 @@ export function probeRuntimeLive(args: { runtime: string }): Promise<LiveProbeRe
   return invoke("probe_runtime_live_command", args);
 }
 
+export type CurrentServiceProbeReport = {
+  status: "pass" | "fail" | "not_configured" | string;
+  ok: boolean;
+  detail: string;
+};
+
+/** Real call against the current service, separate from one assistant. */
+export function probeCurrentService(): Promise<CurrentServiceProbeReport> {
+  return invoke("probe_current_service_command");
+}
+
 export function runRepairRollback(args: {
   runtime: string;
   backup?: string | null;
@@ -1618,6 +1633,14 @@ export function openResourcesWindow(args: { section?: string | null }): Promise<
 
 export function closeResourcesWindow(args: { destroy?: boolean | null }): Promise<void> {
   return invoke("close_resources_window_command", args);
+}
+
+export function hideMainWindow(): Promise<void> {
+  return invoke("hide_main_window_command");
+}
+
+export function companionWindowsState(): Promise<{ main: boolean; resources: boolean }> {
+  return invoke("companion_windows_state_command");
 }
 
 export function openDiagnoseWindow(args: { runtime?: string | null }): Promise<void> {
@@ -1908,6 +1931,19 @@ export function islandSetHideWhenIdle(hide: boolean): Promise<void> {
 /** Saved chat projection. `null` until the first successful save on this computer. */
 export function loadChatStore(): Promise<string | null> {
   return invoke("load_chat_store_command");
+}
+
+/** Session titles and times. Bodies stay on disk until one chat is opened. */
+export function listChatStore(): Promise<string | null> {
+  return invoke("list_chat_store_command");
+}
+
+export function loadChatSession(id: string): Promise<string | null> {
+  return invoke("load_chat_session_command", { id });
+}
+
+export function searchChatStore(query: string): Promise<string> {
+  return invoke("search_chat_store_command", { query });
 }
 
 export function saveChatStore(store: string): Promise<void> {

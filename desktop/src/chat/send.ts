@@ -143,6 +143,7 @@ export type SendDeps = {
   ) => string;
   setDisplayedCwd: (cwd: string) => void;
   sessionById: (id: string | null | undefined) => ChatSession | undefined;
+  ensureSessionBody?: (id: string) => Promise<void>;
   runTargetSession: () => ChatSession;
   touchSession: (session: ChatSession) => void;
   saveStore: () => void;
@@ -394,6 +395,7 @@ export function createSendController(deps: SendDeps) {
     const chatSessionId = draft.sessionId || deps.getStore().activeId;
     const foreground = chatSessionId === deps.getStore().activeId;
     const here = () => deps.getStore().activeId === chatSessionId;
+    if (deps.ensureSessionBody) await deps.ensureSessionBody(chatSessionId);
     const sendSessionEarly = deps.sessionById(chatSessionId) ?? deps.activeSession();
     const elevated = effectiveTurnAutoApprove({
       isProactiveRun: draft.proactivePermission !== undefined,

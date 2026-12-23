@@ -91,4 +91,21 @@ assert.match(winCard, /min-height:\s*0/);
 const winScrollbar = block(styles, 'html[data-os="windows"] .main-panels::-webkit-scrollbar');
 assert.equal(px(winScrollbar, "width"), 8);
 
+// Settings fills the window. The page itself scrolls; the outer pane only clips.
+const settingsOpen = block(css, ".chat-main.is-settings .chat-settings");
+assert.match(settingsOpen, /display:\s*flex/);
+assert.match(settingsOpen, /height:\s*100%/);
+assert.match(settingsOpen, /min-height:\s*0/);
+const settingsMain = block(css, ".chat-settings-main");
+assert.match(settingsMain, /overflow:\s*auto/);
+assert.match(settingsMain, /min-height:\s*0/);
+assert.match(settingsMain, /height:\s*100%/);
+
+const comfort = block(css, 'html[data-read="comfort"] .chat-md');
+assert.match(comfort, /line-height:\s*1\.8/);
+const phraseHidden = block(css, ".chat-phrase-menu[hidden]");
+assert.match(phraseHidden, /display:\s*none/);
+const narrowTop = block(css, ".chat-main.is-narrow .chat-top");
+assert.match(narrowTop, /flex-wrap:\s*wrap/);
+
 console.log("layout-rules.test.ts ok");

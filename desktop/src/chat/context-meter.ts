@@ -22,6 +22,10 @@ export type ContextMeterEls = {
 export type ContextMeterDeps = ContextMeterEls & {
   activeSession: () => ChatSession;
   contextUsagePercent: (session: ChatSession, draft?: string) => number;
+  contextUsageSnapshot?: (
+    session: ChatSession,
+    draft?: string,
+  ) => { pct: number; estimated: boolean };
   isComposerLocked: () => boolean;
   closeModelMenu: () => void;
 };
@@ -108,7 +112,13 @@ export function createContextMeterController(deps: ContextMeterDeps) {
     const hasContent = turnCount > 0 || Boolean(deps.promptEl.value.trim());
     // Always show the meter so a new empty chat can still open the tip panel.
     if (deps.contextMeterEl.hidden) deps.contextMeterEl.hidden = false;
-    const pct = hasContent ? deps.contextUsagePercent(session, deps.promptEl.value) : 0;
+    const snapshot = hasContent
+      ? (deps.contextUsageSnapshot?.(session, deps.promptEl.value) ?? {
+          pct: deps.contextUsagePercent(session, deps.promptEl.value),
+          estimated: true,
+        })
+      : { pct: 0, estimated: true };
+    const pct = snapshot.pct;
     const offset = String(CONTEXT_RING_LENGTH * (1 - pct / 100));
     const ring = String(CONTEXT_RING_LENGTH);
     if (deps.contextRingFillEl.style.strokeDasharray !== ring) {
@@ -140,7 +150,9 @@ export function createContextMeterController(deps: ContextMeterDeps) {
       ? t("chat.contextPopoverBodyEmpty")
       : pct >= 70
         ? t("chat.contextNearFull")
-        : t("chat.contextPopoverBody", { pct: String(pct) });
+        : snapshot.estimated
+          ? t("chat.contextPopoverBody", { pct: String(pct) })
+          : t("chat.contextPopoverBodyMeasured", { pct: String(pct) });
     if (deps.contextPopoverBodyEl && deps.contextPopoverBodyEl.textContent !== popoverBody) {
       deps.contextPopoverBodyEl.textContent = popoverBody;
     }

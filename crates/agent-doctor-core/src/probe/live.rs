@@ -101,6 +101,53 @@ fn outcome_from_message(message: &str) -> LiveProbeOutcome {
     }
 }
 
+/// Current service connection, separate from any one assistant.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CurrentServiceProbeReport {
+    /// `untested` is a frontend state. This call returns `pass`, `fail`, or `not_configured`.
+    pub status: String,
+    pub ok: bool,
+    pub detail: String,
+}
+
+pub fn probe_current_service() -> Result<CurrentServiceProbeReport> {
+    if let Some(provider) = crate::setup::load_active_personal_provider()? {
+        return Ok(verify_service(
+            &provider.url,
+            &provider.api_key,
+            &provider.protocol,
+        ));
+    }
+    if let Some(company) = crate::profile::read_company_profile()? {
+        let url = company.gateway_url.unwrap_or_default();
+        let key = company.api_key.unwrap_or_default();
+        if !url.trim().is_empty() && !key.trim().is_empty() {
+            let protocol = guess_protocol(&url);
+            return Ok(verify_service(&url, &key, protocol));
+        }
+    }
+    Ok(CurrentServiceProbeReport {
+        status: "not_configured".into(),
+        ok: false,
+        detail: "no current service is selected".into(),
+    })
+}
+
+fn verify_service(url: &str, api_key: &str, protocol: &str) -> CurrentServiceProbeReport {
+    match verify_personal_provider_with_protocol(url, api_key, protocol) {
+        Ok(report) => CurrentServiceProbeReport {
+            status: if report.ok { "pass" } else { "fail" }.into(),
+            ok: report.ok,
+            detail: report.message,
+        },
+        Err(error) => CurrentServiceProbeReport {
+            status: "fail".into(),
+            ok: false,
+            detail: format!("{error:#}"),
+        },
+    }
+}
+
 pub fn probe_runtime_live(runtime_id: &str) -> Result<RuntimeLiveProbeReport> {
     let adapter =
         adapter_by_id(runtime_id).with_context(|| format!("unknown runtime: {runtime_id}"))?;
@@ -198,5 +245,12 @@ mod tests {
         assert!(names.contains(&"OPENAI_API_KEY"));
         let names = key_env_candidates("unknown-runtime");
         assert_eq!(names[0], "OPENAI_API_KEY");
+    }
+
+    #[test]
+    fn empty_service_details_fail_the_live_check() {
+        let report = verify_service("", "", "openai");
+        assert_eq!(report.status, "fail");
+        assert!(!report.ok);
     }
 }

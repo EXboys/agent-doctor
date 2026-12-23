@@ -20,6 +20,16 @@ import { isMac, openMacAccessibility } from "./computer-grant";
 import { bindComputerSettings, syncComputerSettings } from "./computer-settings";
 import { readAutoApproveDefault, writeAutoApproveDefault } from "./confirm-pref";
 import { readImageTextEnabled, setReadImageTextEnabled } from "./image-text";
+import {
+  addPhrase,
+  paintPhraseMenu,
+  phrasesEnabled,
+  readPhrases,
+  removePhrase,
+  setPhrasesEnabled,
+} from "./phrases";
+import { applyReadComfort, readComfortEnabled, setReadComfortEnabled } from "./read-comfort";
+import { enterSends, setEnterSends } from "./send-keys";
 import { bindKnowledgeSyncSettings, refreshVisibleKnowledgeSync } from "./knowledge-sync";
 import {
   readBrowserToolsEnabled,
@@ -68,7 +78,7 @@ function markChoice(attr: "settingsTheme" | "settingsLocale", value: string): vo
   });
 }
 
-const SECTIONS = ["appearance", "conversation", "control", "phone", "language", "feedback", "about"] as const;
+const SECTIONS = ["appearance", "conversation", "phrases", "control", "phone", "language", "archive", "feedback", "about"] as const;
 type SettingsSection = (typeof SECTIONS)[number];
 
 let activeSection: SettingsSection = "appearance";
@@ -123,7 +133,9 @@ export function openChatSettings(
 
 function sectionTitle(section: SettingsSection): string {
   if (section === "language") return t("chat.settingsLanguage");
+  if (section === "archive") return t("chat.settingsArchive");
   if (section === "conversation") return t("chat.settingsConversation");
+  if (section === "phrases") return t("chat.settingsPhrases");
   if (section === "control") return t("chat.settingsControl");
   if (section === "phone") return t("chat.settingsChannel");
   if (section === "feedback") return t("chat.feedbackTitle");
@@ -187,6 +199,8 @@ const autoApproveDefaultEl = () => document.querySelector<HTMLInputElement>("#ch
 const sandboxEl = () => document.querySelector<HTMLInputElement>("#chat-settings-sandbox");
 const sandboxHintEl = () => document.querySelector<HTMLElement>("#chat-settings-sandbox-hint");
 const readImageEl = () => document.querySelector<HTMLInputElement>("#chat-settings-read-image");
+const readComfortEl = () => document.querySelector<HTMLInputElement>("#chat-settings-read-comfort");
+const phrasesEl = () => document.querySelector<HTMLInputElement>("#chat-settings-phrases");
 const browserEl = () => document.querySelector<HTMLInputElement>("#chat-settings-browser");
 const browserHintEl = () => document.querySelector<HTMLElement>("#chat-settings-browser-hint");
 const computerEl = () => document.querySelector<HTMLInputElement>("#chat-settings-computer");
@@ -209,6 +223,63 @@ function refreshReadImage(): void {
   if (!input) return;
   input.checked = readImageTextEnabled();
   input.setAttribute("aria-label", t("chat.readImageText"));
+}
+
+function refreshReadComfort(): void {
+  const input = readComfortEl();
+  if (!input) return;
+  input.checked = readComfortEnabled();
+  input.setAttribute("aria-label", t("chat.settingsReadComfort"));
+  applyReadComfort();
+}
+
+function markEnterChoice(): void {
+  const send = enterSends();
+  document.querySelectorAll<HTMLButtonElement>("[data-settings-enter]").forEach((button) => {
+    const on = (button.dataset.settingsEnter === "send") === send;
+    button.classList.toggle("is-on", on);
+    button.setAttribute("aria-selected", on ? "true" : "false");
+  });
+}
+
+function paintPhraseSettings(): void {
+  const input = phrasesEl();
+  if (input) {
+    input.checked = phrasesEnabled();
+    input.setAttribute("aria-label", t("chat.settingsPhrases"));
+  }
+  const block = document.querySelector<HTMLElement>("#chat-settings-phrases-block");
+  if (block) block.hidden = !phrasesEnabled();
+  const list = document.querySelector<HTMLElement>("#chat-settings-phrases-list");
+  if (!list) return;
+  list.replaceChildren();
+  const phrases = readPhrases();
+  if (phrases.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "chat-settings-phrase-empty";
+    empty.textContent = t("chat.phrasesEmpty");
+    list.append(empty);
+  }
+  for (const phrase of phrases) {
+    const row = document.createElement("div");
+    row.className = "chat-settings-phrase-row";
+    const text = document.createElement("span");
+    text.className = "chat-settings-phrase-text";
+    text.textContent = phrase;
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "chat-phrase-remove";
+    remove.textContent = t("chat.settingsPhraseRemove");
+    remove.addEventListener("click", () => {
+      removePhrase(phrase);
+      paintPhraseSettings();
+      paintPhraseMenu();
+    });
+    row.append(text, remove);
+    list.append(row);
+  }
+  const addInput = document.querySelector<HTMLInputElement>("#chat-settings-phrase-input");
+  if (addInput) addInput.placeholder = t("chat.settingsPhrasePlaceholder");
 }
 
 function sandboxHintText(blocker: string | null | undefined, enabled: boolean): string {
@@ -432,6 +503,9 @@ function syncChatSettings(): void {
   refreshConfirmCopy();
   syncSandboxSwitch();
   refreshReadImage();
+  refreshReadComfort();
+  markEnterChoice();
+  paintPhraseSettings();
   syncBrowserSwitch();
   void syncComputerSwitch();
   void syncComputerSettings();
@@ -547,6 +621,41 @@ export function bindChatSettings(applyI18n: () => void): void {
     const input = readImageEl();
     if (!input) return;
     setReadImageTextEnabled(input.checked);
+  });
+  readComfortEl()?.addEventListener("change", () => {
+    const input = readComfortEl();
+    if (!input) return;
+    setReadComfortEnabled(input.checked);
+  });
+  document.querySelector("[data-settings-panel='conversation']")?.addEventListener("click", (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-settings-enter]");
+    const next = button?.dataset.settingsEnter;
+    if (next !== "send" && next !== "newline") return;
+    setEnterSends(next === "send");
+    markEnterChoice();
+    document.dispatchEvent(new Event("chat-composer-pref"));
+  });
+  phrasesEl()?.addEventListener("change", () => {
+    const input = phrasesEl();
+    if (!input) return;
+    setPhrasesEnabled(input.checked);
+    paintPhraseSettings();
+    paintPhraseMenu();
+  });
+  const addPhraseFromSettings = () => {
+    const input = document.querySelector<HTMLInputElement>("#chat-settings-phrase-input");
+    if (!input) return;
+    addPhrase(input.value);
+    input.value = "";
+    paintPhraseSettings();
+    paintPhraseMenu();
+  };
+  document.querySelector("#chat-settings-phrase-add")?.addEventListener("click", addPhraseFromSettings);
+  document.querySelector("#chat-settings-phrase-input")?.addEventListener("keydown", (event) => {
+    const ke = event as KeyboardEvent;
+    if (ke.isComposing || ke.keyCode === 229 || ke.key !== "Enter") return;
+    event.preventDefault();
+    addPhraseFromSettings();
   });
   bindKnowledgeSyncSettings(() => openChatSettings("conversation"));
   knowledgeSyncEl()?.addEventListener("change", () => {

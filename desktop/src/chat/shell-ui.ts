@@ -2,7 +2,8 @@
 import { AskResourcesController, type WorkspaceDoc } from "../ask-resources";
 import { t } from "../i18n";
 import { shortCwdLabel } from "./format";
-import { useWorkspace, focusMainTab, openResourcesWindow } from "../ipc";
+import { useWorkspace } from "../ipc";
+import { toggleMainWindow, toggleResourcesWindow } from "./window-presence";
 import type { ChatSession } from "./types";
 import { sessionWorkspaceName, sessionWorkspacePath } from "./session-workspace";
 
@@ -133,7 +134,7 @@ export function createShellUiController(deps: ShellUiDeps) {
 
   async function openMainWorkspace(): Promise<void> {
     try {
-      await focusMainTab({ tab: "workspace" });
+      await toggleMainWindow();
     } catch (error) {
       deps.setStatus(String(error), "error");
     }
@@ -141,7 +142,7 @@ export function createShellUiController(deps: ShellUiDeps) {
 
   async function openMainResources(): Promise<void> {
     try {
-      await openResourcesWindow({ section: "catalog" });
+      await toggleResourcesWindow();
     } catch (error) {
       deps.setStatus(String(error), "error");
     }

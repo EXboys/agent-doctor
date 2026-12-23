@@ -83,18 +83,25 @@ function rangeStart(range: Range, today: number): number {
   return localDay(new Date(now.getFullYear(), now.getMonth(), 1));
 }
 
-function sumBy(rows: UsageDayRow[], key: (row: UsageDayRow) => string) {
-  const map = new Map<string, { total: number; turns: number; provider: string }>();
+export function usageGroupKey(row: UsageDayRow): string {
+  return `${row.runtime}\0${row.provider_id || row.provider}\0${row.model}`;
+}
+
+function sumBy(
+  rows: UsageDayRow[],
+  key: (row: UsageDayRow) => string,
+  label: (row: UsageDayRow) => string,
+  sub: (row: UsageDayRow) => string,
+) {
+  const map = new Map<string, { name: string; total: number; turns: number; provider: string }>();
   for (const row of rows) {
-    const name = key(row);
-    const entry = map.get(name) ?? { total: 0, turns: 0, provider: row.provider };
+    const id = key(row);
+    const entry = map.get(id) ?? { name: label(row), total: 0, turns: 0, provider: sub(row) };
     entry.total += rowTotal(row);
     entry.turns += row.turns;
-    map.set(name, entry);
+    map.set(id, entry);
   }
-  return [...map.entries()]
-    .map(([name, entry]) => ({ name, ...entry }))
-    .sort((a, b) => b.total - a.total);
+  return [...map.values()].sort((a, b) => b.total - a.total);
 }
 
 function dailyTotals(rows: UsageDayRow[], from: number, to: number): number[] {
@@ -126,7 +133,11 @@ function renderBars(el: HTMLElement, totals: number[], from: number, today: numb
     .join("");
 }
 
-function renderShareList(el: HTMLElement, items: ReturnType<typeof sumBy>, sub: (item: { provider: string }) => string) {
+function renderShareList(
+  el: HTMLElement,
+  items: Array<{ name: string; total: number; provider: string }>,
+  sub: (item: { provider: string }) => string,
+) {
   const grand = items.reduce((acc, item) => acc + item.total, 0) || 1;
   el.innerHTML = items
     .slice(0, 8)
@@ -152,6 +163,7 @@ export function createUsageController(deps: { onShowList: () => void; onLoaded?:
   let rows: UsageDayRow[] = [];
   let range: Range = "week";
   let loading: Promise<void> | null = null;
+  let loadState: "idle" | "ok" | "error" = "idle";
 
   /** Tokens billed to one saved service. Older rows only carry its name. */
   function usageForService(id: string, name: string): ServiceUsage | null {
@@ -166,7 +178,7 @@ export function createUsageController(deps: { onShowList: () => void; onLoaded?:
       if (row.day === today) result.today += rowTotal(row);
       if (row.day >= monthStart) result.month += rowTotal(row);
     }
-    return result.month > 0 ? result : null;
+    return result;
   }
 
   async function load(): Promise<void> {
@@ -177,13 +189,15 @@ export function createUsageController(deps: { onShowList: () => void; onLoaded?:
     loading = tokenUsageByDay({ sinceTs: dayStartTs(from), tzOffsetSec: tzOffsetSec() })
       .then((next) => {
         rows = next;
+        loadState = "ok";
         renderOverview();
         if (detailViewEl && !detailViewEl.hidden) renderDetail();
         deps.onLoaded?.();
       })
       .catch(() => {
-        rows = [];
+        loadState = "error";
         renderOverview();
+        if (detailViewEl && !detailViewEl.hidden) renderDetail();
       })
       .finally(() => {
         loading = null;
@@ -198,12 +212,28 @@ export function createUsageController(deps: { onShowList: () => void; onLoaded?:
   function renderOverview(): void {
     if (!overviewEl) return;
     const today = localDay(new Date());
+    if (loadState === "error") {
+      if (todayEl) todayEl.textContent = "—";
+      if (weekEl) weekEl.textContent = "—";
+      if (monthEl) monthEl.textContent = "—";
+      overviewEl.classList.add("is-empty");
+      if (overviewEmptyEl) {
+        overviewEmptyEl.hidden = false;
+        overviewEmptyEl.textContent = t("usage.loadFailed");
+      }
+      if (overviewNoteEl) overviewNoteEl.hidden = true;
+      if (miniBarsEl) miniBarsEl.hidden = true;
+      return;
+    }
     if (todayEl) todayEl.textContent = formatTokens(totalSince(today));
     if (weekEl) weekEl.textContent = formatTokens(totalSince(today - 6));
     if (monthEl) monthEl.textContent = formatTokens(totalSince(rangeStart("month", today)));
     const empty = rows.length === 0;
     overviewEl.classList.toggle("is-empty", empty);
-    if (overviewEmptyEl) overviewEmptyEl.hidden = !empty;
+    if (overviewEmptyEl) {
+      overviewEmptyEl.hidden = !empty;
+      if (empty) overviewEmptyEl.textContent = t("usage.empty");
+    }
     if (overviewNoteEl) {
       const todayRows = rows.filter((row) => row.day === today);
       const sent = todayRows.reduce((acc, row) => acc + row.input + row.cache_read + row.cache_write, 0);
@@ -262,8 +292,23 @@ export function createUsageController(deps: { onShowList: () => void; onLoaded?:
         .join("");
     }
 
+    if (loadState === "error") {
+      if (totalEl) totalEl.textContent = "—";
+      if (detailEmptyEl) {
+        detailEmptyEl.hidden = false;
+        detailEmptyEl.textContent = t("usage.loadFailed");
+      }
+      for (const el of [byServiceEl, byModelEl, byToolEl]) {
+        el?.closest<HTMLElement>(".usage-block")?.toggleAttribute("hidden", true);
+      }
+      if (chartEl) chartEl.hidden = true;
+      return;
+    }
     const empty = inRange.length === 0;
-    if (detailEmptyEl) detailEmptyEl.hidden = !empty;
+    if (detailEmptyEl) {
+      detailEmptyEl.hidden = !empty;
+      if (empty) detailEmptyEl.textContent = t("usage.emptyRange");
+    }
     if (chartEl) {
       chartEl.hidden = empty || range === "today";
       if (!chartEl.hidden) {
@@ -277,19 +322,38 @@ export function createUsageController(deps: { onShowList: () => void; onLoaded?:
     if (byServiceEl) {
       renderShareList(
         byServiceEl,
-        sumBy(inRange, (row) => row.provider || t("usage.unknownService")),
+        sumBy(
+          inRange,
+          (row) => row.provider_id || row.provider || t("usage.unknownService"),
+          (row) => row.provider || t("usage.unknownService"),
+          () => "",
+        ),
         () => "",
       );
     }
     if (byModelEl) {
       renderShareList(
         byModelEl,
-        sumBy(inRange, (row) => row.model || t("usage.unknownModel")),
+        sumBy(
+          inRange,
+          usageGroupKey,
+          (row) => row.model || t("usage.unknownModel"),
+          (row) => `${agentName(row.runtime)} · ${row.provider || t("usage.unknownService")}`,
+        ),
         (item) => item.provider,
       );
     }
     if (byToolEl) {
-      renderShareList(byToolEl, sumBy(inRange, (row) => agentName(row.runtime)), () => "");
+      renderShareList(
+        byToolEl,
+        sumBy(
+          inRange,
+          (row) => row.runtime,
+          (row) => agentName(row.runtime),
+          () => "",
+        ),
+        () => "",
+      );
     }
   }
 

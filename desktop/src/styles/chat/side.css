@@ -21,6 +21,14 @@
   margin-top: auto;
 }
 
+.chat-workspace-hint {
+  cursor: pointer;
+}
+
+.chat-workspace-hint.is-main-open {
+  color: var(--text);
+}
+
 .chat-account-bar {
   display: flex;
   align-items: center;

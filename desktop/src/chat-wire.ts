@@ -57,10 +57,12 @@ import {
 } from "./chat-dom";
 
 import {
+  ensureChatSessionBody,
   saveStore,
   sessionTitle,
   buildPromptWithHistory,
   contextUsagePercent,
+  contextUsageSnapshot,
   expireLivePermissionCards,
   pushPermissionCard,
   schedulePaintLivePermissionBatch,
@@ -414,6 +416,7 @@ export function wireChatControllers(): void {
     promptEl,
     activeSession: () => activeSession(),
     contextUsagePercent: (session, draft) => contextUsagePercent(session, draft),
+    contextUsageSnapshot: (session, draft) => contextUsageSnapshot(session, draft),
     isComposerLocked: () => isComposerLocked(),
     closeModelMenu: () => closeModelMenu(),
   });
@@ -638,6 +641,7 @@ export function wireChatControllers(): void {
     sessionTitle: (session) => sessionTitle(session),
     activeSession: () => activeSession(),
     saveStore: () => saveStore(),
+    ensureSessionBody: (id) => ensureChatSessionBody(id),
     setCurrentRuntime: (runtime, opts) => setCurrentRuntime(runtime, opts),
     setStatus: (text, tone) => setStatus(text, tone),
     syncComposerUi: () => syncComposerUi(),
@@ -842,6 +846,7 @@ export function wireChatControllers(): void {
         : planStepsFromMessages(session.messages, true);
       paintChatPlan(logEl, items.length ? { items, at: session.plan?.at ?? Date.now() } : null);
     },
+    updateContextMeter: () => updateContextMeter(),
     onPlan: (items) => {
       const steps = normalizePlanItems(items);
       const id = chatState.runningChatSessionId;
@@ -911,6 +916,7 @@ export function wireChatControllers(): void {
     askResources,
     mentionMenu,
     getStore: () => chatState.store,
+    ensureSessionBody: (id) => ensureChatSessionBody(id),
     getBusy: () => chatState.busy,
     getBusyGen: () => chatState.busyGen,
     runBusyGen: (id) => busyGenFor(id),

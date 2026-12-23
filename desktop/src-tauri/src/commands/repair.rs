@@ -1,8 +1,8 @@
 use agent_doctor_core::{
     build_repair_preview_from_bundle, execute_install_with_progress, needs_binary_install,
-    probe_runtime, probe_runtime_live, run_doctor, suggest_runtime_repairs, uninstall_runtime,
-    InstallOptions, InstallProgressEvent, InstallReport, ProbeCategory, ProbeStatus,
-    RuntimeLiveProbeReport, RuntimeProbeReport,
+    probe_current_service, probe_runtime, probe_runtime_live, run_doctor, suggest_runtime_repairs,
+    uninstall_runtime, CurrentServiceProbeReport, InstallOptions, InstallProgressEvent,
+    InstallReport, ProbeCategory, ProbeStatus, RuntimeLiveProbeReport, RuntimeProbeReport,
 };
 use agent_doctor_mcp::{smoke_browser_navigate, SmokeOptions};
 use agent_doctor_repair::{
@@ -270,6 +270,14 @@ pub async fn probe_runtime_live_command(runtime: String) -> Result<RuntimeLivePr
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// Real call against the current service. Separate from one assistant's live probe.
+#[tauri::command]
+pub async fn probe_current_service_command() -> Result<CurrentServiceProbeReport, String> {
+    tauri::async_runtime::spawn_blocking(|| probe_current_service().map_err(|e| e.to_string()))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

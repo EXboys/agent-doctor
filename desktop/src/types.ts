@@ -343,6 +343,12 @@ export interface SkillAgentUsage {
   mounted: boolean;
 }
 
+export interface SkillSource {
+  kind: "global" | "project" | "agent" | string;
+  project?: string | null;
+  path: string;
+}
+
 export interface SkillInventoryItem {
   skill_id: string;
   name: string;
@@ -350,6 +356,8 @@ export interface SkillInventoryItem {
   description: string | null;
   installed_path: string;
   agents: SkillAgentUsage[];
+  sources?: SkillSource[];
+  override_project?: string | null;
   call_count: number | null;
   success_count: number | null;
   success_rate: number | null;

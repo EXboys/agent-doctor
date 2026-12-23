@@ -6,7 +6,13 @@ export type ChatWritePatch = {
   activeId: string;
   order: string[];
   deletedIds: string[];
-  sessions: Array<Omit<ChatSession, "messages"> & { fromSeq: number; messages: ChatMessage[] }>;
+  sessions: Array<
+    Omit<ChatSession, "messages"> & {
+      fromSeq: number;
+      messages: ChatMessage[];
+      headerOnly?: boolean;
+    }
+  >;
 };
 
 type SessionCursor = {
@@ -46,8 +52,18 @@ export function diffChatWrite(
     const old = prev?.sessions.get(session.id);
     if (!cursor) continue;
     if (old && old.header === cursor.header && sameStamps(old.stamps, cursor.stamps)) continue;
+    const { messages, bodyLoaded, messageCount: _messageCount, ...header } = session;
+    if (bodyLoaded === false) {
+      if (old && old.header === cursor.header) continue;
+      sessions.push({
+        ...header,
+        fromSeq: 0,
+        messages: [],
+        headerOnly: true,
+      });
+      continue;
+    }
     const fromSeq = old ? commonPrefix(old.stamps, cursor.stamps) : 0;
-    const { messages, ...header } = session;
     sessions.push({
       ...header,
       fromSeq,
@@ -61,7 +77,7 @@ export function diffChatWrite(
 }
 
 function sessionCursor(session: ChatSession): SessionCursor {
-  const { messages, ...header } = session;
+  const { messages, bodyLoaded: _bodyLoaded, messageCount: _messageCount, ...header } = session;
   return {
     header: JSON.stringify(header),
     stamps: (messages ?? []).map(stampMessage),

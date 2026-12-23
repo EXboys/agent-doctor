@@ -86,6 +86,7 @@ export type SessionsDeps = {
   pushActivity: (phase: string, message: string) => void;
   schedulePaintLivePermissionBatch: () => void;
   renderActiveMessages: () => void;
+  ensureSessionBody?: (id: string) => Promise<void>;
   renderPendingAttachments: () => void;
   isViewingRunningSession: () => boolean;
   getAssistantBubble: () => HTMLElement | null;
@@ -645,7 +646,10 @@ export function createSessionsController(deps: SessionsDeps) {
     if (doc && workspaceCount === 0) {
       deps.sessionListEl.appendChild(renderEmptyProjects());
       for (const session of [...sessions].sort(compareSessionsForSidebar)) {
-        if (!session.messages.some((message) => message.role === "user" || message.role === "assistant")) {
+        if (
+          !session.messages.some((message) => message.role === "user" || message.role === "assistant") &&
+          (session.messageCount ?? 0) === 0
+        ) {
           continue;
         }
         deps.sessionListEl.appendChild(renderSessionRow(session));
@@ -993,6 +997,14 @@ export function createSessionsController(deps: SessionsDeps) {
     }
     if (!markSessionOpen(id)) renderSessionList();
     deps.renderActiveMessages();
+    if (session.bodyLoaded === false && deps.ensureSessionBody) {
+      void deps.ensureSessionBody(id).then(() => {
+        if (deps.getStore().activeId !== id) return;
+        deps.renderActiveMessages();
+        deps.titleEl.textContent = deps.sessionTitle(session);
+        deps.updateContextMeter();
+      });
+    }
     // A click must not pay for a whole-store serialization: the durable side
     // already coalesces the switch into an activeId patch, and the mirror is
     // flushed by `beforeunload` if the window closes before the timer lands.
@@ -1116,34 +1128,152 @@ export function createSessionsController(deps: SessionsDeps) {
   }
 
   function paintArchivedSettings(): void {
+    const allArchived = deps
+      .getStore()
+      .sessions.filter((session) => session.archivedAt)
+      .sort((a, b) => (b.archivedAt ?? b.updatedAt) - (a.archivedAt ?? a.updatedAt));
+
+    const badge = document.querySelector<HTMLElement>("#chat-settings-archive-badge");
+    if (badge) {
+      if (allArchived.length > 0) {
+        badge.textContent = allArchived.length > 99 ? "99+" : String(allArchived.length);
+        badge.hidden = false;
+      } else {
+        badge.textContent = "";
+        badge.hidden = true;
+      }
+    }
+
+    const search = document.querySelector<HTMLInputElement>("#chat-settings-archive-search");
+    if (search) {
+      search.placeholder = t("chat.archivedSearchPlaceholder");
+      if (search.dataset.bound !== "1") {
+        search.dataset.bound = "1";
+        search.addEventListener("input", () => paintArchivedSettings());
+      }
+    }
+
+    const query = search?.value.trim().toLowerCase() ?? "";
+    const matched = query
+      ? allArchived.filter((session) => {
+          const project = session.workspaceName?.trim() || t("chat.archivedOtherProject");
+          const hay = [
+            deps.sessionTitle(session),
+            project,
+            runtimeDisplayName(session.runtime),
+            session.model ?? "",
+          ]
+            .join(" ")
+            .toLowerCase();
+          return hay.includes(query);
+        })
+      : allArchived;
+
+    const countEl = document.querySelector<HTMLElement>("#chat-settings-archive-count");
+    if (countEl) {
+      countEl.textContent = t("chat.archivedCount", { count: String(matched.length) });
+    }
+
     const host = document.querySelector<HTMLElement>("#chat-settings-archived");
     if (!host) return;
     host.replaceChildren();
-    const archived = deps.getStore().sessions.filter((session) => session.archivedAt);
-    if (archived.length === 0) {
-      const empty = document.createElement("p");
-      empty.className = "chat-settings-archived-empty";
-      empty.textContent = t("chat.archivedEmpty");
-      host.append(empty);
+
+    if (allArchived.length === 0) {
+      const emptyCard = document.createElement("div");
+      emptyCard.className = "chat-settings-card chat-archive-empty";
+      const title = document.createElement("strong");
+      title.textContent = t("chat.archivedEmpty");
+      const hint = document.createElement("span");
+      hint.textContent = t("chat.archivedHint");
+      emptyCard.append(title, hint);
+      host.append(emptyCard);
       return;
     }
-    for (const session of archived.sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0))) {
-      const row = document.createElement("div");
-      row.className = "chat-settings-archived-row";
-      const title = document.createElement("span");
-      title.textContent = deps.sessionTitle(session);
-      const open = document.createElement("button");
-      open.type = "button";
-      open.textContent = t("chat.archivedOpen");
-      open.addEventListener("click", () => {
-        switchSession(session.id);
-      });
-      const restore = document.createElement("button");
-      restore.type = "button";
-      restore.textContent = t("chat.archiveRestore");
-      restore.addEventListener("click", () => restoreSession(session.id));
-      row.append(title, open, restore);
-      host.append(row);
+
+    if (matched.length === 0) {
+      const emptyCard = document.createElement("div");
+      emptyCard.className = "chat-settings-card chat-archive-empty";
+      const title = document.createElement("strong");
+      title.textContent = t("chat.archivedSearchEmpty");
+      emptyCard.append(title);
+      host.append(emptyCard);
+      return;
+    }
+
+    const groups = new Map<string, ChatSession[]>();
+    for (const session of matched) {
+      const project = session.workspaceName?.trim() || t("chat.archivedOtherProject");
+      const list = groups.get(project) ?? [];
+      list.push(session);
+      groups.set(project, list);
+    }
+
+    for (const [project, list] of groups) {
+      const card = document.createElement("div");
+      card.className = "chat-settings-card chat-archive-group";
+
+      const head = document.createElement("div");
+      head.className = "chat-archive-group-head";
+      const name = document.createElement("strong");
+      name.textContent = project;
+      const num = document.createElement("span");
+      num.className = "chat-archive-group-count";
+      num.textContent = String(list.length);
+      head.append(name, num);
+      card.append(head);
+
+      for (const session of list) {
+        const row = document.createElement("div");
+        row.className = "chat-archive-row";
+
+        const main = document.createElement("div");
+        main.className = "chat-archive-row-main";
+        const title = document.createElement("div");
+        title.className = "chat-archive-row-title";
+        title.textContent = deps.sessionTitle(session);
+        const meta = document.createElement("div");
+        meta.className = "chat-archive-row-meta";
+        const model = session.model?.trim();
+        meta.textContent = [
+          runtimeDisplayName(session.runtime),
+          model || "",
+          formatTime(session.updatedAt),
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        main.append(title, meta);
+
+        const actions = document.createElement("div");
+        actions.className = "chat-archive-row-actions";
+
+        const open = document.createElement("button");
+        open.type = "button";
+        open.className = "chat-archive-btn";
+        open.textContent = t("chat.archivedOpen");
+        open.addEventListener("click", () => {
+          switchSession(session.id);
+        });
+
+        const restore = document.createElement("button");
+        restore.type = "button";
+        restore.className = "chat-archive-btn";
+        restore.textContent = t("chat.archivedUnarchive");
+        restore.addEventListener("click", () => restoreSession(session.id));
+
+        const del = document.createElement("button");
+        del.type = "button";
+        del.className = "chat-archive-btn is-danger";
+        del.textContent = t("chat.archivedDelete");
+        del.addEventListener("click", () => {
+          void deleteSession(session.id);
+        });
+
+        actions.append(open, restore, del);
+        row.append(main, actions);
+        card.append(row);
+      }
+
+      host.append(card);
     }
   }
 
@@ -1364,6 +1494,13 @@ export function createSessionsController(deps: SessionsDeps) {
   function compactActiveSession(): void {
     if (deps.isComposerLocked()) return;
     const session = deps.activeSession();
+    if (session.bodyLoaded === false && deps.ensureSessionBody) {
+      void deps.ensureSessionBody(session.id).then(() => {
+        if (session.bodyLoaded === false) return;
+        compactActiveSession();
+      });
+      return;
+    }
     const turns = session.messages.filter((m) => m.role === "user" || m.role === "assistant");
     if (turns.length <= COMPACT_KEEP_TURNS) {
       deps.setStatus(t("chat.contextCompactNeedMore"), "muted");
@@ -1376,6 +1513,7 @@ export function createSessionsController(deps: SessionsDeps) {
     session.messages = [...pendingPermissions, ...keep];
     session.runtimeThreadId = null;
     session.interrupted = null;
+    session.lastContextUsage = null;
     deps.touchSession(session);
     deps.saveStore();
     deps.closeContextPopover();
@@ -1425,6 +1563,7 @@ export function createSessionsController(deps: SessionsDeps) {
     startNewSession,
     clearActiveSession,
     compactActiveSession,
+    ensureSessionBody: (id: string) => deps.ensureSessionBody?.(id) ?? Promise.resolve(),
     saveComposerDraft,
     restoreComposerDraft,
   };

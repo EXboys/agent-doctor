@@ -473,6 +473,10 @@ html[data-theme="dark"] .chat-theme-icon-sun {
 
 .btn-link:hover { text-decoration: underline; }
 
+.btn-link.is-on {
+  color: var(--text);
+}
+
 .chat-resources-section h3 {
   margin: 0 0 8px;
   font-size: 0.68rem;

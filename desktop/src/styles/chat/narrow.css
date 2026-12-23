@@ -40,8 +40,9 @@
   }
 
   .chat-shell.is-settings .chat-settings {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
   }
 
   .chat-settings-nav {
@@ -53,5 +54,42 @@
   .chat-settings-main {
     padding: 18px 16px 32px;
   }
+}
+
+/* Tight chat column: wrap the top actions and reply buttons, keep a finger-sized hit area. */
+.chat-main.is-narrow .chat-top {
+  flex-wrap: wrap;
+  height: auto;
+  min-height: var(--chat-topbar-h);
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.chat-main.is-narrow .chat-top-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.chat-main.is-narrow .chat-files-toggle,
+.chat-main.is-narrow .chat-archive-restore,
+.chat-main.is-narrow .chat-msg-copy,
+.chat-main.is-narrow .chat-feedback-btn {
+  min-width: 32px;
+  min-height: 32px;
+}
+
+.chat-main.is-narrow .chat-msg-actions {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chat-files-toggle:focus-visible,
+.chat-archive-restore:focus-visible,
+.chat-msg-copy:focus-visible,
+.chat-feedback-btn:focus-visible,
+.chat-side-icon:focus-visible,
+.btn-composer-icon:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 

@@ -607,6 +607,29 @@ fn knowledge_read_page_blocking(
     fs::read_to_string(&page).map_err(|_| "这一页读不出来。".to_string())
 }
 
+/// Read the wiki rules file. The path is fixed; callers cannot pick another file.
+#[tauri::command]
+pub async fn knowledge_read_rules_command(project_path: Option<String>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || knowledge_read_rules_blocking(project_path))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+fn knowledge_read_rules_blocking(project_path: Option<String>) -> Result<String, String> {
+    let root = knowledge_root(project_path.as_deref())?;
+    let schema = root.join("AGENTS.md");
+    if !schema.starts_with(&root) {
+        return Err("找不到规则。".to_string());
+    }
+    let size = fs::metadata(&schema)
+        .map_err(|_| "还没有规则文件。先整理一次知识库。".to_string())?
+        .len();
+    if size > MAX_PAGE_BYTES {
+        return Err("规则太长，这里打不开。".to_string());
+    }
+    fs::read_to_string(&schema).map_err(|_| "规则读不出来。".to_string())
+}
+
 /// Before a rebuild; also gives sources added before text copies existed their copy.
 #[tauri::command]
 pub async fn knowledge_prepare_command(project_path: Option<String>) -> Result<String, String> {
@@ -1021,6 +1044,8 @@ mod tests {
         let schema = fs::read_to_string(root.join("AGENTS.md")).unwrap();
         assert!(schema.contains("the user can also edit"));
         assert!(!schema.contains("does not edit it by hand"));
+        let rules = knowledge_read_rules_blocking(project_str.clone()).unwrap();
+        assert!(rules.contains("the user can also edit"));
         knowledge_clear_blocking(project_str.clone()).unwrap();
         assert!(!root.exists());
         assert!(
@@ -1032,7 +1057,8 @@ mod tests {
         assert!(
             knowledge_delete_page_blocking(project_str.clone(), "guides/start.md".into()).is_err()
         );
-        assert!(knowledge_read_page_blocking(project_str, "../AGENTS.md".into()).is_err());
+        assert!(knowledge_read_page_blocking(project_str.clone(), "../AGENTS.md".into()).is_err());
+        assert!(knowledge_read_rules_blocking(project_str).is_err());
         let _ = fs::remove_dir_all(project);
     }
 

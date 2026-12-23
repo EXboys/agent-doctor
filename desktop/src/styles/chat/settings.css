@@ -18,8 +18,10 @@
 }
 
 .chat-main.is-settings .chat-settings {
-  display: block;
+  display: flex;
+  flex-direction: column;
   height: 100%;
+  min-height: 0;
 }
 
 .chat-shell.is-settings {

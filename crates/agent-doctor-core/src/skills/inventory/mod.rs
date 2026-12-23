@@ -49,6 +49,15 @@ pub struct SkillAgentUsage {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkillSource {
+    /// `global`, `project`, or `agent`.
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillInventoryItem {
     pub skill_id: String,
     pub name: String,
@@ -56,6 +65,12 @@ pub struct SkillInventoryItem {
     pub description: Option<String>,
     pub installed_path: String,
     pub agents: Vec<SkillAgentUsage>,
+    /// Every copy found: this computer, a project, or an assistant folder.
+    #[serde(default)]
+    pub sources: Vec<SkillSource>,
+    /// Project whose same-name copy is the one that project uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub override_project: Option<String>,
     pub call_count: Option<u64>,
     pub success_count: Option<u64>,
     pub success_rate: Option<f64>,
@@ -141,11 +156,16 @@ pub(crate) fn list_skills_inventory_with_config(
     for id in agent_skills.keys() {
         skill_ids.insert(id.clone());
     }
+    let skill_sources = discover_skill_sources(&config.skills_dir, &workspaces);
+    for id in skill_sources.keys() {
+        skill_ids.insert(id.clone());
+    }
 
     let skills = build_skill_items(
         skill_ids,
         &lock_skills,
         &agent_skills,
+        &skill_sources,
         &config.skills_dir,
         &workspaces,
         &remote,
@@ -176,6 +196,7 @@ fn build_skill_items(
     skill_ids: impl IntoIterator<Item = String>,
     lock_skills: &serde_json::Map<String, Value>,
     agent_skills: &std::collections::BTreeMap<String, PathBuf>,
+    skill_sources: &std::collections::BTreeMap<String, Vec<SkillSource>>,
     skills_dir: &Path,
     workspaces: &WorkspacesDocument,
     remote: &Result<std::collections::HashMap<String, RemoteSkillStats>, anyhow::Error>,
@@ -183,13 +204,11 @@ fn build_skill_items(
     let presence = detect_runtime_presence();
     let mut skills = Vec::new();
     for skill_id in skill_ids {
-        let installed_path = if let Some(cache_path) =
-            crate::skills::resolve_cached_skill_dir(skills_dir, &skill_id)
-        {
-            cache_path
-        } else if let Some(agent_path) = agent_skills.get(&skill_id) {
-            agent_path.clone()
-        } else {
+        let sources = skill_sources.get(&skill_id).cloned().unwrap_or_default();
+        let installed_path = preferred_skill_path(&skill_id, &sources, skills_dir, agent_skills)
+            .or_else(|| crate::skills::resolve_cached_skill_dir(skills_dir, &skill_id))
+            .or_else(|| agent_skills.get(&skill_id).cloned());
+        let Some(installed_path) = installed_path else {
             continue;
         };
 
@@ -234,6 +253,7 @@ fn build_skill_items(
 
         let agents = detect_agents_using(&skill_id, &installed_path, workspaces, &presence);
 
+        let override_project = override_project_for(&sources, workspaces);
         skills.push(SkillInventoryItem {
             skill_id: skill_id.clone(),
             name: name.unwrap_or(skill_id),
@@ -245,6 +265,8 @@ fn build_skill_items(
             description,
             installed_path: installed_path.display().to_string(),
             agents,
+            sources,
+            override_project,
             call_count,
             success_count,
             success_rate,
@@ -269,10 +291,13 @@ fn discover_agent_skills(
     collect_skill_dirs(&home_join(".hermes/skills"), &mut found);
     collect_skill_dirs(&home_join(".openclaw/skills"), &mut found);
     collect_skill_dirs(&home_join(".openclaw/workspace/skills"), &mut found);
+    collect_skill_dirs(&home_join(".cursor/skills"), &mut found);
     collect_skill_dirs(&DeepSeekHarnessAdapter::home().join("skills"), &mut found);
 
     for entry in workspaces.workspaces.values() {
+        collect_skill_dirs(&entry.path.join(".agent-doctor/skills"), &mut found);
         collect_skill_dirs(&entry.path.join(".claude/skills"), &mut found);
+        collect_skill_dirs(&entry.path.join(".cursor/skills"), &mut found);
         collect_skill_dirs(&entry.path.join(".dsh/skills"), &mut found);
         collect_skill_dirs(&entry.codex_home.join("skills"), &mut found);
         collect_skill_dirs(&entry.openclaw_workspace.join("skills"), &mut found);
@@ -287,6 +312,104 @@ fn discover_agent_skills(
         }
     }
     found
+}
+
+fn preferred_skill_path(
+    skill_id: &str,
+    sources: &[SkillSource],
+    skills_dir: &Path,
+    agent_skills: &std::collections::BTreeMap<String, PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(project) = sources.iter().find(|source| source.kind == "project") {
+        return Some(PathBuf::from(&project.path));
+    }
+    if let Some(global) = sources.iter().find(|source| source.kind == "global") {
+        return Some(PathBuf::from(&global.path));
+    }
+    crate::skills::resolve_cached_skill_dir(skills_dir, skill_id)
+        .or_else(|| agent_skills.get(skill_id).cloned())
+        .or_else(|| sources.first().map(|source| PathBuf::from(&source.path)))
+}
+
+fn override_project_for(
+    sources: &[SkillSource],
+    workspaces: &WorkspacesDocument,
+) -> Option<String> {
+    let has_global = sources.iter().any(|source| source.kind == "global");
+    if !has_global {
+        return None;
+    }
+    let projects: Vec<String> = sources
+        .iter()
+        .filter(|source| source.kind == "project")
+        .filter_map(|source| source.project.clone())
+        .collect();
+    if projects.is_empty() {
+        return None;
+    }
+    if let Some(active) = workspaces.active.as_ref() {
+        if projects.iter().any(|name| name == active) {
+            return Some(active.clone());
+        }
+    }
+    projects.into_iter().next()
+}
+
+fn discover_skill_sources(
+    skills_dir: &Path,
+    workspaces: &WorkspacesDocument,
+) -> std::collections::BTreeMap<String, Vec<SkillSource>> {
+    let mut found: std::collections::BTreeMap<String, Vec<SkillSource>> =
+        std::collections::BTreeMap::new();
+    collect_skill_sources(skills_dir, "global", None, &mut found);
+    collect_skill_sources(&home_join(".claude/skills"), "agent", None, &mut found);
+    collect_skill_sources(&home_join(".codex/skills"), "agent", None, &mut found);
+    collect_skill_sources(&home_join(".hermes/skills"), "agent", None, &mut found);
+    collect_skill_sources(&home_join(".openclaw/skills"), "agent", None, &mut found);
+    collect_skill_sources(&home_join(".cursor/skills"), "agent", None, &mut found);
+    for (name, entry) in &workspaces.workspaces {
+        collect_skill_sources(
+            &entry.path.join(".agent-doctor/skills"),
+            "project",
+            Some(name.clone()),
+            &mut found,
+        );
+        collect_skill_sources(
+            &entry.path.join(".claude/skills"),
+            "project",
+            Some(name.clone()),
+            &mut found,
+        );
+        collect_skill_sources(
+            &entry.path.join(".cursor/skills"),
+            "project",
+            Some(name.clone()),
+            &mut found,
+        );
+    }
+    found
+}
+
+fn collect_skill_sources(
+    root: &Path,
+    kind: &str,
+    project: Option<String>,
+    out: &mut std::collections::BTreeMap<String, Vec<SkillSource>>,
+) {
+    let mut dirs = std::collections::BTreeMap::new();
+    collect_skill_dirs(root, &mut dirs);
+    for (id, path) in dirs {
+        let sources = out.entry(id).or_default();
+        let path_text = path.display().to_string();
+        if sources.iter().any(|source| source.path == path_text) {
+            continue;
+        }
+        sources.push(SkillSource {
+            kind: kind.to_string(),
+            project: project.clone(),
+            path: path_text,
+        });
+    }
 }
 
 fn collect_skill_dirs(root: &Path, out: &mut std::collections::BTreeMap<String, PathBuf>) {
@@ -559,6 +682,48 @@ mod tests {
         assert!(
             runtimes.contains(&"cursor"),
             "first skill agents missing cursor: {runtimes:?}"
+        );
+    }
+
+    #[test]
+    fn same_name_skills_keep_global_and_project_sources() {
+        let temp = TempDir::new().unwrap();
+        let global = temp.path().join("global/demo-skill");
+        let project = temp.path().join("project/.cursor/skills/demo-skill");
+        fs::create_dir_all(&global).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        fs::write(global.join("SKILL.md"), "---\nname: demo-skill\n---\n").unwrap();
+        fs::write(project.join("SKILL.md"), "---\nname: demo-skill\n---\n").unwrap();
+
+        let mut found = std::collections::BTreeMap::new();
+        collect_skill_sources(
+            temp.path().join("global").as_path(),
+            "global",
+            None,
+            &mut found,
+        );
+        collect_skill_sources(
+            temp.path().join("project/.cursor/skills").as_path(),
+            "project",
+            Some("客户方案".into()),
+            &mut found,
+        );
+        let sources = found
+            .get("demo-skill")
+            .expect("same-name copies stay together");
+        assert_eq!(sources.len(), 2);
+        assert!(sources.iter().any(|source| source.kind == "global"));
+        assert!(sources.iter().any(
+            |source| source.kind == "project" && source.project.as_deref() == Some("客户方案")
+        ));
+
+        let workspaces = crate::workspace::WorkspacesDocument {
+            active: Some("客户方案".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            override_project_for(sources, &workspaces).as_deref(),
+            Some("客户方案")
         );
     }
 

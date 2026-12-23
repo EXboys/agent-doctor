@@ -181,6 +181,17 @@ export interface ChatSession {
   pinnedAt?: number | null;
   /** Set when the user archives this chat. Archived chats stay out of the left list. */
   archivedAt?: number | null;
+  /** Last request's real prompt occupancy, when the runtime reported it. */
+  lastContextUsage?: {
+    tokens: number;
+    measured: boolean;
+    model?: string | null;
+    at: number;
+  } | null;
+  /** False until this chat's messages have been read from disk. Not saved. */
+  bodyLoaded?: boolean;
+  /** How many messages are on disk. Lets the list show a chat before its body loads. */
+  messageCount?: number;
 }
 
 export interface SessionStore {

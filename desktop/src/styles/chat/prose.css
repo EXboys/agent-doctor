@@ -588,13 +588,15 @@ html[data-theme="dark"] .chat-computer-banner.is-armed {
 
 .chat-composer-box.is-model-open,
 .chat-composer-box.is-mention-open,
-.chat-composer-box.is-context-open {
+.chat-composer-box.is-context-open,
+.chat-composer-box:has(#chat-phrase-menu:not([hidden])) {
   overflow: visible;
 }
 
 .chat-composer.is-model-open,
 .chat-composer.is-mention-open,
-.chat-composer.is-context-open {
+.chat-composer.is-context-open,
+.chat-composer:has(#chat-phrase-menu:not([hidden])) {
   overflow: visible;
 }
 
@@ -852,5 +854,39 @@ html[data-theme="dark"] .chat-composer-box:focus-within {
   font-size: 0.8125rem;
   line-height: 1.45;
   box-shadow: none;
+}
+
+/* Optional reading size for long Chinese replies. Quotes, links, tables and code follow. */
+html[data-read="comfort"] .chat-bubble.assistant.chat-md,
+html[data-read="comfort"] .chat-md {
+  font-size: 0.9375rem;
+  line-height: 1.8;
+}
+
+html[data-read="comfort"] .chat-md p + p {
+  margin-top: 0.85em;
+}
+
+html[data-read="comfort"] .chat-md blockquote {
+  color: var(--text);
+  border-left-color: var(--accent);
+}
+
+html[data-read="comfort"] .chat-md a {
+  text-underline-offset: 3px;
+}
+
+html[data-read="comfort"] .chat-md table {
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+
+html[data-read="comfort"] .chat-md code {
+  font-size: 0.86em;
+}
+
+html[data-theme="dark"][data-read="comfort"] .chat-md blockquote,
+html[data-theme="dark"][data-read="comfort"] .chat-md h3 {
+  color: #d0d0d0;
 }
 

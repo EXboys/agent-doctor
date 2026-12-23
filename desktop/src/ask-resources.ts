@@ -13,6 +13,7 @@ import {
 } from "./skill-categories";
 import { paintSkillIcon } from "./skill-icon";
 import { skillDisplayDesc, skillDisplayName } from "./skill-title-zh";
+import { skillSourceLine } from "./skill-source";
 import {
   loadSkillCategoryOverrides,
   type SkillCategoryOverrides,
@@ -466,10 +467,12 @@ export function skillMatchesScopeTab(
   projectName: string | null,
   runtime: AskRuntime,
 ): boolean {
+  const sources = skill.sources ?? [];
   if (tab === "agent") {
     return skillMountedForRuntime(skill, runtime);
   }
   if (tab === "global") {
+    if (sources.length > 0) return sources.some((source) => source.kind === "global");
     return skill.agents.some(
       (agent) =>
         agent.mounted &&
@@ -482,6 +485,9 @@ export function skillMatchesScopeTab(
   if (tab === "project") {
     const name = projectName?.trim();
     if (!name) return false;
+    if (sources.length > 0) {
+      return sources.some((source) => source.kind === "project" && source.project === name);
+    }
     const tag = `ws:${name}`;
     return skill.agents.some((agent) => agent.mounted && agent.scope.includes(tag));
   }
@@ -517,6 +523,7 @@ export type LoadAskResourcesResult = {
 
 export class AskResourcesController {
   mountedSkills: SkillInventoryItem[] = [];
+  inventorySkills: SkillInventoryItem[] = [];
   enabledMcps: McpInventoryItem[] = [];
   selectedMentions: MentionRef[] = [];
   resourcesTab: ResourcesTab = "all";
@@ -645,7 +652,7 @@ export class AskResourcesController {
   ): void {
     const q = (targets.query ?? this.resourcesQuery).trim().toLowerCase();
     const scopedSkills = orderBySaved(
-      this.mountedSkills
+      (tab === "agent" ? this.mountedSkills : this.inventorySkills)
       .filter((skill) => skillMatchesScopeTab(skill, tab, projectName, runtime))
       .filter((skill) => {
         if (!q) return true;
@@ -777,7 +784,7 @@ export class AskResourcesController {
       group.forEach((skill) => {
       const card = skillCard(skill);
       const title = card.title;
-      const meta = skillUsageLine(skill);
+      const meta = [skillSourceLine(skill), skillUsageLine(skill)].filter(Boolean).join(" · ");
       const removing = targets.pendingDeleteId === skill.skill_id;
       const canSort =
         Boolean(targets.onReorderSkill) &&
@@ -905,7 +912,7 @@ export class AskResourcesController {
     for (const skill of skills) {
       const card = skillCard(skill);
       const title = card.title;
-      const meta = skillUsageLine(skill);
+      const meta = [skillSourceLine(skill), skillUsageLine(skill)].filter(Boolean).join(" · ");
       this.dom.skillsListEl.appendChild(
         this.buildResourceRow({
           kind: "skill",
@@ -1152,7 +1159,8 @@ export class AskResourcesController {
           opts.setDisplayedCwd(mcpReport.workspace_path);
         }
       }
-      this.mountedSkills = (skillsReport.skills ?? []).filter((skill) =>
+      this.inventorySkills = skillsReport.skills ?? [];
+      this.mountedSkills = this.inventorySkills.filter((skill) =>
         skillMountedForRuntime(skill, runtime),
       );
       this.enabledMcps = dedupeMcpsByName(

@@ -243,6 +243,10 @@ export function estimateTokens(text: string): number {
   return Math.max(1, Math.ceil(cjk / 1.5 + other / 4));
 }
 
+export function contextWindowKnown(model: string | null | undefined): boolean {
+  return Boolean((model ?? "").trim());
+}
+
 export function contextLimitForModel(model: string | null | undefined): number {
   const m = (model ?? "").toLowerCase();
   if (!m) return 128_000;
@@ -343,15 +347,53 @@ export function estimateSessionTokens(session: ChatSession, draft = ""): number 
   return Math.max(1, tokens);
 }
 
+export type ContextUsageSnapshot = {
+  pct: number;
+  estimated: boolean;
+  tokens: number;
+};
+
+export function measuredContextTokens(usage: {
+  input?: number;
+  cache_read?: number;
+  cache_write?: number;
+}): number {
+  return Math.max(0, (usage.input ?? 0) + (usage.cache_read ?? 0) + (usage.cache_write ?? 0));
+}
+
+export function contextUsageSnapshot(
+  session: ChatSession,
+  draft = "",
+  model: string | null | undefined,
+): ContextUsageSnapshot {
+  const last = session.lastContextUsage;
+  const measuredModel = (last?.model ?? "").trim();
+  const currentModel = (model ?? "").trim();
+  const sameModel = !measuredModel || !currentModel || measuredModel === currentModel;
+  const measured = last?.measured && sameModel ? last.tokens : 0;
+  const draftText = draft.trim();
+  let tokens = 0;
+  let estimated = true;
+  if (measured > 0 && contextWindowKnown(model)) {
+    tokens = measured;
+    estimated = false;
+    if (draftText) {
+      tokens += countTokensIn(draftText);
+      estimated = true;
+    }
+  } else {
+    tokens = estimateSessionTokens(session, draft);
+  }
+  if (tokens <= 0) return { pct: 0, estimated, tokens: 0 };
+  const limit = contextLimitForModel(model);
+  const pct = Math.min(100, Math.round((tokens / Math.max(limit, 1)) * 100));
+  return { pct: Math.max(1, pct), estimated, tokens };
+}
+
 export function contextUsagePercent(
   session: ChatSession,
   draft = "",
   model: string | null | undefined,
 ): number {
-  const used = estimateSessionTokens(session, draft);
-  if (used <= 0) return 0;
-  const limit = contextLimitForModel(model);
-  const pct = Math.min(100, Math.round((used / Math.max(limit, 1)) * 100));
-  // Keep a visible sliver once there is real chat content (short threads vs large windows).
-  return Math.max(1, pct);
+  return contextUsageSnapshot(session, draft, model).pct;
 }

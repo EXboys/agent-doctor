@@ -11,7 +11,14 @@ import type { UiCustomization } from "../src/ipc.ts";
 
 const official = officialSettingsShell();
 assert.equal(official.nav.appearance?.visible, true);
+assert.equal(official.nav.phrases?.visible, true);
+assert.equal(official.nav.archive?.visible, true);
 assert.equal(official.items.island?.visible, true);
+assert.equal(official.items.read_comfort?.visible, true);
+assert.equal(official.items.enter_send?.visible, true);
+assert.equal(official.items.phrases?.visible, true);
+assert.equal(official.items.import_chat?.visible, true);
+assert.equal(official.items.archived?.visible, true);
 assert.ok((official.items.phone_transcript?.order ?? 0) > 0);
 
 const sparse = resolveSettingsShell({
@@ -27,9 +34,11 @@ const allHidden = resolveSettingsShell({
   nav: {
     appearance: { visible: false, order: 10 },
     conversation: { visible: false, order: 20 },
+    phrases: { visible: false, order: 25 },
     control: { visible: false, order: 30 },
     phone: { visible: false, order: 40 },
     language: { visible: false, order: 50 },
+    archive: { visible: false, order: 55 },
     feedback: { visible: false, order: 60 },
     about: { visible: false, order: 70 },
   },

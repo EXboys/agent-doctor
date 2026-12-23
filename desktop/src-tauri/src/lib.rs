@@ -66,9 +66,9 @@ use quit::{confirm_app_quit_command, dismiss_quit_prompt_command, quit_prompt_pe
 use state::{ActivePromptRun, LivePromptRun, PromptSessionState};
 use windows::{
     close_ask_window_command, close_diagnose_window_command, close_resources_window_command,
-    focus_main_tab_command, open_ask_window_command, open_cluster_board_window_command,
-    open_diagnose_window_command, open_llama_board_window_command, open_resources_window_command,
-    resize_main_window_command,
+    companion_windows_state_command, focus_main_tab_command, hide_main_window_command,
+    open_ask_window_command, open_cluster_board_window_command, open_diagnose_window_command,
+    open_llama_board_window_command, open_resources_window_command, resize_main_window_command,
 };
 
 #[tauri::command]
@@ -1152,6 +1152,7 @@ pub fn run() {
             knowledge_pages_command,
             knowledge_save_order_command,
             knowledge_read_page_command,
+            knowledge_read_rules_command,
             knowledge_prepare_command,
             knowledge_import_command,
             skill_install_command,
@@ -1204,6 +1205,7 @@ pub fn run() {
             apply_profile_model_command,
             run_repair_preview_command,
             probe_runtime_live_command,
+            probe_current_service_command,
             run_repair_execute_command,
             deep_diagnose_chat_command,
             cancel_deep_diagnose_command,
@@ -1222,6 +1224,8 @@ pub fn run() {
             close_ask_window_command,
             open_resources_window_command,
             close_resources_window_command,
+            hide_main_window_command,
+            companion_windows_state_command,
             open_diagnose_window_command,
             close_diagnose_window_command,
             open_cluster_board_window_command,
@@ -1295,6 +1299,9 @@ pub fn run() {
             get_app_locale_command,
             set_app_locale_command,
             load_chat_store_command,
+            list_chat_store_command,
+            load_chat_session_command,
+            search_chat_store_command,
             list_import_sessions_command,
             import_session_command,
             save_chat_store_command,

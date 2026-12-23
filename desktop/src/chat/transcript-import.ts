@@ -82,11 +82,11 @@ export type ImportDeps = {
 
 let importBound = false;
 
-/** The account-bar icon that opens the source picker. Safe to call on every list render. */
+/** The settings row that opens the source picker. Safe to call on every list render. */
 export function transcriptImportEntry(deps: ImportDeps): void {
   const button = document.querySelector<HTMLButtonElement>("#chat-import-open");
   if (!button) return;
-  const label = t("chat.importEntry");
+  const label = t("chat.importHistory");
   button.title = label;
   button.setAttribute("aria-label", label);
   if (importBound) return;
