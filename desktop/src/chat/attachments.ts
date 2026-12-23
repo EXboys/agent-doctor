@@ -3,8 +3,10 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { withErrorDetail } from "../friendly-error";
 import { t } from "../i18n";
-import { savePastedImage } from "../ipc";
+import { savePastedImage, savePastedText } from "../ipc";
+import { isLongPaste } from "./long-paste";
 import { fileNameFromPath, isImagePath } from "./copy-ui";
+import { isPastedTextPath } from "./long-paste";
 import { uid } from "./store";
 import { MAX_ATTACHMENTS, type ChatAttachment } from "./types";
 
@@ -20,6 +22,7 @@ export type AttachmentsDeps = {
   onChanged?: () => void;
   /** A file chosen for a chat the user already left is stored on that chat's draft. */
   onDeferredAttachments?: (sessionId: string, items: ChatAttachment[]) => void;
+  onLongPasteUndo?: (text: string) => void;
 };
 
 export type AttachmentsApi = ReturnType<typeof createAttachmentsController>;
@@ -70,7 +73,20 @@ export function createAttachmentsController(deps: AttachmentsDeps) {
         renderPendingAttachments();
       });
 
-      chip.append(name, remove);
+      if (isPastedTextPath(item.path) && lastLongPaste?.path === item.path) {
+        const undo = document.createElement("button");
+        undo.type = "button";
+        undo.className = "chat-attach-undo";
+        undo.textContent = t("chat.longPasteUndo");
+        undo.addEventListener("click", () => {
+          const restored = lastLongPaste?.text ?? "";
+          undoLongPaste();
+          deps.onLongPasteUndo?.(restored);
+        });
+        chip.append(name, undo, remove);
+      } else {
+        chip.append(name, remove);
+      }
       deps.attachmentsEl.appendChild(chip);
     }
     deps.onChanged?.();
@@ -124,10 +140,45 @@ export function createAttachmentsController(deps: AttachmentsDeps) {
     }
   }
 
+  let lastLongPaste: { path: string; text: string } | null = null;
+
+  async function pasteLongText(event: ClipboardEvent): Promise<boolean> {
+    const text = event.clipboardData?.getData("text/plain") ?? "";
+    if (!isLongPaste(text)) return false;
+    event.preventDefault();
+    const sessionId = deps.getActiveSessionId?.() ?? "";
+    try {
+      const path = await savePastedText(text);
+      lastLongPaste = { path, text };
+      addAttachmentPaths([path], false, sessionId || undefined);
+      deps.setStatus(t("chat.longPasteSaved"), "ok");
+      return true;
+    } catch (error) {
+      deps.setStatus(withErrorDetail(t("chat.attachFailed"), error), "error");
+      return true;
+    }
+  }
+
+  function undoLongPaste(): boolean {
+    if (!lastLongPaste) return false;
+    const pending = deps.getPendingAttachments().filter((item) => item.path !== lastLongPaste?.path);
+    deps.setPendingAttachments(pending);
+    renderPendingAttachments();
+    return true;
+  }
+
+  function takeLongPasteText(): string {
+    const text = lastLongPaste?.text ?? "";
+    return text;
+  }
+
   async function pasteClipboardImages(event: ClipboardEvent): Promise<void> {
     const items = [...(event.clipboardData?.items ?? [])];
     const images = items.filter((item) => item.type.startsWith("image/"));
-    if (images.length === 0) return;
+    if (images.length === 0) {
+      await pasteLongText(event);
+      return;
+    }
     event.preventDefault();
     const sessionId = deps.getActiveSessionId?.() ?? "";
     const paths: string[] = [];
@@ -199,6 +250,8 @@ export function createAttachmentsController(deps: AttachmentsDeps) {
     renderPendingAttachments,
     addAttachmentPaths,
     pasteClipboardImages,
+    undoLongPaste,
+    takeLongPasteText,
     hasImageAttachment,
     pickAttachments,
     setComposerDropTarget,

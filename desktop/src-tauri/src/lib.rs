@@ -23,6 +23,7 @@ use tauri_plugin_opener::OpenerExt;
 #[cfg(target_os = "macos")]
 const _: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/info_plist.stamp"));
 
+mod ask_place;
 mod channel_link;
 mod commands;
 mod computer_esc_stop;
@@ -1298,6 +1299,13 @@ pub fn run() {
             import_session_command,
             save_chat_store_command,
             save_pasted_image_command,
+            save_pasted_text_command,
+            read_pasted_text_command,
+            resolve_chat_image_command,
+            reveal_chat_file_command,
+            open_chat_file_command,
+            copy_chat_file_command,
+            notify_chat_done_command,
             quit_prompt_pending_command,
             dismiss_quit_prompt_command,
             confirm_app_quit_command,

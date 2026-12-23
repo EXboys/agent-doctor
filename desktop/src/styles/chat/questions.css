@@ -372,11 +372,21 @@
 }
 
 .chat-status {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: calc(100% - 8px);
+  z-index: 3;
   margin: 0;
-  min-height: 2.2em;
+  min-height: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--main-bg) 92%, transparent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
   font-size: 0.72rem;
   color: var(--muted);
   white-space: pre-wrap;
+  pointer-events: none;
 }
 .chat-status:empty { display: none; }
 .chat-status.is-ok { color: var(--ok); }

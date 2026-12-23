@@ -22,6 +22,11 @@ function inlineMarkdown(text: string, opts: MarkdownOptions = {}): string {
   s = s.replace(/__([^_]+)__/g, "<strong>$1</strong>");
   s = s.replace(/\*([^*\n]+)\*/g, "<em>$1</em>");
   s = s.replace(/_([^_\n]+)_/g, "<em>$1</em>");
+  // Local pictures stay as placeholders until the path is checked.
+  s = s.replace(
+    /!\[([^\]]*)\]\(([^)\s]+)\)/g,
+    '<img class="chat-reply-image" data-chat-image="$2" alt="$1" width="240" height="160">',
+  );
   // links [text](url) — only http(s)
   s = s.replace(
     /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g,

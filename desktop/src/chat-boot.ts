@@ -1,5 +1,8 @@
 import { closeSearch } from "./chat/sidebar-search";
 import { showQuitPromptIfNeeded } from "./chat/quit-guard";
+import { installChatFileActions } from "./chat/file-actions";
+import { captureReadingAnchor, saveReadingAnchor } from "./chat/reading-position";
+import { fileLinkRoot } from "./chat/file-links";
 import { setFollowQueueInsertHandler } from "./chat/follow-queue";
 import {
   backgroundChoiceCount,
@@ -443,6 +446,9 @@ function bootChatTail(): void {
     void showQuitPromptIfNeeded();
   });
   void showQuitPromptIfNeeded();
+  if (typeof Notification !== "undefined" && Notification.permission === "default") {
+    void Notification.requestPermission();
+  }
   document.addEventListener("chat-settings-sync", () => {
     chatState.sessions?.paintArchivedSettings();
   });
@@ -466,8 +472,14 @@ function bootChatTail(): void {
   });
 
   window.addEventListener("beforeunload", () => {
+    const anchor = captureReadingAnchor(logEl);
+    if (anchor) saveReadingAnchor(chatState.store.activeId, anchor);
     flushStorePersist();
   });
+  installChatFileActions(
+    (text, tone) => setStatus(text, tone),
+    () => fileLinkRoot(),
+  );
   void setupFileDrop();
   void (async () => {
     await loadAskResources();

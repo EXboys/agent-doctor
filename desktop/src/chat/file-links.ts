@@ -115,6 +115,8 @@ function applyMatch(code: HTMLElement, query: string, match: WorkspaceMatch): vo
   if (!code.isConnected || code.classList.contains("chat-file-link")) return;
   code.classList.add("chat-file-link");
   code.dataset.isDir = match.isDir ? "1" : "";
+  code.dataset.filePath = match.relativePath;
+  code.dataset.fileExternal = match.external ? "1" : "";
   code.setAttribute("role", "link");
   code.tabIndex = 0;
   const open = (event: Event) => {

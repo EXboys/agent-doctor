@@ -51,7 +51,9 @@ export function planPictures(
   for (const item of pictures) {
     const text = item.text.trim();
     const canSend = support.seesImages && formats.has(extOf(item.path));
-    if (canSend && (!text || classifyPicture(text) === "picture")) {
+    if (canSend) {
+      // A model that can see this format gets the picture itself, including
+      // charts, marks, and wordy screenshots.
       turn.sendPaths.push(item.path);
       turn.sentNames.push(item.name);
       if (text) turn.readings.push({ name: item.name, text });

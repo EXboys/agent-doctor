@@ -40,7 +40,7 @@ check("wordy screenshots read as text, charts and short text as pictures", () =>
   eq(classifyPicture(""), "picture", "no words");
 });
 
-check("a model that sees pictures gets charts as pictures and logs as words", () => {
+check("a model that sees pictures gets the original, including wordy shots", () => {
   const turn = planPictures(
     [
       { path: "/a/kline.png", name: "kline.png", text: "" },
@@ -49,7 +49,7 @@ check("a model that sees pictures gets charts as pictures and logs as words", ()
     ],
     vision,
   );
-  eq(turn.sendPaths, ["/a/kline.png", "/a/axis.jpg"], "sent pictures");
+  eq(turn.sendPaths, ["/a/kline.png", "/a/log.png", "/a/axis.jpg"], "sent pictures");
   eq(turn.readings.map((r) => r.name), ["log.png", "axis.jpg"], "words carried");
   eq(turn.unseenNames, [], "nothing unseen");
 });

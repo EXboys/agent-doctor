@@ -1,7 +1,7 @@
 import { t } from "../i18n";
 
 const PICTURE =
-  "#chat-files-image img, .chat-bubble-attachment-image, .chat-files-rendered-doc img, .diagnose-deep-attach-image";
+  "#chat-files-image img, .chat-bubble-attachment-image, .chat-reply-image, .chat-files-rendered-doc img, .diagnose-deep-attach-image";
 
 /** Click a picture in the chat or file view to see it large, in the middle. */
 export function installImageLightbox(): void {

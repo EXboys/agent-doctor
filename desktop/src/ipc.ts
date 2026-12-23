@@ -1542,6 +1542,34 @@ export function savePastedImage(bytes: number[], mime: string): Promise<string> 
   return invoke("save_pasted_image_command", { bytes, mime });
 }
 
+export function savePastedText(text: string): Promise<string> {
+  return invoke("save_pasted_text_command", { text });
+}
+
+export function readPastedText(path: string): Promise<string> {
+  return invoke("read_pasted_text_command", { path });
+}
+
+export function resolveChatImage(args: { project: string; path: string }): Promise<string | null> {
+  return invoke("resolve_chat_image_command", args);
+}
+
+export function revealChatFile(args: { path: string }): Promise<void> {
+  return invoke("reveal_chat_file_command", args);
+}
+
+export function openChatFile(args: { path: string }): Promise<void> {
+  return invoke("open_chat_file_command", args);
+}
+
+export function copyChatFile(args: { path: string }): Promise<void> {
+  return invoke("copy_chat_file_command", args);
+}
+
+export function notifyChatDone(args: { title: string; body: string }): Promise<void> {
+  return invoke("notify_chat_done_command", args);
+}
+
 export function quitPromptPending(): Promise<boolean> {
   return invoke("quit_prompt_pending_command");
 }

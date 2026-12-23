@@ -270,7 +270,9 @@ fn show_secondary_window(
     let _ = window.unminimize();
     let _ = window.show();
     if !was_visible {
-        if another_secondary_is_visible(app, label) {
+        if label == ASK_WINDOW_LABEL && crate::ask_place::ask_place_restored() {
+            // The last rectangle is already on the window. Docking would overwrite it.
+        } else if another_secondary_is_visible(app, label) {
             place_secondary_cascaded(app, window);
         } else {
             dock(app);
@@ -695,6 +697,10 @@ fn create_ask_window(
     #[cfg(target_os = "macos")]
     apply_content_window_chrome(&window);
     attach_ask_window_close_behavior(&window);
+    crate::ask_place::attach_ask_place_save(&window);
+    if !crate::ask_place::restore_ask_place(&window) {
+        crate::ask_place::place_ask_half_screen(&window);
+    }
     Ok(window)
 }
 
@@ -823,10 +829,12 @@ pub(crate) fn present_ask_window(app: &AppHandle) {
     };
     let _ = window.set_skip_taskbar(false);
     let _ = window.unminimize();
-    let place = ask_still_at_create_size(&window);
+    let place = !crate::ask_place::ask_place_restored() && ask_still_at_create_size(&window);
     let _ = window.show();
-    if place {
-        place_ask_alone(&window);
+    if crate::ask_place::ask_place_restored() {
+        // Keep the rectangle restored at create. A later show must not dock it again.
+    } else if place {
+        crate::ask_place::place_ask_half_screen(&window);
     } else if let Ok((width, height)) = main_window_logical_size(&window) {
         // The page keeps the width it had while hidden and its right edge gets cut off.
         // A real size change makes it lay out again at the window width.
@@ -834,22 +842,6 @@ pub(crate) fn present_ask_window(app: &AppHandle) {
         let _ = window.set_size(LogicalSize::new(width, height));
     }
     let _ = window.set_focus();
-}
-
-fn place_ask_alone(window: &tauri::WebviewWindow) {
-    let Some((work_x, work_y, work_w, work_h, scale)) = monitor_work_area(window) else {
-        return;
-    };
-    let deco_w = window_decoration_width(window, scale);
-    let deco_h = window_decoration_height(window, scale);
-    let inner_h = docked_inner_height(work_h, deco_h, ASK_WINDOW_MIN_HEIGHT);
-    let max_outer = (work_w - MAIN_WINDOW_MARGIN * 2.0).max(360.0);
-    let outer_w = max_outer.min(ASK_WINDOW_WIDTH + deco_w);
-    let inner_w = (outer_w - deco_w).max(360.0);
-    let x = work_x + work_w - MAIN_WINDOW_MARGIN - (inner_w + deco_w);
-    let y = work_y + vertical_inset();
-    let _ = window.set_size(LogicalSize::new(inner_w, inner_h));
-    let _ = window.set_position(LogicalPosition::new(x.max(work_x + MAIN_WINDOW_MARGIN), y));
 }
 
 #[cfg(target_os = "macos")]

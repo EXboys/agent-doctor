@@ -1,4 +1,5 @@
 mod capture;
+mod chat_files;
 mod chat_store;
 mod cluster;
 mod computer_prefs;
@@ -23,6 +24,7 @@ mod workspace;
 mod workspace_files;
 
 pub use capture::*;
+pub use chat_files::*;
 pub use chat_store::*;
 pub(crate) use cluster::ensure_local_compute_allowed;
 pub use cluster::*;

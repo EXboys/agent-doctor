@@ -37,12 +37,14 @@ import {
   computerUseAccess,
   listPromptRuns,
   readImageTexts,
+  readPastedText,
   replayPromptAsks,
   startPromptSession,
   adDebug,
   type PromptSessionFinished,
 } from "../ipc";
 import { markTurnStarted, noteTurnUserAt } from "./activity";
+import { isPastedTextPath, pastedTextPromptBlock } from "./long-paste";
 import { beginChannelJob, endChannelJob } from "./channel-ask";
 import { effectiveTurnAutoApprove } from "./proactive/runner";
 import { publishPhoneChats } from "./phone-chats";
@@ -238,9 +240,16 @@ export function createSendController(deps: SendDeps) {
       /* treat as text-only */
     }
     const texts = items.map(() => "");
-    // Always read locally first: wordy shots go as text, charts go as pictures.
-    // The toggle still lets people skip reading (then every sendable shot is a picture).
-    if (deps.readImageTextEnabled()) {
+    const formats = new Set(support.formats.map((item) => item.toLowerCase()));
+    const needsWords = items.some((item) => {
+      const name = item.path.split(/[\\/]/).pop() ?? "";
+      const dot = name.lastIndexOf(".");
+      const ext = dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
+      return !(support.seesImages && formats.has(ext));
+    });
+    // A model that can see the picture gets the original. Words are read only
+    // when this model cannot see that format, and only if the person left that on.
+    if (needsWords && deps.readImageTextEnabled()) {
       deps.setStatus(t("chat.readingImages"), "muted");
       deps.pushActivity("think", t("chat.readingImages"));
       try {
@@ -612,7 +621,17 @@ export function createSendController(deps: SendDeps) {
       : undefined;
     if (pictures && foreground) notePictures(pictures, runtimeForTurn);
 
-    const promptWithKnowledge = await appendKnowledgeToPrompt(promptUserText, sessionWorkspace?.trim() || null);
+    let promptForTurn = promptUserText;
+    for (const item of attachments) {
+      if (!isPastedTextPath(item.path)) continue;
+      try {
+        const pasted = await readPastedText(item.path);
+        promptForTurn = `${promptForTurn}\n\n${pastedTextPromptBlock(item.name, pasted)}`;
+      } catch {
+        /* the file path still rides with the turn */
+      }
+    }
+    const promptWithKnowledge = await appendKnowledgeToPrompt(promptForTurn, sessionWorkspace?.trim() || null);
     const startRound = (turn: PictureTurn | undefined) =>
       startPromptSession({
         runtime: runtimeForTurn,
@@ -656,7 +675,21 @@ export function createSendController(deps: SendDeps) {
       }
       let report = await startRound(pictures);
       if (pictures?.sendPaths.length && rejectedPictures(report)) {
-        // The provider said no to pictures. Send the words once instead.
+        // The provider said no to pictures. Read the words now, then send once.
+        if (deps.readImageTextEnabled() && pictureInputs.inputs.every((item) => !item.text.trim())) {
+          try {
+            const readings = await readImageTexts({
+              paths: pictureInputs.inputs.map((item) => item.path),
+            });
+            (readings.readings ?? []).forEach((item, i) => {
+              if (i < pictureInputs.inputs.length && item.ok) {
+                pictureInputs.inputs[i]!.text = item.text ?? "";
+              }
+            });
+          } catch {
+            /* retry without words */
+          }
+        }
         pictures = planPictures(pictureInputs.inputs, { seesImages: false, formats: [] });
         deps.setStatus(t("chat.picturesRetryText"), "warn");
         deps.pushActivity("info", t("chat.picturesRetryText"));

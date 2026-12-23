@@ -33,6 +33,7 @@ import {
 } from "./session-sidebar";
 import { askDeleteChat } from "./confirm-dialog";
 import { loadCollapsedProjects, saveCollapsedProjects } from "./project-collapse";
+import { captureReadingAnchor, forgetReadingAnchor, saveReadingAnchor } from "./reading-position";
 import { formatTime } from "./copy-ui";
 import { leaveChatOverlayPages } from "./overlay-pages";
 import { syncSubagentNames } from "./resources-page";
@@ -965,6 +966,8 @@ export function createSessionsController(deps: SessionsDeps) {
     const session = deps.getStore().sessions.find((s) => s.id === id);
     if (!session) return;
     saveComposerDraft(deps.getStore().activeId);
+    const leavingAnchor = captureReadingAnchor(deps.logEl);
+    if (leavingAnchor) saveReadingAnchor(deps.getStore().activeId, leavingAnchor);
 
     const leavingRunning = isChatRunning(deps.getStore().activeId);
     const enteringRunning = isChatRunning(id);
@@ -1024,6 +1027,7 @@ export function createSessionsController(deps: SessionsDeps) {
     const deletingActive = deps.getStore().activeId === id;
     if (!deletingActive) saveComposerDraft(deps.getStore().activeId);
     noteSessionDropped(id);
+    forgetReadingAnchor(id);
     clearSessionDraft(id);
     deps.getUnseenCompletedSessionIds().delete(id);
     const remaining = deps.getStore().sessions.filter((s) => s.id !== id);

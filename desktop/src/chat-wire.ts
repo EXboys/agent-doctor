@@ -385,6 +385,11 @@ export function wireChatControllers(): void {
     onDeferredAttachments: (sessionId, items) => {
       appendSessionDraftAttachments(sessionId, items);
     },
+    onLongPasteUndo: (text) => {
+      promptEl.value = text;
+      autoResizePrompt();
+      promptEl.focus();
+    },
   });
 
   chatState.voiceInput = createVoiceInputController({

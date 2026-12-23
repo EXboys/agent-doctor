@@ -25,6 +25,8 @@ import {
 import { followChatLog, noteTurnUserAt, pinChatLog, renderToolHistoryGroup, withoutChatLogJump } from "./activity";
 import { markThinkingLive, renderThinkingBlock } from "./thinking";
 import { linkFileMentions } from "./file-links";
+import { paintChatImages } from "./chat-images";
+import { applyReadingAnchor, loadReadingAnchor } from "./reading-position";
 import { appendRunLogMessage, hasTurnToolStep, omitBareToolStarts, storeToolStep } from "./tool-records";
 import { buildStageFlowNodes, wrapProcessRows } from "./work-trail";
 import { scheduleQuestionRail, syncQuestionRail } from "./question-rail";
@@ -175,6 +177,22 @@ export function createBubblesController(deps: BubblesDeps) {
   let streamBoxBubble: HTMLElement | null = null;
   let historyToken = 0;
   let historyFrame = 0;
+  let pendingRestore: { sessionId: string; anchor: ReturnType<typeof loadReadingAnchor> } | null = null;
+
+  function holdChatImages(root: HTMLElement): void {
+    for (const img of root.querySelectorAll<HTMLImageElement>("img")) {
+      if (img.dataset.holdBound === "1") continue;
+      img.dataset.holdBound = "1";
+      if (!img.getAttribute("width")) img.setAttribute("width", "240");
+      if (!img.getAttribute("height")) img.setAttribute("height", "160");
+      img.addEventListener("load", () => {
+        if (deps.logEl.dataset.pin !== "0") return;
+        const saved = loadReadingAnchor(deps.activeSession().id);
+        if (saved) applyReadingAnchor(deps.logEl, saved);
+      });
+    }
+  }
+
   let historyJob: {
     token: number;
     messages: ChatMessage[];
@@ -859,6 +877,8 @@ export function createBubblesController(deps: BubblesDeps) {
     if (truncated) appendFullReplyToggle(bubble, source, opts);
     enhanceCodeBlocks(bubble, { defer: opts?.deferHighlight });
     linkFileMentions(bubble);
+    void paintChatImages(bubble);
+    holdChatImages(bubble);
     if (!opts?.skipCopySync) syncAssistantCopyButton(bubble);
   }
   function appendBubble(
@@ -1005,6 +1025,12 @@ export function createBubblesController(deps: BubblesDeps) {
     const bucket = document.createElement("div");
     renderMessageRange(job.messages, start, end, bucket, job.covered, job.sessionRuntime);
     prependKeepingScroll(Array.from(bucket.children) as HTMLElement[]);
+    linkFileMentions(deps.logEl);
+    void paintChatImages(deps.logEl);
+    holdChatImages(deps.logEl);
+    if (pendingRestore?.anchor && pendingRestore.sessionId === deps.activeSession().id) {
+      if (applyReadingAnchor(deps.logEl, pendingRestore.anchor)) pendingRestore = null;
+    }
     job.cursor = start;
     return start > 0;
   }
@@ -1403,7 +1429,17 @@ export function createBubblesController(deps: BubblesDeps) {
       syncReplyChangeCard();
       syncTurnCopyButtons();
       syncVisiblePlan();
-      pinChatLog(deps.logEl);
+      linkFileMentions(deps.logEl);
+      void paintChatImages(deps.logEl);
+      holdChatImages(deps.logEl);
+      const sessionId = session.id;
+      const saved = loadReadingAnchor(sessionId);
+      pendingRestore = saved && !saved.pin ? { sessionId, anchor: saved } : null;
+      if (!(saved && applyReadingAnchor(deps.logEl, saved))) {
+        pinChatLog(deps.logEl);
+      } else {
+        pendingRestore = null;
+      }
       // The transcript is on screen at this point. The rail, the context
       // meter and the channel cursor walk the whole session - under memory
       // pressure those walks cost seconds, so they run after the first

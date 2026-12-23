@@ -15,6 +15,7 @@ import {
   turnNoticeShown,
 } from "./turn-errors";
 import { rememberFailurePrompt } from "./failure-retry";
+import { maybeNotifyChatDone } from "./done-notice";
 import type { PromptSessionEvent, SessionStore, ToolStep } from "./types";
 
 export type StreamDeps = {
@@ -356,6 +357,7 @@ export function createStreamController(deps: StreamDeps) {
             deps.setStatus(t("chat.doneElsewhere"), "ok");
           }
           deps.onTurnCompleted(finalAssistantText, payload.status, completedSessionId);
+          void maybeNotifyChatDone(completedSessionId, payload.session_id || completedSessionId, viewing);
           deps.renderSessionList();
           if (viewing) deps.showReplyChanges();
           break;

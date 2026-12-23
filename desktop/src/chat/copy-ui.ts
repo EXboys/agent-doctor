@@ -290,6 +290,8 @@ export function renderAttachmentStrip(attachments: ChatAttachment[] | undefined)
       img.src = convertFileSrc(item.path);
       img.alt = item.name;
       img.title = t("chat.imageZoom");
+      img.width = 240;
+      img.height = 160;
       strip.appendChild(img);
     } else {
       const chip = document.createElement("span");
