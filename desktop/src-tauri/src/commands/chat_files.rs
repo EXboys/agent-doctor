@@ -1,7 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use agent_doctor_core::exec::command_for_path;
 use tauri::{AppHandle, Manager};
+
+fn host_command(program: &str) -> Command {
+    command_for_path(Path::new(program))
+}
 
 const RASTER_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
 const BLOCKED_OPEN_EXTS: &[&str] = &[
@@ -91,7 +96,7 @@ pub fn reveal_chat_file_command(path: String) -> Result<(), String> {
     let found = canonical_existing(&path)?;
     #[cfg(target_os = "macos")]
     {
-        let status = Command::new("open")
+        let status = host_command("open")
             .args(["-R", &found.to_string_lossy()])
             .status()
             .map_err(|err| err.to_string())?;
@@ -103,7 +108,7 @@ pub fn reveal_chat_file_command(path: String) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let status = Command::new("explorer")
+        let status = host_command("explorer")
             .arg(format!("/select,{}", found.display()))
             .status()
             .map_err(|err| err.to_string())?;
@@ -116,7 +121,7 @@ pub fn reveal_chat_file_command(path: String) -> Result<(), String> {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let folder = found.parent().unwrap_or(found.as_path());
-        let status = Command::new("xdg-open")
+        let status = host_command("xdg-open")
             .arg(folder)
             .status()
             .map_err(|err| err.to_string())?;
@@ -152,7 +157,7 @@ pub fn copy_chat_file_command(path: String) -> Result<(), String> {
             "set the clipboard to (POSIX file \"{}\")",
             shown.replace('\\', "\\\\").replace('"', "\\\"")
         );
-        let status = Command::new("osascript")
+        let status = host_command("osascript")
             .args(["-e", &script])
             .status()
             .map_err(|err| err.to_string())?;
@@ -162,7 +167,7 @@ pub fn copy_chat_file_command(path: String) -> Result<(), String> {
     }
     #[cfg(target_os = "windows")]
     {
-        let status = Command::new("powershell")
+        let status = host_command("powershell")
             .args(["-NoProfile", "-Command", "Set-Clipboard", "-Path", &shown])
             .status()
             .map_err(|err| err.to_string())?;
@@ -173,7 +178,7 @@ pub fn copy_chat_file_command(path: String) -> Result<(), String> {
     // Path text is the fallback when the file itself cannot ride the clipboard.
     #[cfg(target_os = "macos")]
     {
-        let mut child = Command::new("pbcopy")
+        let mut child = host_command("pbcopy")
             .stdin(std::process::Stdio::piped())
             .spawn()
             .map_err(|err| err.to_string())?;
@@ -205,7 +210,7 @@ pub fn notify_chat_done_command(title: String, body: String) -> Result<(), Strin
             body.replace('\\', "\\\\").replace('"', "\\\""),
             title.replace('\\', "\\\\").replace('"', "\\\"")
         );
-        let _ = Command::new("osascript").args(["-e", &script]).status();
+        let _ = host_command("osascript").args(["-e", &script]).status();
         Ok(())
     }
     #[cfg(target_os = "windows")]
@@ -220,14 +225,14 @@ pub fn notify_chat_done_command(title: String, body: String) -> Result<(), Strin
             title.replace('\'', "''"),
             body.replace('\'', "''")
         );
-        let _ = Command::new("powershell")
+        let _ = host_command("powershell")
             .args(["-NoProfile", "-Command", &script])
             .status();
         Ok(())
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        let _ = Command::new("notify-send").args([title, body]).status();
+        let _ = host_command("notify-send").args([title, body]).status();
         Ok(())
     }
 }
