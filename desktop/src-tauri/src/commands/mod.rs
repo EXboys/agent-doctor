@@ -8,6 +8,7 @@ mod knowledge_sync;
 mod locale;
 mod mcp;
 mod ocr;
+mod paste;
 mod remote;
 mod repair;
 mod schedules;
@@ -34,6 +35,7 @@ pub use mcp::*;
 #[cfg(target_os = "macos")]
 pub(crate) use mcp::{prompt_accessibility, reveal_accessibility_settings};
 pub use ocr::*;
+pub use paste::*;
 pub use remote::*;
 pub use repair::*;
 pub use schedules::*;

@@ -24,6 +24,7 @@ type Library = {
 
 type Deps = {
   projects: () => string[];
+  projectLabel: (name: string) => string;
   currentProject: () => string | null;
   currentAgent: () => string;
   projectPath: (projectName: string) => string | null;
@@ -138,6 +139,7 @@ const agentKindTabsEl = () => document.querySelector<HTMLElement>(".chat-knowled
 
 let deps: Deps = {
   projects: () => [],
+  projectLabel: (name) => name,
   currentProject: () => null,
   currentAgent: () => "codex",
   projectPath: () => null,
@@ -204,7 +206,7 @@ function paintPicks(): void {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "chat-knowledge-pick";
-    button.textContent = tab === "agent" ? agentLabel(id) : id;
+    button.textContent = tab === "agent" ? agentLabel(id) : deps.projectLabel(id);
     const on = id === (tab === "project" ? projectPick : agentPick);
     button.setAttribute("aria-pressed", on ? "true" : "false");
     button.addEventListener("click", () => {
@@ -337,7 +339,7 @@ function paintContent(): void {
     tab === "global"
       ? t("chat.knowledgeScopeGlobal")
       : tab === "project"
-        ? tNamed("chat.knowledgeScopeProject", projectPick)
+        ? tNamed("chat.knowledgeScopeProject", deps.projectLabel(projectPick))
         : tNamed("chat.knowledgeScopeAgent", agentLabel(agentPick));
   if (tab === "agent") {
     watchKnowledgeSync(undefined);

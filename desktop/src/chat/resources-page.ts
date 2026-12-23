@@ -34,6 +34,7 @@ const AGENTS = ["codex", "claude-code", "hermes", "openclaw", "pi", "deepseek-ha
 
 type Deps = {
   projects: () => string[];
+  projectLabel: (name: string) => string;
   currentProject: () => string | null;
   currentAgent: () => string;
   askResources: AskResourcesController;
@@ -49,6 +50,7 @@ const openEl = () => document.querySelector<HTMLButtonElement>("#chat-resources-
 
 let deps: Deps = {
   projects: () => [],
+  projectLabel: (name) => name,
   currentProject: () => null,
   currentAgent: () => "codex",
   askResources: null as unknown as AskResourcesController,
@@ -100,7 +102,7 @@ function paintPicks(): void {
   host.hidden = false;
   for (const item of items) {
     const id = item;
-    const label = tab === "agent" ? agentLabel(id) : id;
+    const label = tab === "agent" ? agentLabel(id) : deps.projectLabel(id);
     const button = document.createElement("button");
     button.type = "button";
     button.className = "chat-knowledge-pick";
@@ -145,7 +147,7 @@ function paintContent(): void {
   if (!AGENTS.includes(agentPick as (typeof AGENTS)[number])) agentPick = deps.currentAgent();
   if (!AGENTS.includes(agentPick as (typeof AGENTS)[number])) agentPick = AGENTS[0];
 
-  const name = tab === "agent" ? agentLabel(agentPick) : tab === "project" ? projectPick : "";
+  const name = tab === "agent" ? agentLabel(agentPick) : tab === "project" ? deps.projectLabel(projectPick) : "";
   scope.textContent =
     tab === "global"
       ? t("chat.resourcesScopeGlobal")

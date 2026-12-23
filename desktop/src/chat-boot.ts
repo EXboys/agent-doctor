@@ -1,4 +1,5 @@
 import { closeSearch } from "./chat/sidebar-search";
+import { showQuitPromptIfNeeded } from "./chat/quit-guard";
 import { setFollowQueueInsertHandler } from "./chat/follow-queue";
 import {
   backgroundChoiceCount,
@@ -273,6 +274,7 @@ export function bootChat(): void {
   bindTuneMenu();
   bindKnowledge({
     projects: () => (chatState.workspaceDoc ? orderedProjectNames(chatState.workspaceDoc) : []),
+    projectLabel: (name) => projectDisplayLabel(name, chatState.workspaceDoc),
     currentProject: () => sessionWorkspaceName(activeSession(), chatState.workspaceDoc),
     currentAgent: () => selectedRuntime(),
     projectPath: (name) => chatState.workspaceDoc?.workspaces[name]?.path?.trim() || null,
@@ -353,6 +355,7 @@ export function bootChat(): void {
   });
   bindResourcesPage({
     projects: () => (chatState.workspaceDoc ? orderedProjectNames(chatState.workspaceDoc) : []),
+    projectLabel: (name) => projectDisplayLabel(name, chatState.workspaceDoc),
     currentProject: () => sessionWorkspaceName(activeSession(), chatState.workspaceDoc),
     currentAgent: () => selectedRuntime(),
     askResources,
@@ -435,6 +438,13 @@ function bootChatTail(): void {
   // to abort the function, and the chat then never heard a tile click.
   void listen(ASK_RUNTIME_QUERY_EVENT, () => {
     publishActiveRuntime();
+  });
+  void listen("ad-quit-while-running", () => {
+    void showQuitPromptIfNeeded();
+  });
+  void showQuitPromptIfNeeded();
+  document.addEventListener("chat-settings-sync", () => {
+    chatState.sessions?.paintArchivedSettings();
   });
   void listen<{ runtime?: string }>(ASK_SELECT_RUNTIME_EVENT, (event) => {
     const runtime = event.payload?.runtime;
@@ -547,6 +557,9 @@ function bootChatTail(): void {
       return;
     }
     mentionMenu.openSkillPicker();
+  });
+  promptEl.addEventListener("paste", (event) => {
+    void chatState.attachments?.pasteClipboardImages(event);
   });
   promptEl.addEventListener("input", () => {
     autoResizePrompt();

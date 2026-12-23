@@ -6,12 +6,13 @@ import {
   isResourcesMainPageOpen,
   isSchedulePageOpen,
 } from "./overlay-pages";
+import { releaseChatFollow } from "./activity";
 import { projectDisplayLabel, sessionWorkspaceName } from "./session-workspace";
 import type { ChatSession } from "./types";
 
 type Scope = "all" | "projects" | "chats";
 type Row =
-  | { kind: "chat"; id: string; title: string; meta: string }
+  | { kind: "chat"; id: string; title: string; meta: string; messageId?: string }
   | { kind: "project"; name: string; title: string; meta: string }
   | { kind: "place"; id: "knowledge" | "schedule" | "skills" | "project"; title: string; meta: string };
 
@@ -50,6 +51,48 @@ function chats(): ChatSession[] {
   return [...chatState.store.sessions].sort((left, right) => right.updatedAt - left.updatedAt);
 }
 
+function bodyHit(session: ChatSession, query: string): { messageId: string; snippet: string } | null {
+  for (const message of session.messages) {
+    if (message.role !== "user" && message.role !== "assistant") continue;
+    const text = message.content.replace(/\s+/g, " ").trim();
+    const at = text.toLowerCase().indexOf(query);
+    if (at < 0) continue;
+    const start = Math.max(0, at - 12);
+    const snippet = `${start > 0 ? "…" : ""}${text.slice(start, start + 42)}${start + 42 < text.length ? "…" : ""}`;
+    return { messageId: message.id, snippet };
+  }
+  return null;
+}
+
+function jumpToMessage(messageId: string): void {
+  const log = document.querySelector<HTMLElement>("#chat-log");
+  if (!log) return;
+  const land = (): boolean => {
+    const bubble = log.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
+    if (!bubble) return false;
+    bubble.style.setProperty("content-visibility", "visible");
+    releaseChatFollow(log);
+    bubble.scrollIntoView({ block: "center" });
+    bubble.classList.add("is-search-hit");
+    window.setTimeout(() => {
+      bubble.classList.remove("is-search-hit");
+      bubble.style.removeProperty("content-visibility");
+    }, 1800);
+    return true;
+  };
+  if (land()) return;
+  log.dispatchEvent(
+    new CustomEvent("chat-seek-history", {
+      detail: {
+        id: messageId,
+        onMounted: () => {
+          land();
+        },
+      },
+    }),
+  );
+}
+
 function buildRows(): Row[] {
   const query = queryText();
   const doc = chatState.workspaceDoc;
@@ -58,7 +101,7 @@ function buildRows(): Row[] {
   const wantChats = scope === "all" || scope === "chats";
 
   if (!query && scope === "all") {
-    for (const session of chats().slice(0, RECENT_LIMIT)) {
+    for (const session of chats().filter((item) => !item.archivedAt).slice(0, RECENT_LIMIT)) {
       next.push({
         kind: "chat",
         id: session.id,
@@ -91,14 +134,17 @@ function buildRows(): Row[] {
 
   if (wantChats) {
     for (const session of chats()) {
+      if (!query && session.archivedAt) continue;
       const title = session.title.trim() || t("chat.searchChats");
-      if (query && !includes(title, query)) continue;
+      const hit = query ? bodyHit(session, query) : null;
+      if (query && !includes(title, query) && !hit) continue;
       if (!query && next.filter((row) => row.kind === "chat").length >= RECENT_LIMIT) break;
       next.push({
         kind: "chat",
         id: session.id,
         title,
-        meta: formatTime(session.updatedAt),
+        meta: hit?.snippet || (session.archivedAt ? t("chat.archivedTitle") : formatTime(session.updatedAt)),
+        messageId: hit?.messageId,
       });
     }
   }
@@ -222,6 +268,7 @@ function activate(row: Row): void {
   closeSearch();
   if (row.kind === "chat") {
     chatState.sessions.switchSession(row.id);
+    if (row.messageId) jumpToMessage(row.messageId);
     return;
   }
   if (row.kind === "project") {

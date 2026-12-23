@@ -36,6 +36,7 @@ mod link_session;
 #[cfg(target_os = "macos")]
 mod macos_activation;
 mod prompt_log;
+mod quit;
 mod speech;
 mod state;
 mod teamups_login;
@@ -60,6 +61,7 @@ use link_remote::{
     LinkedPromptIndex,
 };
 use link_session::LinkSessionState;
+use quit::{confirm_app_quit_command, dismiss_quit_prompt_command, quit_prompt_pending_command};
 use state::{ActivePromptRun, LivePromptRun, PromptSessionState};
 use windows::{
     close_ask_window_command, close_diagnose_window_command, close_resources_window_command,
@@ -1295,6 +1297,10 @@ pub fn run() {
             list_import_sessions_command,
             import_session_command,
             save_chat_store_command,
+            save_pasted_image_command,
+            quit_prompt_pending_command,
+            dismiss_quit_prompt_command,
+            confirm_app_quit_command,
             channel_link::teamups_channel_connected_command,
             channel_link::teamups_channel_pref_command,
             channel_link::teamups_channel_set_enabled_command,
@@ -1311,6 +1317,18 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+                if !crate::quit::quit_confirmed()
+                    && app
+                        .try_state::<PromptSessionState>()
+                        .map(|state| state.any_running())
+                        .unwrap_or(false)
+                {
+                    api.prevent_exit();
+                    crate::quit::request_app_quit(app);
+                    return;
+                }
+            }
             if let tauri::RunEvent::Exit = event {
                 if let Some(sessions) = app.try_state::<PromptSessionState>() {
                     sessions.shutdown(std::time::Duration::from_millis(600));

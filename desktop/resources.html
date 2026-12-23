@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Agent Doctor — Resources</title>
+    <title>Agent Doctor — 技能 / 工具</title>
     <script>
       var ua = navigator.userAgent;
       document.documentElement.dataset.os = /\bWindows\b/.test(ua) ? "windows" : /Mac/i.test(ua) ? "macos" : "other";
@@ -15,7 +15,7 @@
   <body class="resources-page">
     <div class="resources-shell">
       <aside class="resources-rail" data-tauri-drag-region="deep">
-        <nav class="resources-section-tabs" id="resources-section-tabs" role="tablist" aria-label="Resources">
+        <nav class="resources-section-tabs" id="resources-section-tabs" role="tablist" data-i18n-aria="resources.sectionAria" aria-label="资源分类">
           <button type="button" class="resources-section-tab" data-section="agents" role="tab" aria-selected="false">
             <svg class="resources-section-tab-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <circle cx="12" cy="8" r="3.2" stroke="currentColor" stroke-width="1.8"/>
@@ -84,7 +84,8 @@
               class="resources-skills-nav filters filters-scroll"
               id="resources-skill-filters"
               role="group"
-              aria-label="Skill filters"
+              data-i18n-aria="resources.skillFilters"
+              aria-label="技能筛选"
             ></div>
             <div class="resources-agent-bar" id="resources-agent-bar" hidden>
               <div class="resources-agent-nav">
@@ -92,13 +93,14 @@
                   class="resources-agent-chips filters-scroll"
                   id="resources-agent-filters"
                   role="group"
-                  aria-label="Agent filters"
+                  data-i18n-aria="resources.agentFilters"
+                  aria-label="助手筛选"
                 ></div>
               </div>
               <p class="resources-agent-hint" id="resources-agent-hint" hidden></p>
             </div>
           </div>
-          <div class="resources-agents-tabs filters filters-scroll" id="resources-agents-tabs" role="tablist" aria-label="Agent categories" hidden></div>
+          <div class="resources-agents-tabs filters filters-scroll" id="resources-agents-tabs" role="tablist" data-i18n-aria="resources.agentCategories" aria-label="助手分类" hidden></div>
         </div>
         <main class="resources-body">
         <section class="resources-panel" id="panel-agents" data-section-panel="agents" hidden>

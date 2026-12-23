@@ -3,6 +3,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { withErrorDetail } from "../friendly-error";
 import { t } from "../i18n";
+import { savePastedImage } from "../ipc";
 import { fileNameFromPath, isImagePath } from "./copy-ui";
 import { uid } from "./store";
 import { MAX_ATTACHMENTS, type ChatAttachment } from "./types";
@@ -123,6 +124,27 @@ export function createAttachmentsController(deps: AttachmentsDeps) {
     }
   }
 
+  async function pasteClipboardImages(event: ClipboardEvent): Promise<void> {
+    const items = [...(event.clipboardData?.items ?? [])];
+    const images = items.filter((item) => item.type.startsWith("image/"));
+    if (images.length === 0) return;
+    event.preventDefault();
+    const sessionId = deps.getActiveSessionId?.() ?? "";
+    const paths: string[] = [];
+    for (const item of images) {
+      const file = item.getAsFile();
+      if (!file) continue;
+      try {
+        const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
+        paths.push(await savePastedImage(bytes, file.type || "image/png"));
+      } catch (error) {
+        deps.setStatus(withErrorDetail(t("chat.attachFailed"), error), "error");
+        return;
+      }
+    }
+    addAttachmentPaths(paths, false, sessionId || undefined);
+  }
+
   async function pickAttachments(): Promise<void> {
     if (deps.isComposerLocked()) return;
     const sessionId = deps.getActiveSessionId?.() ?? "";
@@ -176,6 +198,7 @@ export function createAttachmentsController(deps: AttachmentsDeps) {
   return {
     renderPendingAttachments,
     addAttachmentPaths,
+    pasteClipboardImages,
     hasImageAttachment,
     pickAttachments,
     setComposerDropTarget,

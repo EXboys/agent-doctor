@@ -29,9 +29,14 @@ export function applyI18n(): void {
     const key = el.dataset.i18nTitle as MessageKey | undefined;
     if (key) el.title = t(key);
   });
+  document.querySelectorAll<HTMLElement>("[data-i18n-aria]").forEach((el) => {
+    const key = el.dataset.i18nAria as MessageKey | undefined;
+    if (key) el.setAttribute("aria-label", t(key));
+  });
   searchEl.placeholder = t("resources.searchGlobal");
   mcpDiagnoseWireEl.title = t("mcp.diagnoseWireHint");
   document.documentElement.lang = getLocale() === "zh" ? "zh-CN" : "en";
+  document.title = `Agent Doctor — ${t("resources.windowTitle")}`;
   skillScopeEl.setAttribute("aria-label", t("resources.skillScopeAria"));
   syncSkillScopeChrome();
 }

@@ -1031,11 +1031,7 @@ export function createBubblesController(deps: BubblesDeps) {
   }
 
   function bubbleMounted(id: string): boolean {
-    return (
-      deps.logEl.querySelector(
-        `.chat-bubble.user[data-message-id="${CSS.escape(id)}"]`,
-      ) !== null
-    );
+    return deps.logEl.querySelector(`[data-message-id="${CSS.escape(id)}"]`) !== null;
   }
 
   function seekEarlier(id: string, onMounted?: (found: boolean) => void): void {

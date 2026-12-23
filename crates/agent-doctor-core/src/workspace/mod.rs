@@ -13,6 +13,7 @@ use self::backends::{
 };
 use self::path::{
     cwd, default_workspace_name, paths_equal, resolve_project_path, sanitize_workspace_name,
+    workspace_title_from_folder,
 };
 use crate::runtime::{bind_workspace_runtimes, WorkspaceBindInput};
 
@@ -320,9 +321,10 @@ pub fn init_workspace(
         openclaw_workspace: &openclaw_workspace,
     })?;
 
+    let folder_title = workspace_title_from_folder(&project_path);
     let snapshot = save_workspace_snapshot(
         &WorkspaceEntry {
-            title: String::new(),
+            title: folder_title.clone(),
             path: project_path.clone(),
             hermes_profile: hermes_profile.clone(),
             codex_home: codex_home.clone(),
@@ -335,7 +337,7 @@ pub fn init_workspace(
     doc.workspaces.insert(
         workspace_name.clone(),
         WorkspaceEntry {
-            title: String::new(),
+            title: folder_title,
             path: project_path.clone(),
             hermes_profile,
             codex_home,

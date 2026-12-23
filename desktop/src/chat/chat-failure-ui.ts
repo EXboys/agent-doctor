@@ -24,6 +24,7 @@ export type FailureRetryResult = "sent" | "queued" | "busy" | "missing" | "block
 export type ChatFailureHandlers = {
   setStatus: (text: string, tone?: "ok" | "warn" | "error" | "muted") => void;
   selectedRuntime: () => string;
+  currentCwd?: () => string | null;
   focusPrompt?: () => void;
   /** Resend the prompt that failed this turn (mid-conversation self-heal). */
   retryLastAsk?: () => Promise<FailureRetryResult>;
@@ -351,14 +352,20 @@ async function runChatFailureAction(
   try {
     const runtime = handlers.selectedRuntime();
     const dual = installsDesktopAndCli(runtime);
-    await openSession({
+    const report = await openSession({
       runtime,
-      cwd: null,
+      cwd: handlers.currentCwd?.() ?? null,
       prompt: null,
       terminal: dual ? null : true,
       app: dual ? true : null,
     });
-    writeActionResult(actions, t("chat.terminalOpened"), "ok");
+    writeActionResult(
+      actions,
+      report.method === "app" && !report.cwd.trim()
+        ? t("chat.terminalOpenedPickProject")
+        : t("chat.terminalOpened"),
+      "ok",
+    );
   } catch {
     writeActionResult(actions, t("chat.terminalFailed"), "warn");
   }

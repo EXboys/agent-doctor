@@ -66,6 +66,18 @@ pub fn default_workspace_name(project_path: &Path) -> String {
         .unwrap_or_else(|| "project".to_string())
 }
 
+/// Folder name shown in the window. Chinese stays. Longer than 40 characters is cut.
+pub fn workspace_title_from_folder(project_path: &Path) -> String {
+    let raw = project_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    raw.chars().take(40).collect()
+}
+
 pub fn paths_equal(a: &Path, b: &Path) -> bool {
     a.canonicalize()
         .ok()
@@ -102,6 +114,18 @@ mod tests {
     fn sanitize_workspace_name_strips_invalid_chars() {
         assert_eq!(sanitize_workspace_name("My App!"), "my-app");
         assert_eq!(sanitize_workspace_name("---foo---"), "foo");
+        assert_eq!(sanitize_workspace_name("客户方案"), "project");
+    }
+
+    #[test]
+    fn folder_title_keeps_chinese_and_cuts_long_names() {
+        assert_eq!(
+            workspace_title_from_folder(Path::new("/tmp/客户方案")),
+            "客户方案"
+        );
+        let long = "项".repeat(45);
+        let title = workspace_title_from_folder(Path::new(&format!("/tmp/{long}")));
+        assert_eq!(title.chars().count(), 40);
     }
 
     #[test]

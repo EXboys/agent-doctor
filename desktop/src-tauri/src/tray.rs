@@ -351,7 +351,7 @@ pub(crate) fn setup_tray(app: &tauri::App) {
                 }
             }
             "quit" => {
-                app.exit(0);
+                crate::quit::request_app_quit(app);
             }
             id if id.starts_with("workspace:") => {
                 if let Some(name) = id.strip_prefix("workspace:") {

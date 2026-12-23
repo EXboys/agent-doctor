@@ -101,7 +101,8 @@ pub fn open_interactive_session(options: &OpenSessionOptions) -> Result<OpenSess
         });
     }
     if options.prefer_app {
-        return open_runtime_desktop_app(&runtime);
+        let cwd = resolve_session_cwd(options.cwd.as_deref(), None);
+        return open_runtime_desktop_app(&runtime, Some(cwd.as_path()));
     }
     let cwd = resolve_session_cwd(options.cwd.as_deref(), None);
     if !cwd.exists() {

@@ -21,8 +21,8 @@ use super::plan::{tool_carries_plan, PlanBoard};
 use super::resume::resolve_runtime_thread_id;
 use super::tool_step::{tool_result_text, tool_step, tool_step_result};
 use super::util::{
-    combine_output, format_tool_status, is_runtime_log_line, stderr_event, summarize,
-    tool_activity_detail, tool_chip, turn_error, ToolWatch,
+    combine_output, format_tool_status, is_runtime_log_line, stderr_event, strip_log_ansi,
+    summarize, tool_activity_detail, tool_chip, turn_error, ToolWatch,
 };
 use super::{
     next_session_id, PromptSessionCancel, PromptSessionEvent, PromptSessionOptions,
@@ -37,6 +37,7 @@ use agent_doctor_core::setup::MODEL_ENV;
 
 const ZCODE_MISSING: &str = "桌面里的 ZCode 留在那边。这里要用它的命令行，这台电脑还没装。";
 const ZCODE_NOT_READY: &str = "ZCode 的命令行这次没能开始。";
+const ZCODE_TURN_FAILED: &str = "这一轮没有完成。详情在下面的运行记录里。";
 
 pub struct ZcodeAskBackend;
 
@@ -143,7 +144,14 @@ fn run_zcode(
                 } else if raw.trim().is_empty() {
                     (ZCODE_NOT_READY.to_string(), true)
                 } else {
-                    (raw, false)
+                    let detail = redact_runtime_log(&raw);
+                    if !detail.trim().is_empty() {
+                        emit(PromptSessionEvent::StderrLine {
+                            session_id: session_id.clone(),
+                            line: detail,
+                        });
+                    }
+                    (ZCODE_TURN_FAILED.to_string(), true)
                 };
                 Some((message, plain))
             } else {
@@ -201,7 +209,18 @@ fn run_zcode(
             let _ = child.kill();
             let _ = child.wait();
             let summary = format!("{err:#}");
-            emit(turn_error(&session_id, &summary));
+            let detail = redact_runtime_log(&summary);
+            if !detail.trim().is_empty() {
+                emit(PromptSessionEvent::StderrLine {
+                    session_id: session_id.clone(),
+                    line: detail,
+                });
+            }
+            emit(PromptSessionEvent::TurnError {
+                session_id: session_id.clone(),
+                message: ZCODE_TURN_FAILED.to_string(),
+                plain: true,
+            });
             emit(PromptSessionEvent::Completed {
                 session_id: session_id.clone(),
                 status: PromptSessionStatus::Failed,
@@ -337,6 +356,39 @@ fn write_zcode_ask_provider_config(
 }
 
 /// ZCode's half of the shared pump: stream-json stdout becomes live
+/// Strip color codes and hide secrets. The original stays in the collapsed log.
+fn redact_runtime_log(raw: &str) -> String {
+    let cleaned = strip_log_ansi(raw);
+    let mut out = String::with_capacity(cleaned.len());
+    for token in cleaned.split_inclusive(|ch: char| ch.is_whitespace()) {
+        let trimmed = token.trim_end();
+        let gap = &token[trimmed.len()..];
+        if looks_like_secret(trimmed) {
+            out.push_str("[已隐藏]");
+            out.push_str(gap);
+        } else {
+            out.push_str(token);
+        }
+    }
+    out
+}
+
+fn looks_like_secret(token: &str) -> bool {
+    let value = token.trim_matches(|ch: char| matches!(ch, '"' | '\'' | ',' | ';' | ')' | '('));
+    if value.len() < 16 {
+        return false;
+    }
+    let lower = value.to_ascii_lowercase();
+    lower.starts_with("sk-")
+        || lower.starts_with("bearer")
+        || (value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+            && value.chars().any(|ch| ch.is_ascii_digit())
+            && value.chars().any(|ch| ch.is_ascii_alphabetic())
+            && value.len() >= 32)
+}
+
 /// deltas and tool chips; plain runtime failures on stderr become turn errors.
 #[derive(Default)]
 struct ZcodePump {
@@ -834,6 +886,15 @@ mod tests {
                 );
             },
         );
+    }
+
+    #[test]
+    fn failure_log_strips_color_and_hides_secrets() {
+        let raw = "\u{1b}[31mERROR\u{1b}[0m token sk-abcdefghijklmnopqrstuvwxyz1234";
+        let cleaned = redact_runtime_log(raw);
+        assert!(!cleaned.contains("[31m"));
+        assert!(!cleaned.contains("sk-abcdefghijklmnopqrstuvwxyz1234"));
+        assert!(cleaned.contains("[已隐藏]"));
     }
 
     #[test]

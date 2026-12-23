@@ -736,6 +736,8 @@ export function applyI18n(): void {
   }
   // Paint history list before optional resource chips — chips must not block sessions.
   renderSessionList();
+  chatState.sessions?.paintArchivedSettings();
+  chatState.sessions?.syncArchiveRestore();
   titleEl.textContent = sessionTitle(activeSession());
   try {
     updateResourcesSummary();
@@ -1177,6 +1179,7 @@ export async function removeProjectFromAsk(name: string): Promise<void> {
       }
       saveStore();
     }
+    chatState.sessions.forgetCollapsedProject(name);
     await loadAskResources();
     const active = activeSession();
     const stillListed = !active.workspaceName || Boolean(chatState.workspaceDoc?.workspaces[active.workspaceName]);
@@ -1339,10 +1342,11 @@ export async function openTerminal(): Promise<void> {
   try {
     const runtime = selectedRuntime();
     const dual = installsDesktopAndCli(runtime);
-    await withTimeoutChat(
+    const cwd = sessionWorkspacePath(activeSession(), chatState.workspaceDoc);
+    const report = await withTimeoutChat(
       openSession({
         runtime,
-        cwd: null,
+        cwd,
         prompt: null,
         terminal: dual ? null : true,
         app: dual ? true : null,
@@ -1350,7 +1354,11 @@ export async function openTerminal(): Promise<void> {
       20_000,
       new Error(t("chat.terminalFailed", { error: t("runtime.openTimeout") })),
     );
-    setStatus(t("chat.terminalOpened"), "ok");
+    if (report.method === "app" && !report.cwd.trim()) {
+      setStatus(t("chat.terminalOpenedPickProject"), "ok");
+    } else {
+      setStatus(t("chat.terminalOpened"), "ok");
+    }
   } catch (error) {
     setStatus(withErrorDetail(t("chat.terminalFailed"), error), "error");
   }

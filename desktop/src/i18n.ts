@@ -128,6 +128,14 @@ export function applyStaticI18n(root: ParentNode = document): void {
     element.title = t(key);
   });
 
+  root.querySelectorAll<HTMLElement>("[data-i18n-aria]").forEach((element) => {
+    const key = element.dataset.i18nAria as MessageKey | undefined;
+    if (!key) {
+      return;
+    }
+    element.setAttribute("aria-label", t(key));
+  });
+
   const presetTrigger = document.querySelector<HTMLButtonElement>("#preset-trigger");
   if (presetTrigger) {
     presetTrigger.setAttribute(

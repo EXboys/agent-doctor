@@ -1538,6 +1538,22 @@ export function fetchRuntimeCatalog(): Promise<
   return invoke("runtime_catalog_command");
 }
 
+export function savePastedImage(bytes: number[], mime: string): Promise<string> {
+  return invoke("save_pasted_image_command", { bytes, mime });
+}
+
+export function quitPromptPending(): Promise<boolean> {
+  return invoke("quit_prompt_pending_command");
+}
+
+export function dismissQuitPrompt(): Promise<void> {
+  return invoke("dismiss_quit_prompt_command");
+}
+
+export function confirmAppQuit(): Promise<void> {
+  return invoke("confirm_app_quit_command");
+}
+
 export function openSession(args: {
   runtime: string;
   cwd?: string | null;

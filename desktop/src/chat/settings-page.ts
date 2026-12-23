@@ -440,6 +440,7 @@ function syncChatSettings(): void {
   syncIslandSwitch();
   syncAbout();
   document.querySelector("#chat-settings-phone-qr")?.setAttribute("aria-label", t("chat.settingsPhoneDownload"));
+  document.dispatchEvent(new Event("chat-settings-sync"));
   showSection(activeSection);
 }
 

@@ -26,10 +26,19 @@ export function sessionWorkspacePath(
   return path || null;
 }
 
+function folderNameFromPath(path: string | undefined): string {
+  const trimmed = path?.trim().replace(/[\\/]+$/, "") ?? "";
+  if (!trimmed) return "";
+  const parts = trimmed.split(/[\\/]/);
+  return parts[parts.length - 1]?.trim() ?? "";
+}
+
 /** Name on the project folder. A custom title wins; otherwise the folder name. */
 export function projectDisplayLabel(name: string, doc: WorkspaceDoc | null): string {
-  const title = doc?.workspaces[name]?.title?.trim();
-  return title || name;
+  const entry = doc?.workspaces[name];
+  const title = entry?.title?.trim();
+  if (title) return title;
+  return folderNameFromPath(entry?.path) || name;
 }
 
 /** Compact project badge label for the top island (never exposes raw `lan-uuid::` keys). */
@@ -38,7 +47,8 @@ export function islandProjectLabel(name: string, doc: WorkspaceDoc | null): stri
   const title = entry?.title?.trim();
   const host = entry?.hostLabel?.trim();
   const cleanHost = host && !/^lan-[0-9a-f-]{8,}/i.test(host) ? host : "";
-  if (title) return cleanHost ? `${cleanHost} · ${title}` : title;
+  const shown = projectDisplayLabel(name, doc);
+  if (title || shown !== name) return cleanHost ? `${cleanHost} · ${shown}` : shown;
   const sep = name.indexOf("::");
   if (sep > 0) {
     const remoteProject = name.slice(sep + 2).trim();

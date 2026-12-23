@@ -275,6 +275,13 @@
           </div>
           <div class="chat-top-actions">
             <button
+              id="chat-archive-restore"
+              type="button"
+              class="chat-archive-restore"
+              hidden
+              data-i18n="chat.archiveRestore"
+            >放回列表</button>
+            <button
               id="chat-files-toggle"
               type="button"
               class="chat-files-toggle"
@@ -509,6 +516,13 @@
                     role="switch"
                     aria-label="沙箱"
                   />
+                </div>
+                <div class="chat-settings-block" data-settings-item="archived">
+                  <div class="chat-settings-copy">
+                    <strong data-i18n="chat.archivedTitle">已归档的会话</strong>
+                    <span data-i18n="chat.archivedHint">归档的会话不出现在左侧列表。打开后可以放回。</span>
+                  </div>
+                  <div id="chat-settings-archived" class="chat-settings-archived"></div>
                 </div>
                 <div class="chat-settings-row" id="chat-settings-knowledge-sync-row" data-settings-item="knowledge_sync">
                   <div class="chat-settings-copy">
@@ -1689,7 +1703,7 @@
             <circle cx="11" cy="11" r="7.5" stroke="currentColor" stroke-width="2"/>
             <path d="m20 20-3.5-3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
           </svg>
-          <input id="chat-search-input" type="search" autocomplete="off" spellcheck="false" placeholder="搜索项目或对话" aria-labelledby="chat-search-label">
+          <input id="chat-search-input" type="search" autocomplete="off" spellcheck="false" placeholder="搜索项目、对话或正文" aria-labelledby="chat-search-label">
         </label>
         <span id="chat-search-label" class="chat-search-sr" data-i18n="chat.search">搜索</span>
         <div class="chat-search-scopes" role="tablist">

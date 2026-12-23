@@ -179,6 +179,8 @@ export interface ChatSession {
   channelSyncedAt?: number | null;
   /** Set when the user pins this chat from the sidebar menu. Pinned rows sort first. */
   pinnedAt?: number | null;
+  /** Set when the user archives this chat. Archived chats stay out of the left list. */
+  archivedAt?: number | null;
 }
 
 export interface SessionStore {

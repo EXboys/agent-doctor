@@ -31,6 +31,8 @@ import {
   sidebarSessionRank,
   visibleSessionsForGroup,
 } from "./session-sidebar";
+import { askDeleteChat } from "./confirm-dialog";
+import { loadCollapsedProjects, saveCollapsedProjects } from "./project-collapse";
 import { formatTime } from "./copy-ui";
 import { leaveChatOverlayPages } from "./overlay-pages";
 import { syncSubagentNames } from "./resources-page";
@@ -122,7 +124,8 @@ export type SessionsApi = ReturnType<typeof createSessionsController>;
 
 export function createSessionsController(deps: SessionsDeps) {
   /** Whole project folder collapsed (Cursor-style). */
-  const collapsedProjects = new Set<string>();
+  const collapsedProjects = loadCollapsedProjects();
+  const persistCollapsed = () => saveCollapsedProjects(collapsedProjects);
   /** How many chats each project currently shows. Missing means the preview. */
   const expandedSessionLists = new Map<string, number>();
   /** Chats opened from the island, so they sit at the top until a newer update. */
@@ -266,24 +269,25 @@ export function createSessionsController(deps: SessionsDeps) {
       meta.textContent = metaText;
       main.append(title, meta);
     }
-    const del = document.createElement("button");
-    del.type = "button";
-    del.className = "chat-session-delete";
-    del.title = t("chat.deleteSession");
-    del.setAttribute("aria-label", t("chat.deleteSession"));
-    del.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-    del.addEventListener("click", (event) => {
-      event.stopPropagation();
-      deleteSession(session.id);
-    });
-
     row.addEventListener("contextmenu", (event) => {
       event.preventDefault();
       event.stopPropagation();
       openSessionMenu(event.clientX, event.clientY, session);
     });
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+        event.preventDefault();
+        const box = row.getBoundingClientRect();
+        openSessionMenu(box.left + 12, box.bottom, session);
+        return;
+      }
+      if (event.key === "Delete") {
+        event.preventDefault();
+        void deleteSession(session.id);
+      }
+    });
 
-    row.append(main, del);
+    row.append(main);
     return row;
   }
 
@@ -458,6 +462,13 @@ export function createSessionsController(deps: SessionsDeps) {
     addItem(t("chat.sessionMenuRename"), () => {
       beginSessionRename(session.id);
     });
+    addItem(session.archivedAt ? t("chat.archiveRestore") : t("chat.sessionMenuArchive"), () => {
+      if (session.archivedAt) restoreSession(session.id);
+      else archiveSession(session.id);
+    });
+    addItem(t("chat.deleteSession"), () => {
+      void deleteSession(session.id);
+    });
 
     document.body.append(menu);
     const rect = menu.getBoundingClientRect();
@@ -584,6 +595,7 @@ export function createSessionsController(deps: SessionsDeps) {
     const collapsed = !collapsedProjects.has(key);
     if (collapsed) collapsedProjects.add(key);
     else collapsedProjects.delete(key);
+    persistCollapsed();
     const block = deps.sessionListEl.querySelector<HTMLElement>(
       `.chat-session-group[data-group-key="${CSS.escape(key)}"]`,
     );
@@ -625,7 +637,7 @@ export function createSessionsController(deps: SessionsDeps) {
     deps.sessionListEl.replaceChildren();
     deps.renderImportEntry?.(deps.sessionListEl);
     const doc = deps.getWorkspaceDoc();
-    const sessions = deps.getStore().sessions;
+    const sessions = listedSessions();
     const workspaceCount = doc ? Object.keys(doc.workspaces).length : 0;
     deps.syncAskChrome(workspaceCount > 0 || doc == null);
     const groups = listProjectGroupsForSidebar(sessions, doc, t("chat.sessionGroupOther"));
@@ -640,7 +652,7 @@ export function createSessionsController(deps: SessionsDeps) {
       return;
     }
     if (!shouldUseProjectSidebar(workspaceCount)) {
-      for (const session of [...deps.getStore().sessions].sort(compareSessionsForSidebar)) {
+      for (const session of [...listedSessions()].sort(compareSessionsForSidebar)) {
         deps.sessionListEl.appendChild(renderSessionRow(session));
       }
       return;
@@ -795,6 +807,7 @@ export function createSessionsController(deps: SessionsDeps) {
     collapsedProjects.delete(
       sidebarGroupKey(sessionWorkspaceName(session, deps.getWorkspaceDoc())),
     );
+    persistCollapsed();
     if (index > 0) {
       sessions.splice(index, 1);
       sessions.unshift(session);
@@ -995,29 +1008,33 @@ export function createSessionsController(deps: SessionsDeps) {
     deps.syncSessionWorkspaceUi();
     deps.titleEl.textContent = deps.sessionTitle(session);
     deps.updateContextMeter();
+    syncArchiveRestore();
     if (focus) deps.promptEl.focus();
     deps.noteChatShown?.(session);
   }
 
-  function deleteSession(id: string): void {
+  async function deleteSession(id: string): Promise<void> {
     if (isChatRunning(id)) {
       deps.setStatus(t("chat.cannotDeleteRunning"), "warn");
       return;
     }
-    if (!window.confirm(t("chat.deleteSessionConfirm"))) return;
+    const target = deps.getStore().sessions.find((session) => session.id === id);
+    const name = target ? deps.sessionTitle(target) : t("chat.searchChats");
+    if (!(await askDeleteChat(name))) return;
     const deletingActive = deps.getStore().activeId === id;
     if (!deletingActive) saveComposerDraft(deps.getStore().activeId);
     noteSessionDropped(id);
     clearSessionDraft(id);
     deps.getUnseenCompletedSessionIds().delete(id);
     const remaining = deps.getStore().sessions.filter((s) => s.id !== id);
-    if (remaining.length === 0) {
+    const visible = remaining.filter((session) => !session.archivedAt);
+    if (visible.length === 0) {
       const session = createEmptySession(deps.getCurrentRuntime());
-      deps.setStore({ activeId: session.id, sessions: [session] });
+      deps.setStore({ activeId: session.id, sessions: [session, ...remaining] });
     } else {
       deps.getStore().sessions = remaining;
       if (deps.getStore().activeId === id) {
-        deps.getStore().activeId = remaining[0].id;
+        deps.getStore().activeId = visible[0].id;
       }
     }
     deps.saveStore();
@@ -1047,6 +1064,88 @@ export function createSessionsController(deps: SessionsDeps) {
     deps.setStatus("");
     deps.promptEl.focus();
     deps.noteChatShown?.(active);
+    syncArchiveRestore();
+    paintArchivedSettings();
+  }
+
+  function listedSessions(): ChatSession[] {
+    return deps.getStore().sessions.filter((session) => !session.archivedAt);
+  }
+
+  function archiveSession(id: string): void {
+    if (isChatRunning(id)) {
+      deps.setStatus(t("chat.cannotDeleteRunning"), "warn");
+      return;
+    }
+    const session = deps.getStore().sessions.find((item) => item.id === id);
+    if (!session) return;
+    session.archivedAt = Date.now();
+    session.pinnedAt = null;
+    const visible = listedSessions();
+    if (deps.getStore().activeId === id) {
+      if (visible[0]) switchSession(visible[0].id);
+      else startNewSession();
+    }
+    deps.saveStore();
+    renderSessionList();
+    paintArchivedSettings();
+    deps.setStatus(t("chat.sessionArchived"), "muted");
+  }
+
+  function restoreSession(id: string): void {
+    const session = deps.getStore().sessions.find((item) => item.id === id);
+    if (!session) return;
+    session.archivedAt = null;
+    deps.saveStore();
+    renderSessionList();
+    paintArchivedSettings();
+    syncArchiveRestore();
+    deps.setStatus(t("chat.sessionRestored"), "ok");
+  }
+
+  function syncArchiveRestore(): void {
+    const button = document.querySelector<HTMLButtonElement>("#chat-archive-restore");
+    if (!button) return;
+    const archived = Boolean(deps.activeSession().archivedAt);
+    button.hidden = !archived;
+    button.textContent = t("chat.archiveRestore");
+  }
+
+  function paintArchivedSettings(): void {
+    const host = document.querySelector<HTMLElement>("#chat-settings-archived");
+    if (!host) return;
+    host.replaceChildren();
+    const archived = deps.getStore().sessions.filter((session) => session.archivedAt);
+    if (archived.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "chat-settings-archived-empty";
+      empty.textContent = t("chat.archivedEmpty");
+      host.append(empty);
+      return;
+    }
+    for (const session of archived.sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0))) {
+      const row = document.createElement("div");
+      row.className = "chat-settings-archived-row";
+      const title = document.createElement("span");
+      title.textContent = deps.sessionTitle(session);
+      const open = document.createElement("button");
+      open.type = "button";
+      open.textContent = t("chat.archivedOpen");
+      open.addEventListener("click", () => {
+        switchSession(session.id);
+      });
+      const restore = document.createElement("button");
+      restore.type = "button";
+      restore.textContent = t("chat.archiveRestore");
+      restore.addEventListener("click", () => restoreSession(session.id));
+      row.append(title, open, restore);
+      host.append(row);
+    }
+  }
+
+  function forgetCollapsedProject(name: string): void {
+    collapsedProjects.delete(sidebarGroupKey(name));
+    persistCollapsed();
   }
 
   function ensureRuntimeSession(runtime: AskRuntime): void {
@@ -1057,7 +1156,7 @@ export function createSessionsController(deps: SessionsDeps) {
       return;
     }
     // Prefer the most recently updated session for this agent.
-    const existing = deps.getStore().sessions
+    const existing = listedSessions()
       .filter((s) => s.runtime === runtime)
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
     if (existing) {
@@ -1283,6 +1382,10 @@ export function createSessionsController(deps: SessionsDeps) {
   }
 
 
+  document.querySelector("#chat-archive-restore")?.addEventListener("click", () => {
+    restoreSession(deps.getStore().activeId);
+  });
+
   if (deps.sessionListEl.dataset.sessionNavBound !== "1") {
     deps.sessionListEl.dataset.sessionNavBound = "1";
     deps.sessionListEl.addEventListener("click", (event) => {
@@ -1290,7 +1393,7 @@ export function createSessionsController(deps: SessionsDeps) {
       if (!(target instanceof Element)) return;
       if (
         target.closest(
-          ".chat-session-delete, .chat-session-group-fold, .chat-session-group-new, .chat-session-group-more",
+          ".chat-session-group-fold, .chat-session-group-new, .chat-session-group-more",
         )
       ) {
         return;
@@ -1310,6 +1413,10 @@ export function createSessionsController(deps: SessionsDeps) {
     switchSession,
     openSessionFromIsland,
     deleteSession,
+    restoreSession,
+    forgetCollapsedProject,
+    paintArchivedSettings,
+    syncArchiveRestore,
     ensureRuntimeSession,
     startNewSession,
     clearActiveSession,

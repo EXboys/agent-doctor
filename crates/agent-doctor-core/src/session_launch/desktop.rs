@@ -22,34 +22,61 @@ pub fn runtime_desktop_app_path(runtime: &str) -> Option<PathBuf> {
     }
 }
 
-pub fn open_runtime_desktop_app(runtime: &str) -> Result<OpenSessionReport> {
+pub fn open_runtime_desktop_app(runtime: &str, cwd: Option<&Path>) -> Result<OpenSessionReport> {
     let Some(path) = runtime_desktop_app_path(runtime) else {
         bail!(DESKTOP_APP_MISSING);
     };
-    open_desktop_app(runtime, &path)
+    open_desktop_app(runtime, &path, cwd)
 }
 
-pub(crate) fn open_desktop_app(runtime: &str, path: &Path) -> Result<OpenSessionReport> {
+pub(crate) fn open_desktop_app(
+    runtime: &str,
+    path: &Path,
+    cwd: Option<&Path>,
+) -> Result<OpenSessionReport> {
     if !path.exists() {
         bail!(DESKTOP_APP_MISSING);
     }
-    launch_desktop_path(path)?;
+    // Linux `xdg-open` on a folder opens the file manager, not the app.
+    #[cfg(target_os = "linux")]
+    let project: Option<&Path> = {
+        let _ = cwd;
+        None
+    };
+    #[cfg(not(target_os = "linux"))]
+    let project = cwd.filter(|dir| dir.is_dir());
+    let opened_with_project = if let Some(project) = project {
+        launch_desktop_path(path, Some(project)).is_ok()
+    } else {
+        false
+    };
+    if !opened_with_project {
+        launch_desktop_path(path, None)?;
+    }
     Ok(OpenSessionReport {
         runtime: runtime.into(),
         method: OpenSessionMethod::App,
-        cwd: String::new(),
+        cwd: if opened_with_project {
+            project
+                .map(|dir| dir.display().to_string())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        },
         target: path.display().to_string(),
         detail: format!("opened desktop app {}", path.display()),
     })
 }
 
-fn launch_desktop_path(path: &Path) -> Result<()> {
+fn launch_desktop_path(path: &Path, project: Option<&Path>) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
-        let status = Command::new("open") // raw-spawn-ok
-            .arg(path)
-            .status()
-            .context("failed to open desktop app")?;
+        let mut command = Command::new("open"); // raw-spawn-ok
+        command.arg("-a").arg(path);
+        if let Some(project) = project {
+            command.arg(project);
+        }
+        let status = command.status().context("failed to open desktop app")?;
         if !status.success() {
             bail!("`open` exited with {status}");
         }
@@ -59,8 +86,12 @@ fn launch_desktop_path(path: &Path) -> Result<()> {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
-        Command::new("cmd") // raw-spawn-ok
-            .args(["/C", "start", "", &path.to_string_lossy()])
+        let mut command = Command::new("cmd"); // raw-spawn-ok
+        command.args(["/C", "start", "", &path.to_string_lossy()]);
+        if let Some(project) = project {
+            command.arg(project);
+        }
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -71,10 +102,13 @@ fn launch_desktop_path(path: &Path) -> Result<()> {
     }
     #[cfg(target_os = "linux")]
     {
-        let status = Command::new("xdg-open") // raw-spawn-ok
-            .arg(path)
-            .status()
-            .context("failed to open desktop app")?;
+        let mut command = Command::new("xdg-open"); // raw-spawn-ok
+        if let Some(project) = project {
+            command.arg(project);
+        } else {
+            command.arg(path);
+        }
+        let status = command.status().context("failed to open desktop app")?;
         if !status.success() {
             bail!("`xdg-open` exited with {status}");
         }
@@ -105,7 +139,8 @@ mod tests {
 
     #[test]
     fn missing_app_uses_beginner_copy() {
-        let err = open_desktop_app("qoder", Path::new("/tmp/no-such-qoder-app.app")).unwrap_err();
+        let err =
+            open_desktop_app("qoder", Path::new("/tmp/no-such-qoder-app.app"), None).unwrap_err();
         assert!(err.to_string().contains("桌面软件"));
     }
 }

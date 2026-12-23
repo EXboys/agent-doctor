@@ -128,6 +128,13 @@ impl PromptSessionState {
         }
     }
 
+    pub fn any_running(&self) -> bool {
+        self.runs
+            .lock()
+            .map(|runs| !runs.is_empty())
+            .unwrap_or(false)
+    }
+
     /// Runs this window started that are still going.
     pub fn live_runs(&self, owner: &str) -> Vec<LivePromptRun> {
         let backends: HashMap<String, String> = self

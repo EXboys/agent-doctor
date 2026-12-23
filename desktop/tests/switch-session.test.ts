@@ -192,10 +192,10 @@ const { t } = await import("../src/i18n.ts");
 let failures = 0;
 let checks = 0;
 
-function check(name: string, fn: () => void): void {
+async function check(name: string, fn: () => void | Promise<void>): Promise<void> {
   checks += 1;
   try {
-    fn();
+    await fn();
     console.log(`  ok   ${name}`);
   } catch (error) {
     failures += 1;
@@ -392,7 +392,7 @@ function openRowId(listEl: FakeElement): string | undefined {
 
 console.log("\nswitch: moving between chats");
 
-check("switching to an idle chat shows it and clears the last reply", () => {
+await check("switching to an idle chat shows it and clears the last reply", () => {
   const { api, state, calls, getStore, sessionListEl, titleEl, promptEl } = newController({
     sessions: [makeSession("a"), makeSession("b", "codex")],
     assistantMessageId: "old-m",
@@ -415,7 +415,7 @@ check("switching to an idle chat shows it and clears the last reply", () => {
   eq(promptEl.focused, 1, "composer focused");
 });
 
-check("leaving a working chat keeps its half-written reply", () => {
+await check("leaving a working chat keeps its half-written reply", () => {
   startRun("a");
   const { api, state, calls, sessionListEl } = newController({
     sessions: [makeSession("a"), makeSession("b")],
@@ -436,7 +436,7 @@ check("leaving a working chat keeps its half-written reply", () => {
   stopRuns();
 });
 
-check("coming back to a working chat picks the stream back up", () => {
+await check("coming back to a working chat picks the stream back up", () => {
   startRun("a");
   const { api, state, calls, getStore } = newController({
     sessions: [makeSession("a", "codex"), makeSession("b")],
@@ -459,7 +459,7 @@ check("coming back to a working chat picks the stream back up", () => {
   stopRuns();
 });
 
-check("coming back to a chat waiting on a choice asks for the choice", () => {
+await check("coming back to a chat waiting on a choice asks for the choice", () => {
   startRun("a");
   const { api, state, calls } = newController({
     sessions: [makeSession("a"), makeSession("b")],
@@ -474,7 +474,7 @@ check("coming back to a chat waiting on a choice asks for the choice", () => {
   stopRuns();
 });
 
-check("clicking the chat that is already open changes nothing", () => {
+await check("clicking the chat that is already open changes nothing", () => {
   const { api, state, calls, getStore } = newController({
     sessions: [makeSession("a"), makeSession("b")],
   });
@@ -486,7 +486,7 @@ check("clicking the chat that is already open changes nothing", () => {
   ok(!calls.includes("renderActiveMessages"), "messages not redrawn");
 });
 
-check("an unknown chat id is ignored", () => {
+await check("an unknown chat id is ignored", () => {
   const { api, state, getStore } = newController({ sessions: [makeSession("a")] });
 
   api.switchSession("gone");
@@ -495,7 +495,7 @@ check("an unknown chat id is ignored", () => {
   eq(state.saves, 0, "nothing saved");
 });
 
-check("opening a chat that finished elsewhere clears its done mark", () => {
+await check("opening a chat that finished elsewhere clears its done mark", () => {
   const { api, unseen } = newController({ sessions: [makeSession("a"), makeSession("b")] });
   unseen.add("b");
 
@@ -504,7 +504,7 @@ check("opening a chat that finished elsewhere clears its done mark", () => {
   ok(!unseen.has("b"), "done mark cleared");
 });
 
-check("opening a chat from the island moves it to the top and opens it", () => {
+await check("opening a chat from the island moves it to the top and opens it", () => {
   const { api, getStore, sessionListEl } = newController({
     sessions: [makeSession("a"), makeSession("b"), makeSession("c")],
   });
@@ -518,7 +518,7 @@ check("opening a chat from the island moves it to the top and opens it", () => {
 
 console.log("\nswitch: new and deleted chats");
 
-check("a new chat goes on top and is the one shown", () => {
+await check("a new chat goes on top and is the one shown", () => {
   const { api, state, getStore, sessionListEl } = newController({ sessions: [makeSession("a")] });
 
   api.startNewSession();
@@ -531,7 +531,7 @@ check("a new chat goes on top and is the one shown", () => {
   eq(state.statuses.at(-1), { text: t("chat.newSessionReady"), tone: "ok" }, "status");
 });
 
-check("a new chat while another works says the other one keeps going", () => {
+await check("a new chat while another works says the other one keeps going", () => {
   startRun("a");
   const { api, state, calls } = newController({ sessions: [makeSession("a")] });
 
@@ -542,7 +542,7 @@ check("a new chat while another works says the other one keeps going", () => {
   stopRuns();
 });
 
-check("a new chat keeps the older chats", () => {
+await check("a new chat keeps the older chats", () => {
   const many = Array.from({ length: 40 }, (_, i) => makeSession(`s${i}`));
   const { api, getStore } = newController({ sessions: many });
 
@@ -552,7 +552,7 @@ check("a new chat keeps the older chats", () => {
   ok(getStore().sessions.some((s) => s.id === "s39"), "oldest chat stays");
 });
 
-check("switching chats keeps each draft with its own chat", () => {
+await check("switching chats keeps each draft with its own chat", () => {
   pendingAttachments = [];
   pendingMentions = [];
   const { api, promptEl } = newController({
@@ -578,12 +578,12 @@ check("switching chats keeps each draft with its own chat", () => {
   eq(promptEl.value, "乙的草稿", "the second draft comes back");
 });
 
-check("a working chat cannot be deleted, and says why", () => {
+await check("a working chat cannot be deleted, and says why", async () => {
   startRun("a");
   confirmAsked = 0;
   const { api, state, getStore } = newController({ sessions: [makeSession("a"), makeSession("b")] });
 
-  api.deleteSession("a");
+  await api.deleteSession("a");
 
   eq(getStore().sessions.map((s) => s.id), ["a", "b"], "nothing deleted");
   eq(confirmAsked, 0, "no confirm prompt");
@@ -591,22 +591,22 @@ check("a working chat cannot be deleted, and says why", () => {
   stopRuns();
 });
 
-check("saying no to delete keeps the chat", () => {
+await check("saying no to delete keeps the chat", async () => {
   confirmReply = false;
   const { api, getStore } = newController({ sessions: [makeSession("a"), makeSession("b")] });
 
-  api.deleteSession("a");
+  await api.deleteSession("a");
   confirmReply = true;
 
   eq(getStore().sessions.map((s) => s.id), ["a", "b"], "nothing deleted");
 });
 
-check("deleting the open chat opens the next one", () => {
+await check("deleting the open chat opens the next one", async () => {
   const { api, getStore, titleEl, sessionListEl } = newController({
     sessions: [makeSession("a"), makeSession("b")],
   });
 
-  api.deleteSession("a");
+  await api.deleteSession("a");
 
   eq(getStore().sessions.map((s) => s.id), ["b"], "remaining");
   eq(getStore().activeId, "b", "open chat");
@@ -614,10 +614,10 @@ check("deleting the open chat opens the next one", () => {
   eq(openRowId(sessionListEl), "b", "sidebar marks it as open");
 });
 
-check("deleting the last chat leaves one fresh empty chat", () => {
+await check("deleting the last chat leaves one fresh empty chat", async () => {
   const { api, calls, getStore } = newController({ sessions: [makeSession("a")] });
 
-  api.deleteSession("a");
+  await api.deleteSession("a");
 
   ok(calls.includes("setStore"), "store replaced");
   eq(getStore().sessions.length, 1, "one chat left");

@@ -1,8 +1,16 @@
 import { findWorkspacePath, type WorkspaceMatch } from "../ipc";
 
 let rootOf: () => string = () => "";
-const settled = new Map<string, WorkspaceMatch | null>();
+type CachedLookup = { match: WorkspaceMatch | null; at: number; failed: boolean };
+const settled = new Map<string, CachedLookup>();
 const pending = new Map<string, Promise<WorkspaceMatch | null>>();
+
+/** A missing file may appear a moment later. A failed lookup can be tried again. */
+export const FILE_LINK_MISS_MS = 2000;
+
+export function fileLinkMissExpired(cachedAt: number, now: number): boolean {
+  return now - cachedAt >= FILE_LINK_MISS_MS;
+}
 
 /** How many path lookups may be in flight. Each one can walk a project tree. */
 const MAX_IN_FLIGHT = 2;
@@ -70,17 +78,33 @@ function cacheKey(root: string, query: string): string {
   return `${root}\u0001${query}`;
 }
 
+function cachedMatch(key: string, now: number): WorkspaceMatch | null | undefined {
+  const cached = settled.get(key);
+  if (!cached) return undefined;
+  if (cached.match) return cached.match;
+  if (cached.failed || fileLinkMissExpired(cached.at, now)) {
+    settled.delete(key);
+    return undefined;
+  }
+  return null;
+}
+
 function lookup(root: string, query: string): Promise<WorkspaceMatch | null> {
   const key = cacheKey(root, query);
-  if (settled.has(key)) return Promise.resolve(settled.get(key) ?? null);
+  const cached = cachedMatch(key, Date.now());
+  if (cached !== undefined) return Promise.resolve(cached);
   let found = pending.get(key);
   if (!found) {
     found = findWorkspacePath({ root, query })
-      .catch(() => null)
       .then((match) => {
-        settled.set(key, match);
+        settled.set(key, { match, at: Date.now(), failed: false });
         pending.delete(key);
         return match;
+      })
+      .catch(() => {
+        settled.set(key, { match: null, at: Date.now(), failed: true });
+        pending.delete(key);
+        return null;
       });
     pending.set(key, found);
   }
@@ -145,7 +169,7 @@ export function linkFileMentions(container: HTMLElement): void {
     const query = code.textContent?.trim() ?? "";
     if (!looksLikeFileMention(query)) continue;
     if (root === "/" && !/^(?:\/|~\/)/.test(query)) continue;
-    const cached = settled.get(cacheKey(root, query));
+    const cached = cachedMatch(cacheKey(root, query), Date.now());
     if (cached) {
       applyMatch(code, query, cached);
       continue;
