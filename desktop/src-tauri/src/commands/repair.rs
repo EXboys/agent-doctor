@@ -434,6 +434,9 @@ pub async fn install_runtime_command(
     .map_err(|error| error.to_string());
     end_install(&runtime_for_end);
     let response = response??;
+    if runtime_for_end == "codex" {
+        let _ = agent_doctor_core::refresh_account_models("codex");
+    }
     // Install may have mutated the OS user PATH; keep this process in sync before
     // the post-install doctor pass updates tray health. The refresh re-runs the
     // npm prefix probe and doctor spawns probe children, so both stay off the

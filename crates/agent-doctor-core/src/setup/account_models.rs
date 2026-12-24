@@ -9,7 +9,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{mpsc, Mutex, OnceLock};
+use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -167,6 +167,11 @@ fn fetch_codex_models() -> Result<AccountModelList> {
             return Ok(list);
         }
     }
+    if let Some(list) = fetch_codex_models_cache() {
+        if !list.models.is_empty() {
+            return Ok(list);
+        }
+    }
     fetch_codex_app_server_models()
 }
 
@@ -178,7 +183,9 @@ fn fetch_codex_chatgpt_models() -> Option<AccountModelList> {
         .timeout(Duration::from_secs(8))
         .build()
         .ok()?;
-    let version = codex_client_version();
+    // ChatGPT hides models whose minimum Codex is newer than this value.
+    // Asking as an old client leaves only the leftover 5.6 names.
+    let version = codex_client_version()?;
     let url = format!("https://chatgpt.com/backend-api/codex/models?client_version={version}");
     let response = codex_account_request(&client, &url, &token, &account)
         .send()
@@ -842,7 +849,7 @@ fn codex_account_request(
     token: &str,
     account_id: &str,
 ) -> reqwest::blocking::RequestBuilder {
-    let version = codex_client_version();
+    let version = codex_client_version().unwrap_or_else(|| "0.0.0".to_string());
     let mut request = client
         .get(url)
         .header("Authorization", format!("Bearer {token}"))
@@ -870,48 +877,70 @@ fn codex_user_agent(version: &str) -> String {
     format!("codex_cli_rs/{version} ({os}; {arch}) Apple_Terminal/455")
 }
 
-fn codex_client_version() -> String {
-    static VERSION: OnceLock<String> = OnceLock::new();
-    VERSION
-        .get_or_init(|| {
-            discover_binary("codex")
-                .binary_path
-                .and_then(|bin| {
-                    let output = crate::exec::command_for_path(&bin)
-                        .arg("--version")
-                        .stdin(Stdio::null())
-                        .stderr(Stdio::null())
-                        .output()
-                        .ok()?;
-                    semver_in(&String::from_utf8_lossy(&output.stdout))
-                })
-                .unwrap_or_else(|| "0.145.0".to_string())
-        })
-        .clone()
-}
-
-fn semver_in(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index].is_ascii_digit() {
-            let start = index;
-            let mut dots = 0;
-            while index < bytes.len() && (bytes[index].is_ascii_digit() || bytes[index] == b'.') {
-                if bytes[index] == b'.' {
-                    dots += 1;
-                }
-                index += 1;
+/// The Codex that is installed now. ChatGPT uses this number to decide which
+/// models to list, so a remembered older number hides the current ones.
+fn codex_client_version() -> Option<String> {
+    let discovered = discover_binary("codex");
+    if let Some(version) = discovered
+        .version
+        .as_deref()
+        .and_then(crate::version_check::extract_version)
+    {
+        return Some(version);
+    }
+    if let Some(bin) = discovered.binary_path {
+        if let Ok(output) = crate::exec::command_for_path(&bin)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+        {
+            if let Some(version) =
+                crate::version_check::extract_version(&String::from_utf8_lossy(&output.stdout))
+            {
+                return Some(version);
             }
-            let raw = &text[start..index];
-            if dots >= 1 && !raw.ends_with('.') && !raw.starts_with('.') {
-                return Some(raw.to_string());
-            }
-        } else {
-            index += 1;
         }
     }
-    None
+    models_cache_client_version()
+}
+
+fn models_cache_path() -> PathBuf {
+    home_join(".codex/models_cache.json")
+}
+
+fn models_cache_client_version() -> Option<String> {
+    let raw = fs::read_to_string(models_cache_path()).ok()?;
+    let body: Value = serde_json::from_str(&raw).ok()?;
+    body.get("client_version")
+        .and_then(Value::as_str)
+        .and_then(crate::version_check::extract_version)
+}
+
+/// Codex writes the account catalog here after it talks to ChatGPT.
+/// Use it only when that copy is at least as new as the installed Codex.
+fn fetch_codex_models_cache() -> Option<AccountModelList> {
+    let raw = fs::read_to_string(models_cache_path()).ok()?;
+    let body: Value = serde_json::from_str(&raw).ok()?;
+    parse_codex_models_cache(&body, codex_client_version().as_deref())
+}
+
+fn parse_codex_models_cache(body: &Value, installed: Option<&str>) -> Option<AccountModelList> {
+    let cached = body
+        .get("client_version")
+        .and_then(Value::as_str)
+        .and_then(crate::version_check::extract_version);
+    if let (Some(cached), Some(installed)) = (cached.as_deref(), installed) {
+        if crate::version_check::version_is_older(cached, installed) {
+            return None;
+        }
+    }
+    let list = parse_codex_chatgpt_models(body);
+    if list.models.is_empty() {
+        None
+    } else {
+        Some(list)
+    }
 }
 
 fn json_f64(value: &Value, keys: &[&str]) -> Option<f64> {
@@ -2269,6 +2298,36 @@ mod tests {
         assert_eq!(chatgpt.models, vec!["gpt-5.3-codex", "gpt-5.2"]);
         assert_eq!(chatgpt.labels, vec!["GPT-5.3 Codex", "GPT-5.2"]);
         assert_eq!(chatgpt.sections, vec!["codex-coding", "codex-general"]);
+        let astra = parse_codex_chatgpt_models(&json!({
+            "models": [
+                {"slug": "gpt-6.3-astra", "display_name": "GPT-6.3-Astra", "priority": 1, "visibility": "list"},
+                {"slug": "gpt-5.6-luna", "display_name": "GPT-5.6-Luna", "priority": 8, "visibility": "list"}
+            ]
+        }));
+        assert_eq!(astra.models, vec!["gpt-6.3-astra", "gpt-5.6-luna"]);
+        assert_eq!(astra.labels, vec!["GPT-6.3-Astra", "GPT-5.6-Luna"]);
+        let fresh_cache = parse_codex_models_cache(
+            &json!({
+                "client_version": "0.180.0",
+                "models": [
+                    {"slug": "gpt-6.3-astra", "display_name": "GPT-6.3-Astra", "priority": 1, "visibility": "list"},
+                    {"slug": "gpt-5.6-luna", "display_name": "GPT-5.6-Luna", "priority": 8, "visibility": "list"}
+                ]
+            }),
+            Some("0.180.0"),
+        )
+        .expect("current cache");
+        assert_eq!(fresh_cache.models, vec!["gpt-6.3-astra", "gpt-5.6-luna"]);
+        assert!(parse_codex_models_cache(
+            &json!({
+                "client_version": "0.145.0",
+                "models": [
+                    {"slug": "gpt-5.6-luna", "display_name": "GPT-5.6-Luna", "priority": 8, "visibility": "list"}
+                ]
+            }),
+            Some("0.180.0"),
+        )
+        .is_none());
         let allowance = parse_codex_usage(&json!({
             "rate_limit": {
                 "primary_window": {"used_percent": 12.4, "limit_window_seconds": 18000},
