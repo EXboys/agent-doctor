@@ -280,7 +280,7 @@ export function createSendController(deps: SendDeps) {
     } else if (turn.readings.length > 0) {
       deps.pushActivity("info", t("chat.picturesAsText"));
     }
-    deps.setStatus(t("chat.running", { runtime }), "muted");
+    deps.setStatus("", "muted");
   }
 
   async function cancelAsk(): Promise<void> {
@@ -590,7 +590,7 @@ export function createSendController(deps: SendDeps) {
       return "started";
     }
 
-    if (here()) deps.setStatus(t("chat.running", { runtime: runtimeForTurn }), "muted");
+    if (here()) deps.setStatus("", "muted");
     if (foreground) deps.pushActivity("think", t("chat.waitingModel"));
 
     await deps.ensureListener();

@@ -873,10 +873,7 @@ export function createSessionsController(deps: SessionsDeps) {
       deps.setStatus(t("chat.needYourChoice"), "warn");
       deps.schedulePaintLivePermissionBatch();
     } else {
-      deps.setStatus(
-        t("chat.running", { runtime: runtimeDisplayName(deps.activeSession().runtime) }),
-        "muted",
-      );
+      deps.setStatus("", "muted");
       deps.pushActivity("think", t("chat.typing"));
     }
     deps.logEl.dataset.pin = "1";

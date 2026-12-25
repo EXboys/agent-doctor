@@ -186,7 +186,6 @@ Object.defineProperty(globalThis, "window", {
 
 const { createSessionsController } = await import("../src/chat/sessions.ts");
 const { beginLiveRun, endLiveRun } = await import("../src/chat/live-runs.ts");
-const { runtimeDisplayName } = await import("../src/chat/runtime.ts");
 const { t } = await import("../src/i18n.ts");
 
 let failures = 0;
@@ -450,11 +449,7 @@ await check("coming back to a working chat picks the stream back up", () => {
   ok(calls.includes("restoreRunningView"), "running view restored");
   eq(state.bubbles, [{ kind: "assistant", text: "half a reply" }], "reply bubble drawn again");
   ok(state.assistantBubble !== null, "stream writes into the new bubble");
-  eq(
-    state.statuses.at(-1),
-    { text: t("chat.running", { runtime: runtimeDisplayName("codex") }), tone: "muted" },
-    "status",
-  );
+  eq(state.statuses.at(-1), { text: "", tone: "muted" }, "status");
   ok(state.activity.includes(t("chat.typing")), "typing activity shown");
   stopRuns();
 });
