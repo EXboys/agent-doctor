@@ -1,4 +1,5 @@
 import { t } from "../i18n";
+import { closeMoreMenu } from "./more-menu";
 
 const ON_KEY = "ad.ask.phrasesOn";
 const LIST_KEY = "ad.ask.phrases";
@@ -92,55 +93,102 @@ export function insertPhrase(prompt: HTMLTextAreaElement, phrase: string): void 
   prompt.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-let menuOpen = false;
+let phraseViewOpen = false;
 
 function menuEl(): HTMLElement | null {
   return document.querySelector<HTMLElement>("#chat-phrase-menu");
+}
+
+function homeEl(): HTMLElement | null {
+  return document.querySelector<HTMLElement>("#chat-add-home");
 }
 
 function buttonEl(): HTMLButtonElement | null {
   return document.querySelector<HTMLButtonElement>("#chat-phrase-open");
 }
 
-export function closePhraseMenu(): void {
-  menuOpen = false;
+function backEl(): HTMLButtonElement | null {
+  return document.querySelector<HTMLButtonElement>("#chat-phrase-back");
+}
+
+function showHome(): void {
+  phraseViewOpen = false;
+  const home = homeEl();
   const menu = menuEl();
   const button = buttonEl();
+  if (home) home.hidden = false;
   if (menu) menu.hidden = true;
   button?.setAttribute("aria-expanded", "false");
+}
+
+function showPhraseView(): void {
+  if (!phrasesEnabled()) {
+    showHome();
+    return;
+  }
+  phraseViewOpen = true;
+  const home = homeEl();
+  const menu = menuEl();
+  const button = buttonEl();
+  if (home) home.hidden = true;
+  if (menu) menu.hidden = false;
+  button?.setAttribute("aria-expanded", "true");
+}
+
+export function closePhraseMenu(): void {
+  showHome();
+}
+
+export function phraseMenuOpen(): boolean {
+  return phraseViewOpen;
 }
 
 export function paintPhraseMenu(): void {
   const wrap = document.querySelector<HTMLElement>("#chat-phrase-wrap");
   const menu = menuEl();
   const button = buttonEl();
+  const back = backEl();
   if (!wrap || !menu || !button) return;
   const on = phrasesEnabled();
   wrap.hidden = !on;
   button.title = t("chat.phrasesOpen");
   button.setAttribute("aria-label", t("chat.phrasesOpen"));
+  if (back) {
+    back.title = t("chat.phrasesBack");
+    back.setAttribute("aria-label", t("chat.phrasesBack"));
+  }
   if (!on) {
-    closePhraseMenu();
+    showHome();
     return;
   }
   menu.replaceChildren();
+  if (back) menu.append(back);
+  const heading = document.createElement("p");
+  heading.className = "chat-more-kicker";
+  heading.textContent = t("chat.phrasesOpen");
+  menu.append(heading);
   for (const phrase of readPhrases()) {
     const item = document.createElement("button");
     item.type = "button";
     item.className = "chat-phrase-item";
+    item.setAttribute("role", "menuitem");
     item.textContent = phrase;
+    item.title = phrase;
     item.addEventListener("click", () => {
       const prompt = document.querySelector<HTMLTextAreaElement>("#chat-prompt");
       if (prompt) insertPhrase(prompt, phrase);
-      closePhraseMenu();
+      closeMoreMenu();
     });
     menu.append(item);
   }
+  if (phraseViewOpen) showPhraseView();
+  else showHome();
 }
 
 export function bindPhraseMenu(): void {
   const button = buttonEl();
   const menu = menuEl();
+  const back = backEl();
   if (!button || !menu || button.dataset.bound === "1") {
     paintPhraseMenu();
     return;
@@ -150,19 +198,24 @@ export function bindPhraseMenu(): void {
     event.preventDefault();
     event.stopPropagation();
     if (!phrasesEnabled()) return;
-    menuOpen = !menuOpen;
     paintPhraseMenu();
-    menu.hidden = !menuOpen;
-    button.setAttribute("aria-expanded", menuOpen ? "true" : "false");
+    showPhraseView();
   });
-  document.addEventListener("click", (event) => {
-    if (!menuOpen) return;
-    const target = event.target as Node | null;
-    if (target && (menu.contains(target) || button.contains(target))) return;
-    closePhraseMenu();
+  back?.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    showHome();
+    button.focus();
   });
-  document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closePhraseMenu();
-  });
+  document.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape" || !phraseViewOpen) return;
+      event.stopPropagation();
+      showHome();
+      button.focus();
+    },
+    true,
+  );
   paintPhraseMenu();
 }

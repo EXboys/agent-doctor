@@ -1,6 +1,6 @@
 import { closeSearch } from "./chat/sidebar-search";
 import { showQuitPromptIfNeeded } from "./chat/quit-guard";
-import { bindPhraseMenu } from "./chat/phrases";
+import { bindPhraseMenu, closePhraseMenu } from "./chat/phrases";
 import { applyReadComfort } from "./chat/read-comfort";
 import { composerPlaceholder, shouldSendOnEnter } from "./chat/send-keys";
 import { bindNarrowChat } from "./chat/narrow-chat";
@@ -204,7 +204,7 @@ import {
 import type { ChatSession } from "./chat/types";
 import type { SendAskResult } from "./chat/send";
 import { bindLayoutResize } from "./chat/layout-resize";
-import { bindTuneMenu } from "./chat/tune-menu";
+import { bindMoreMenu, closeMoreMenu } from "./chat/more-menu";
 import { bindKnowledge } from "./chat/knowledge-page";
 import { bindResourcesPage, syncSubagentNames } from "./chat/resources-page";
 import { bindSchedule, refreshProactiveSurfaces } from "./chat/schedule";
@@ -285,7 +285,7 @@ export function bootChat(): void {
   bindLayoutResize();
   bindAccountBar();
   bindFeedbackLaunchers();
-  bindTuneMenu();
+  bindMoreMenu();
   bindKnowledge({
     projects: () => (chatState.workspaceDoc ? orderedProjectNames(chatState.workspaceDoc) : []),
     projectLabel: (name) => projectDisplayLabel(name, chatState.workspaceDoc),
@@ -575,6 +575,9 @@ function bootChatTail(): void {
   document.querySelector("#chat-pick-skill")?.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
+    closeMoreMenu();
+    closePhraseMenu();
+    closeContextPopover();
     if (mentionMenu.isSlashMenuOpen()) {
       mentionMenu.closeSkillPicker();
       return;
@@ -596,14 +599,11 @@ function bootChatTail(): void {
   contextMeterEl?.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
+    closeMoreMenu();
+    closePhraseMenu();
     toggleContextPopover();
   });
   contextCompactEl?.addEventListener("click", (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    compactActiveSession();
-  });
-  document.querySelector("#chat-tune-compact")?.addEventListener("click", (event) => {
     event.preventDefault();
     event.stopPropagation();
     compactActiveSession();

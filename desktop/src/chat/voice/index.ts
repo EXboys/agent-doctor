@@ -82,6 +82,7 @@ export function createVoiceInputController(deps: VoiceInputDeps) {
     listening = active;
     deps.voiceBtnEl.classList.toggle("is-listening", active);
     deps.voiceBtnEl.setAttribute("aria-pressed", active ? "true" : "false");
+    if (deps.voiceBtnEl.id === "chat-voice") syncEnabled();
     deps.voiceBtnEl.title = active ? t("chat.voiceStop") : t("chat.voiceStart");
     deps.voiceBtnEl.setAttribute(
       "aria-label",
@@ -92,8 +93,8 @@ export function createVoiceInputController(deps: VoiceInputDeps) {
   function syncEnabled(): void {
     const locked = deps.isComposerLocked();
     const available = !!provider && provider.id !== "null";
-    deps.voiceBtnEl.hidden = !available;
     const hosted = deps.isHostedActive?.() ?? false;
+    deps.voiceBtnEl.hidden = !available;
     deps.voiceBtnEl.disabled = !available || locked || starting || hosted;
   }
 

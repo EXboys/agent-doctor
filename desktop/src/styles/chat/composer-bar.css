@@ -1,4 +1,4 @@
-/* Composer toolbar stays on one line. A wide bar shows auto-approve and chat size; a narrow one folds them. */
+/* Composer toolbar stays on one line. Upload and phrases open from +. Screenshot, voice input, skills, auto-approve, context, and voice chat stay on the bar. */
 .chat-composer-bar {
   flex-wrap: nowrap;
   flex-shrink: 0;
@@ -19,18 +19,25 @@
   min-width: min-content;
 }
 
-/* Roomy bars show the whole model name; the wrap still shrinks (ellipsis)
-   before it can crowd the send button. */
+/* Roomy bars show the whole model name. width:100% on the button made
+   max-content collapse, so the label ellipsized even with space left. */
 .chat-composer-send .chat-model-wrap {
   flex: 0 1 auto;
-  width: auto;
+  width: max-content;
   min-width: 0;
   max-width: min(320px, 60vw);
   overflow: hidden;
 }
 
+.chat-main.is-narrow .chat-composer-send,
+.chat-main.is-narrow .chat-composer-send .chat-model-wrap {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+}
+
 .chat-composer-send .chat-model-btn {
-  width: 100%;
+  width: auto;
   max-width: 100%;
   min-width: 0;
   overflow: hidden;
@@ -57,71 +64,16 @@
   display: block;
 }
 
-.chat-composer-box:has(.chat-tune-btn.is-open),
-.chat-composer:has(.chat-tune-btn.is-open) {
+.chat-composer-box:has(#chat-add-menu:not([hidden])),
+.chat-composer:has(#chat-add-menu:not([hidden])),
+.chat-composer-box:has(#chat-phrase-menu:not([hidden])),
+.chat-composer:has(#chat-phrase-menu:not([hidden])) {
   overflow: visible;
 }
 
-.chat-tune-wrap.is-inline .chat-tune-btn {
-  display: none;
-}
-
-.chat-tune-wrap.is-inline .chat-tune-menu {
-  position: static;
-  display: flex;
-  align-items: center;
-  width: auto;
-  max-width: none;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  gap: 2px;
-}
-
-.chat-tune-wrap.is-inline .chat-tune-hint,
-.chat-tune-wrap.is-inline .chat-tune-context {
-  display: none;
-}
-
-.chat-tune-wrap:not(.is-inline) + .chat-context-wrap {
-  display: none;
-}
-
-.chat-tune-wrap.is-inline .chat-tune-item,
-.chat-tune-wrap.is-inline .chat-tune-item + .chat-tune-item {
-  margin: 0;
-  background: transparent;
-}
-
-.chat-tune-wrap.is-inline .chat-tune-item:hover {
-  background: transparent;
-}
-
-.chat-composer-bar .chat-tune-wrap.is-inline .chat-tune-menu .chat-elevated,
-.chat-composer-bar .chat-tune-wrap.is-inline .chat-tune-menu .chat-elevated:hover,
-.chat-composer-bar .chat-tune-wrap.is-inline .chat-tune-menu .chat-elevated:has(input:checked),
-html[data-theme="dark"] .chat-composer-bar .chat-tune-wrap.is-inline .chat-tune-menu .chat-elevated,
-html[data-theme="dark"] .chat-composer-bar .chat-tune-wrap.is-inline .chat-tune-menu .chat-elevated:hover,
-html[data-theme="dark"] .chat-composer-bar .chat-tune-wrap.is-inline .chat-tune-menu .chat-elevated:has(input:checked) {
-  display: inline-flex;
-  justify-content: flex-start;
-  width: auto;
-  max-width: none;
-  height: 30px;
-  padding: 0 8px;
-  gap: 6px;
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  font-size: 0.78rem;
-  font-weight: 560;
-}
-
 .chat-composer-send {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: 0 0 auto;
+  min-width: max-content;
   margin-left: auto;
   gap: 6px;
 }
@@ -133,8 +85,7 @@ html[data-theme="dark"] .chat-composer-bar .chat-tune-wrap.is-inline .chat-tune-
 
 .chat-composer-bar .btn-composer-icon:not(.is-listening),
 .chat-composer-bar .chat-model-btn,
-.chat-composer-bar .chat-context-ring-btn,
-.chat-composer-bar .chat-elevated {
+.chat-composer-bar .chat-context-ring-btn {
   height: 30px;
   border-color: transparent;
   border-radius: 8px;
@@ -146,141 +97,52 @@ html[data-theme="dark"] .chat-composer-bar .chat-tune-wrap.is-inline .chat-tune-
   width: 30px;
 }
 
+.chat-composer-bar #chat-voice[hidden],
+.chat-add-menu [hidden] {
+  display: none !important;
+}
+
 .chat-composer-bar .chat-model-btn {
   color: var(--text);
+}
+
+.chat-composer-bar .chat-elevated,
+.chat-composer-bar .chat-elevated:hover,
+.chat-composer-bar .chat-elevated:has(input:checked),
+.chat-composer-bar .chat-elevated:has(input:checked):hover,
+.chat-composer-bar .chat-elevated:has(input:disabled),
+.chat-composer-bar .chat-elevated:has(input:disabled):hover {
+  height: 30px;
+  max-width: none;
+  padding: 0 4px;
+  gap: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 560;
+}
+
+.chat-composer-bar .chat-elevated:hover {
+  background: var(--fill);
+}
+
+.chat-composer-bar .chat-elevated:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border: 0;
+  box-shadow: none;
 }
 
 .chat-composer-bar .btn-composer-icon:not(.is-listening):hover,
 .chat-composer-bar .chat-model-btn:hover:not(:disabled),
 .chat-composer-bar .chat-context-ring-btn:hover,
-.chat-composer-bar .chat-context-ring-btn.is-open,
-.chat-composer-bar .chat-elevated:hover {
+.chat-composer-bar .chat-context-ring-btn.is-open {
   border-color: transparent;
   background: var(--fill);
   color: var(--text);
-}
-
-.chat-tune-wrap {
-  position: relative;
-  display: inline-flex;
-  flex: 0 0 auto;
-}
-
-.chat-tune-btn {
-  position: relative;
-}
-
-.chat-composer-bar .chat-tune-btn.is-open {
-  background: var(--fill);
-  color: var(--text);
-}
-
-.chat-tune-dot {
-  display: none;
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: #f59e0b;
-  box-shadow: 0 0 0 2px var(--panel);
-}
-
-.chat-tune-wrap:has(#chat-elevated:checked) .chat-tune-dot {
-  display: block;
-}
-
-.chat-tune-menu {
-  position: fixed;
-  z-index: 1000;
-  width: 264px;
-  padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--panel);
-  box-shadow: 0 12px 32px rgba(10, 10, 10, 0.16);
-}
-
-.chat-tune-menu[hidden] {
-  display: none;
-}
-
-.chat-tune-item {
-  border-radius: 8px;
-}
-
-.chat-tune-item + .chat-tune-item {
-  margin-top: 2px;
-  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
-}
-
-.chat-tune-context {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-  padding: 8px 8px 2px;
-}
-
-.chat-tune-context .chat-context-wrap {
-  gap: 6px;
-  min-width: 0;
-}
-
-.chat-tune-context .chat-context-ring-btn {
-  min-width: 0;
-  height: 28px;
-  padding: 0 2px;
-  pointer-events: none;
-}
-
-.chat-tune-context-name {
-  color: var(--text);
-  font-size: 0.8rem;
-  font-weight: 600;
-}
-
-.chat-tune-menu .chat-context-compact {
-  margin-left: auto;
-  min-height: 28px;
-  padding: 0 10px;
-}
-
-.chat-tune-context .chat-tune-hint {
-  flex: 1 0 100%;
-  padding: 0 2px 8px;
-}
-
-.chat-tune-item:hover {
-  background: var(--fill);
-}
-
-.chat-composer-bar .chat-tune-menu .chat-elevated,
-.chat-composer-bar .chat-tune-menu .chat-elevated:hover,
-.chat-composer-bar .chat-tune-menu .chat-elevated:has(input:checked),
-html[data-theme="dark"] .chat-composer-bar .chat-tune-menu .chat-elevated,
-html[data-theme="dark"] .chat-composer-bar .chat-tune-menu .chat-elevated:hover,
-html[data-theme="dark"] .chat-composer-bar .chat-tune-menu .chat-elevated:has(input:checked) {
-  display: flex;
-  justify-content: space-between;
-  width: 100%;
-  max-width: none;
-  height: auto;
-  padding: 9px 10px 2px;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font-size: 0.8rem;
-  font-weight: 600;
-}
-
-.chat-tune-hint {
-  margin: 0;
-  padding: 0 10px 9px;
-  color: var(--muted);
-  font-size: 0.72rem;
-  line-height: 1.45;
 }
 
 .chat-composer-bar .btn-send {
@@ -290,8 +152,7 @@ html[data-theme="dark"] .chat-composer-bar .chat-tune-menu .chat-elevated:has(in
 }
 
 html[data-theme="dark"] .chat-composer-bar .btn-composer-icon:not(.is-listening),
-html[data-theme="dark"] .chat-composer-bar .chat-context-ring-btn,
-html[data-theme="dark"] .chat-composer-bar .chat-elevated {
+html[data-theme="dark"] .chat-composer-bar .chat-context-ring-btn {
   border-color: transparent;
   background: transparent;
   color: rgba(255, 255, 255, 0.62);
@@ -306,21 +167,26 @@ html[data-theme="dark"] .chat-composer-bar .chat-model-btn {
 html[data-theme="dark"] .chat-composer-bar .btn-composer-icon:not(.is-listening):hover,
 html[data-theme="dark"] .chat-composer-bar .chat-model-btn:hover:not(:disabled),
 html[data-theme="dark"] .chat-composer-bar .chat-context-ring-btn:hover,
-html[data-theme="dark"] .chat-composer-bar .chat-context-ring-btn.is-open,
-html[data-theme="dark"] .chat-composer-bar .chat-elevated:hover {
+html[data-theme="dark"] .chat-composer-bar .chat-context-ring-btn.is-open {
   border-color: transparent;
   background: rgba(255, 255, 255, 0.08);
   color: #e8e8e8;
 }
 
-html[data-theme="dark"] .chat-tune-menu {
-  border-color: rgba(255, 255, 255, 0.14);
-  background: #262626;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+html[data-theme="dark"] .chat-composer-bar .chat-elevated,
+html[data-theme="dark"] .chat-composer-bar .chat-elevated:hover,
+html[data-theme="dark"] .chat-composer-bar .chat-elevated:has(input:checked),
+html[data-theme="dark"] .chat-composer-bar .chat-elevated:has(input:checked):hover,
+html[data-theme="dark"] .chat-composer-bar .chat-elevated:has(input:disabled),
+html[data-theme="dark"] .chat-composer-bar .chat-elevated:has(input:disabled):hover {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #e8e8e8;
 }
 
-html[data-theme="dark"] .chat-tune-dot {
-  box-shadow: 0 0 0 2px #262626;
+html[data-theme="dark"] .chat-composer-bar .chat-elevated:hover {
+  background: rgba(255, 255, 255, 0.08);
 }
 
 html[data-theme="dark"] .chat-composer-bar .chat-voice-mode.is-on {
@@ -333,38 +199,80 @@ html[data-theme="dark"] .chat-composer-bar .chat-voice-mode.is-on {
   color: var(--accent);
 }
 
-.chat-phrase-wrap {
+.chat-add-wrap {
   position: relative;
-  flex: none;
-  z-index: 21;
+  display: inline-flex;
+  flex: 0 0 auto;
 }
 
+.chat-composer-bar #chat-add.is-open {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.chat-add-menu[hidden] {
+  display: none;
+}
+
+.chat-composer-bar:has(#chat-add-menu:not([hidden])),
+.chat-composer-bar:has(#chat-phrase-menu:not([hidden])) {
+  z-index: 40;
+}
+
+.chat-add-menu {
+  position: fixed;
+  z-index: 1000;
+  width: 300px;
+  max-height: min(560px, calc(100vh - 140px));
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 12px 32px rgba(10, 10, 10, 0.16);
+}
+
+.chat-more-kicker {
+  margin: 0;
+  padding: 7px 10px 4px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.chat-phrase-wrap[hidden],
+.chat-add-home[hidden],
 .chat-phrase-menu[hidden] {
   display: none;
 }
 
 .chat-phrase-menu {
-  position: absolute;
-  left: 0;
-  bottom: calc(100% + 6px);
-  z-index: 20;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 220px;
-  max-width: min(320px, 70vw);
-  max-height: 240px;
+  max-height: min(280px, calc(100vh - 180px));
   overflow: auto;
-  padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
 }
 
-.chat-phrase-item {
+.chat-more-chevron {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.chat-phrase-back {
+  color: var(--muted);
+}
+
+.chat-phrase-item,
+.chat-more-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
   margin: 0;
-  padding: 7px 8px;
+  padding: 8px 10px;
   border: 0;
   border-radius: 8px;
   background: transparent;
@@ -375,9 +283,33 @@ html[data-theme="dark"] .chat-composer-bar .chat-voice-mode.is-on {
   cursor: pointer;
 }
 
+.chat-phrase-item {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-more-item svg {
+  flex: 0 0 auto;
+}
+
+.chat-more-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .chat-phrase-item:hover,
-.chat-phrase-item:focus-visible {
+.chat-phrase-item:focus-visible,
+.chat-more-item:hover,
+.chat-more-item:focus-visible {
   background: var(--fill);
   outline: none;
+}
+
+html[data-theme="dark"] .chat-add-menu {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: #262626;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
 }
 

@@ -9,7 +9,7 @@ import { permissionHoldKind, requestAllowStop } from "./chat/permission-allow";
 import { releaseStalePins } from "./chat/model-picker";
 import { syncSidebarCollapseLabels } from "./chat/session-sidebar";
 import { syncAccountBarLabels } from "./chat/account-bar";
-import { syncTuneLabels } from "./chat/tune-menu";
+import { syncMoreLabels } from "./chat/more-menu";
 import { openKnowledgePage, syncKnowledgeLabels } from "./chat/knowledge-page";
 import { KNOWLEDGE_RUN_PREFIX } from "./chat/knowledge-wiki";
 import { openSkillsManagePage, syncResourcesPageLabels, syncSubagentNames } from "./chat/resources-page";
@@ -765,7 +765,7 @@ export function applyI18n(): void {
   askFilesPanel.applyI18n();
   syncSidebarCollapseLabels();
   syncAccountBarLabels();
-  syncTuneLabels();
+  syncMoreLabels();
   syncKnowledgeLabels();
   syncResourcesPageLabels();
   syncScheduleLabels();

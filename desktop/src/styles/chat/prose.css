@@ -589,6 +589,7 @@ html[data-theme="dark"] .chat-computer-banner.is-armed {
 .chat-composer-box.is-model-open,
 .chat-composer-box.is-mention-open,
 .chat-composer-box.is-context-open,
+.chat-composer-box:has(#chat-add-menu:not([hidden])),
 .chat-composer-box:has(#chat-phrase-menu:not([hidden])) {
   overflow: visible;
 }
@@ -596,6 +597,7 @@ html[data-theme="dark"] .chat-computer-banner.is-armed {
 .chat-composer.is-model-open,
 .chat-composer.is-mention-open,
 .chat-composer.is-context-open,
+.chat-composer:has(#chat-add-menu:not([hidden])),
 .chat-composer:has(#chat-phrase-menu:not([hidden])) {
   overflow: visible;
 }
