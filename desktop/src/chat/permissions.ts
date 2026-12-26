@@ -1457,14 +1457,9 @@ export function createPermissionsController(deps: PermissionsDeps) {
       deps.holdForAllow(waitingOnMiss ? "missed" : "allow");
       deps.setStatus(waitingOnMiss ? t("chat.permissionAllowMissed") : t("chat.needYourChoice"), "warn");
     } else {
-      const typed = message?.permission?.inputMode === "line" || message?.permission?.inputMode === "secret" || message?.permission?.inputMode === "options";
-      const line = typed
-        ? t("chat.inputSubmitted")
-        : allowed
-          ? t("chat.permissionContinuing")
-          : t("chat.permissionDenied");
-      deps.setStatus(typed ? t("chat.inputSubmitted") : allowed ? t("chat.permissionAllowed") : t("chat.permissionDenied"), "ok");
-      deps.releaseAllowHold(line);
+      // The card, or the tool row after auto-approve, already shows the choice.
+      deps.setStatus("", "muted");
+      deps.releaseAllowHold("");
     }
     deps.flushSessionListRender();
   }

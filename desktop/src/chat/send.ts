@@ -269,7 +269,7 @@ export function createSendController(deps: SendDeps) {
     };
   }
 
-  function notePictures(turn: PictureTurn, runtime: string): void {
+  function notePictures(turn: PictureTurn): void {
     if (turn.unseenNames.length > 0) {
       deps.setStatus(t("chat.picturesUnseen"), "warn");
       deps.pushActivity("info", t("chat.picturesUnseen"));
@@ -621,7 +621,7 @@ export function createSendController(deps: SendDeps) {
     let pictures = pictureInputs.length
       ? planPictures(pictureInputs.inputs, pictureInputs.support)
       : undefined;
-    if (pictures && foreground) notePictures(pictures, runtimeForTurn);
+    if (pictures && foreground) notePictures(pictures);
 
     let promptForTurn = promptUserText;
     for (const item of attachments) {
