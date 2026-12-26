@@ -436,6 +436,18 @@ body.is-diagnose-open .diagnose-detail {
   display: none;
 }
 
+.remote-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.remote-head h2,
+.remote-head h3 {
+  margin: 0;
+}
+
 .remote-wan {
   display: flex;
   flex-direction: column;
@@ -448,6 +460,34 @@ body.is-diagnose-open .diagnose-detail {
 .remote-wan h3 {
   margin: 0;
   font-size: 0.92rem;
+}
+
+.remote-wan-help {
+  margin: 2px 0 0;
+}
+
+.remote-wan-help > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 2px 0;
+  font-size: 0.72rem;
+  font-weight: 550;
+  color: var(--text-muted);
+}
+
+.remote-wan-help > summary::-webkit-details-marker {
+  display: none;
+}
+
+.remote-wan-help .remote-quiet {
+  margin: 4px 0 0;
+}
+
+.remote-quiet {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--text-muted);
 }
 
 .remote-form {
@@ -551,25 +591,26 @@ body.is-diagnose-open .diagnose-detail {
 }
 
 .remote-self {
-  margin: 2px 0 12px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  background: var(--surface-muted);
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 8px 0 10px;
+  min-width: 0;
 }
 
-.remote-self strong {
-  display: block;
-  font-size: 0.78rem;
-  font-weight: 700;
+.remote-self span:first-child {
+  flex: 0 0 auto;
+  font-size: 0.76rem;
+  font-weight: 650;
   color: var(--text);
 }
 
-.remote-self span,
-.remote-self p {
-  display: block;
-  margin: 2px 0 0;
+.remote-self span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 0.72rem;
-  line-height: 1.4;
   color: var(--text-muted);
 }
 
@@ -638,6 +679,7 @@ body.is-diagnose-open .diagnose-detail {
   font-size: 0.72rem;
   font-weight: 650;
   line-height: 1;
+  white-space: nowrap;
   cursor: pointer;
 }
 

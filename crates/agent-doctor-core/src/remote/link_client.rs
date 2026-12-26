@@ -228,6 +228,17 @@ impl LinkClient {
         Ok(())
     }
 
+    pub fn delete_file(&mut self, root: &str, relative: &str) -> Result<()> {
+        let _ = self.call(
+            methods::DELETE_FILE,
+            serde_json::json!({
+                "root": root,
+                "relative": relative,
+            }),
+        )?;
+        Ok(())
+    }
+
     pub fn workspace_doctor(&mut self) -> Result<LinkDoctorSummary> {
         let value = self.call(methods::WORKSPACE_DOCTOR, serde_json::json!({}))?;
         serde_json::from_value(value).context("检查结果格式不对")

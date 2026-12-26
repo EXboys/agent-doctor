@@ -555,21 +555,19 @@
           </section>
 
           <section class="widget-section" id="remote-section">
-            <div class="section-label section-label-stack">
-              <div class="section-heading">
-                <h2 data-i18n="remote.title">客户端互联</h2>
-              </div>
+            <div class="section-label remote-head">
+              <h2 data-i18n="remote.title">另一台电脑</h2>
               <label id="nearby-share" class="remote-share-switch">
                 <input id="nearby-share-input" type="checkbox" role="switch" aria-checked="false" />
                 <i aria-hidden="true"></i>
-                <span id="nearby-share-label">未开放</span>
+                <span id="nearby-share-label">旁边看不见</span>
               </label>
             </div>
-            <article class="remote-self" id="nearby-self">
-              <strong data-i18n="remote.shareTitle">这台电脑</strong>
+            <p class="remote-self" id="nearby-self">
+              <span data-i18n="remote.shareTitle">这台电脑</span>
               <span id="nearby-self-name" hidden></span>
-              <p id="nearby-share-hint">同一账号的电脑能看见这台。别的账号看不到。</p>
-            </article>
+            </p>
+            <p id="nearby-share-hint" class="remote-quiet" hidden></p>
             <p id="remote-status" class="section-footnote"></p>
             <div id="nearby-ask" class="remote-ask" hidden>
               <p id="nearby-ask-text" class="section-footnote"></p>
@@ -579,34 +577,33 @@
               </div>
             </div>
             <ul id="nearby-list" class="ws-manage-list" aria-live="polite">
-              <li class="remote-empty" data-i18n="remote.nearbyEmpty">还没有。同一账号的电脑会自动出现。别的账号要在那边把开关拨到已开放。如果系统问要不要允许使用网络，点允许。</li>
+              <li class="remote-empty" data-i18n="remote.nearbyEmpty">请在另一台打开 Agent Doctor，并登录同一个账号。</li>
             </ul>
 
             <div class="remote-wan" id="remote-wan">
-              <div class="section-label section-label-stack">
-                <div class="section-heading">
-                  <h3 data-i18n="remote.wanTitle">别的网络</h3>
-                </div>
+              <div class="section-label remote-head">
+                <h3 data-i18n="remote.wanTitle">不在旁边</h3>
                 <label id="wan-share" class="remote-share-switch">
                   <input id="wan-share-input" type="checkbox" role="switch" aria-checked="false" />
                   <i aria-hidden="true"></i>
-                  <span id="wan-share-label">未分享</span>
+                  <span id="wan-share-label">外面连不到</span>
                 </label>
               </div>
-              <p id="wan-share-hint" class="section-footnote">关掉时，别的网络上的电脑连不到这台。</p>
+              <p id="wan-share-hint" class="remote-quiet" hidden></p>
               <ul id="wan-list" class="ws-manage-list" aria-live="polite">
-                <li class="remote-empty">同一账号下，还没有要从外网连接的电脑。在同一个网络时，用上面的列表。</li>
+                <li class="remote-empty" data-i18n="remote.wanEmpty">请在那台电脑打开「外面可连」。</li>
               </ul>
+              <details class="remote-wan-help" id="wan-help">
+                <summary data-i18n="remote.wanHelp">连不上时看这里</summary>
+                <p id="wan-help-text" class="remote-quiet">先在那台电脑打开「外面可连」。</p>
+              </details>
             </div>
 
           </section>
 
           <section class="widget-section" id="remote-server-section">
-            <div class="section-label">
-              <div class="section-heading">
-                <h2 data-i18n="remote.serverTitle">服务器</h2>
-                <p class="section-sub" data-i18n="remote.serverHint">没有装客户端的电脑，在这里填地址。</p>
-              </div>
+            <div class="section-label remote-head">
+              <h2 data-i18n="remote.serverTitle">其他电脑</h2>
             </div>
             <ul id="remote-host-list" class="ws-manage-list" aria-live="polite"></ul>
             <ul id="remote-list" class="ws-manage-list" aria-live="polite" hidden></ul>
@@ -618,41 +615,42 @@
               <form id="remote-bootstrap-form" class="remote-form" autocomplete="off">
                 <label class="field-row field-row-inline">
                   <span class="field-label" data-i18n="remote.hostName">名称</span>
-                  <input id="remote-bootstrap-id" class="field-input" type="text" placeholder="Teamups" required />
+                  <input id="remote-bootstrap-id" class="field-input" type="text" placeholder="家里的电脑" required />
                 </label>
                 <label class="field-row field-row-inline">
                   <span class="field-label" data-i18n="remote.hostname">地址</span>
                   <input id="remote-bootstrap-hostname" class="field-input" type="text" placeholder="1.2.3.4" required />
                 </label>
                 <label class="field-row field-row-inline">
-                  <span class="field-label" data-i18n="remote.user">用户</span>
+                  <span class="field-label" data-i18n="remote.user">登录名</span>
                   <input id="remote-bootstrap-user" class="field-input" type="text" placeholder="root" value="root" required />
                 </label>
                 <label class="field-row field-row-inline">
                   <span class="field-label" data-i18n="remote.password">密码</span>
                   <input id="remote-bootstrap-password" class="field-input" type="password" autocomplete="new-password" required />
                 </label>
+                <p class="section-footnote" data-i18n="remote.passwordHint">只用于第一次连接，不会保存。</p>
                 <input id="remote-bootstrap-port" type="hidden" value="22" />
                 <input id="remote-bootstrap-path" type="hidden" value="" />
                 <button type="submit" class="btn-secondary btn-compact" data-i18n="remote.bootstrapSave">连接</button>
               </form>
             </details>
 
-            <!-- Shown only when user taps「补路径」on a host card. -->
+            <!-- Shown only when user taps「添加文件夹」on a host card. -->
             <details class="remote-add" id="remote-add-project" hidden>
-              <summary data-i18n="remote.addProject">添加路径</summary>
+              <summary data-i18n="remote.addProject">添加文件夹</summary>
               <form id="remote-project-form" class="remote-form" autocomplete="off">
                 <label class="field-row field-row-inline">
-                  <span class="field-label" data-i18n="remote.projectHost">主机</span>
+                  <span class="field-label" data-i18n="remote.projectHost">电脑</span>
                   <select id="remote-project-host" class="field-input" required></select>
                 </label>
                 <label class="field-row field-row-inline">
                   <span class="field-label" data-i18n="remote.projectName">名称</span>
-                  <input id="remote-project-name" class="field-input" type="text" placeholder="app" required />
+                  <input id="remote-project-name" class="field-input" type="text" placeholder="我的项目" required />
                 </label>
                 <label class="field-row field-row-inline">
-                  <span class="field-label" data-i18n="remote.projectPath">远程路径</span>
-                  <input id="remote-project-path" class="field-input" type="text" placeholder="/srv/api" required />
+                  <span class="field-label" data-i18n="remote.projectPath">那边的文件夹</span>
+                  <input id="remote-project-path" class="field-input" type="text" placeholder="那边的文件夹" required />
                 </label>
                 <button type="submit" class="btn-secondary btn-compact" data-i18n="remote.saveProject">保存</button>
               </form>

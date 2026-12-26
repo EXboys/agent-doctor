@@ -1135,10 +1135,11 @@ const askFilesPanel = createFilesPanel({
   noticeEl: filesNoticeEl,
   emptyEl: filesEmptyEl,
   getRoot: () => {
+    const fromSession = sessionWorkspacePath(activeSession(), chatState.workspaceDoc);
+    if (fromSession?.trim()) return fromSession.trim();
     const cwd = displayCwd();
     if (cwd !== "—") return cwd;
-    const fromSession = sessionWorkspacePath(activeSession(), chatState.workspaceDoc);
-    return fromSession?.trim() || "—";
+    return "—";
   },
   getHostId: () => {
     const name = sessionWorkspaceName(activeSession(), chatState.workspaceDoc);
@@ -1148,9 +1149,11 @@ const askFilesPanel = createFilesPanel({
   setStatus,
 });
 setFileLinkRoot(() => {
+  const fromSession = sessionWorkspacePath(activeSession(), chatState.workspaceDoc);
+  if (fromSession?.trim()) return fromSession.trim();
   const cwd = displayCwd();
   if (cwd !== "—") return cwd;
-  return sessionWorkspacePath(activeSession(), chatState.workspaceDoc)?.trim() || "—";
+  return "—";
 });
 
 export function setDisplayedCwd(cwd: string): void {

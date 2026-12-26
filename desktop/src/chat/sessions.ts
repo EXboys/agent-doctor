@@ -1,7 +1,7 @@
 import type { AskRuntime, WorkspaceDoc } from "../ask-resources";
 import { setAgentBrandIcon } from "../agent-brand";
 import { t } from "../i18n";
-import { listInstalledAskAgents } from "../ipc";
+import { listInstalledAskAgents, setLinkedAgentPlace } from "../ipc";
 import { isAskRuntime, runtimeDisplayName } from "./runtime";
 import { createEmptySession, noteSessionDropped } from "./store";
 import {
@@ -419,6 +419,31 @@ export function createSessionsController(deps: SessionsDeps) {
       );
       if (label instanceof HTMLElement) beginProjectRename(label, name);
     });
+    const remote = Boolean(deps.getWorkspaceDoc()?.workspaces[name]?.hostId?.trim());
+    if (remote) {
+      const place = deps.getWorkspaceDoc()?.workspaces[name]?.agentPlace === "remote" ? "remote" : "local";
+      addItem(place === "remote" ? t("chat.projectMenuUseHere") : t("chat.projectMenuUseThere"), () => {
+        if (sessions.some((session) => isChatRunning(session.id))) {
+          deps.setStatus(t("chat.projectAgentPlaceBusy"), "warn");
+          return;
+        }
+        const next = place === "remote" ? "local" : "remote";
+        void setLinkedAgentPlace({ workspaceKey: name, place: next })
+          .then(() => {
+            const doc = deps.getWorkspaceDoc();
+            if (doc?.workspaces[name]) doc.workspaces[name]!.agentPlace = next;
+            renderSessionList();
+            deps.syncSessionWorkspaceUi();
+            deps.setStatus(
+              next === "remote" ? t("chat.projectAgentPlaceThere") : t("chat.projectAgentPlaceHere"),
+              "ok",
+            );
+          })
+          .catch(() => {
+            deps.setStatus(t("chat.projectAgentPlaceFailed"), "error");
+          });
+      });
+    }
     addItem(t("chat.projectMenuRemove"), () => {
       if (sessions.some((session) => isChatRunning(session.id))) {
         deps.setStatus(t("chat.removeProjectBusy"), "warn");
@@ -713,8 +738,13 @@ export function createSessionsController(deps: SessionsDeps) {
       if (hostLabel || hostId) {
         const badge = document.createElement("span");
         badge.className = "chat-host-badge";
-        badge.textContent = hostLabel || hostId || t("remote.hostBadgeOffline");
-        badge.title = hostLabel || hostId || "";
+        const place =
+          group.name && doc?.workspaces[group.name]?.agentPlace === "remote"
+            ? t("remote.agentThereBadge")
+            : t("remote.agentHereBadge");
+        const host = hostLabel || hostId || t("remote.hostBadgeOffline");
+        badge.textContent = `${host} · ${place}`;
+        badge.title = `${host} · ${place}`;
         head.append(badge);
       }
 

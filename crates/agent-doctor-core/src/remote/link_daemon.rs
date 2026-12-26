@@ -12,7 +12,7 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 use tungstenite::{accept, Message, WebSocket};
 
-use super::link_files::{list_absolute_dir, list_dir, read_file, write_file};
+use super::link_files::{delete_file, list_absolute_dir, list_dir, read_file, write_file};
 use super::link_protocol::{
     methods, LinkDoctorSummary, LinkExecResult, LinkFixSummary, LinkHello, LinkInitResult,
     LinkPush, LinkRequest, LinkResponse, LinkWorkspaceRow, LINK_DAEMON_PORT,
@@ -446,6 +446,20 @@ fn handle_builtin(req: &LinkRequest) -> Result<serde_json::Value> {
                 .unwrap_or("");
             write_file(root, relative, content)?;
             Ok(serde_json::json!({ "saved": true }))
+        }
+        methods::DELETE_FILE => {
+            let root = req
+                .params
+                .get("root")
+                .and_then(|v| v.as_str())
+                .context("缺少项目路径")?;
+            let relative = req
+                .params
+                .get("relative")
+                .and_then(|v| v.as_str())
+                .context("缺少文件路径")?;
+            delete_file(root, relative)?;
+            Ok(serde_json::json!({ "deleted": true }))
         }
         methods::WORKSPACE_DOCTOR => {
             let report = workspace_doctor()?;

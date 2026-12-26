@@ -86,8 +86,14 @@ export function createShellUiController(deps: ShellUiDeps) {
       const path = entry?.path ?? "";
       const label = entry?.title?.trim() || name;
       const host = entry?.hostLabel?.trim();
+      const place =
+        entry?.hostId?.trim()
+          ? entry.agentPlace === "remote"
+            ? t("remote.agentThereBadge")
+            : t("remote.agentHereBadge")
+          : "";
       opt.textContent = host
-        ? `${host} · ${label}`
+        ? `${host} · ${label}${place ? ` · ${place}` : ""}`
         : path
           ? `${label} · ${shortCwdLabel(path)}`
           : label;

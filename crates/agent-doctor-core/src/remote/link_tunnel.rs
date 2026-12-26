@@ -71,8 +71,6 @@ fn ssh_forward_command(
         .arg("-o")
         .arg("ExitOnForwardFailure=yes")
         .arg("-o")
-        .arg("ClearAllForwardings=yes")
-        .arg("-o")
         .arg("ServerAliveInterval=20")
         .arg("-o")
         .arg("ServerAliveCountMax=3")
@@ -154,11 +152,11 @@ pub fn open_link_tunnel(
         })?;
 
     // Wait until the local forward port accepts TCP, or ssh exits.
-    let ready = wait_until_forward_ready(&mut child, local_port, Duration::from_secs(12));
+    let ready = wait_until_forward_ready(&mut child, local_port, Duration::from_secs(20));
     if !ready {
-        let detail = read_child_stderr(&mut child);
         let _ = child.kill();
         let _ = child.wait();
+        let detail = read_child_stderr(&mut child);
         if detail.to_ascii_lowercase().contains("permission denied")
             || detail.to_ascii_lowercase().contains("connection timed out")
             || detail.to_ascii_lowercase().contains("could not resolve")
@@ -222,4 +220,40 @@ fn read_child_stderr(child: &mut Child) -> String {
     let mut buf = String::new();
     let _ = io::Read::read_to_string(&mut stderr, &mut buf);
     buf.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::remote::registry::RemoteHostEntry;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn ssh_forward_keeps_the_local_port() {
+        let entry = RemoteHostEntry {
+            ssh_config_host: String::new(),
+            hostname: Some("example.test".into()),
+            user: Some("root".into()),
+            port: Some(22),
+            identity_file: Some("/tmp/agent-doctor-test-key".into()),
+            display_name: String::new(),
+            linked_computer_name: String::new(),
+            linked_client: false,
+            projects: BTreeMap::new(),
+        };
+        let cmd = ssh_forward_command(&entry, 50189, 18765).expect("ssh command");
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "-L" && pair[1] == "127.0.0.1:50189:127.0.0.1:18765"),
+            "local forward missing: {args:?}"
+        );
+        assert!(
+            !args.iter().any(|arg| arg.contains("ClearAllForwardings")),
+            "ClearAllForwardings would drop the local forward: {args:?}"
+        );
+    }
 }

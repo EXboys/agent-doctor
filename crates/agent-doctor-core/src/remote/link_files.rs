@@ -11,17 +11,19 @@ use super::link_protocol::{LinkDirEntry, LinkFilePayload};
 const MAX_READ_BYTES: u64 = 512 * 1024;
 const MAX_LIST_ENTRIES: usize = 400;
 
-fn resolve_under_root(root: &str, relative: &str) -> Result<PathBuf> {
+fn canonical_root(root: &str) -> Result<PathBuf> {
     let root_trim = root.trim();
     if root_trim.is_empty() {
         bail!("当前还没有可用的文件夹，请先选好项目。");
     }
-    let root_canon = PathBuf::from(root_trim)
+    PathBuf::from(root_trim)
         .canonicalize()
-        .context("当前文件夹打不开，请换一个项目再试。")?;
+        .context("当前文件夹打不开，请换一个项目再试。")
+}
 
+fn join_under_root(root_canon: &Path, relative: &str) -> Result<PathBuf> {
     let rel = relative.trim().trim_start_matches(['/', '\\']);
-    let mut target = root_canon.clone();
+    let mut target = root_canon.to_path_buf();
     if !rel.is_empty() && rel != "." {
         for component in Path::new(rel).components() {
             match component {
@@ -36,7 +38,15 @@ fn resolve_under_root(root: &str, relative: &str) -> Result<PathBuf> {
             }
         }
     }
+    if !target.starts_with(root_canon) {
+        bail!("只能查看当前文件夹里的内容。");
+    }
+    Ok(target)
+}
 
+fn resolve_under_root(root: &str, relative: &str) -> Result<PathBuf> {
+    let root_canon = canonical_root(root)?;
+    let target = join_under_root(&root_canon, relative)?;
     let target_canon = target.canonicalize().context("找不到这个文件或文件夹。")?;
     if !target_canon.starts_with(&root_canon) {
         bail!("只能查看当前文件夹里的内容。");
@@ -175,15 +185,45 @@ pub fn read_file(root: &str, relative: &str) -> Result<LinkFilePayload> {
     })
 }
 
+fn resolve_under_root_for_write(root: &str, relative: &str) -> Result<PathBuf> {
+    let root_canon = canonical_root(root)?;
+    let target = join_under_root(&root_canon, relative)?;
+    if target == root_canon {
+        bail!("不能把一个文件夹当文件保存。");
+    }
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).context("保存失败，请检查文件是否被占用。")?;
+        let parent_canon = parent
+            .canonicalize()
+            .context("保存失败，请检查文件是否被占用。")?;
+        if !parent_canon.starts_with(&root_canon) {
+            bail!("只能查看当前文件夹里的内容。");
+        }
+    }
+    Ok(target)
+}
+
 pub fn write_file(root: &str, relative: &str, content: &str) -> Result<()> {
-    let path = resolve_under_root(root, relative)?;
+    let path = resolve_under_root_for_write(root, relative)?;
     if path.is_dir() {
         bail!("不能把一个文件夹当文件保存。");
     }
     if fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > MAX_READ_BYTES {
         bail!("文件太大，暂时不能保存。");
     }
+    if content.len() as u64 > MAX_READ_BYTES {
+        bail!("文件太大，暂时不能保存。");
+    }
     fs::write(&path, content).context("保存失败，请检查文件是否被占用。")?;
+    Ok(())
+}
+
+pub fn delete_file(root: &str, relative: &str) -> Result<()> {
+    let path = resolve_under_root(root, relative)?;
+    if path.is_dir() {
+        bail!("不能把一个文件夹当文件删掉。");
+    }
+    fs::remove_file(&path).context("删不掉这个文件，请再试一次。")?;
     Ok(())
 }
 
@@ -226,4 +266,38 @@ pub fn list_absolute_dir(path: &str) -> Result<Vec<LinkDirEntry>> {
         _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
     });
     Ok(entries)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_root() -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("ad-link-files-{stamp}"));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn write_file_creates_a_missing_file_under_the_project() {
+        let root = temp_root();
+        write_file(root.to_str().unwrap(), "notes/hello.txt", "你好").unwrap();
+        let saved = fs::read_to_string(root.join("notes/hello.txt")).unwrap();
+        assert_eq!(saved, "你好");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_file_removes_a_project_file() {
+        let root = temp_root();
+        fs::write(root.join("gone.txt"), "x").unwrap();
+        delete_file(root.to_str().unwrap(), "gone.txt").unwrap();
+        assert!(!root.join("gone.txt").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
 }

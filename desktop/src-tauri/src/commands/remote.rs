@@ -531,16 +531,28 @@ fn connect_account_computer(state: &LinkSessionState, id: &str) -> LinkConnectRe
     ) {
         AccountRoute::SameLan { .. } => fail("lan", "这台电脑就在旁边。用上面的列表连接。"),
         AccountRoute::Unavailable => {
-            fail("off", "这台电脑还没分享到外网。在那边打开「分享到外网」。")
+            fail("off", "那台电脑还没允许从外面连过来。请在那边打开「允许从外面连」。")
         }
         AccountRoute::PublicSsh { host, user } => match public_ssh_entry(&host, &user) {
             Ok(entry) => state.connect_direct(&host_id, &entry),
             Err(_) => fail(
                 "ssh",
-                "连不上。请确认两边都登录了同一个账号，并在那台电脑打开系统的远程登录，再在路由器把外网的 22 转到那台电脑。",
+                "连不上。请确认那台电脑打开了 Agent Doctor，两边登录了同一个账号。还不行时，打开项目页里的「连不上时看这里」。",
             ),
         },
     }
+}
+
+#[tauri::command]
+pub fn linked_agent_places_command() -> std::collections::HashMap<String, String> {
+    crate::link_place::linked_agent_places()
+}
+
+#[tauri::command]
+pub fn set_linked_agent_place_command(workspace_key: String, place: String) -> String {
+    let parsed = crate::link_place::AgentPlace::parse(&place);
+    crate::link_place::set_linked_agent_place(&workspace_key, parsed);
+    parsed.as_str().to_string()
 }
 
 #[tauri::command]

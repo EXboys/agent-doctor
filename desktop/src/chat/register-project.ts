@@ -11,6 +11,7 @@ import {
   linkedListDir,
   listLinkedHostStatus,
   listRemoteHostRows,
+  setLinkedAgentPlace,
 } from "../ipc";
 import type { LinkDirEntry, LinkHostStatus, RemoteHostRow } from "../types";
 
@@ -143,6 +144,69 @@ async function pickComputer(
         : host.target;
       addBtn(name, host.host_id, hint);
     }
+    cancel.addEventListener("click", () => finish(null));
+    overlay.addEventListener("click", (event) => {
+      if (event.target === overlay) finish(null);
+    });
+    document.addEventListener("keydown", onKey, true);
+    document.body.append(overlay);
+    list.querySelector<HTMLButtonElement>(".chat-host-pick-item")?.focus();
+  });
+}
+
+async function pickAgentPlace(): Promise<"local" | "remote" | null> {
+  return await new Promise((resolve) => {
+    const overlay = document.createElement("div");
+    overlay.className = "chat-host-pick";
+    overlay.innerHTML = `
+      <div class="chat-host-pick-card" role="dialog" aria-modal="true" aria-labelledby="chat-agent-place-title">
+        <p id="chat-agent-place-title" class="chat-host-pick-title"></p>
+        <p class="chat-host-pick-hint"></p>
+        <div class="chat-host-pick-list"></div>
+        <button type="button" class="chat-host-pick-cancel"></button>
+      </div>
+    `;
+    overlay.querySelector(".chat-host-pick-title")!.textContent = t("remote.pickAgentPlace");
+    overlay.querySelector(".chat-host-pick-hint")!.textContent = t("remote.pickAgentPlaceHint");
+    const list = overlay.querySelector(".chat-host-pick-list")!;
+    const cancel = overlay.querySelector<HTMLButtonElement>(".chat-host-pick-cancel")!;
+    cancel.textContent = t("resources.cancel");
+
+    const finish = (value: "local" | "remote" | null) => {
+      document.removeEventListener("keydown", onKey, true);
+      overlay.remove();
+      resolve(value);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      finish(null);
+    };
+    const addBtn = (label: string, hint: string, value: "local" | "remote", kind: "local" | "remote") => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "chat-host-pick-item";
+      const icon = document.createElement("span");
+      icon.className = "chat-host-pick-icon";
+      icon.append(hostPickIcon(kind));
+      const copy = document.createElement("span");
+      copy.className = "chat-host-pick-copy";
+      const name = document.createElement("strong");
+      name.textContent = label;
+      const meta = document.createElement("span");
+      meta.className = "chat-host-pick-meta";
+      meta.textContent = hint;
+      copy.append(name, meta);
+      const chevron = document.createElement("span");
+      chevron.className = "chat-host-pick-chevron";
+      chevron.append(hostPickChevron());
+      button.append(icon, copy, chevron);
+      button.addEventListener("click", () => finish(value));
+      list.append(button);
+    };
+    addBtn(t("remote.agentHere"), t("remote.agentHereHint"), "local", "local");
+    addBtn(t("remote.agentThere"), t("remote.agentThereHint"), "remote", "remote");
     cancel.addEventListener("click", () => finish(null));
     overlay.addEventListener("click", (event) => {
       if (event.target === overlay) finish(null);
@@ -291,6 +355,8 @@ export async function registerProjectFromAsk(deps: RegisterProjectDeps): Promise
     if (!ok) return;
     const path = await browseRemoteFolder(computer, deps.setStatus);
     if (!path?.trim()) return;
+    const place = await pickAgentPlace();
+    if (!place) return;
     deps.setStatus(t("chat.addProjectRegistering"), "muted");
     try {
       const report = await linkedInitWorkspace({
@@ -304,6 +370,7 @@ export async function registerProjectFromAsk(deps: RegisterProjectDeps): Promise
         hosts.find((h) => h.host_id === computer)?.display_name ||
         computer;
       const key = remoteKey(computer, report.name);
+      await setLinkedAgentPlace({ workspaceKey: key, place });
       // Stash into the in-memory doc shape used by the sidebar until next reload merges it.
       if (doc) {
         doc.workspaces[key] = {
@@ -311,6 +378,7 @@ export async function registerProjectFromAsk(deps: RegisterProjectDeps): Promise
           title: report.name,
           hostId: computer,
           hostLabel,
+          agentPlace: place,
         };
       }
       await deps.loadAskResources();
@@ -319,6 +387,20 @@ export async function registerProjectFromAsk(deps: RegisterProjectDeps): Promise
       deps.startNewSession(key);
       deps.setStatus(t("chat.addProjectDone", { name: report.name }), "ok");
     } catch (error) {
+      const detail = String(error ?? "");
+      const existing = detail.match(/already registered as workspace '([^']+)'/i);
+      if (existing?.[1]) {
+        const name = existing[1];
+        const key = remoteKey(computer, name);
+        await setLinkedAgentPlace({ workspaceKey: key, place }).catch(() => undefined);
+        if (doc?.workspaces[key]) doc.workspaces[key]!.agentPlace = place;
+        await deps.loadAskResources();
+        deps.renderSessionList();
+        deps.syncSessionWorkspaceUi();
+        deps.startNewSession(key);
+        deps.setStatus(t("chat.addProjectAlready", { name }), "warn");
+        return;
+      }
       deps.setStatus(withErrorDetail(t("chat.addProjectFailed"), error), "error");
     }
     return;

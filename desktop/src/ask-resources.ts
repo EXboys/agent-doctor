@@ -24,6 +24,7 @@ import type {
 } from "./types";
 import {
   knowledgePages,
+  linkedAgentPlaces,
   linkedListWorkspaces,
   listLinkedHostStatus,
   listSkillsInventory,
@@ -103,6 +104,8 @@ export type WorkspaceDoc = {
       hostId?: string;
       /** Shown as the Paseo-style host badge. */
       hostLabel?: string;
+      /** local = this computer's agent; remote = the other computer's agent. */
+      agentPlace?: "local" | "remote";
     }
   >;
 };
@@ -1113,6 +1116,7 @@ export class AskResourcesController {
         workspaceDoc = doc;
         try {
           const statuses = await listLinkedHostStatus();
+          const places = await linkedAgentPlaces().catch(() => ({} as Record<string, string>));
           for (const status of statuses.filter((s) => s.connected)) {
             const remoteRows = await linkedListWorkspaces({ hostId: status.hostId }).catch(
               () => [],
@@ -1124,6 +1128,7 @@ export class AskResourcesController {
                 title: row.title?.trim() || row.name,
                 hostId: status.hostId,
                 hostLabel: status.displayName || status.computerName || status.hostId,
+                agentPlace: places[key] === "remote" ? "remote" : "local",
               };
             }
           }

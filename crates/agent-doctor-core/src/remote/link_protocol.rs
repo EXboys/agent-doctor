@@ -120,6 +120,7 @@ pub mod methods {
     pub const LIST_DIR: &str = "list_dir";
     pub const READ_FILE: &str = "read_file";
     pub const WRITE_FILE: &str = "write_file";
+    pub const DELETE_FILE: &str = "delete_file";
     pub const WORKSPACE_DOCTOR: &str = "workspace_doctor";
     pub const WORKSPACE_FIX: &str = "workspace_fix";
     pub const EXEC: &str = "exec";

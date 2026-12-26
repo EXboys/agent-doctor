@@ -330,7 +330,7 @@ impl LinkSessionState {
             return LinkClient::connect_local(port).map_err(|err| format!("{err:#}"));
         }
         if host_id.starts_with("lan-") {
-            Err("还没连上这台电脑。先在「客户端互联」里点「在这台电脑上用」。".into())
+            Err("还没连上这台电脑。先在项目页点「用这台电脑」。".into())
         } else {
             Err("还没连上这台电脑，请先点连接。".into())
         }

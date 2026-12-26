@@ -31,6 +31,8 @@ mod computer_point_overlay;
 #[cfg(target_os = "macos")]
 mod drag_pasteboard;
 mod island;
+mod link_mirror;
+mod link_place;
 mod link_prompt;
 mod link_remote;
 mod link_session;
@@ -387,7 +389,7 @@ async fn start_prompt_session_command(
     window: tauri::Window,
     state: State<'_, PromptSessionState>,
     link_sessions: State<'_, LinkSessionState>,
-    _linked_index: State<'_, LinkedPromptIndex>,
+    linked_index: State<'_, LinkedPromptIndex>,
     runtime: String,
     prompt: String,
     cwd: Option<String>,
@@ -422,10 +424,12 @@ async fn start_prompt_session_command(
         )?;
 
         let link_sessions = (*link_sessions).clone();
+        let linked_index = (*linked_index).clone();
         let app_for_emit = app.clone();
         let emit_target = owner_label.clone();
         let client_for_events = client_key.clone();
         let runtime_label = runtime.clone();
+        let workspace_key = workspace_name.clone().unwrap_or_default();
         let options = PromptSessionOptions {
             runtime,
             prompt,
@@ -468,8 +472,11 @@ async fn start_prompt_session_command(
         let run_result = tauri::async_runtime::spawn_blocking(move || {
             run_linked_prompt(
                 &link_sessions,
+                &linked_index,
+                &client_for_events,
                 &host_id,
                 &remote_project,
+                &workspace_key,
                 &options,
                 cancel,
                 control,
@@ -480,6 +487,9 @@ async fn start_prompt_session_command(
                             sessions.note_backend(backend_id, &client_for_events);
                         }
                         sessions.note_event(&client_for_events, &event);
+                    }
+                    if let Some(backend_id) = event_session_id(&event) {
+                        linked_index.note_backend(backend_id, &client_for_events);
                     }
                     let _ =
                         app_for_emit.emit_to(emit_target.as_str(), "prompt-session-event", &event);
@@ -1199,6 +1209,8 @@ pub fn run() {
             linked_workspace_doctor_command,
             linked_workspace_fix_command,
             linked_ping_command,
+            linked_agent_places_command,
+            set_linked_agent_place_command,
             use_profile_command,
             get_hermes_model_command,
             set_hermes_model_command,

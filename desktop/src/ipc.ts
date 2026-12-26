@@ -1241,6 +1241,17 @@ export function linkedWriteFile(args: {
   return invoke("linked_write_file_command", args);
 }
 
+export function linkedAgentPlaces(): Promise<Record<string, string>> {
+  return invoke("linked_agent_places_command");
+}
+
+export function setLinkedAgentPlace(args: {
+  workspaceKey: string;
+  place: "local" | "remote";
+}): Promise<string> {
+  return invoke("set_linked_agent_place_command", args);
+}
+
 export function linkedWorkspaceDoctor(args: {
   hostId: string;
 }): Promise<import("./types").LinkDoctorSummary> {

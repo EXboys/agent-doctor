@@ -41,10 +41,13 @@ import {
   connectAccountComputer,
   type AccountLinkStatus,
   listLinkedHostStatus,
-  linkedListWorkspaces,
   linkedWorkspaceDoctor,
   linkedWorkspaceFix,
 } from "./ipc";
+
+function displayComputerName(name: string): string {
+  return name.replace(/\.local$/i, "").trim();
+}
 
 export interface WorkspaceUiDeps {
   onWorkspacesChanged: (doc: WorkspacesDocument) => void;
@@ -68,6 +71,7 @@ const wanShareEl = document.querySelector<HTMLLabelElement>("#wan-share")!;
 const wanShareInputEl = document.querySelector<HTMLInputElement>("#wan-share-input")!;
 const wanShareLabelEl = document.querySelector<HTMLElement>("#wan-share-label")!;
 const wanShareHintEl = document.querySelector<HTMLElement>("#wan-share-hint")!;
+const wanHelpTextEl = document.querySelector<HTMLElement>("#wan-help-text")!;
 const wanListEl = document.querySelector<HTMLUListElement>("#wan-list")!;
 let wanShareEpoch = 0;
 const nearbyAskEl = document.querySelector<HTMLElement>("#nearby-ask")!;
@@ -287,6 +291,7 @@ let lastRemoteProjects: RemoteProjectRow[] = [];
 let lastRemoteHosts: RemoteHostRow[] = [];
 const remoteProbeStatus = new Map<string, RemoteHostProbeStatus>();
 const remoteProbeMessage = new Map<string, string>();
+const linkedConnected = new Set<string>();
 
 function remoteHostLabel(id: string, host: RemoteHostsDocument["hosts"][string]): string {
   if (host.hostname) {
@@ -359,40 +364,33 @@ function renderRemoteHostList(rows: RemoteHostRow[]): void {
 
   remoteHostListEl.innerHTML = rows
     .map((row) => {
-      const status = remoteProbeStatus.get(row.host_id) ?? "unknown";
+      const connected = linkedConnected.has(row.host_id);
+      const status = remoteProbeStatus.get(row.host_id) ?? (connected ? "ok" : "unknown");
       const badge = probeBadge(status);
+      const linked = connected || status === "ok";
       const detail = remoteProbeMessage.get(row.host_id);
-      const projects =
-        row.project_count > 0
-          ? t("remote.projectsCount", { count: String(row.project_count) })
-          : "";
-      const note = [projects, detail].filter(Boolean).join(" · ");
+      const note = linked
+        ? t("remote.nearbyReady")
+        : detail || "";
       const title = row.display_name?.trim() || row.host_id;
-      const address = row.target.trim();
-      const linked = row.linked_client === true;
       const main = linked
-        ? `${hostAction(row.host_id, "linked-doctor", t("remote.linkedDoctor"), "primary")}
-           ${hostAction(row.host_id, "linked-fix", t("remote.linkedFix"), "ghost")}`
-        : hostAction(row.host_id, "probe", t("remote.probe"), "primary");
-      const links = linked
-        ? [
-            hostAction(row.host_id, "disconnect", t("remote.disconnectClient"), "link"),
-            hostAction(row.host_id, "add-path", t("remote.addPath"), "link"),
-            hostAction(row.host_id, "remove", t("remote.removeHost"), "quiet"),
-          ]
-        : [
-            hostAction(row.host_id, "connect", t("remote.connectClient"), "link"),
-            hostAction(row.host_id, "add-path", t("remote.addPath"), "link"),
-            hostAction(row.host_id, "remove", t("remote.removeHost"), "quiet"),
-          ];
+        ? hostAction(row.host_id, "disconnect", t("remote.disconnectClient"), "ghost")
+        : hostAction(row.host_id, "connect", t("remote.connectClient"), "primary");
+      const links = [
+        hostAction(row.host_id, "add-path", t("remote.addPath"), "link"),
+        hostAction(row.host_id, "remove", t("remote.removeHost"), "quiet"),
+      ];
+      const badgeHtml =
+        status === "unknown"
+          ? ""
+          : `<span class="remote-host-status ${badge.className}"><i></i>${escapeHtml(badge.label)}</span>`;
       return `
         <li class="ws-manage-item remote-host-card">
           <div class="remote-host-head">
             <div class="ws-manage-main">
               <strong>${escapeHtml(title)}</strong>
-              <span>${escapeHtml(address)}</span>
             </div>
-            <span class="remote-host-status ${badge.className}"><i></i>${escapeHtml(badge.label)}</span>
+            ${badgeHtml}
           </div>
           ${note ? `<p class="remote-host-note">${escapeHtml(note)}</p>` : ""}
           <div class="remote-host-actions">
@@ -413,20 +411,21 @@ type NearbyView = {
   phase: "waiting" | "ready" | "failed";
   name: string;
   message: string;
-  projects: Array<{ name: string; path: string }>;
 };
 
 const nearbyViews = new Map<string, NearbyView>();
 let lastNearbyPeers: Array<{ id: string; name: string; account: string }> = [];
 let accountSignedIn: boolean | null = null;
 
-function nearbyHostId(id: string): string {
-  return id.startsWith("lan-") ? id : `lan-${id}`;
-}
-
 function nearbyClosedHint(): string {
   if (accountSignedIn === false) return t("remote.shareHintOffSignedOut");
-  return t("remote.shareHintOff");
+  return "";
+}
+
+function paintQuietHint(el: HTMLElement, text: string): void {
+  const next = text.trim();
+  el.textContent = next;
+  el.hidden = !next;
 }
 
 function nearbyEmptyText(): string {
@@ -453,12 +452,6 @@ function renderNearby(peers: Array<{ id: string; name: string; account: string }
       const note = view?.message
         ? `<p class="remote-peer-note">${escapeHtml(view.message)}</p>`
         : "";
-      const projects = (view?.projects ?? [])
-        .map(
-          (project) =>
-            `<p class="remote-peer-note">${escapeHtml(project.name)} · ${escapeHtml(project.path)}</p>`,
-        )
-        .join("");
       const button =
         !view || view.phase === "failed"
           ? `<button type="button" class="btn-primary btn-compact remote-peer-action" data-nearby-use="${escapeHtml(id)}">${escapeHtml(t("remote.nearbyUse"))}</button>`
@@ -468,7 +461,6 @@ function renderNearby(peers: Array<{ id: string; name: string; account: string }
           <div class="remote-peer-body">
             <strong>${escapeHtml(name)}</strong>
             ${note}
-            ${projects}
           </div>
           ${button}
         </li>
@@ -497,35 +489,12 @@ function renderNearbyAsk(ask: { id: string; name: string } | undefined): void {
   nearbyAskTextEl.textContent = "";
 }
 
-async function loadNearbyProjects(id: string, name: string): Promise<void> {
-  const view = nearbyViews.get(id);
-  if (!view || view.phase !== "ready") return;
-  try {
-    const rows = await linkedListWorkspaces({ hostId: nearbyHostId(id) });
-    const current = nearbyViews.get(id);
-    if (!current || current.phase !== "ready") return;
-    current.projects = rows.map((row) => ({
-      name: row.title?.trim() || row.name,
-      path: row.path,
-    }));
-    current.message =
-      rows.length > 0
-        ? t("remote.nearbyReady", { name })
-        : t("remote.nearbyNoProjects", { name });
-  } catch (error) {
-    const current = nearbyViews.get(id);
-    if (!current || current.phase !== "ready") return;
-    current.message = withErrorDetail(t("remote.nearbyProjectsFailed", { name }), error);
-  }
-  renderNearby(lastNearbyPeers);
-}
-
 function paintNearbyShare(enabled: boolean): void {
   nearbyShareInputEl.checked = enabled;
   nearbyShareInputEl.setAttribute("aria-checked", enabled ? "true" : "false");
   nearbyShareEl.classList.toggle("is-on", enabled);
   nearbyShareLabelEl.textContent = t(enabled ? "remote.shareOpen" : "remote.shareClosed");
-  nearbyShareHintEl.textContent = enabled ? t("remote.shareHint") : nearbyClosedHint();
+  paintQuietHint(nearbyShareHintEl, enabled ? t("remote.shareHint") : nearbyClosedHint());
 }
 
 type WanView = NearbyView;
@@ -533,10 +502,6 @@ const wanViews = new Map<string, WanView>();
 const wanFails = new Map<string, number>();
 const wanBusy = new Set<string>();
 let lastWanComputers: Array<{ id: string; name: string; connected: boolean }> = [];
-
-function accountHostId(id: string): string {
-  return id.startsWith("acct-") ? id : `acct-${id}`;
-}
 
 function wanFailureMessage(kind: string): string {
   if (kind === "client") return t("remote.wanClient");
@@ -557,12 +522,6 @@ function renderWan(): void {
       const note = view?.message
         ? `<p class="remote-peer-note">${escapeHtml(view.message)}</p>`
         : "";
-      const projects = (view?.projects ?? [])
-        .map(
-          (project) =>
-            `<p class="remote-peer-note">${escapeHtml(project.name)} · ${escapeHtml(project.path)}</p>`,
-        )
-        .join("");
       const retry = view?.phase === "failed";
       const button =
         !view || retry
@@ -573,7 +532,6 @@ function renderWan(): void {
           <div class="remote-peer-body">
             <strong>${escapeHtml(computer.name)}</strong>
             ${note}
-            ${projects}
           </div>
           ${button}
         </li>
@@ -587,15 +545,16 @@ function paintWanShare(status: AccountLinkStatus): void {
   wanShareInputEl.setAttribute("aria-checked", status.sharing ? "true" : "false");
   wanShareEl.classList.toggle("is-on", status.sharing);
   wanShareLabelEl.textContent = t(status.sharing ? "remote.wanOn" : "remote.wanOff");
-  let hint = status.sharing
-    ? status.publicIp
-      ? t("remote.wanAddress", { ip: status.publicIp })
-      : t("remote.wanAddressWait")
-    : t("remote.wanHintOff");
+  let hint = status.sharing && !status.publicIp ? t("remote.wanAddressWait") : "";
   if (status.sharing && !status.keysReady) {
-    hint = `${hint} ${t("remote.wanKeys")}`;
+    hint = t("remote.wanKeys");
   }
-  wanShareHintEl.textContent = hint;
+  paintQuietHint(wanShareHintEl, hint);
+  wanHelpTextEl.textContent = status.sharing
+    ? status.publicIp
+      ? t("remote.wanHelpOnIp", { ip: status.publicIp })
+      : t("remote.wanHelpOn")
+    : t("remote.wanHelpOff");
   accountSignedIn = status.signedIn;
   paintNearbyShare(nearbyShareInputEl.checked);
   if (!status.signedIn) {
@@ -612,30 +571,7 @@ function paintWanShare(status: AccountLinkStatus): void {
       phase: "ready",
       name: computer.name,
       message: t("remote.wanReady", { name: computer.name }),
-      projects: [],
     });
-    void loadWanProjects(computer.id, computer.name);
-  }
-  renderWan();
-}
-
-async function loadWanProjects(id: string, name: string): Promise<void> {
-  const view = wanViews.get(id);
-  if (!view || view.phase !== "ready") return;
-  try {
-    const rows = await linkedListWorkspaces({ hostId: accountHostId(id) });
-    const current = wanViews.get(id);
-    if (!current || current.phase !== "ready") return;
-    current.projects = rows.map((row) => ({
-      name: row.title?.trim() || row.name,
-      path: row.path,
-    }));
-    current.message =
-      rows.length > 0 ? t("remote.wanReady", { name }) : t("remote.wanNoProjects", { name });
-  } catch {
-    const current = wanViews.get(id);
-    if (!current || current.phase !== "ready") return;
-    current.message = t("remote.wanProjectsFailed", { name });
   }
   renderWan();
 }
@@ -647,7 +583,6 @@ async function connectWan(id: string, name: string): Promise<void> {
     phase: "waiting",
     name,
     message: t("remote.wanConnecting"),
-    projects: [],
   });
   renderWan();
   try {
@@ -658,7 +593,6 @@ async function connectWan(id: string, name: string): Promise<void> {
         phase: "failed",
         name,
         message: wanFailureMessage(report.kind),
-        projects: [],
       });
       renderWan();
       return;
@@ -669,17 +603,14 @@ async function connectWan(id: string, name: string): Promise<void> {
       phase: "ready",
       name: connectedName,
       message: t("remote.wanReady", { name: connectedName }),
-      projects: [],
     });
     renderWan();
-    await loadWanProjects(id, connectedName);
   } catch {
     wanFails.set(id, (wanFails.get(id) ?? 0) + 1);
     wanViews.set(id, {
       phase: "failed",
       name,
       message: t("remote.wanFailed"),
-      projects: [],
     });
     renderWan();
   } finally {
@@ -728,10 +659,8 @@ async function adoptLiveNearby(): Promise<void> {
       phase: "ready",
       name,
       message: t("remote.nearbyReady", { name }),
-      projects: [],
     });
     changed = true;
-    void loadNearbyProjects(id, name);
   }
   if (changed) renderNearby(lastNearbyPeers);
 }
@@ -751,7 +680,7 @@ async function refreshNearby(): Promise<void> {
     const name = (await thisComputerName()).trim();
     if (name) {
       nearbySelfNameEl.hidden = false;
-      nearbySelfNameEl.textContent = name;
+      nearbySelfNameEl.textContent = displayComputerName(name);
     }
   } catch {
     // The card title still names this computer.
@@ -773,14 +702,13 @@ async function useNearbyComputerUi(id: string, name: string): Promise<void> {
     phase: "waiting",
     name,
     message: t(sameAccount ? "remote.nearbyConnecting" : "remote.nearbyWaiting"),
-    projects: [],
   });
   renderNearby(lastNearbyPeers);
   try {
     const report = await useNearbyComputer({ id });
     if (!report.ok) {
       const message = report.message.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || t("remote.nearbyFailed");
-      nearbyViews.set(id, { phase: "failed", name, message, projects: [] });
+      nearbyViews.set(id, { phase: "failed", name, message });
       renderNearby(lastNearbyPeers);
       return;
     }
@@ -789,16 +717,13 @@ async function useNearbyComputerUi(id: string, name: string): Promise<void> {
       phase: "ready",
       name: connectedName,
       message: t("remote.nearbyReady", { name: connectedName }),
-      projects: [],
     });
     renderNearby(lastNearbyPeers);
-    await loadNearbyProjects(id, connectedName);
   } catch (error) {
     nearbyViews.set(id, {
       phase: "failed",
       name,
       message: withErrorDetail(t("remote.nearbyFailed"), error),
-      projects: [],
     });
     renderNearby(lastNearbyPeers);
   } finally {
@@ -809,19 +734,28 @@ async function useNearbyComputerUi(id: string, name: string): Promise<void> {
 async function connectLinkedHostUi(hostId: string): Promise<void> {
   if (remoteBusy) return;
   remoteBusy = true;
+  remoteProbeStatus.set(hostId, "probing");
+  remoteProbeMessage.delete(hostId);
+  renderRemoteHostList(lastRemoteHosts);
   remoteHintEl.textContent = t("remote.connectClientRunning");
   try {
     const report = await connectLinkedHost({ id: hostId });
     remoteProbeStatus.set(hostId, report.ok ? "ok" : "fail");
-    remoteProbeMessage.set(hostId, report.message);
+    remoteProbeMessage.set(
+      hostId,
+      report.ok ? t("remote.nearbyReady") : hostConnectFailMessage(report.message),
+    );
     remoteHintEl.textContent = report.ok
       ? t("remote.connectClientOk", { name: report.computerName || hostId })
-      : report.message || t("remote.connectClientFail");
+      : hostConnectFailMessage(report.message);
     await loadRemoteProjects();
   } catch (error) {
+    remoteProbeStatus.set(hostId, "fail");
+    remoteProbeMessage.set(hostId, t("remote.connectClientFail"));
     remoteHintEl.textContent = withErrorDetail(t("remote.connectClientFail"), error);
   } finally {
     remoteBusy = false;
+    renderRemoteHostList(lastRemoteHosts);
   }
 }
 
@@ -853,33 +787,17 @@ async function linkedFixUi(hostId: string): Promise<void> {
   }
 }
 
-function renderRemoteList(rows: RemoteProjectRow[]): void {
-  if (rows.length === 0) {
-    remoteListEl.hidden = true;
-    remoteListEl.innerHTML = "";
-    return;
+function hostConnectFailMessage(raw: string): string {
+  const text = raw.trim();
+  if (!text || /客户端|SSH|端口|远程登录|路由器|\b22\b/.test(text)) {
+    return t("remote.connectClientFail");
   }
+  return text;
+}
 
-  remoteListEl.hidden = false;
-  remoteListEl.innerHTML = rows
-    .map((row) => {
-      const target = `${row.host_id}/${row.project_id}`;
-      return `
-        <li class="ws-manage-item">
-          <div class="ws-manage-main">
-            <strong>${escapeHtml(target)}</strong>
-            <span>${escapeHtml(row.path)}</span>
-          </div>
-          <div class="ws-manage-right">
-            <div class="ws-manage-actions">
-              <button type="button" class="btn-ghost btn-compact" data-remote-action="doctor" data-remote-target="${escapeHtml(target)}" ${remoteBusy ? "disabled" : ""}>${escapeHtml(t("remote.doctor"))}</button>
-              <button type="button" class="btn-ghost btn-compact" data-remote-action="remove" data-remote-host="${escapeHtml(row.host_id)}" data-remote-project="${escapeHtml(row.project_id)}" ${remoteBusy ? "disabled" : ""}>${escapeHtml(t("remote.remove"))}</button>
-            </div>
-          </div>
-        </li>
-      `;
-    })
-    .join("");
+function renderRemoteList(_rows: RemoteProjectRow[]): void {
+  remoteListEl.hidden = true;
+  remoteListEl.innerHTML = "";
 }
 
 function remoteCheckClass(status: RemoteProbeCheck["status"]): string {
@@ -970,10 +888,11 @@ function renderRemoteChecks(report: RemoteDoctorReport): void {
 
 async function loadRemoteProjects(): Promise<void> {
   try {
-    const [hostsDoc, hostRows, projects] = await Promise.all([
+    const [hostsDoc, hostRows, projects, statuses] = await Promise.all([
       listRemoteHosts(),
       listRemoteHostRows(),
       listRemoteProjects(),
+      listLinkedHostStatus().catch(() => []),
     ]);
     const known = new Set(hostRows.map((row) => row.host_id));
     for (const id of [...remoteProbeStatus.keys()]) {
@@ -981,6 +900,10 @@ async function loadRemoteProjects(): Promise<void> {
         remoteProbeStatus.delete(id);
         remoteProbeMessage.delete(id);
       }
+    }
+    linkedConnected.clear();
+    for (const status of statuses) {
+      if (status.connected) linkedConnected.add(status.hostId);
     }
     lastRemoteHosts = hostRows;
     lastRemoteProjects = projects;
@@ -1127,7 +1050,8 @@ export function initWorkspaceUi(d: WorkspaceUiDeps): WorkspaceUiApi {
     wanShareInputEl.setAttribute("aria-checked", next ? "true" : "false");
     wanShareEl.classList.toggle("is-on", next);
     wanShareLabelEl.textContent = t(next ? "remote.wanOn" : "remote.wanOff");
-    wanShareHintEl.textContent = t(next ? "remote.wanAddressWait" : "remote.wanHintOff");
+    paintQuietHint(wanShareHintEl, next ? t("remote.wanAddressWait") : "");
+    wanHelpTextEl.textContent = t(next ? "remote.wanHelpOn" : "remote.wanHelpOff");
     void setWanShare({ enabled: next })
       .then(() => {
         if (epoch === wanShareEpoch) void refreshWan();
@@ -1135,7 +1059,7 @@ export function initWorkspaceUi(d: WorkspaceUiDeps): WorkspaceUiApi {
       .catch(() => {
         if (epoch !== wanShareEpoch) return;
         wanShareInputEl.checked = !next;
-        wanShareHintEl.textContent = t("remote.wanShareFailed");
+        paintQuietHint(wanShareHintEl, t("remote.wanShareFailed"));
       });
   });
 
@@ -1159,7 +1083,7 @@ export function initWorkspaceUi(d: WorkspaceUiDeps): WorkspaceUiApi {
       .catch(() => {
         if (epoch !== nearbyShareEpoch) return;
         paintNearbyShare(!next);
-        nearbyShareHintEl.textContent = t("remote.shareFailed");
+        paintQuietHint(nearbyShareHintEl, t("remote.shareFailed"));
       });
   });
 
@@ -1226,7 +1150,10 @@ export function initWorkspaceUi(d: WorkspaceUiDeps): WorkspaceUiApi {
     if (action === "disconnect") {
       void disconnectLinkedHost({ id: host })
         .then(() => {
-          remoteHintEl.textContent = t("remote.disconnectClient");
+          remoteProbeStatus.delete(host);
+          remoteProbeMessage.delete(host);
+          linkedConnected.delete(host);
+          remoteHintEl.textContent = "";
           return loadRemoteProjects();
         })
         .catch((error) => {
@@ -1395,6 +1322,7 @@ export function initWorkspaceUi(d: WorkspaceUiDeps): WorkspaceUiApi {
       renderRemoteHostList(lastRemoteHosts);
       renderRemoteList(lastRemoteProjects);
       void refreshNearby();
+      void refreshWan();
     },
   };
 }
