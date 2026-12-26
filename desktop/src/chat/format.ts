@@ -1,7 +1,7 @@
 import type { AskRuntime } from "../ask-resources";
 import { appState } from "../app-state";
 import { explainChatFailure, formatChatFailureLine, phraseDesktopLoginFailure } from "../friendly-error";
-import { t, type MessageKey } from "../i18n";
+import { getLocale, t, type MessageKey } from "../i18n";
 import type { ChatMessage, ToolStep } from "./types";
 import { runtimeDisplayName } from "./runtime";
 
@@ -148,7 +148,9 @@ export function coveredRunLogPointers(
     if (message.role === "assistant" && message.content.trim()) hadAssistant = true;
     if (isLogMessage(message)) {
       logAt = i;
-      if (message.summary === "commandFailed") failedLogs.add(i);
+      if (message.summary === "commandFailed" || explainChatFailure(message.content)) {
+        failedLogs.add(i);
+      }
       continue;
     }
     if (logAt >= 0 && message.role === "meta" && isRunLogPointer(message.content)) {
@@ -1283,6 +1285,48 @@ export function foldPreview(text: string): string {
     .filter(Boolean)
     .join("\n")
     .trim();
+}
+
+function spanLabel(sec: number): string {
+  const zh = getLocale() === "zh";
+  const whole = Math.max(0, Math.round(sec));
+  if (whole < 90) {
+    const n = Math.max(1, whole);
+    return zh ? `${n} 秒` : n === 1 ? "1 second" : `${n} seconds`;
+  }
+  const minutes = Math.round(whole / 60);
+  if (minutes < 90) {
+    return zh ? `${minutes} 分钟` : minutes === 1 ? "1 minute" : `${minutes} minutes`;
+  }
+  const hours = Math.max(1, Math.round(minutes / 60));
+  return zh ? `${hours} 小时` : hours === 1 ? "1 hour" : `${hours} hours`;
+}
+
+/** One sentence for a turn this app stopped. Commands and paths stay off it. */
+export function timedOutNotice(
+  note: { kind: string; quiet_sec: number; elapsed_sec: number; last_tool: string } | null | undefined,
+): string {
+  if (!note || !Number.isFinite(note.quiet_sec)) return t("chat.timedOut");
+  if (note.kind === "absolute") {
+    return t("chat.timedOutLong", { elapsed: spanLabel(note.elapsed_sec) });
+  }
+  const quiet = spanLabel(note.quiet_sec);
+  if (note.kind === "tool") return t("chat.timedOutTool", { quiet });
+  return t("chat.timedOutQuiet", { quiet });
+}
+
+const OLD_TIMEOUT_WITH_TOOL =
+  /上一步是「[^」]+」。之后 .+ 没有新进展|停在「[^」]+」，已经 .+ 没有新进展|这一轮已经做了 .+，停在「[^」]+」|Last step was “[^\n]+”\.|Stopped on “[^\n]+” after|stopped on “[^\n]+”/i;
+
+/** Older saves put the raw command into the stop sentence. Show the plain line. */
+export function plainSavedStopNotice(text: string): string {
+  const trimmed = text.trim();
+  if (!OLD_TIMEOUT_WITH_TOOL.test(trimmed)) return text;
+  const quiet = /(?:之后|已经|for|after)\s*([^，,。]+?)\s*(?:没有新进展|with nothing new|Nothing new)/i.exec(trimmed)?.[1]?.trim();
+  const elapsed = /(?:已经做了|ran for)\s*([^，,。]+)/i.exec(trimmed)?.[1]?.trim();
+  if (elapsed && /已经做了|ran for/i.test(trimmed)) return t("chat.timedOutLong", { elapsed });
+  if (quiet) return t("chat.timedOutQuiet", { quiet });
+  return t("chat.timedOut");
 }
 
 export function preferPlainSummary(summary: string): string {

@@ -2,11 +2,11 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { appState } from "../app-state";
 import { formatChatFailureLine, phraseDesktopLoginFailure, type ChatFailureExplain } from "../friendly-error";
-import { getLocale, t } from "../i18n";
+import { t } from "../i18n";
 import type { PlanStep } from "../plan";
 import { markModelRequest, markTurnStarted } from "./activity";
 import { consumeAllowStop, consumeComputerEscStop, markComputerEscStop } from "./permission-allow";
-import { preferPlainSummary } from "./format";
+import { preferPlainSummary, timedOutNotice } from "./format";
 import {
   chatFailureBubbleAlreadyShown,
   explainCurrentChatTurnFailure,
@@ -325,7 +325,7 @@ export function createStreamController(deps: StreamDeps) {
                 });
               }
             } else if (failed && !failureSaid) {
-              const logged = !hadAssistantText ? deps.noteFailedRunLog() : null;
+              const logged = !hadAssistantText || explainCurrentChatTurnFailure() ? deps.noteFailedRunLog() : null;
               if (logged) {
                 failureSaid = true;
                 markChatFailureBubbleShown();
@@ -337,6 +337,15 @@ export function createStreamController(deps: StreamDeps) {
                   deps.rememberMeta(sentence);
                   deps.appendBubble("meta", sentence, { persist: false });
                 }
+              }
+            } else if (payload.status === "timed_out" && !failureSaid && explainCurrentChatTurnFailure()) {
+              const logged = deps.noteFailedRunLog();
+              if (logged) {
+                failureSaid = true;
+                markChatFailureBubbleShown();
+                deps.setStatus(logged, "error");
+              } else {
+                failureSaid = showChatTurnFailure(deps, null, { turnStatus: payload.status, runtime: completedRuntime });
               }
             }
           }
@@ -365,11 +374,13 @@ export function createStreamController(deps: StreamDeps) {
               deps.setStatus(t("chat.forceStopped"), "warn");
             }
           } else if (payload.status === "timed_out") {
-            const notice = timedOutNotice(payload.timeout);
-            if (viewing) {
-              deps.appendBubble("meta", notice, { persist: false });
+            if (!failureSaid && !chatFailureBubbleAlreadyShown()) {
+              const notice = timedOutNotice(payload.timeout);
+              deps.rememberMeta(notice);
+              if (viewing) {
+                deps.appendBubble("meta", notice, { persist: false });
+              }
             }
-            deps.setStatus(notice, "warn");
           } else if (payload.status !== "succeeded") {
             if (!chatFailureBubbleAlreadyShown()) deps.setStatus(t("chat.turnFailedStatus"), "error");
           } else if (finalAssistantText.trim() && viewing) {
@@ -389,21 +400,6 @@ export function createStreamController(deps: StreamDeps) {
   }
 
   return { ensureListener };
-}
-
-function spanLabel(sec: number): string {
-  const zh = getLocale() === "zh";
-  const whole = Math.max(0, Math.round(sec));
-  if (whole < 90) {
-    const n = Math.max(1, whole);
-    return zh ? `${n} 秒` : n === 1 ? "1 second" : `${n} seconds`;
-  }
-  const minutes = Math.round(whole / 60);
-  if (minutes < 90) {
-    return zh ? `${minutes} 分钟` : minutes === 1 ? "1 minute" : `${minutes} minutes`;
-  }
-  const hours = Math.max(1, Math.round(minutes / 60));
-  return zh ? `${hours} 小时` : hours === 1 ? "1 hour" : `${hours} hours`;
 }
 
 function showChatTurnFailure(
@@ -435,19 +431,4 @@ function showChatTurnFailure(
   deps.appendChatFailure(resolved);
   deps.setStatus(formatChatFailureLine(resolved), "error");
   return true;
-}
-
-function timedOutNotice(
-  note: { kind: string; quiet_sec: number; elapsed_sec: number; last_tool: string } | null | undefined,
-): string {
-  const tool = note?.last_tool.trim() ?? "";
-  if (!note || !Number.isFinite(note.quiet_sec)) return t("chat.timedOut");
-  if (note.kind === "absolute") {
-    const elapsed = spanLabel(note.elapsed_sec);
-    return tool ? t("chat.timedOutLongTool", { elapsed, tool }) : t("chat.timedOutLong", { elapsed });
-  }
-  const quiet = spanLabel(note.quiet_sec);
-  if (note.kind === "tool" && tool) return t("chat.timedOutTool", { quiet, tool });
-  if (tool) return t("chat.timedOutAfterTool", { quiet, tool });
-  return t("chat.timedOutQuiet", { quiet });
 }

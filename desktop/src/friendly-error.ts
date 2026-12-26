@@ -456,6 +456,16 @@ export function personFacingAssistantText(raw: string): string {
   return formatChatFailureLine(explained);
 }
 
+/** HTTP 402, or a quota-exhausted refusal, on the official line. */
+function isOfficialQuotaOut(raw: string, lower: string): boolean {
+  const quota =
+    /额度用完|额度已用完|官方额度|official quota|quota (?:is )?(?:exhausted|exceeded|used up)|insufficient[_\s-]*quota/.test(
+      lower,
+    ) || /额度用完|额度已用完/.test(raw);
+  if (!quota) return false;
+  return /\b402\b/.test(lower) || /api error/.test(lower) || /官方|official/.test(lower);
+}
+
 function isGeoBlockedService(lower: string): boolean {
   return (
     (/api\.anthropic\.com|auth\.openai\.com/.test(lower) &&
@@ -499,6 +509,17 @@ export function explainChatFailure(raw: string): ChatFailureExplain | null {
       kind: "provider_key",
       message: served || t("chat.fail.agentQuotaOut.message"),
       next: t("chat.fail.agentQuotaOut.next"),
+      actions: ["officialBuy"],
+    };
+  }
+
+  // Official line refused the turn because the bought quota is gone.
+  // Match the status and the quota shape, not one gateway sentence.
+  if (isOfficialQuotaOut(text, lower)) {
+    return {
+      kind: "provider_key",
+      message: t("chat.fail.officialQuotaOut.message"),
+      next: t("chat.fail.officialQuotaOut.next"),
       actions: ["officialBuy"],
     };
   }

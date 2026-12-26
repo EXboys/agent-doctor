@@ -19,6 +19,7 @@ import {
   turnErrorIsSentence,
   markTurnLogFailed,
   preferPlainSummary,
+  timedOutNotice,
   stripLogAnsi,
   splitToolActivity,
   toolSignature,
@@ -180,19 +181,37 @@ export function applyBackgroundEvent(ctx: BackgroundRunCtx, chatId: string, payl
       }
       const failed =
         payload.status !== "succeeded" && payload.status !== "cancelled" && payload.status !== "timed_out";
-      if (failed && !run.turnNoticeSaved) {
-        const explainedOnLog = noReply && markTurnLogFailed(session.messages);
-        if (!explainedOnLog) {
-          const explain =
-            explainChatFailure(run.turnReports.join("\n")) ?? explainChatFailure(run.turnErrors.join("\n"));
+      const explained =
+        explainChatFailure(run.turnReports.join("\n")) ?? explainChatFailure(run.turnErrors.join("\n"));
+      if ((failed || payload.status === "timed_out") && !run.turnNoticeSaved) {
+        const explainedOnLog = (noReply || Boolean(explained)) && markTurnLogFailed(session.messages);
+        if (explainedOnLog) {
+          // The log row carries the sentence; the original stays inside it.
+        } else if (failed) {
           const row = appState.nativeAccounts.find((item) => item.runtime_id === session.runtime);
-          const phrased = explain ? phraseDesktopLoginFailure(explain, row) : null;
+          const phrased = explained ? phraseDesktopLoginFailure(explained, row) : null;
           if (phrased) {
             session.messages.push({ id: uid(), role: "meta", content: formatChatFailureLine(phrased), at: Date.now() });
           } else if (noReply) {
             session.messages.push({ id: uid(), role: "meta", content: agentFailedLine(session.runtime), at: Date.now() });
           }
+        } else if (!explainedOnLog && explained) {
+          const row = appState.nativeAccounts.find((item) => item.runtime_id === session.runtime);
+          session.messages.push({
+            id: uid(),
+            role: "meta",
+            content: formatChatFailureLine(phraseDesktopLoginFailure(explained, row)),
+            at: Date.now(),
+          });
         }
+      }
+      if (payload.status === "timed_out" && !explained && !run.turnNoticeSaved) {
+        session.messages.push({
+          id: uid(),
+          role: "meta",
+          content: timedOutNotice(payload.timeout),
+          at: Date.now(),
+        });
       }
       const computerStop = payload.status === "cancelled" ? consumeComputerEscStop(chatId) : null;
       const allowStopped = !computerStop && payload.status === "cancelled" && consumeAllowStop(chatId);

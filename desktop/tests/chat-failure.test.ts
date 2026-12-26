@@ -422,6 +422,12 @@ async function main() {
     "cli missing points at Auto-fix",
   );
 
+  const officialQuota = explainChatFailure("API Error: 402 额度用完了，官方对话先停一下。再买一档就能继续。");
+  assert(officialQuota?.kind === "provider_key", `official quota kind: ${officialQuota?.kind}`);
+  assert(officialQuota!.actions.includes("officialBuy"), "official quota offers the buy button");
+  assert(officialQuota!.message.includes("官方额度用完了"), `official quota sentence: ${officialQuota!.message}`);
+  assert(!officialQuota!.message.includes("402") && !officialQuota!.message.includes("API Error"), "official quota hides the raw status");
+
   const cursorLogin = explainChatFailure(
     "Cursor 要用它自己的账号，服务商里的密钥用不了。请点「打开原生」登录，或换用 Codex / Claude Code / Qoder。",
   );

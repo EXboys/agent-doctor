@@ -941,7 +941,7 @@ where
     let mut subagent_text: HashMap<String, String> = HashMap::new();
     let mut tools = ToolWatch::default();
     let mut thinking = ThinkingLine::default();
-    let mut drain = |on_event: &mut F,
+    let mut drain = |on_event: &mut dyn FnMut(PromptSessionEvent),
                      tools: &mut ToolWatch,
                      pipes: &LivePipes,
                      background: &mut BackgroundTasks|
@@ -1008,8 +1008,19 @@ where
     let mut closed_after_result = false;
     let mut timeout_note = None;
     let mut still_running = false;
-    let (status, exit_code) = loop {
-        let saw_output = drain(on_event, &mut tools, pipes, &mut background);
+    let mut turn_failed = false;
+    let (mut status, exit_code) = loop {
+        let saw_output = drain(
+            &mut |event| {
+                if matches!(event, PromptSessionEvent::TurnError { .. }) {
+                    turn_failed = true;
+                }
+                on_event(event);
+            },
+            &mut tools,
+            pipes,
+            &mut background,
+        );
         if saw_output || control.is_some_and(PromptSessionControl::has_pending) {
             clock.touch();
         }
@@ -1028,6 +1039,10 @@ where
             break (PromptSessionStatus::TimedOut, None);
         }
         if turn_done.load(Ordering::SeqCst) && keep_alive && matches!(child.try_wait(), Ok(None)) {
+            if turn_failed {
+                force_stop_child(child, pid);
+                break (PromptSessionStatus::Failed, None);
+            }
             still_running = true;
             break (PromptSessionStatus::Succeeded, None);
         }
@@ -1042,7 +1057,9 @@ where
         match child.try_wait() {
             Ok(Some(wait_status)) => {
                 let code = wait_status.code();
-                let status = if wait_status.success() || turn_done.load(Ordering::SeqCst) {
+                let status = if turn_failed {
+                    PromptSessionStatus::Failed
+                } else if wait_status.success() || turn_done.load(Ordering::SeqCst) {
                     PromptSessionStatus::Succeeded
                 } else {
                     PromptSessionStatus::Failed
@@ -1055,7 +1072,14 @@ where
                     thread::sleep(Duration::from_millis(200));
                     if child.try_wait().ok().flatten().is_none() {
                         force_stop_child(child, pid);
-                        break (PromptSessionStatus::Succeeded, None);
+                        break (
+                            if turn_failed {
+                                PromptSessionStatus::Failed
+                            } else {
+                                PromptSessionStatus::Succeeded
+                            },
+                            None,
+                        );
                     }
                     continue;
                 }
@@ -1068,7 +1092,20 @@ where
     if !still_running {
         pipes.join(Duration::from_millis(500));
     }
-    drain(on_event, &mut tools, pipes, &mut background);
+    drain(
+        &mut |event| {
+            if matches!(event, PromptSessionEvent::TurnError { .. }) {
+                turn_failed = true;
+            }
+            on_event(event);
+        },
+        &mut tools,
+        pipes,
+        &mut background,
+    );
+    if turn_failed && status == PromptSessionStatus::Succeeded {
+        status = PromptSessionStatus::Failed;
+    }
 
     let (stdout, stderr) = pipes.take_output();
     Ok((
@@ -1754,6 +1791,15 @@ pub(crate) fn parse_claude_stream_line(
             }
         }
         "assistant" => {
+            // A synthetic API failure is the end of the turn. The text is the
+            // original error, not a reply, and waiting for a later `result`
+            // leaves the chat sitting until the idle stop.
+            if let Some(message) = claude_api_error_text(&value) {
+                if let Some(flag) = turn_done {
+                    flag.store(true, Ordering::SeqCst);
+                }
+                return vec![turn_error(session_id, &message)];
+            }
             let mut out = Vec::new();
             let content = value
                 .pointer("/message/content")
@@ -1918,6 +1964,9 @@ pub(crate) fn parse_claude_stream_line(
                             .filter(|s| !s.is_empty())
                     })
                     .unwrap_or("Claude reported an error");
+                if let Some(flag) = turn_done {
+                    flag.store(true, Ordering::SeqCst);
+                }
                 vec![turn_error(session_id, msg)]
             } else {
                 if let Some(flag) = turn_done {
@@ -1936,6 +1985,47 @@ pub(crate) fn parse_claude_stream_line(
             }
         }
         _ => Vec::new(),
+    }
+}
+
+/// Claude Code reports a refused request as a synthetic assistant message.
+/// The flag is the protocol mark; the sentence itself is not matched.
+fn claude_api_error_text(value: &serde_json::Value) -> Option<String> {
+    if value.get("type").and_then(|v| v.as_str()) != Some("assistant") {
+        return None;
+    }
+    let marked = value
+        .get("isApiErrorMessage")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+        || value
+            .get("apiErrorStatus")
+            .and_then(|v| v.as_u64())
+            .is_some();
+    if !marked {
+        return None;
+    }
+    let mut parts = Vec::new();
+    if let Some(blocks) = value.pointer("/message/content").and_then(|v| v.as_array()) {
+        for block in blocks {
+            if block.get("type").and_then(|v| v.as_str()) != Some("text") {
+                continue;
+            }
+            if let Some(text) = block
+                .get("text")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+            {
+                parts.push(text.to_string());
+            }
+        }
+    }
+    let text = parts.join("\n");
+    if text.is_empty() {
+        Some("Claude reported an error".into())
+    } else {
+        Some(text)
     }
 }
 
@@ -2038,6 +2128,9 @@ pub(crate) fn extract_claude_result_text(stdout: &str) -> Option<String> {
             continue;
         };
         if value.get("type").and_then(|v| v.as_str()) != Some("assistant") {
+            continue;
+        }
+        if claude_api_error_text(&value).is_some() {
             continue;
         }
         let Some(content) = value.pointer("/message/content").and_then(|v| v.as_array()) else {
@@ -2516,11 +2609,12 @@ mod tests {
 
     #[test]
     fn parse_result_error_emits_a_turn_error() {
+        let flag = AtomicBool::new(false);
         let events = parse_claude_stream_line(
             "s1",
             r#"{"type":"result","is_error":true,"result":"boom"}"#,
             None,
-            None,
+            Some(&flag),
             &mut PlanBoard::default(),
             &mut BackgroundTasks::default(),
         );
@@ -2528,6 +2622,31 @@ mod tests {
             events.as_slice(),
             [PromptSessionEvent::TurnError { message, plain: false, .. }] if message == "boom"
         ));
+        assert!(flag.load(Ordering::SeqCst), "an error result ends the turn");
+    }
+
+    #[test]
+    fn an_api_error_message_ends_the_turn() {
+        let flag = AtomicBool::new(false);
+        let events = parse_claude_stream_line(
+            "s1",
+            r#"{"type":"assistant","isApiErrorMessage":true,"apiErrorStatus":402,"message":{"content":[{"type":"text","text":"API Error: 402 quota"}]}}"#,
+            None,
+            Some(&flag),
+            &mut PlanBoard::default(),
+            &mut BackgroundTasks::default(),
+        );
+        assert!(matches!(
+            events.as_slice(),
+            [PromptSessionEvent::TurnError { message, .. }] if message.contains("402")
+        ));
+        assert!(flag.load(Ordering::SeqCst), "the API error ends the turn");
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, PromptSessionEvent::Delta { .. })),
+            "the error is not painted as a reply"
+        );
     }
 
     #[test]

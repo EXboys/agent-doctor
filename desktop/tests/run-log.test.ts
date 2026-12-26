@@ -20,7 +20,7 @@ Object.defineProperty(globalThis, "navigator", {
 });
 
 const { appendRunLogMessage } = await import("../src/chat/tool-records");
-const { coveredRunLogPointers, isLogMessage, isRuntimeLog, isTransportDump, markTurnLogFailed, runLogAlreadyHas, runLogFailureLabel, turnErrorIsSentence } = await import("../src/chat/format");
+const { coveredRunLogPointers, isLogMessage, isRuntimeLog, isTransportDump, markTurnLogFailed, plainSavedStopNotice, runLogAlreadyHas, runLogFailureLabel, timedOutNotice, turnErrorIsSentence } = await import("../src/chat/format");
 
 function assert(cond: boolean, msg: string) {
   if (!cond) throw new Error(msg);
@@ -99,5 +99,29 @@ assert(!crowdedLabel.includes("429") && !crowdedLabel.includes("websocket"), "th
 assert(!crowdedLabel.includes("报错了"), "a rate limit is not the generic failure line");
 const unknownLabel = runLogFailureLabel("Installing Python dependencies failed", "codex");
 assert(unknownLabel.includes("Codex") && unknownLabel.includes("报错了"), `generic log label: ${unknownLabel}`);
+
+const quotaLog = coveredRunLogPointers([
+  user("今日计划"),
+  { id: "said", role: "assistant" as const, content: "先核对一下。", at: 1 },
+  { id: "quota", role: "meta" as const, content: "API Error: 402 额度用完了，官方对话先停一下。再买一档就能继续。", at: 2, log: true },
+]);
+assert(quotaLog.failedLogs.has(2), "a quota log owns the stop even after the turn already wrote a sentence");
+const quotaLabel = runLogFailureLabel("API Error: 402 额度用完了，官方对话先停一下。再买一档就能继续。", "claude-code");
+assert(quotaLabel.includes("官方额度用完了"), `quota log label: ${quotaLabel}`);
+assert(!quotaLabel.includes("402") && !quotaLabel.includes("/tmp/"), "the quota row hides the raw error");
+
+const timeout = timedOutNotice({
+  kind: "idle",
+  quiet_sec: 600,
+  elapsed_sec: 646,
+  last_tool: "Bash: cd /Users/airlu/Documents/agent-doctor/desktop && npx tsc --noEmit > /tmp/tsc-now.txt",
+});
+assert(timeout.includes("10 分钟"), `timeout notice: ${timeout}`);
+assert(!timeout.includes("Bash") && !timeout.includes("/tmp/") && !timeout.includes("npx"), "timeout notice hides the command");
+
+const oldNotice = plainSavedStopNotice(
+  "上一步是「Bash: cd /Users/airlu/Documents/agent-doctor/desktop && npx tsc --noEmit > /tmp/tsc-now.txt」。之后 10 分钟 没有新进展，所以先停下来。再发一条，可以接着做。",
+);
+assert(oldNotice.includes("10 分钟") && !oldNotice.includes("Bash") && !oldNotice.includes("/tmp/"), `rewritten stop notice: ${oldNotice}`);
 
 console.log("run log ok");

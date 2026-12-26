@@ -19,6 +19,7 @@ import {
   markTurnLogFailed,
   runLogFailureLabel,
   mountFailedCommand,
+  plainSavedStopNotice,
   splitToolActivity,
   toolSignature,
 } from "./format";
@@ -1284,7 +1285,9 @@ export function createBubblesController(deps: BubblesDeps) {
     const bubble = document.createElement("div");
     bubble.className = `chat-bubble ${message.role}`;
     bubble.dataset.messageId = message.id;
-    const shown = isRunLogPointer(message.content) ? agentFailedLine(runtime) : message.content;
+    const shown = isRunLogPointer(message.content)
+      ? agentFailedLine(runtime)
+      : plainSavedStopNotice(message.content);
     if (!mountFailedCommand(bubble, shown)) bubble.textContent = shown;
     const strip = renderAttachmentStrip(message.attachments);
     if (strip) bubble.appendChild(strip);
