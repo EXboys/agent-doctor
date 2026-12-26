@@ -116,8 +116,24 @@ export type ProactiveChatDigestSource = {
   title: string;
   projectName?: string | null;
   updatedAt: number;
+  channelKey?: string | null;
   messages: ReadonlyArray<{ role: string; content: string }>;
 };
+
+/** Scan and schedule chats are the assistant talking to itself, not the user's recent work. */
+export function isProactiveScanChat(session: ProactiveChatDigestSource): boolean {
+  const key = (session.channelKey ?? "").trim().replace(/^phone:/, "");
+  if (key.startsWith("sched-") || key === "local-daily-plan") return true;
+  const title = session.title.trim();
+  if (title === "今日计划" || title.toLowerCase() === "daily plan") return true;
+  const firstUser = session.messages.find((m) => m.role === "user" && (m.content ?? "").trim());
+  const text = firstUser?.content ?? "";
+  return (
+    text.includes("这是一次无人值守的定时执行") ||
+    text.includes("给出今天最值得做的") ||
+    text.includes("默认保持安静")
+  );
+}
 
 function compactSnippet(raw: string, maxChars: number): string {
   const one = raw.replace(/\s+/g, " ").trim();
@@ -138,6 +154,7 @@ export function summarizeRecentChatsForProactive(
 ): string {
   const target = projectName?.trim() || "";
   const sorted = [...sessions]
+    .filter((s) => !isProactiveScanChat(s))
     .filter((s) => s.messages.some((m) => m.role === "user" && (m.content ?? "").trim()))
     .sort((a, b) => {
       const aMatch = target && (a.projectName?.trim() || "") === target ? 1 : 0;

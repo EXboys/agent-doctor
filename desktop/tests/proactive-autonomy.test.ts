@@ -198,6 +198,7 @@ test("buildProactivePrompt injects operating principles when provided", () => {
   assert.match(prompt, /一、世界观/);
   assert.match(prompt, /克制 > 勤快/);
   assert.match(prompt, /检查项目状态/);
+  assert.match(prompt, /默认保持安静/);
 });
 
 test("beginner autonomy presets map cleanly and preserve custom charter and note", () => {

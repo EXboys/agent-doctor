@@ -37,7 +37,7 @@ import {
 } from "./dom";
 import { scheduleState, SCHEDULE_VIEW_KEY } from "./state";
 import { makeAgentBadge, openForm } from "./form";
-import { computerName, formatDoneTime, freqSummary, isDailyPlanSchedule, isScheduleWaiting, isSettledOnceSchedule, runtimeDisplayLabel, scheduleTimeLabel, statusLabel } from "./format";
+import { computerName, dailyPlanPromptText, formatDoneTime, freqSummary, isDailyPlanSchedule, isScheduleWaiting, isSettledOnceSchedule, runtimeDisplayLabel, scheduleTimeLabel, statusLabel } from "./format";
 import { findScheduleSession, openScheduleSession, paintSchedules, removeSchedule, runNow, toggleSchedule } from "./manage";
 import { dailyPlanWaitingChoice, paintPlans, planCardDeps, syncScenesSection } from "./proactive-ui";
 
@@ -308,7 +308,9 @@ export function paintFlowSections(): void {
 
       const summary = document.createElement("p");
       summary.className = "chat-schedules-done-summary";
-      summary.textContent = summarizeSchedulePrompt(schedule.prompt);
+      summary.textContent = summarizeSchedulePrompt(
+        isDailyPlanSchedule(schedule) ? dailyPlanPromptText(schedule.prompt) : schedule.prompt,
+      );
 
       const cardFoot = document.createElement("div");
       cardFoot.className = "chat-schedules-card-foot";
@@ -1104,7 +1106,9 @@ export function paintScheduleDrawer(): void {
 
   const promptBlock = document.createElement("p");
   promptBlock.className = "chat-schedule-drawer-prompt";
-  promptBlock.textContent = schedule.prompt;
+  promptBlock.textContent = isDailyPlanSchedule(schedule)
+    ? dailyPlanPromptText(schedule.prompt)
+    : schedule.prompt;
 
   body.append(promptBlock);
 

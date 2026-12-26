@@ -213,6 +213,32 @@ check("unattended proactive runs never inherit interactive session autoApprove",
   );
 });
 
+check("buildProactivePrompt keeps daily plans quiet unless a decision is worth making", () => {
+  const prompt = buildProactivePrompt({
+    spec: makeSpec({
+      mode: "plan",
+      permission: "readonly",
+      prompt: "只有值得决定的事才提出来，等我确认后再执行。没有值得做的，就保持安静。",
+    }),
+  });
+  ok(prompt.includes("默认保持安静"), "defaults to silence");
+  ok(prompt.includes("NO_REPLY"), "has NO_REPLY token");
+  ok(!prompt.includes("给出今天最值得做的 1 到 3 条建议"), "does not demand a daily quota");
+});
+
+check("buildProactivePrompt rewrites a saved daily-plan quota into the silence gate", () => {
+  const prompt = buildProactivePrompt({
+    spec: makeSpec({
+      mode: "plan",
+      permission: "readonly",
+      prompt: "结合当前项目变化和最近记录，给出今天最值得做的 1 到 3 条建议，等我确认后再执行。没有值得做的，就保持安静。",
+    }),
+  });
+  ok(prompt.includes("默认保持安静"), "keeps silence gate");
+  ok(!prompt.includes("1 到 3 条建议"), "drops the old daily quota from task content");
+  ok(prompt.includes("只有今天不处理会拖住用户"), "uses the rewritten task content");
+});
+
 check("buildProactivePrompt injects NO_REPLY contract and readonly guardrail", () => {
   const prompt = buildProactivePrompt({
     spec: makeSpec({ mode: "watch", permission: "readonly" }),

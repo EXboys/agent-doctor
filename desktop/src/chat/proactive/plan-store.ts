@@ -7,7 +7,7 @@ import {
   teamupsDecideProactivePlan,
   teamupsUpsertProactivePlan,
 } from "../../ipc";
-import { expirePlanIfNeeded } from "./plan";
+import { expirePlanIfNeeded, keepValuableProposals } from "./plan";
 import type { DailyPlan } from "./types";
 
 const STORAGE_KEY = "agent-doctor.proactive.plans.v1";
@@ -105,21 +105,23 @@ function clearPlanDelivery(planId: string): void {
 }
 
 export function savePendingPlan(channelKey: string, plan: DailyPlan): void {
+  const kept = keepValuableProposals(plan);
+  if (!kept) return;
   const all = readAll();
   const normalized = normalizeKey(channelKey);
-  all[normalized] = plan;
+  all[normalized] = kept;
   writeAll(all);
-  if (plan.status === "pending" && plan.proposals.length > 0) {
-    const firstRuntime = plan.proposals.find((p) => p.toTask.target.runtime)?.toTask.target.runtime ?? "";
+  if (kept.status === "pending" && kept.proposals.length > 0) {
+    const firstRuntime = kept.proposals.find((p) => p.toTask.target.runtime)?.toTask.target.runtime ?? "";
     void teamupsUpsertProactivePlan({
-      id: plan.planId,
+      id: kept.planId,
       chat: normalized,
-      date: plan.date,
-      projectName: plan.projectName ?? "",
+      date: kept.date,
+      projectName: kept.projectName ?? "",
       runtime: firstRuntime,
-      clientId: plan.clientId ?? "",
-      clientName: plan.computerName ?? "",
-      proposals: plan.proposals.map((p) => ({
+      clientId: kept.clientId ?? "",
+      clientName: kept.computerName ?? "",
+      proposals: kept.proposals.map((p) => ({
         proposalId: p.proposalId,
         title: p.title,
         reason: p.reason,
@@ -176,12 +178,17 @@ function listActivePlans(nowMs: number): Array<{ key: string; plan: DailyPlan }>
   const active: Array<{ key: string; plan: DailyPlan }> = [];
   for (const [key, plan] of Object.entries(all)) {
     const checked = expirePlanIfNeeded(plan, nowMs);
-    if (checked.status !== "pending") {
+    const kept = checked.status === "pending" ? keepValuableProposals(checked) : null;
+    if (!kept) {
       delete all[key];
       clearPlanDelivery(plan.planId);
       dirty = true;
     } else {
-      active.push({ key, plan: checked });
+      if (kept.proposals.length !== checked.proposals.length) {
+        all[key] = kept;
+        dirty = true;
+      }
+      active.push({ key, plan: kept });
     }
   }
   if (dirty) writeAll(all);
@@ -239,11 +246,16 @@ export function listPendingPlans(nowMs = Date.now()): DailyPlan[] {
   let dirty = false;
   for (const [key, plan] of Object.entries(all)) {
     const checked = expirePlanIfNeeded(plan, nowMs);
-    if (checked.status !== "pending") {
+    const kept = checked.status === "pending" ? keepValuableProposals(checked) : null;
+    if (!kept) {
       delete all[key];
       dirty = true;
     } else {
-      out.push(checked);
+      if (kept.proposals.length !== checked.proposals.length) {
+        all[key] = kept;
+        dirty = true;
+      }
+      out.push(kept);
     }
   }
   if (dirty) writeAll(all);

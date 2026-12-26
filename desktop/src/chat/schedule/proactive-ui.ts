@@ -396,6 +396,7 @@ export async function runLocalTodayPlan(): Promise<boolean> {
       title: s.title,
       projectName: sessionWorkspaceName(s, doc),
       updatedAt: s.updatedAt,
+      channelKey: s.channelKey,
       messages: s.messages,
     })),
     projectName || null,

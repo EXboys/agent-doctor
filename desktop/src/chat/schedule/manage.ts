@@ -52,7 +52,7 @@ import {
 import { scheduleState, SELF_PLACEHOLDER } from "./state";
 import { matchesActiveFilter, oneShotTaskSessions, paintFilterBar, paintFlowSections, paintScheduleDrawer, selectScheduleCard, selectSessionCard } from "./board";
 import { closeForm, makeAgentBadge, openForm, paintClientSelect } from "./form";
-import { computerName, formatRunningElapsed, freqSummary, friendlyScheduleError, isDailyPlanSchedule, isSettledOnceSchedule, runningStartMs, runtimeDisplayLabel, scheduleTimeLabel, scheduleTimeShort, statusLabel } from "./format";
+import { computerName, dailyPlanPromptText, formatRunningElapsed, freqSummary, friendlyScheduleError, isDailyPlanSchedule, isSettledOnceSchedule, runningStartMs, runtimeDisplayLabel, scheduleTimeLabel, scheduleTimeShort, statusLabel } from "./format";
 import { paint } from "./page";
 import { paintPlans, syncScenesSection } from "./proactive-ui";
 
@@ -355,7 +355,9 @@ export function scheduleRow(schedule: TeamupsSchedule): HTMLElement {
   topline.append(titleBtn);
   copy.append(topline);
 
-  const promptPreview = summarizeSchedulePrompt(schedule.prompt);
+  const promptPreview = summarizeSchedulePrompt(
+    isDailyPlanSchedule(schedule) ? dailyPlanPromptText(schedule.prompt) : schedule.prompt,
+  );
   if (promptPreview && promptPreview !== labelText) {
     const desc = document.createElement("p");
     desc.className = "chat-schedules-desc";

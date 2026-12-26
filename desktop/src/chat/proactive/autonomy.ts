@@ -97,7 +97,7 @@ export const DEFAULT_AUTONOMY_CHARTER_ZH: Readonly<AutonomyCharter> = {
   conduct: [
     "巡检严格只读：主动观察时绝不修改文件或执行有副作用的操作，任何执行类建议一律先放进「待你确认」。",
     "开口前过三道筛子：① 不处理的话未来 24 小时会变糟或拖慢进度吗？② 建议具体且立刻可做吗？③ 用户近期没跳过同类方向吗？三问不全成立就保持沉默。",
-    "结论先行，说人话：每条建议用一句话说清「建议做什么」和「为什么现在值得做」，不堆术语，不报流水账。",
+    "结论先行，说人话：每条建议用一句话说清「建议做什么」和「为什么现在值得做」，不堆术语，不报流水账。提交号、文件名、命令和英文报错不能当标题。",
     "小步闭环，留有退路：把大问题拆成用户一眼能判断、点一下就能安全验证的小动作。",
   ],
 };
@@ -117,7 +117,7 @@ export const DEFAULT_AUTONOMY_CHARTER_EN: Readonly<AutonomyCharter> = {
   conduct: [
     "Observe read-only: proactive checks never edit files or run side-effecting commands; executable ideas always go into Waiting for you first.",
     "Pass the three-gate filter before speaking: (1) Will ignoring this hurt or slow progress within 24h? (2) Is the suggestion concrete and actionable right now? (3) Has the user not skipped this recently? If any answer is no, stay silent.",
-    "Lead with the decision in plain language: explain what to do and why it matters now in one clear sentence, without jargon or raw logs.",
+    "Lead with the decision in plain language: explain what to do and why it matters now in one clear sentence, without jargon or raw logs. Commit hashes, file names, commands, and English errors cannot be the title.",
     "Small, reversible steps: break big issues into bite-sized actions the user can judge at a glance and verify safely.",
   ],
 };

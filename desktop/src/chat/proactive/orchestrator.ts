@@ -9,6 +9,7 @@ import {
   classifyRunReply,
   decideDelivery,
   formatPlanFallbackText,
+  isSilentReply,
   isWithinQuietHours,
   nextQuietWindowEndMs,
 } from "./delivery";
@@ -80,7 +81,7 @@ export function inferTaskSpecFromScheduleJob(opts: {
 }): TaskSpec {
   const text = opts.prompt.trim();
   const mode: TaskMode =
-    /(1\s*到\s*3\s*条建议|今日计划|确认后再执行|propose\s+1\s+to\s+3\s+actions|wait for my confirmation)/i.test(
+    /(1\s*到\s*3\s*条建议|今日计划|确认后再执行|默认保持安静|值得你决定|propose\s+1\s+to\s+3\s+actions|wait for my confirmation|stay quiet unless)/i.test(
       text,
     )
       ? "plan"
@@ -238,15 +239,17 @@ export async function finalizeProactiveTurn(
   let parsedPlan: DailyPlan | undefined;
 
   if (opts.spec.mode === "plan") {
-    const plan = parseDailyPlanReply({
-      rawReply: opts.rawReply,
-      planId: `plan-${opts.jobId}`,
-      clientId: opts.spec.target.clientId,
-      computerName: opts.computerName,
-      projectName: opts.spec.target.projectName,
-      runtime: opts.spec.target.runtime,
-      now,
-    });
+    const plan = isSilentReply(opts.rawReply)
+      ? null
+      : parseDailyPlanReply({
+          rawReply: opts.rawReply,
+          planId: `plan-${opts.jobId}`,
+          clientId: opts.spec.target.clientId,
+          computerName: opts.computerName,
+          projectName: opts.spec.target.projectName,
+          runtime: opts.spec.target.runtime,
+          now,
+        });
     if (plan && plan.proposals.length > 0) {
       parsedPlan = plan;
       savePlan(opts.channelKey, plan);
@@ -259,14 +262,13 @@ export async function finalizeProactiveTurn(
         plan,
       };
     } else {
-      // Graceful fallback to normal digest/silent classification when model wrote prose.
-      const classified = classifyRunReply("digest", opts.rawReply);
+      // A daily plan either yields a confirmable decision or stays quiet.
       outcome = {
         taskId: opts.spec.id,
         jobId: opts.jobId,
-        status: classified.status,
-        headline: classified.headline,
-        detailMarkdown: classified.detailMarkdown,
+        status: "no_change",
+        headline: "",
+        detailMarkdown: "",
       };
     }
   } else {

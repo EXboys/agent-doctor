@@ -14,6 +14,62 @@ import type {
 } from "./types";
 
 const MAX_PROPOSALS = 3;
+const MAX_TITLE_CHARS = 48;
+
+/**
+ * A suggestion is worth interrupting the user only when the title is a
+ * decision they can judge at a glance. Compiler logs, commit hashes, lint
+ * nits, and routine "go check X" chores stay out.
+ */
+export function proposalWorthShowing(proposal: {
+  title: string;
+  reason?: string;
+  expectedValue?: string;
+}): boolean {
+  const title = proposal.title.trim();
+  if (title.length < 4 || title.length > MAX_TITLE_CHARS) return false;
+  if (looksLikeDevNoise(title)) return false;
+  if (looksLikeLowValueChore(title, proposal.reason ?? "", proposal.expectedValue ?? "")) {
+    return false;
+  }
+  return true;
+}
+
+export function keepValuableProposals(plan: DailyPlan): DailyPlan | null {
+  const proposals = plan.proposals.filter((item) => proposalWorthShowing(item));
+  if (proposals.length === 0) return null;
+  if (proposals.length === plan.proposals.length) return plan;
+  return { ...plan, proposals };
+}
+
+function looksLikeDevNoise(title: string): boolean {
+  return (
+    /\bTS\d{4}\b/i.test(title) ||
+    /\btsc\b/i.test(title) ||
+    /\beslint\b/i.test(title) ||
+    /\bclippy\b/i.test(title) ||
+    /\bnpx\b/i.test(title) ||
+    /\bcargo\s+(?:build|test|check)\b/i.test(title) ||
+    /[A-Za-z0-9_./-]+\.(?:ts|tsx|js|jsx|rs|py|go):\d+/.test(title) ||
+    /\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/i.test(title) ||
+    /未使用/.test(title) ||
+    /\bunused\b/i.test(title)
+  );
+}
+
+function looksLikeLowValueChore(title: string, reason: string, expectedValue: string): boolean {
+  const text = `${title} ${reason} ${expectedValue}`;
+  if (/代码风格|格式化|重构建议|可以考虑|顺便看/.test(text)) return true;
+  if (/\blint\b/i.test(text) && !/失败|连不上|还没|卡住/.test(text)) return true;
+  if (/本周还未查|例行检查|巡检一下|例行巡检/.test(text)) return true;
+  if (/^(检查|看看|巡检)/.test(title) && !/失败|连不上|还没|卡住|过期|没收尾|告警还在|坏了/.test(text)) {
+    return true;
+  }
+  if (/^(Check|Review|Inspect)\b/i.test(title) && !/fail|broken|missing|blocked|still/i.test(text)) {
+    return true;
+  }
+  return false;
+}
 
 export function endOfLocalDayMs(now: Date): number {
   const end = new Date(now.getTime());
@@ -310,14 +366,16 @@ function proposalsFromJson(opts: {
     const prompt = typeof row.prompt === "string" ? row.prompt.trim() : title;
     if (!title || !prompt) continue;
     const reason = typeof row.reason === "string" ? row.reason.trim() : "";
-    const category = normalizeProposalCategory(row.category ?? row.kind ?? row.type);
-    const targetPath = sanitizeWikiTargetPath(row.targetPath ?? row.wikiPath);
-    const expectedValue =
+    const expectedValuePreview =
       typeof row.expectedValue === "string"
         ? row.expectedValue.trim()
         : typeof row.value === "string"
           ? row.value.trim()
           : "";
+    if (!proposalWorthShowing({ title, reason, expectedValue: expectedValuePreview })) continue;
+    const category = normalizeProposalCategory(row.category ?? row.kind ?? row.type);
+    const targetPath = sanitizeWikiTargetPath(row.targetPath ?? row.wikiPath);
+    const expectedValue = expectedValuePreview;
     const riskLevel = normalizeRiskLevel(row.riskLevel ?? row.risk);
     const riskNote = typeof row.riskNote === "string" ? row.riskNote.trim() : "";
     const draftSummary = typeof row.draftSummary === "string" ? row.draftSummary.trim() : "";
@@ -378,7 +436,10 @@ function proposalsFromHeadings(opts: {
         .map((line) => line.replace(/^[-*]\s+/, "").replace(/\*\*/g, "").trim())
         .find((line) => line && !line.startsWith("|") && !line.startsWith("```")) ?? "";
     const reason = current.inlineDetail || bodyLine;
-    found.push({ title: current.title, reason: reason.slice(0, 140) });
+    const clippedReason = reason.slice(0, 140);
+    if (proposalWorthShowing({ title: current.title, reason: clippedReason })) {
+      found.push({ title: current.title, reason: clippedReason });
+    }
     current = null;
   };
   for (const line of lines) {
@@ -420,8 +481,8 @@ function extractJsonBlock(raw: string): string | null {
 
 /**
  * Leniently parse a model reply into a DailyPlan.
- * Returns null when the reply cannot be parsed into valid proposals so the
- * caller can gracefully fall back to a plain digest message.
+ * Returns null when the reply cannot be parsed into proposals worth showing,
+ * so the caller can stay quiet instead of interrupting the user.
  */
 export function parseDailyPlanReply(opts: {
   rawReply: string;
@@ -432,7 +493,9 @@ export function parseDailyPlanReply(opts: {
   runtime: string | null;
   now: Date;
 }): DailyPlan | null {
-  const proposals = proposalsFromJson(opts) ?? proposalsFromHeadings(opts);
+  const proposals = (proposalsFromJson(opts) ?? proposalsFromHeadings(opts))?.filter((item) =>
+    proposalWorthShowing(item),
+  );
   if (!proposals || proposals.length === 0) return null;
   return createDailyPlan({
     planId: opts.planId,

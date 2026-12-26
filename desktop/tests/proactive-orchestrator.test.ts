@@ -303,6 +303,39 @@ await check("DailyPlan round-trip: generate -> store -> Feishu reply '1' -> reco
   ok(getPendingPlan("phone:sched-plan", new Date(2026, 11, 12, 9, 16, 0).getTime()) === null, "cleared after decision");
 });
 
+await check("finalizeProactiveTurn stays quiet when the daily plan only has low-value items", async () => {
+  storage.clear();
+  const morning = new Date(2026, 11, 12, 9, 0, 0);
+  const spec = inferTaskSpecFromScheduleJob({
+    chat: "phone:sched-plan",
+    prompt: "只有值得决定的事才提出来，等我确认后再执行。没有值得做的，就保持安静。",
+    projectName: "demo",
+    runtime: "claude-code",
+  });
+  ok(spec.mode === "plan", `mode=${spec.mode}`);
+  const finalized = await finalizeProactiveTurn({
+    spec,
+    jobId: "j-plan-quiet",
+    channelKey: "phone:sched-plan",
+    computerName: "Mac",
+    projectPath: "/tmp/demo",
+    rawReply: JSON.stringify({
+      proposals: [
+        {
+          title: "昨晚的 c24704a 让 tsc 挂了",
+          reason: "send.ts unused",
+          prompt: "修 tsc",
+        },
+      ],
+    }),
+    recentHeadlines: [],
+    now: morning,
+  });
+  ok(finalized.outcome.status === "no_change", `status=${finalized.outcome.status}`);
+  ok(finalized.decision.action === "suppress", `action=${finalized.decision.action}`);
+  ok(getPendingPlan("phone:sched-plan", morning.getTime()) === null, "does not keep a low-value plan");
+});
+
 await check("deliverPendingPlanToPhone sends numbered instructions to the everyday chat and unlocks replies there", async () => {
   storage.clear();
   clearQuietQueue();

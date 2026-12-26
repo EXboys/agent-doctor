@@ -89,6 +89,31 @@ check("summarizeRecentChatsForProactive extracts bounded recent user/assistant h
   ok(!block.includes("空对话"), "skips empty sessions");
 });
 
+check("summarizeRecentChatsForProactive skips scan chats so the assistant does not quote itself", () => {
+  const block = summarizeRecentChatsForProactive([
+    {
+      title: "今日计划",
+      channelKey: "phone:sched-plan",
+      updatedAt: 400,
+      messages: [
+        { role: "user", content: "这是一次无人值守的定时执行：给出今天最值得做的建议" },
+        { role: "assistant", content: "昨晚的提交让构建检查失败了。" },
+      ],
+    },
+    {
+      title: "周报整理",
+      updatedAt: 200,
+      messages: [
+        { role: "user", content: "以后周报都用中文分点写，不要超过 5 条。" },
+        { role: "assistant", content: "好的，已按 5 条中文要点整理好本周进展。" },
+      ],
+    },
+  ]);
+  ok(block.includes("周报整理"), "keeps the user's own chat");
+  ok(!block.includes("今日计划"), "drops the daily-plan scan chat");
+  ok(!block.includes("构建检查失败"), "does not quote the scan reply");
+});
+
 check("buildDirectDraftMarkdown initializes and appends cleanly", () => {
   const first = buildDirectDraftMarkdown({
     existingMarkdown: "",

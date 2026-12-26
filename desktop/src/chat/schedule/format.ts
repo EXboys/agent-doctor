@@ -255,6 +255,19 @@ export function normalizeScheduleHhmm(raw: string): string | null {
   return null;
 }
 
+export function dailyPlanPromptText(prompt: string): string {
+  const text = prompt.trim();
+  if (
+    /1\s*到\s*3\s*条/.test(text) ||
+    /1\s*to\s*3/i.test(text) ||
+    text.includes("给出今天最值得做的") ||
+    /propose\s+1\s+to\s+3/i.test(text)
+  ) {
+    return t("chat.schedulePlanWhat");
+  }
+  return prompt;
+}
+
 export function isDailyPlanSchedule(item: TeamupsSchedule): boolean {
   const what = t("chat.schedulePlanWhat");
   const prompt = item.prompt.trim();
@@ -263,6 +276,8 @@ export function isDailyPlanSchedule(item: TeamupsSchedule): boolean {
     prompt === what ||
     prompt.includes("等我确认后再执行") ||
     prompt.includes("wait for my confirmation") ||
+    prompt.includes("默认保持安静") ||
+    prompt.includes("stay quiet unless") ||
     title.includes("今日计划") ||
     title.toLowerCase().includes("daily plan")
   );

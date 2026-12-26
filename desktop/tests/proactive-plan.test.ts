@@ -12,6 +12,7 @@ import {
   formatPlanFallbackText,
   parseDailyPlanReply,
   parseFeishuPlanReply,
+  proposalWorthShowing,
   resolveProposalCategory,
   resolveUserPhoneChat,
   sanitizeWikiTargetPath,
@@ -54,10 +55,10 @@ function samplePlan() {
           prompt: "清理超过 7 天的临时草稿并说明清理清单",
         },
         {
-          title: "检查依赖安全告警",
-          reason: "本周还未查过",
+          title: "屏幕录制权限还没开",
+          reason: "开关还没开上，需要你打开后再试",
           permission: "readonly",
-          prompt: "检查当前项目依赖是否有高危告警",
+          prompt: "打开屏幕录制权限后再试一次",
         },
         {
           title: "第四条会被截断",
@@ -124,6 +125,76 @@ check("parseDailyPlanReply reads numbered headings when the model skips JSON", (
   ok(plan!.proposals.length === 2, `expected 2 proposals, got ${plan?.proposals.length}`);
   ok(plan!.proposals[0]!.title.includes("定时播报"), "first heading is the title");
   ok(plan!.proposals[0]!.permission === "readonly", "heading proposals stay read-only");
+});
+
+check("proposalWorthShowing drops compiler nits, commit hashes, and routine checks", () => {
+  ok(
+    !proposalWorthShowing({
+      title: "昨晚的 c24704a 让 tsc 挂了：send.ts 有 1 个未使用变量错误，下次构建会直接失败",
+      reason: "send.ts:272 TS6133",
+    }),
+    "drops the stale tsc postmortem",
+  );
+  ok(
+    !proposalWorthShowing({
+      title: "检查依赖安全告警",
+      reason: "本周还未查过",
+    }),
+    "drops routine checks with no found problem",
+  );
+  ok(
+    proposalWorthShowing({
+      title: "屏幕录制权限还没开",
+      reason: "开关还没开上，需要你打开后再试",
+    }),
+    "keeps a decision the user can make",
+  );
+});
+
+check("parseDailyPlanReply drops low-value items and returns null when none remain", () => {
+  const mixed = parseDailyPlanReply({
+    rawReply: JSON.stringify({
+      proposals: [
+        {
+          title: "昨晚的 c24704a 让 tsc 挂了",
+          reason: "send.ts unused",
+          prompt: "修 tsc",
+        },
+        {
+          title: "这个项目的工具连不上",
+          reason: "还没填密钥，现在问什么都接不上",
+          prompt: "带我把这个项目的工具接上",
+        },
+      ],
+    }),
+    planId: "plan-filter",
+    clientId: "mac-1",
+    computerName: "工作 Mac",
+    projectName: "agent-doctor",
+    runtime: "claude-code",
+    now: morning,
+  });
+  ok(mixed !== null && mixed.proposals.length === 1, "keeps only the valuable item");
+  ok(mixed!.proposals[0]!.title.includes("连不上"), "kept title is the connection problem");
+
+  const empty = parseDailyPlanReply({
+    rawReply: JSON.stringify({
+      proposals: [
+        {
+          title: "检查依赖安全告警",
+          reason: "本周还未查过",
+          prompt: "检查依赖",
+        },
+      ],
+    }),
+    planId: "plan-empty-filter",
+    clientId: "mac-1",
+    computerName: "工作 Mac",
+    projectName: "agent-doctor",
+    runtime: "claude-code",
+    now: morning,
+  });
+  ok(empty === null, "all-low-value reply becomes no plan");
 });
 
 check("parseDailyPlanReply returns null on plain prose so caller degrades safely", () => {
