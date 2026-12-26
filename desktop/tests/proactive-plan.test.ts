@@ -10,8 +10,10 @@ import {
   approvedProposalsToTasks,
   expirePlanIfNeeded,
   formatPlanFallbackText,
+  keepValuableProposals,
   parseDailyPlanReply,
   parseFeishuPlanReply,
+  plainProposalTitle,
   proposalWorthShowing,
   resolveProposalCategory,
   resolveUserPhoneChat,
@@ -149,6 +151,87 @@ check("proposalWorthShowing drops compiler nits, commit hashes, and routine chec
     }),
     "keeps a decision the user can make",
   );
+  ok(
+    !proposalWorthShowing({
+      title: "[项目]",
+      reason: "昨晚的 c24704a 让 tsc 挂了：send.ts 有 1 个未使用变量错误",
+    }),
+    "drops a card whose title is only the category mark",
+  );
+  ok(
+    !proposalWorthShowing({
+      title: "下次构建会直接失败",
+      reason: "send.ts 有 1 个未使用变量错误",
+      prompt: "修复 send.ts",
+    }),
+    "drops a suggestion whose reason is a compiler nit",
+  );
+  ok(plainProposalTitle("[项目] 屏幕录制权限还没开") === "屏幕录制权限还没开", "strips the category mark");
+});
+
+check("parseDailyPlanReply ignores today's numbered tsc postmortem", () => {
+  const plan = parseDailyPlanReply({
+    rawReply: [
+      "[desktop] 今日建议（2026-12-26）",
+      "1. [项目] 昨晚的 c24704a 让 tsc 挂了：send.ts 有 1 个未使用变量错误，下次构建会直接失败（只看，不改文件） — 刚跑验证发现：昨夜写手提交 c24704a（隐藏回复运行中的 asking 行）删掉了 runtime 的所有使用点却留下声明，desktop 现在只有这 1 个 tsc 错误（send.ts:272 TS6133，真实退出码 2）。",
+      "",
+      "看完后直接回数字就会开始，例如「1」或「1 2」。今天不做就回「不用了」，也可以先不管。",
+    ].join("\n"),
+    planId: "plan-stale-tsc",
+    clientId: "mac-1",
+    computerName: "工作 Mac",
+    projectName: "desktop",
+    runtime: "claude-code",
+    now: morning,
+  });
+  ok(plan === null, "the numbered tsc line does not become a pending card");
+});
+
+check("parseDailyPlanReply keeps a numbered decision after stripping the category mark", () => {
+  const plan = parseDailyPlanReply({
+    rawReply: ["1. [项目] 屏幕录制权限还没开", "开关还没开上，需要你打开后再试。"].join("\n"),
+    planId: "plan-readable-heading",
+    clientId: "mac-1",
+    computerName: "工作 Mac",
+    projectName: "desktop",
+    runtime: "claude-code",
+    now: morning,
+  });
+  ok(plan !== null && plan.proposals.length === 1, "keeps the readable item");
+  ok(plan!.proposals[0]!.title === "屏幕录制权限还没开", `title=${plan?.proposals[0]?.title}`);
+});
+
+check("keepValuableProposals drops a saved card titled only [项目]", () => {
+  const kept = keepValuableProposals({
+    planId: "plan-saved-stale",
+    date: "2026-12-26",
+    clientId: "mac-1",
+    computerName: "工作 Mac",
+    projectName: "desktop",
+    status: "pending",
+    createdAtMs: morning.getTime(),
+    expiresAtMs: morning.getTime() + 86_400_000,
+    approvedIds: [],
+    rejectedIds: [],
+    proposals: [
+      {
+        proposalId: "p1",
+        title: "[项目]",
+        reason: "昨晚的 c24704a 让 tsc 挂了：send.ts 有 1 个未使用变量错误，下次构建会直接失败",
+        permission: "readonly",
+        toTask: {
+          title: "[项目]",
+          mode: "digest",
+          prompt: "请处理：[项目]。昨晚的 c24704a 让 tsc 挂了",
+          target: { clientId: "mac-1", projectName: "desktop", runtime: "claude-code" },
+          gate: { kind: "none" },
+          permission: "readonly",
+          notify: { enabled: true, channel: "feishu", respectQuietHours: false },
+        },
+      },
+    ],
+  });
+  ok(kept === null, "saved stale card is cleared");
 });
 
 check("parseDailyPlanReply drops low-value items and returns null when none remain", () => {

@@ -15,6 +15,25 @@ import type {
 
 const MAX_PROPOSALS = 3;
 const MAX_TITLE_CHARS = 48;
+const CATEGORY_TAG =
+  /^(?:\[(?:项目|知识库|知识|记忆|技能|Project|Knowledge|Memory|Skill)\]|【(?:项目|知识库|知识|记忆|技能)】)\s*/i;
+const CATEGORY_ONLY =
+  /^(?:\[)?(?:项目|知识库|知识|记忆|技能|Project|Knowledge|Memory|Skill)(?:\])?$/i;
+
+/** Drop the category mark the numbered list puts in front of a title. */
+export function plainProposalTitle(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[（(]只看[，,]\s*不改文件[）)]/g, "")
+    .replace(/[（(]改文件前会先备份[）)]/g, "")
+    .replace(/[（(]会改文件，先备份[）)]/g, "")
+    .replace(CATEGORY_TAG, "")
+    .trim();
+}
+
+function isCategoryOnlyTitle(title: string): boolean {
+  return CATEGORY_ONLY.test(title.trim());
+}
 
 /**
  * A suggestion is worth interrupting the user only when the title is a
@@ -25,10 +44,13 @@ export function proposalWorthShowing(proposal: {
   title: string;
   reason?: string;
   expectedValue?: string;
+  prompt?: string;
 }): boolean {
-  const title = proposal.title.trim();
+  const title = plainProposalTitle(proposal.title);
+  if (!title || isCategoryOnlyTitle(title)) return false;
   if (title.length < 4 || title.length > MAX_TITLE_CHARS) return false;
-  if (looksLikeDevNoise(title)) return false;
+  const blob = `${title} ${proposal.reason ?? ""} ${proposal.expectedValue ?? ""} ${proposal.prompt ?? ""}`;
+  if (looksLikeDevNoise(blob)) return false;
   if (looksLikeLowValueChore(title, proposal.reason ?? "", proposal.expectedValue ?? "")) {
     return false;
   }
@@ -36,24 +58,46 @@ export function proposalWorthShowing(proposal: {
 }
 
 export function keepValuableProposals(plan: DailyPlan): DailyPlan | null {
-  const proposals = plan.proposals.filter((item) => proposalWorthShowing(item));
+  const proposals: TaskProposal[] = [];
+  let rewritten = false;
+  for (const item of plan.proposals) {
+    const title = plainProposalTitle(item.title);
+    const next =
+      title === item.title
+        ? item
+        : { ...item, title, toTask: { ...item.toTask, title } };
+    if (next !== item) rewritten = true;
+    if (
+      !proposalWorthShowing({
+        title: next.title,
+        reason: next.reason,
+        expectedValue: next.expectedValue,
+        prompt: next.toTask.prompt,
+      })
+    ) {
+      rewritten = true;
+      continue;
+    }
+    proposals.push(next);
+  }
   if (proposals.length === 0) return null;
-  if (proposals.length === plan.proposals.length) return plan;
+  if (!rewritten && proposals.length === plan.proposals.length) return plan;
   return { ...plan, proposals };
 }
 
-function looksLikeDevNoise(title: string): boolean {
+function looksLikeDevNoise(text: string): boolean {
   return (
-    /\bTS\d{4}\b/i.test(title) ||
-    /\btsc\b/i.test(title) ||
-    /\beslint\b/i.test(title) ||
-    /\bclippy\b/i.test(title) ||
-    /\bnpx\b/i.test(title) ||
-    /\bcargo\s+(?:build|test|check)\b/i.test(title) ||
-    /[A-Za-z0-9_./-]+\.(?:ts|tsx|js|jsx|rs|py|go):\d+/.test(title) ||
-    /\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/i.test(title) ||
-    /未使用/.test(title) ||
-    /\bunused\b/i.test(title)
+    /\bTS\d{4}\b/i.test(text) ||
+    /\btsc\b/i.test(text) ||
+    /\beslint\b/i.test(text) ||
+    /\bclippy\b/i.test(text) ||
+    /\bnpx\b/i.test(text) ||
+    /\bcargo\s+(?:build|test|check)\b/i.test(text) ||
+    /[A-Za-z0-9_./-]+\.(?:ts|tsx|js|jsx|rs|py|go):\d+/.test(text) ||
+    /\b[\w-]+\.(?:ts|tsx|jsx|rs)\b/i.test(text) ||
+    /\b(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/i.test(text) ||
+    /未使用/.test(text) ||
+    /\bunused\b/i.test(text)
   );
 }
 
@@ -362,7 +406,7 @@ function proposalsFromJson(opts: {
     const item = list[i];
     if (!item || typeof item !== "object") continue;
     const row = item as Record<string, unknown>;
-    const title = typeof row.title === "string" ? row.title.trim() : "";
+    const title = plainProposalTitle(typeof row.title === "string" ? row.title : "");
     const prompt = typeof row.prompt === "string" ? row.prompt.trim() : title;
     if (!title || !prompt) continue;
     const reason = typeof row.reason === "string" ? row.reason.trim() : "";
@@ -372,7 +416,7 @@ function proposalsFromJson(opts: {
         : typeof row.value === "string"
           ? row.value.trim()
           : "";
-    if (!proposalWorthShowing({ title, reason, expectedValue: expectedValuePreview })) continue;
+    if (!proposalWorthShowing({ title, reason, expectedValue: expectedValuePreview, prompt })) continue;
     const category = normalizeProposalCategory(row.category ?? row.kind ?? row.type);
     const targetPath = sanitizeWikiTargetPath(row.targetPath ?? row.wikiPath);
     const expectedValue = expectedValuePreview;
@@ -408,7 +452,7 @@ function proposalsFromJson(opts: {
 }
 
 function splitHeadingLine(raw: string): { title: string; detail: string } {
-  const clean = raw.replace(/\*\*/g, "").trim();
+  const clean = plainProposalTitle(raw.replace(/\*\*/g, "").trim());
   const match = /^(.{2,26}?[？?]|.{2,24}?)(?:[：:]\s*|\s+)(.{8,})$/.exec(clean);
   if (match?.[1] && match[2]) {
     const title = match[1].replace(/[：:]$/, "").trim();
@@ -437,7 +481,8 @@ function proposalsFromHeadings(opts: {
         .find((line) => line && !line.startsWith("|") && !line.startsWith("```")) ?? "";
     const reason = current.inlineDetail || bodyLine;
     const clippedReason = reason.slice(0, 140);
-    if (proposalWorthShowing({ title: current.title, reason: clippedReason })) {
+    const prompt = clippedReason ? `请处理：${current.title}。${clippedReason}` : `请处理：${current.title}`;
+    if (proposalWorthShowing({ title: current.title, reason: clippedReason, prompt })) {
       found.push({ title: current.title, reason: clippedReason });
     }
     current = null;
@@ -494,7 +539,12 @@ export function parseDailyPlanReply(opts: {
   now: Date;
 }): DailyPlan | null {
   const proposals = (proposalsFromJson(opts) ?? proposalsFromHeadings(opts))?.filter((item) =>
-    proposalWorthShowing(item),
+    proposalWorthShowing({
+      title: item.title,
+      reason: item.reason,
+      expectedValue: item.expectedValue,
+      prompt: item.toTask.prompt,
+    }),
   );
   if (!proposals || proposals.length === 0) return null;
   return createDailyPlan({
