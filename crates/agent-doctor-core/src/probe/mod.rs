@@ -205,6 +205,13 @@ fn probe_adapter(adapter: &dyn RuntimeAdapter) -> Result<RuntimeProbeReport> {
     descriptor.run_deep_probe(&mut checks, &mut facts);
     probe_gateway(adapter, &mut checks, &mut facts);
     mode_drift::probe_mode_drift(adapter.id(), &mut checks, &mut facts);
+    apply_subscription_usability(
+        adapter.id(),
+        crate::setup::runtime_has_usable_subscription(adapter.id()),
+        crate::setup::is_native_subscription(adapter.id()),
+        &mut checks,
+        &mut facts,
+    );
     crate::workspace::probe_browser_mcp_for_runtime(adapter.id(), &mut checks);
     let binary_ok = checks
         .iter()
@@ -1093,6 +1100,85 @@ fn expand_home(value: &str) -> String {
     value.to_string()
 }
 
+/// A signed-in subscription is a usable credential. Missing key / gateway
+/// wiring is then not a reason to call the agent unavailable.
+pub(crate) fn apply_subscription_usability(
+    runtime_id: &str,
+    usable_subscription: bool,
+    on_subscription: bool,
+    checks: &mut [ProbeCheck],
+    facts: &mut Vec<DiagnosticFact>,
+) {
+    if !usable_subscription {
+        return;
+    }
+    let key_already_ok = checks.iter().any(|check| {
+        check.id.ends_with(".api_key.configured") && check.status == ProbeStatus::Pass
+    });
+    if key_already_ok && !on_subscription {
+        return;
+    }
+
+    for check in checks.iter_mut() {
+        if check.id.ends_with(".api_key.configured") && check.status != ProbeStatus::Pass {
+            check.status = ProbeStatus::Pass;
+            check.severity = ProbeSeverity::Info;
+            check.category = ProbeCategory::Healthy;
+            check.message =
+                "subscription login is available; an API key is not required".to_string();
+        } else if is_subscription_wiring_gap(check) {
+            check.status = ProbeStatus::Pass;
+            check.severity = ProbeSeverity::Info;
+            check.category = ProbeCategory::Healthy;
+            check.message =
+                "subscription login does not need a provider address or API key".to_string();
+        }
+    }
+
+    let configured_key = format!("{runtime_id}.api_key.configured");
+    let source_key = format!("{runtime_id}.api_key.source");
+    let mut saw_configured = false;
+    for fact in facts.iter_mut() {
+        if fact.key.ends_with(".api_key.configured") {
+            fact.value = "true".into();
+            saw_configured = true;
+        }
+    }
+    if !saw_configured {
+        facts.push(DiagnosticFact::new(
+            configured_key,
+            "true",
+            SensitivityLevel::Public,
+        ));
+    }
+    if !facts
+        .iter()
+        .any(|fact| fact.key.ends_with(".api_key.source"))
+    {
+        facts.push(DiagnosticFact::new(
+            source_key,
+            "subscription",
+            SensitivityLevel::Public,
+        ));
+    }
+}
+
+fn is_subscription_wiring_gap(check: &ProbeCheck) -> bool {
+    if !matches!(check.status, ProbeStatus::Warn | ProbeStatus::Fail) {
+        return false;
+    }
+    if check.id == "mode.overlay_mismatch"
+        || check.id == "codex.schema.openai_base_url_missing"
+        || check.id == "claude.schema.base_url_mismatch"
+    {
+        return true;
+    }
+    let message = check.message.as_str();
+    message.contains("ANTHROPIC_BASE_URL / anthropicBaseUrl is missing")
+        || message.contains("model_provider is missing")
+        || message.contains("openai_base_url is missing")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1215,5 +1301,55 @@ mod tests {
             "tag first: {notes:?}"
         );
         assert!(notes[0].contains("unverified"));
+    }
+
+    #[test]
+    fn subscription_login_makes_a_missing_key_usable() {
+        let mut checks = vec![
+            ProbeCheck::new(
+                "claude.api_key.configured",
+                "Claude API key configured",
+                ProbeStatus::Warn,
+                ProbeSeverity::Warning,
+                "ANTHROPIC_API_KEY is missing in settings and Agent Doctor wiring",
+                SensitivityLevel::ConfigShape,
+            ),
+            ProbeCheck::new(
+                "config.schema:/tmp/settings.json",
+                "Config schema",
+                ProbeStatus::Warn,
+                ProbeSeverity::Warning,
+                "ANTHROPIC_BASE_URL / anthropicBaseUrl is missing",
+                SensitivityLevel::ConfigShape,
+            ),
+        ];
+        let mut facts = vec![DiagnosticFact::new(
+            "claude.api_key.configured",
+            "false",
+            SensitivityLevel::Public,
+        )];
+        apply_subscription_usability("claude-code", true, true, &mut checks, &mut facts);
+        assert!(checks.iter().all(|check| check.status == ProbeStatus::Pass));
+        assert!(facts
+            .iter()
+            .any(|fact| fact.key == "claude.api_key.configured" && fact.value == "true"));
+        assert!(facts
+            .iter()
+            .any(|fact| fact.key == "claude-code.api_key.source" && fact.value == "subscription"));
+    }
+
+    #[test]
+    fn missing_key_stays_a_warning_without_subscription() {
+        let mut checks = vec![ProbeCheck::new(
+            "claude.api_key.configured",
+            "Claude API key configured",
+            ProbeStatus::Warn,
+            ProbeSeverity::Warning,
+            "ANTHROPIC_API_KEY is missing in settings and Agent Doctor wiring",
+            SensitivityLevel::ConfigShape,
+        )];
+        let mut facts = Vec::new();
+        apply_subscription_usability("claude-code", false, false, &mut checks, &mut facts);
+        assert_eq!(checks[0].status, ProbeStatus::Warn);
     }
 }

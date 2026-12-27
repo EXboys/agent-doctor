@@ -29,6 +29,7 @@ import {
   type CheckFilter,
 } from "./diagnose/session";
 import { runRepairPreview, runDoctor } from "./ipc";
+import { runtimeHasUsableSubscription } from "./subscription-ready";
 
 declare global {
   interface Window {
@@ -102,7 +103,10 @@ async function refreshState(opts?: { preferStep?: DiagnoseStepId }): Promise<voi
       session.lastScore = computeDiagnoseScore(session.preview);
       session.canAutoFix = session.preview.can_apply_repair;
       const wiringNeeded = needsWiringFromPreview(session.preview);
-      session.configured = (await readProviderState(session)) && !wiringNeeded;
+      const providerOk =
+        (await readProviderState(session)) ||
+        (await runtimeHasUsableSubscription(session.runtimeId));
+      session.configured = providerOk && !wiringNeeded;
       dom.teamStatusEl.textContent = "";
       session.testedOk =
         session.configured &&
@@ -367,13 +371,31 @@ dom.deepBodyEl.addEventListener("submit", (event) => {
   void deepChat.send();
 });
 
+function syncKeyFieldCopy(): void {
+  dom.keyEl.placeholder = t("diagnose.flow.fieldKeyPlaceholder");
+  const revealed = dom.keyEl.type === "text";
+  dom.keyToggleEl.textContent = t(
+    revealed ? "diagnose.flow.fieldKeyHide" : "diagnose.flow.fieldKeyShow",
+  );
+  dom.keyToggleEl.setAttribute("aria-pressed", revealed ? "true" : "false");
+}
+
+dom.keyToggleEl.addEventListener("click", () => {
+  const reveal = dom.keyEl.type !== "text";
+  dom.keyEl.type = reveal ? "text" : "password";
+  syncKeyFieldCopy();
+  dom.keyEl.focus({ preventScroll: true });
+});
+
 document.documentElement.classList.add("is-opaque-shell");
 mountWindowChrome();
 document.documentElement.lang = getLocale() === "zh" ? "zh-CN" : "en";
 applyStaticI18n(document);
+syncKeyFieldCopy();
 bindLocaleSync(() => {
   document.documentElement.lang = getLocale() === "zh" ? "zh-CN" : "en";
   applyStaticI18n(document);
+  syncKeyFieldCopy();
   renderPresetChips();
 });
 renderPresetChips();

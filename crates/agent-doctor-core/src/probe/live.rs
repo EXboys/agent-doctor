@@ -171,6 +171,15 @@ pub fn probe_runtime_live(runtime_id: &str) -> Result<RuntimeLiveProbeReport> {
     };
 
     let Some(api_key) = resolve_probe_api_key(runtime_id) else {
+        if crate::setup::runtime_has_usable_subscription(runtime_id) {
+            return Ok(RuntimeLiveProbeReport {
+                runtime_id: runtime_id.to_string(),
+                ok: false,
+                outcome: LiveProbeOutcome::NoGateway,
+                detail: "no gateway/base_url configured — this agent likely uses a subscription login, so a live call does not apply".into(),
+                resolved_url: None,
+            });
+        }
         return Ok(RuntimeLiveProbeReport {
             runtime_id: runtime_id.to_string(),
             ok: false,

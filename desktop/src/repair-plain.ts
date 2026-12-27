@@ -400,6 +400,13 @@ export function plainRepairCheckCopy(check: RepairCheckLike): PlainRepairCheck {
   }
   const copy = family ? familyCopy(family) : null;
   if (copy) {
+    if (family === "api_key" && ok && /subscription login/i.test(check.message)) {
+      return {
+        title: t("repair.check.subscriptionOkTitle"),
+        message: t("repair.check.subscriptionOkDesc"),
+        techDetail,
+      };
+    }
     return {
       title: ok ? copy.okTitle : copy.badTitle,
       message: ok ? copy.okMsg : copy.badMsg,

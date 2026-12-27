@@ -1148,7 +1148,8 @@ html:has(.diagnose-page) body {
 }
 
 .diagnose-config-label,
-.diagnose-field > span {
+.diagnose-field > span,
+.diagnose-field > label {
   margin: 0;
   font-size: 0.64rem;
   font-weight: 650;
@@ -1193,14 +1194,98 @@ html:has(.diagnose-page) body {
   color: var(--text-muted);
 }
 
+.diagnose-key-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 5px 4px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: var(--shadow-soft);
+  transition:
+    border-color 0.12s ease,
+    box-shadow 0.12s ease;
+}
+
+.diagnose-key-wrap:focus-within {
+  border-color: rgba(59, 130, 246, 0.55);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
+}
+
+.diagnose-key-mark {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  color: var(--text-soft, #94a3b8);
+}
+
+.diagnose-key-mark svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+}
+
+.diagnose-key-wrap:focus-within .diagnose-key-mark {
+  color: var(--primary-deep, #2563eb);
+}
+
 .diagnose-field-key input {
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border-strong));
-  border-radius: 10px;
-  padding: 9px 12px;
-  font-size: 0.8rem;
-  letter-spacing: 0.02em;
-  color: inherit;
-  background: color-mix(in srgb, var(--accent) 3%, #fff);
+  appearance: none;
+  -webkit-appearance: none;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 34px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 8px 0;
+  font: inherit;
+  font-size: 0.84rem;
+  letter-spacing: 0.01em;
+  color: var(--text);
+  background: transparent;
+  box-shadow: none;
+}
+
+.diagnose-field-key input:focus {
+  outline: none;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+.diagnose-field-key input::placeholder {
+  color: var(--text-soft, #94a3b8);
+  letter-spacing: 0;
+}
+
+.diagnose-key-toggle {
+  appearance: none;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: rgba(59, 130, 246, 0.08);
+  color: var(--primary-deep, #2563eb);
+  font: inherit;
+  font-size: 0.68rem;
+  font-weight: 650;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.diagnose-key-toggle:hover {
+  background: rgba(59, 130, 246, 0.14);
+}
+
+.diagnose-key-toggle:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--primary) 45%, transparent);
+  outline-offset: 1px;
 }
 
 .diagnose-field-key small {
@@ -1211,10 +1296,15 @@ html:has(.diagnose-page) body {
 }
 
 .diagnose-field-url input {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-height: 36px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 6px 9px;
-  font-size: 0.68rem;
+  border-radius: 10px;
+  padding: 8px 12px;
+  font: inherit;
+  font-size: 0.72rem;
   color: var(--text-muted);
   background: var(--surface-muted, #f4f7fb);
 }
@@ -1223,6 +1313,7 @@ html:has(.diagnose-page) body {
   outline: none;
   border-color: rgba(59, 130, 246, 0.55);
   box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
+  background: #fff;
 }
 
 .diagnose-model-chips {

@@ -388,7 +388,12 @@ fn suggest_npm_cli_repairs(
     items.extend(suggest_browser_mcp_repairs(runtime_id, display, probe));
     let mut items = dedupe_repairs(items);
     super::rule::fill_node_placeholders(&mut items, probe);
-    if agent_doctor_core::setup::is_native_subscription(runtime_id) {
+    let subscription_path = agent_doctor_core::setup::is_native_subscription(runtime_id)
+        || probe
+            .facts
+            .iter()
+            .any(|fact| fact.key.ends_with(".api_key.source") && fact.value == "subscription");
+    if subscription_path {
         return items
             .into_iter()
             .filter(|item| !item.id.contains("from-mode") && !item.id.contains("api-key"))

@@ -187,6 +187,7 @@ fn normalize_credential_source(value: &str) -> String {
     match value {
         "process environment" => "process_env".into(),
         "Agent Doctor wiring" => "app_wiring".into(),
+        "subscription" => "subscription".into(),
         other => other.to_string(),
     }
 }

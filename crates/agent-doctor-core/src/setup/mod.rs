@@ -38,9 +38,9 @@ pub(crate) use native_login::{
 pub use native_login::{
     is_native_provider_id, is_native_subscription, is_runtime_logged_in, native_account_status,
     native_provider_id, parse_native_provider_id, resign_native_subscription,
-    sign_out_native_subscription, turn_uses_native_account, use_current_service,
-    use_native_subscription, NativeAccountRow, NativeAccountStatus, NativeAccountSwitch,
-    NATIVE_PROVIDER_PREFIX,
+    runtime_has_usable_subscription, sign_out_native_subscription, turn_uses_native_account,
+    use_current_service, use_native_subscription, NativeAccountRow, NativeAccountStatus,
+    NativeAccountSwitch, NATIVE_PROVIDER_PREFIX,
 };
 pub(crate) use personal::persist_personal_provider_model;
 pub use personal::{

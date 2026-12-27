@@ -34,6 +34,7 @@ import type {
   RepairPreviewResponse,
 } from "../types";
 import { officialFallback, officialLineDrained, planWiring } from "../wiring-plan";
+import { runtimeHasUsableSubscription } from "../subscription-ready";
 import * as dom from "./dom";
 import type { DiagnosePaintApi } from "./paint";
 import type { DiagnoseSession } from "./session";
@@ -293,11 +294,15 @@ export function createDiagnoseActions(deps: DiagnoseActionsDeps) {
   }
 
   async function providerReady(): Promise<boolean> {
-    if (isPersonalEdition()) {
-      return readProviderState(session);
+    const saved = isPersonalEdition()
+      ? await readProviderState(session)
+      : (await getPersonalProviderStatus()).configured;
+    if (saved) {
+      return true;
     }
-    const status = await getPersonalProviderStatus();
-    return status.configured;
+    // A signed-in subscription is enough. Diagnosis asks whether this agent
+    // can be used, not whether a key field is filled.
+    return runtimeHasUsableSubscription(session.runtimeId);
   }
 
   /** A saved link already has quota: write it into this agent in one click. */

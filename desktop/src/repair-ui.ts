@@ -90,6 +90,9 @@ function credentialSourceLabel(source: string): string {
   if (source === "app_wiring") {
     return t("repair.credSource.appWiring");
   }
+  if (source === "subscription") {
+    return t("repair.credSource.subscription");
+  }
   return source;
 }
 

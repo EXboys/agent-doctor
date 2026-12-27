@@ -39,6 +39,7 @@ export const presetChipsEl = document.querySelector<HTMLElement>("#diagnose-pres
 export const modelChipsEl = document.querySelector<HTMLElement>("#diagnose-model-chips")!;
 export const urlEl = document.querySelector<HTMLInputElement>("#diagnose-url")!;
 export const keyEl = document.querySelector<HTMLInputElement>("#diagnose-key")!;
+export const keyToggleEl = document.querySelector<HTMLButtonElement>("#diagnose-key-toggle")!;
 export const modelEl = document.querySelector<HTMLSelectElement>("#diagnose-model")!;
 export const protocolEl = document.querySelector<HTMLInputElement>("#diagnose-protocol")!;
 export const providerNameEl = document.querySelector<HTMLInputElement>("#diagnose-provider-name")!;

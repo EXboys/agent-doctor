@@ -138,6 +138,34 @@ pub fn is_runtime_logged_in(runtime_id: &str) -> bool {
     logged_in(runtime_id)
 }
 
+/// This runtime can call a model without a pasted API key.
+///
+/// A signed-in native account counts, and so does an enabled team-pool
+/// subscription for Claude Code or Codex. Diagnosis asks whether the agent
+/// can be used, not whether a key field is filled.
+pub fn runtime_has_usable_subscription(runtime_id: &str) -> bool {
+    if logged_in(runtime_id) {
+        return true;
+    }
+    pool_covers_runtime(runtime_id)
+}
+
+fn pool_covers_runtime(runtime_id: &str) -> bool {
+    if !matches!(runtime_id, CLAUDE_ID | CODEX_ID) {
+        return false;
+    }
+    crate::subscription::load_reported_subscriptions()
+        .unwrap_or_default()
+        .into_iter()
+        .any(|account| {
+            if account.disabled {
+                return false;
+            }
+            let runtime = account.runtime.trim();
+            runtime.is_empty() || runtime == runtime_id
+        })
+}
+
 /// Whether this Ask turn should run on `runtime_id`'s own signed-in account
 /// instead of a configured API-key provider.
 ///

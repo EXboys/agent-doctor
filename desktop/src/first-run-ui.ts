@@ -22,6 +22,7 @@ import type {
 } from "./types";
 import { planWiring, type WiringPlan } from "./wiring-plan";
 import { listPersonalProviders, runRepairPreview, runDoctor, installRuntime, runRepairExecute, activatePersonalProvider, openPath, teamupsAccountStatus } from "./ipc";
+import { runtimeHasUsableSubscription } from "./subscription-ready";
 
 export interface FirstRunUiDeps {
   panelDiagnoseEl: HTMLElement;
@@ -365,6 +366,9 @@ async function drainedOfficialTarget(report: DoctorReport): Promise<FirstRunTarg
   const [doc, account] = await readWiringInputs();
   const runtime = pickDrainedOfficialRuntime(report, account);
   if (!runtime) {
+    return null;
+  }
+  if (await runtimeHasUsableSubscription(runtime.id)) {
     return null;
   }
   return withWiringPlan(

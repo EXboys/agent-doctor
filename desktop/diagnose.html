@@ -135,17 +135,31 @@
               <p class="section-footnote" data-key-plan-hint data-i18n="personal.glmPlanHint">编程套餐和按量付费的钥匙不是同一把。</p>
             </div>
             <div class="diagnose-form-grid">
-              <label class="diagnose-field diagnose-field-key">
-                <span data-i18n="diagnose.flow.fieldKey">密钥</span>
-                <input
-                  id="diagnose-key"
-                  type="password"
-                  spellcheck="false"
-                  autocomplete="off"
-                  placeholder="sk-…"
-                />
+              <div class="diagnose-field diagnose-field-key">
+                <label for="diagnose-key" data-i18n="diagnose.flow.fieldKey">密钥</label>
+                <div class="diagnose-key-wrap">
+                  <span class="diagnose-key-mark" aria-hidden="true">
+                    <svg viewBox="0 0 16 16" fill="none">
+                      <rect x="3.1" y="7.1" width="9.8" height="6.4" rx="1.5" stroke="currentColor" stroke-width="1.4" />
+                      <path d="M5.3 7.1V5.35a2.7 2.7 0 0 1 5.4 0V7.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                    </svg>
+                  </span>
+                  <input
+                    id="diagnose-key"
+                    type="password"
+                    spellcheck="false"
+                    autocomplete="off"
+                    placeholder="粘贴密钥"
+                  />
+                  <button
+                    id="diagnose-key-toggle"
+                    type="button"
+                    class="diagnose-key-toggle"
+                    data-i18n="diagnose.flow.fieldKeyShow"
+                  >显示</button>
+                </div>
                 <small data-i18n="diagnose.flow.fieldKeyHint">从服务商网站复制后，粘贴到这里</small>
-              </label>
+              </div>
               <div class="diagnose-field diagnose-field-model">
                 <span data-i18n="diagnose.flow.fieldModel">模型</span>
                 <div
