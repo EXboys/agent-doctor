@@ -260,9 +260,16 @@ fn restore_overlay_after_voice(app: &AppHandle) {
     if crate::computer_esc_stop::is_armed() {
         let mode = agent_doctor_core::computer_prefs::effective_computer_mode();
         let zh = is_zh(app);
+        let takeover = agent_doctor_core::computer_prefs::mouse_takeover_enabled()
+            && mode == agent_doctor_core::computer_prefs::ComputerMode::Drive;
         let hint = if zh {
             match mode {
-                agent_doctor_core::computer_prefs::ComputerMode::Drive => "思考中 · 动鼠标可接管",
+                agent_doctor_core::computer_prefs::ComputerMode::Drive if takeover => {
+                    "思考中 · 动鼠标可接管"
+                }
+                agent_doctor_core::computer_prefs::ComputerMode::Drive => {
+                    "思考中 · 连按两次 Esc 停下"
+                }
                 agent_doctor_core::computer_prefs::ComputerMode::DryRun => "试运行 · 只画圈不点击",
                 agent_doctor_core::computer_prefs::ComputerMode::Guide => "只指不点 · 只画圈提示",
                 agent_doctor_core::computer_prefs::ComputerMode::Background => {

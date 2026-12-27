@@ -353,9 +353,18 @@ pub fn compute_overlay_layout(
     }
 }
 
+fn companion_overlay_on() -> bool {
+    agent_doctor_core::computer_prefs::companion_overlay_enabled()
+}
+
+fn is_point_state(state: &str) -> bool {
+    OverlayState::parse(state) == OverlayState::Point
+}
+
 /// Control whether timed overlays revert to the calm `thinking` companion
 /// instead of vanishing completely while a computer-use run is still armed.
 pub fn set_armed_keep_alive(armed: bool, idle_hint: &str) {
+    let armed = armed && companion_overlay_on();
     ARMED_KEEP_ALIVE.store(armed, Ordering::SeqCst);
     if let Ok(mut guard) = IDLE_HINT.lock() {
         guard.clear();
@@ -378,6 +387,9 @@ pub fn show_point(global_x: f64, global_y: f64, hint: &str, duration_sec: f64) -
 
 /// Show a multi-state click-through companion overlay at global top-left coordinates.
 pub fn show_status(state: &str, global_x: f64, global_y: f64, hint: &str, duration_sec: f64) {
+    if !is_point_state(state) && !companion_overlay_on() {
+        return;
+    }
     let parsed = OverlayState::parse(state);
     let duration_sec = duration_sec.clamp(0.45, 15.0);
     let gen = OVERLAY_GEN.fetch_add(1, Ordering::SeqCst) + 1;
@@ -440,6 +452,9 @@ pub fn show_status(state: &str, global_x: f64, global_y: f64, hint: &str, durati
 
 /// Show the companion overlay persistently until the next update or [`dismiss`].
 pub fn show_persistent(state: &str, global_x: f64, global_y: f64, hint: &str) {
+    if !companion_overlay_on() {
+        return;
+    }
     let parsed = OverlayState::parse(state);
     OVERLAY_GEN.fetch_add(1, Ordering::SeqCst);
     PIN_UNTIL_MS.store(0, Ordering::SeqCst);
@@ -464,6 +479,9 @@ pub fn show_persistent(state: &str, global_x: f64, global_y: f64, hint: &str) {
 /// without rebuilding layers or restarting animations. Ignored while pinned
 /// to an explicit target action (e.g. a click or error badge).
 pub fn move_to(global_x: f64, global_y: f64) {
+    if !companion_overlay_on() {
+        return;
+    }
     if now_epoch_ms() < PIN_UNTIL_MS.load(Ordering::SeqCst) {
         return;
     }
@@ -481,6 +499,9 @@ pub fn move_to(global_x: f64, global_y: f64) {
 /// `(from_x, from_y)` (pass `NaN` to start from the last drop / cursor) to
 /// `(to_x, to_y)` in global top-left coordinates.
 pub fn show_flight(state: &str, from_x: f64, from_y: f64, to_x: f64, to_y: f64, duration_sec: f64) {
+    if !is_point_state(state) && !companion_overlay_on() {
+        return;
+    }
     let parsed = OverlayState::parse(state);
     #[cfg(target_os = "macos")]
     mac::show_flight(parsed, from_x, from_y, to_x, to_y, duration_sec);

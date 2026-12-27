@@ -1264,6 +1264,8 @@ pub fn run() {
             voice_speak_stop_command,
             computer_get_mode,
             computer_set_mode,
+            computer_get_companion,
+            computer_set_companion,
             computer_live_state,
             computer_stop_runs,
             voice_ptt_toggle,

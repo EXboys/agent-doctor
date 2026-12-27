@@ -4,6 +4,7 @@ import { getLocale, t } from "../i18n";
 import {
   computerAddAppNote,
   computerGetAppNotes,
+  computerGetCompanion,
   computerGetMode,
   computerGetPrivacy,
   computerGetReadiness,
@@ -11,11 +12,13 @@ import {
   computerProbeWhisperLocal,
   computerRecentClocks,
   computerRemoveAppNote,
+  computerSetCompanion,
   computerSetMode,
   computerSetPrivacy,
   computerSetWhisperLocal,
   type AppNotesConfig,
   type ComputerClockRecord,
+  type ComputerCompanion,
   type ComputerMode,
   type ComputerPrivacy,
   type ComputerReadiness,
@@ -55,8 +58,18 @@ const clocksRefreshEl = () =>
 const clocksStatsEl = () => document.querySelector<HTMLElement>("#chat-settings-clocks-stats");
 const clocksListEl = () => document.querySelector<HTMLElement>("#chat-settings-clocks-list");
 const bannerEl = () => document.querySelector<HTMLElement>("#chat-computer-banner");
+const companionEl = () =>
+  document.querySelector<HTMLInputElement>("#chat-settings-computer-companion");
+const takeoverEl = () =>
+  document.querySelector<HTMLInputElement>("#chat-settings-computer-takeover");
+const companionFeedbackEl = () =>
+  document.querySelector<HTMLElement>("#chat-settings-companion-feedback");
 
 let currentMode: ComputerMode = "drive";
+let currentCompanion: ComputerCompanion = {
+  enabled: true,
+  mouse_takeover: true,
+};
 let computerArmed = false;
 let openControlSettingsHandler: (() => void) | null = null;
 let armedListenerBound = false;
@@ -82,13 +95,18 @@ function modeHintText(mode: ComputerMode): string {
     case "dry-run":
       return t("chat.computerModeHintDryRun");
     default:
-      return t("chat.computerModeHintDrive");
+      return currentCompanion.mouse_takeover
+        ? t("chat.computerModeHintDrive")
+        : t("chat.computerModeHintDriveEsc");
   }
 }
 
 function bannerText(mode: ComputerMode, armed: boolean): string | null {
   if (mode === "drive") {
-    return armed ? t("chat.computerBannerArmedDrive") : null;
+    if (!armed) return null;
+    return currentCompanion.mouse_takeover
+      ? t("chat.computerBannerArmedDrive")
+      : t("chat.computerBannerArmedDriveEsc");
   }
   const base =
     mode === "dry-run"
@@ -154,6 +172,37 @@ function renderBanner(): void {
     actions.append(open);
   }
   el.replaceChildren(copy, actions);
+}
+
+function renderCompanion(companion: ComputerCompanion): void {
+  currentCompanion = companion;
+  const overlay = companionEl();
+  const takeover = takeoverEl();
+  if (overlay) {
+    overlay.checked = companion.enabled;
+    overlay.setAttribute("aria-label", t("chat.computerCompanionSwitch"));
+  }
+  if (takeover) {
+    takeover.checked = companion.mouse_takeover;
+    takeover.setAttribute("aria-label", t("chat.computerTakeoverSwitch"));
+  }
+  const hint = modeHintEl();
+  if (hint) hint.textContent = modeHintText(currentMode);
+  renderBanner();
+}
+
+function saveCompanion(next: ComputerCompanion): void {
+  const previous = currentCompanion;
+  showFeedback(companionFeedbackEl(), null);
+  renderCompanion(next);
+  void computerSetCompanion(next)
+    .then((res) => {
+      renderCompanion(res.companion);
+    })
+    .catch(() => {
+      renderCompanion(previous);
+      showFeedback(companionFeedbackEl(), t("chat.computerCompanionSaveFailed"));
+    });
 }
 
 function renderMode(mode: ComputerMode): void {
@@ -500,6 +549,7 @@ export async function syncComputerSettings(): Promise<void> {
   if (tts) tts.checked = readVoicePttAutoSpeak();
   await Promise.all([
     computerGetMode().then(renderMode).catch(() => {}),
+    computerGetCompanion().then(renderCompanion).catch(() => {}),
     computerGetReadiness().then(renderReadiness).catch(() => {}),
     computerGetPrivacy().then(renderPrivacy).catch(() => {}),
     computerGetAppNotes().then(renderNotes).catch(() => {}),
@@ -552,6 +602,15 @@ function bindArmedListener(): void {
         renderMode(next);
       }
     }).catch(() => {});
+    void listen<{ enabled?: boolean; mouseTakeover?: boolean }>(
+      "computer-companion-changed",
+      (event) => {
+        renderCompanion({
+          enabled: event.payload?.enabled !== false,
+          mouse_takeover: event.payload?.mouseTakeover !== false,
+        });
+      },
+    ).catch(() => {});
     void listen("island-open-computer-settings", () => {
       openControlSettingsHandler?.();
       void import("@tauri-apps/api/webviewWindow")
@@ -572,6 +631,7 @@ export function bindComputerSettings(openControlSettings?: () => void): void {
   if (openControlSettings) openControlSettingsHandler = openControlSettings;
   bindArmedListener();
   void computerGetMode().then(renderMode).catch(() => {});
+  void computerGetCompanion().then(renderCompanion).catch(() => {});
 
   const panel = document.querySelector<HTMLElement>("[data-settings-panel='control']");
   if (!panel || panel.dataset.computerExtraBound === "1") return;
@@ -633,6 +693,19 @@ export function bindComputerSettings(openControlSettings?: () => void): void {
 
   voiceTtsEl()?.addEventListener("change", () => {
     writeVoicePttAutoSpeak(Boolean(voiceTtsEl()?.checked));
+  });
+
+  companionEl()?.addEventListener("change", () => {
+    saveCompanion({
+      ...currentCompanion,
+      enabled: Boolean(companionEl()?.checked),
+    });
+  });
+  takeoverEl()?.addEventListener("change", () => {
+    saveCompanion({
+      ...currentCompanion,
+      mouse_takeover: Boolean(takeoverEl()?.checked),
+    });
   });
 
   whisperEnabledEl()?.addEventListener("change", saveWhisper);

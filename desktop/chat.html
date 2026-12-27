@@ -639,6 +639,35 @@
                     <button type="button" class="chat-mode-btn" role="tab" data-computer-mode="dry-run" aria-selected="false" data-i18n="chat.computerModeDryRun">试运行</button>
                   </div>
                 </div>
+                <div class="chat-settings-row" data-settings-item="computer_companion">
+                  <div class="chat-settings-copy">
+                    <strong data-i18n="chat.computerCompanionTitle">屏幕跟随提示</strong>
+                    <span data-i18n="chat.computerCompanionHint">打开后，操作电脑时屏幕上会跟着光标出现提示，顶部也会显示操作条。</span>
+                    <div id="chat-settings-companion-feedback" class="chat-settings-feedback" hidden></div>
+                  </div>
+                  <input
+                    id="chat-settings-computer-companion"
+                    class="chat-settings-switch"
+                    type="checkbox"
+                    role="switch"
+                    checked
+                    aria-label="屏幕跟随提示"
+                  />
+                </div>
+                <div class="chat-settings-row" data-settings-item="computer_takeover">
+                  <div class="chat-settings-copy">
+                    <strong data-i18n="chat.computerTakeoverTitle">动一下鼠标就停下</strong>
+                    <span data-i18n="chat.computerTakeoverHint">打开后，助手正在操作时，你一动鼠标或按键就会停下，改由你来操作。连按两次 Esc 始终可以停下。</span>
+                  </div>
+                  <input
+                    id="chat-settings-computer-takeover"
+                    class="chat-settings-switch"
+                    type="checkbox"
+                    role="switch"
+                    checked
+                    aria-label="动一下鼠标就停下"
+                  />
+                </div>
                 <div class="chat-settings-row chat-settings-row-col" data-settings-item="computer_readiness">
                   <div class="chat-settings-row-head">
                     <div class="chat-settings-copy">
@@ -735,17 +764,6 @@
               </div>
             </section>
             <section class="chat-settings-panel" data-settings-panel="phone" hidden>
-              <div class="chat-settings-card chat-settings-phone-card" data-settings-item="phone_qr">
-                <div id="chat-settings-phone-qr" class="chat-settings-phone-qr" role="img" aria-label="下载手机 App">
-                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 31 31" shape-rendering="crispEdges" aria-hidden="true">
-                    <path stroke="#111111" d="M1 1.5h7m2 0h2m3 0h1m2 0h4m1 0h7M1 2.5h1m5 0h1m1 0h1m2 0h3m4 0h2m2 0h1m5 0h1M1 3.5h1m1 0h3m1 0h1m3 0h1m1 0h1m2 0h1m3 0h1m2 0h1m1 0h3m1 0h1M1 4.5h1m1 0h3m1 0h1m3 0h2m1 0h1m2 0h1m1 0h1m3 0h1m1 0h3m1 0h1M1 5.5h1m1 0h3m1 0h1m1 0h2m1 0h1m1 0h1m2 0h1m1 0h2m2 0h1m1 0h3m1 0h1M1 6.5h1m5 0h1m2 0h4m1 0h7m1 0h1m5 0h1M1 7.5h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7M16 8.5h1m1 0h1M1 9.5h1m1 0h1m1 0h1m1 0h1m2 0h1m2 0h1m3 0h2m2 0h1m3 0h1m2 0h1M2 10.5h2m1 0h2m1 0h2m1 0h1m2 0h1m1 0h2m3 0h1m1 0h1m2 0h1m2 0h1M7 11.5h1m4 0h1m2 0h4m2 0h3m3 0h3M5 12.5h2m1 0h2m1 0h1m2 0h2m1 0h3m1 0h2m2 0h1m2 0h1M3 13.5h1m2 0h5m1 0h2m1 0h2m1 0h1m1 0h4m2 0h1m1 0h2M1 14.5h3m1 0h2m3 0h2m3 0h2m1 0h2m2 0h2m2 0h1m2 0h1M4 15.5h5m1 0h1m1 0h3m3 0h1m2 0h6m1 0h2M1 16.5h2m2 0h1m4 0h1m1 0h2m2 0h1m1 0h2m2 0h1m3 0h1m1 0h1M2 17.5h1m1 0h1m1 0h4m1 0h1m1 0h1m3 0h2m3 0h2m2 0h1m1 0h2M3 18.5h2m3 0h1m3 0h3m1 0h2m3 0h3m2 0h2m1 0h1M1 19.5h1m2 0h1m2 0h5m3 0h4m3 0h1m1 0h1m3 0h2M2 20.5h5m4 0h5m1 0h2m2 0h1m1 0h1m2 0h1m1 0h1M1 21.5h1m2 0h1m2 0h1m1 0h2m2 0h1m1 0h4m1 0h6M9 22.5h1m5 0h2m3 0h2m3 0h1m1 0h3M1 23.5h7m2 0h1m2 0h2m2 0h1m2 0h2m1 0h1m1 0h2m1 0h2M1 24.5h1m5 0h1m5 0h1m2 0h3m2 0h1m3 0h2m2 0h1M1 25.5h1m1 0h3m1 0h1m1 0h3m1 0h1m3 0h2m2 0h5m2 0h1M1 26.5h1m1 0h3m1 0h1m2 0h1m2 0h2m2 0h1m2 0h1m3 0h2m1 0h1M1 27.5h1m1 0h3m1 0h1m1 0h1m1 0h2m5 0h1m1 0h2m2 0h3m2 0h1M1 28.5h1m5 0h1m2 0h1m3 0h1m1 0h1m1 0h2m1 0h2m5 0h1M1 29.5h7m1 0h2m2 0h2m2 0h2m1 0h3m2 0h1m2 0h2"/>
-                  </svg>
-                </div>
-                <div class="chat-settings-copy">
-                  <strong data-i18n="chat.settingsPhoneDownload">下载手机 App</strong>
-                  <span data-i18n="chat.settingsPhoneDownloadHint">用手机相机扫这个码，打开下载页，装上手机 App。装好后登录同一个账号。</span>
-                </div>
-              </div>
               <div class="chat-settings-card">
                 <div class="chat-settings-row chat-settings-channel-row" data-settings-item="phone_channel">
                   <div class="chat-settings-channel-id">
@@ -759,20 +777,18 @@
                     </svg>
                     <div class="chat-settings-copy">
                       <strong data-i18n="chat.settingsChannel">手机控制</strong>
-                      <span data-i18n="chat.settingsChannelHint">手机 App 和飞书都走这条线：把任务发给这台电脑、取回结果。关掉就彻底断开。</span>
+                      <span data-i18n="chat.settingsChannelHint">打开后，手机 App 和飞书可以把任务发给这台电脑，并取回结果。关掉就彻底断开。</span>
+                      <span id="chat-settings-channel" class="chat-settings-status">还没登录，不会连接</span>
                     </div>
                   </div>
-                  <div class="chat-settings-channel-side">
-                    <span id="chat-settings-channel" class="chat-settings-status">还没登录，不会连接</span>
-                    <input
-                      id="chat-settings-channel-switch"
-                      class="chat-settings-switch"
-                      type="checkbox"
-                      role="switch"
-                      checked
-                      aria-label="手机控制"
-                    />
-                  </div>
+                  <input
+                    id="chat-settings-channel-switch"
+                    class="chat-settings-switch"
+                    type="checkbox"
+                    role="switch"
+                    checked
+                    aria-label="手机控制"
+                  />
                 </div>
                 <div class="chat-settings-row chat-settings-channel-row" data-settings-item="phone_transcript">
                   <div class="chat-settings-channel-id">
@@ -786,19 +802,32 @@
                     </svg>
                     <div class="chat-settings-copy">
                       <strong data-i18n="chat.settingsTranscript">同步会话到手机</strong>
-                      <span data-i18n="chat.settingsTranscriptHint">把这台电脑的会话内容上传到官网，手机登录同一账号即可看到全部对话。默认关闭；关闭会停止上传并清除云端副本。</span>
+                      <span data-i18n="chat.settingsTranscriptHint">打开后，这台电脑的会话会上传，手机登录同一账号就能看到。关掉会停止上传，并清除云端副本。</span>
+                      <span id="chat-settings-transcript" class="chat-settings-status">未开启</span>
                     </div>
                   </div>
-                  <div class="chat-settings-channel-side">
-                    <span id="chat-settings-transcript" class="chat-settings-status">未开启</span>
-                    <input
-                      id="chat-settings-transcript-switch"
-                      class="chat-settings-switch"
-                      type="checkbox"
-                      role="switch"
-                      aria-label="同步会话到手机"
-                    />
-                  </div>
+                  <input
+                    id="chat-settings-transcript-switch"
+                    class="chat-settings-switch"
+                    type="checkbox"
+                    role="switch"
+                    aria-label="同步会话到手机"
+                  />
+                </div>
+              </div>
+              <div class="chat-settings-card chat-settings-phone-card" data-settings-item="phone_qr">
+                <div id="chat-settings-phone-qr" class="chat-settings-phone-qr" role="img" aria-label="下载手机 App">
+                  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 31 31" shape-rendering="crispEdges" aria-hidden="true">
+                    <path stroke="#111111" d="M1 1.5h7m2 0h2m3 0h1m2 0h4m1 0h7M1 2.5h1m5 0h1m1 0h1m2 0h3m4 0h2m2 0h1m5 0h1M1 3.5h1m1 0h3m1 0h1m3 0h1m1 0h1m2 0h1m3 0h1m2 0h1m1 0h3m1 0h1M1 4.5h1m1 0h3m1 0h1m3 0h2m1 0h1m2 0h1m1 0h1m3 0h1m1 0h3m1 0h1M1 5.5h1m1 0h3m1 0h1m1 0h2m1 0h1m1 0h1m2 0h1m1 0h2m2 0h1m1 0h3m1 0h1M1 6.5h1m5 0h1m2 0h4m1 0h7m1 0h1m5 0h1M1 7.5h7m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h1m1 0h7M16 8.5h1m1 0h1M1 9.5h1m1 0h1m1 0h1m1 0h1m2 0h1m2 0h1m3 0h2m2 0h1m3 0h1m2 0h1M2 10.5h2m1 0h2m1 0h2m1 0h1m2 0h1m1 0h2m3 0h1m1 0h1m2 0h1m2 0h1M7 11.5h1m4 0h1m2 0h4m2 0h3m3 0h3M5 12.5h2m1 0h2m1 0h1m2 0h2m1 0h3m1 0h2m2 0h1m2 0h1M3 13.5h1m2 0h5m1 0h2m1 0h2m1 0h1m1 0h4m2 0h1m1 0h2M1 14.5h3m1 0h2m3 0h2m3 0h2m1 0h2m2 0h2m2 0h1m2 0h1M4 15.5h5m1 0h1m1 0h3m3 0h1m2 0h6m1 0h2M1 16.5h2m2 0h1m4 0h1m1 0h2m2 0h1m1 0h2m2 0h1m3 0h1m1 0h1M2 17.5h1m1 0h1m1 0h4m1 0h1m1 0h1m3 0h2m3 0h2m2 0h1m1 0h2M3 18.5h2m3 0h1m3 0h3m1 0h2m3 0h3m2 0h2m1 0h1M1 19.5h1m2 0h1m2 0h5m3 0h4m3 0h1m1 0h1m3 0h2M2 20.5h5m4 0h5m1 0h2m2 0h1m1 0h1m2 0h1m1 0h1M1 21.5h1m2 0h1m2 0h1m1 0h2m2 0h1m1 0h4m1 0h6M9 22.5h1m5 0h2m3 0h2m3 0h1m1 0h3M1 23.5h7m2 0h1m2 0h2m2 0h1m2 0h2m1 0h1m1 0h2m1 0h2M1 24.5h1m5 0h1m5 0h1m2 0h3m2 0h1m3 0h2m2 0h1M1 25.5h1m1 0h3m1 0h1m1 0h3m1 0h1m3 0h2m2 0h5m2 0h1M1 26.5h1m1 0h3m1 0h1m2 0h1m2 0h2m2 0h1m2 0h1m3 0h2m1 0h1M1 27.5h1m1 0h3m1 0h1m1 0h1m1 0h2m5 0h1m1 0h2m2 0h3m2 0h1M1 28.5h1m5 0h1m2 0h1m3 0h1m1 0h1m1 0h2m1 0h2m5 0h1M1 29.5h7m1 0h2m2 0h2m2 0h2m1 0h3m2 0h1m2 0h2"/>
+                  </svg>
+                </div>
+                <div class="chat-settings-copy">
+                  <strong data-i18n="chat.settingsPhoneDownload">下载手机 App</strong>
+                  <ol class="chat-settings-phone-steps">
+                    <li data-i18n="chat.settingsPhoneDownloadStep1">用手机相机扫这个码</li>
+                    <li data-i18n="chat.settingsPhoneDownloadStep2">打开下载页，装上手机 App</li>
+                    <li data-i18n="chat.settingsPhoneDownloadStep3">登录同一个账号</li>
+                  </ol>
                 </div>
               </div>
             </section>

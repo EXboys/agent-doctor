@@ -141,6 +141,11 @@ export function applySettingsShellToDom(custom: UiCustomization): void {
       const visible = entry ? entry.visible : true;
       row.hidden = !visible;
       row.dataset.settingsItemHidden = visible ? "0" : "1";
+    }
+    // A lone row is not a reorder. Moving it would shove a card such as the
+    // phone download block to the end of the page.
+    if (siblings.length < 2) continue;
+    for (const row of siblings) {
       parent.appendChild(row);
     }
   }

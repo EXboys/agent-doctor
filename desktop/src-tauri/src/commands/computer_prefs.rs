@@ -9,9 +9,10 @@ use serde::Serialize;
 
 use agent_doctor_core::computer_clock::{recent_clocks, ClockRecord};
 use agent_doctor_core::computer_prefs::{
-    effective_computer_mode, load_app_notes, load_computer_privacy, load_whisper_local,
-    save_app_notes, set_computer_mode, set_computer_privacy, set_whisper_local, AppNotesConfig,
-    ComputerMode, ComputerPrefs, ComputerPrivacy, WhisperLocalConfig,
+    effective_computer_mode, load_app_notes, load_computer_companion, load_computer_privacy,
+    load_whisper_local, save_app_notes, set_computer_companion, set_computer_mode,
+    set_computer_privacy, set_whisper_local, AppNotesConfig, ComputerCompanion, ComputerMode,
+    ComputerPrefs, ComputerPrivacy, WhisperLocalConfig,
 };
 use agent_doctor_core::store::agent_doctor_config_dir;
 
@@ -80,6 +81,30 @@ pub fn voice_ptt_set_route(route: String) {
 #[tauri::command]
 pub fn voice_ptt_state() -> serde_json::Value {
     crate::voice_ptt::current_state()
+}
+
+#[tauri::command]
+pub fn computer_get_companion() -> ComputerCompanion {
+    load_computer_companion()
+}
+
+#[tauri::command]
+pub fn computer_set_companion(
+    app: tauri::AppHandle,
+    companion: ComputerCompanion,
+) -> Result<ComputerPrefs, String> {
+    use tauri::Emitter;
+
+    let prefs = set_computer_companion(companion).map_err(|err| err.to_string())?;
+    crate::computer_esc_stop::refresh_companion_overlay();
+    let _ = app.emit(
+        "computer-companion-changed",
+        serde_json::json!({
+            "enabled": prefs.companion.enabled,
+            "mouseTakeover": prefs.companion.mouse_takeover,
+        }),
+    );
+    Ok(prefs)
 }
 
 #[tauri::command]

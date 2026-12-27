@@ -188,6 +188,26 @@ pub fn validate_loopback_url(raw: &str) -> Result<String> {
     Ok(trimmed.to_string())
 }
 
+/// Skydive-style companion overlay and move-to-take-over.
+/// Both start on so existing installs keep the current control feel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ComputerCompanion {
+    /// Follow the pointer with the on-screen drop, flight trail, and island HUD.
+    pub enabled: bool,
+    /// Pause Drive-mode runs when the person moves the mouse or presses a key.
+    pub mouse_takeover: bool,
+}
+
+impl Default for ComputerCompanion {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            mouse_takeover: true,
+        }
+    }
+}
+
 /// Combined persisted preferences stored in `computer-prefs.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -195,6 +215,7 @@ pub struct ComputerPrefs {
     pub mode: ComputerMode,
     pub privacy: ComputerPrivacy,
     pub whisper_local: WhisperLocalConfig,
+    pub companion: ComputerCompanion,
 }
 
 /// Per-app instructions sent only when that app is the active/target app.
@@ -459,6 +480,25 @@ pub fn load_whisper_local() -> WhisperLocalConfig {
     cfg
 }
 
+pub fn load_computer_companion() -> ComputerCompanion {
+    load_computer_prefs().companion
+}
+
+pub fn companion_overlay_enabled() -> bool {
+    load_computer_companion().enabled
+}
+
+pub fn mouse_takeover_enabled() -> bool {
+    load_computer_companion().mouse_takeover
+}
+
+pub fn set_computer_companion(companion: ComputerCompanion) -> Result<ComputerPrefs> {
+    let mut prefs = load_computer_prefs();
+    prefs.companion = companion;
+    save_computer_prefs(&prefs)?;
+    Ok(prefs)
+}
+
 pub fn set_whisper_local(mut cfg: WhisperLocalConfig) -> Result<ComputerPrefs> {
     cfg.base_url = validate_loopback_url(&cfg.base_url)?;
     if let Some(lang) = cfg.language.as_deref() {
@@ -540,6 +580,22 @@ mod tests {
             cfg.add_note(&format!("App{i}"), "ok").unwrap();
         }
         assert!(cfg.add_note("AppOverflow", "ok").is_err());
+    }
+
+    #[test]
+    fn companion_defaults_keep_overlay_and_takeover_on() {
+        let prefs = ComputerPrefs::default();
+        assert!(prefs.companion.enabled);
+        assert!(prefs.companion.mouse_takeover);
+
+        let parsed: ComputerPrefs = serde_json::from_str("{}").unwrap();
+        assert!(parsed.companion.enabled);
+        assert!(parsed.companion.mouse_takeover);
+
+        let off: ComputerCompanion =
+            serde_json::from_str(r#"{"enabled":false,"mouse_takeover":false}"#).unwrap();
+        assert!(!off.enabled);
+        assert!(!off.mouse_takeover);
     }
 
     #[test]

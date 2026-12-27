@@ -1,9 +1,9 @@
 //! Emergency stop & move-to-take-over for desktop computer-use runs:
 //! - Press Esc twice within 1 second to stop in any mode.
 //! - Move the mouse or press a key/mouse button while the agent is acting in
-//!   Drive/Dry-run mode to pause and hand control back to the user (suppressed
+//!   Drive mode to pause and hand control back to the user (suppressed
 //!   while the agent itself is executing an input tool plus a brief grace period,
-//!   and disabled in Guide mode where the user follows along).
+//!   and disabled in Guide / Background / Dry-run, or when the takeover switch is off).
 //!
 //! Only armed after a live prompt run actually calls a `screen_*` tool through
 //! `agent-doctor-computer`, and disarmed as soon as that run finishes. Normal
@@ -19,7 +19,9 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
-use agent_doctor_core::computer_prefs::{effective_computer_mode, ComputerMode};
+use agent_doctor_core::computer_prefs::{
+    companion_overlay_enabled, effective_computer_mode, mouse_takeover_enabled, ComputerMode,
+};
 
 use crate::prompt_log;
 use crate::state::PromptSessionState;
@@ -260,11 +262,16 @@ impl WatcherControl {
                         }),
                     );
                     let hint = armed_idle_hint(mode, zh);
-                    crate::computer_point_overlay::set_armed_keep_alive(true, hint);
-                    if let Some((x, y)) = current_cursor_pos() {
-                        crate::computer_point_overlay::show_persistent("thinking", x, y, hint);
+                    if companion_overlay_enabled() {
+                        crate::computer_point_overlay::set_armed_keep_alive(true, hint);
+                        if let Some((x, y)) = current_cursor_pos() {
+                            crate::computer_point_overlay::show_persistent("thinking", x, y, hint);
+                        }
+                        crate::island::set_computer_hud(app, true);
+                    } else {
+                        crate::computer_point_overlay::set_armed_keep_alive(false, "");
+                        crate::computer_point_overlay::dismiss();
                     }
-                    crate::island::set_computer_hud(app, true);
                 } else {
                     crate::island::set_computer_hud(app, false);
                     crate::computer_point_overlay::set_armed_keep_alive(false, "");
@@ -431,16 +438,19 @@ fn is_zh_app(app: &AppHandle) -> bool {
 }
 
 fn armed_idle_hint(mode: ComputerMode, zh: bool) -> &'static str {
+    let takeover = mouse_takeover_enabled() && !mode_skips_takeover(mode);
     if zh {
         match mode {
-            ComputerMode::Drive => "思考中 · 动鼠标可接管",
+            ComputerMode::Drive if takeover => "思考中 · 动鼠标可接管",
+            ComputerMode::Drive => "思考中 · 连按两次 Esc 停下",
             ComputerMode::DryRun => "试运行 · 只画圈不点击",
             ComputerMode::Guide => "只指不点 · 只画圈提示",
             ComputerMode::Background => "后台操作 · 连按两次 Esc 停下",
         }
     } else {
         match mode {
-            ComputerMode::Drive => "Thinking · move mouse to take over",
+            ComputerMode::Drive if takeover => "Thinking · move mouse to take over",
+            ComputerMode::Drive => "Thinking · press Esc twice to stop",
             ComputerMode::DryRun => "Preview · circles only, no clicks",
             ComputerMode::Guide => "Point only · circles targets",
             ComputerMode::Background => "Background · press Esc twice to stop",
@@ -459,6 +469,8 @@ pub fn current_live_state() -> Value {
             "reason": Value::Null,
             "startedAtMs": Value::Null,
             "steps": [],
+            "companionEnabled": companion_overlay_enabled(),
+            "mouseTakeover": mouse_takeover_enabled(),
         });
     };
     json!({
@@ -468,7 +480,31 @@ pub fn current_live_state() -> Value {
         "reason": live.reason,
         "startedAtMs": live.started_at_ms,
         "steps": live.steps,
+        "companionEnabled": companion_overlay_enabled(),
+        "mouseTakeover": mouse_takeover_enabled(),
     })
+}
+
+fn apply_companion_overlay() {
+    if !control().is_armed() {
+        return;
+    }
+    let Some(app) = APP_HANDLE.get() else {
+        return;
+    };
+    if companion_overlay_enabled() {
+        let mode = effective_computer_mode();
+        let hint = armed_idle_hint(mode, is_zh_app(app));
+        crate::computer_point_overlay::set_armed_keep_alive(true, hint);
+        if let Some((x, y)) = current_cursor_pos() {
+            crate::computer_point_overlay::show_persistent("thinking", x, y, hint);
+        }
+        crate::island::set_computer_hud(app, true);
+    } else {
+        crate::computer_point_overlay::set_armed_keep_alive(false, "");
+        crate::computer_point_overlay::dismiss();
+        crate::island::set_computer_hud(app, false);
+    }
 }
 
 /// Refresh cached mode and on-screen companion hint when the user switches mode.
@@ -477,15 +513,12 @@ pub fn refresh_mode_overlay() {
     if let Ok(mut live) = live_state().lock() {
         live.mode = mode.as_str().to_string();
     }
-    if control().is_armed() {
-        if let Some(app) = APP_HANDLE.get() {
-            let hint = armed_idle_hint(mode, is_zh_app(app));
-            crate::computer_point_overlay::set_armed_keep_alive(true, hint);
-            if let Some((x, y)) = current_cursor_pos() {
-                crate::computer_point_overlay::show_persistent("thinking", x, y, hint);
-            }
-        }
-    }
+    apply_companion_overlay();
+}
+
+/// Apply the companion / takeover switches while a computer-use run is armed.
+pub fn refresh_companion_overlay() {
+    apply_companion_overlay();
 }
 
 fn looks_like_secret_label(label: &str) -> bool {
@@ -1028,6 +1061,10 @@ fn takeover_disabled_by_env() -> bool {
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
+fn takeover_watch_disabled() -> bool {
+    takeover_disabled_by_env() || !mouse_takeover_enabled()
+}
+
 fn watch_loop() {
     let ctrl = control();
     let mut esc_detector = DoubleEscDetector::new();
@@ -1042,7 +1079,8 @@ fn watch_loop() {
             hid_input_counter(),
             now + ARM_TAKEOVER_GRACE,
         );
-        let mut skip_takeover = mode_skips_takeover(effective_computer_mode());
+        let mut skip_takeover =
+            mode_skips_takeover(effective_computer_mode()) || takeover_watch_disabled();
         let mut poll_count: u32 = 0;
         let mut last_followed: Option<(f64, f64)> = None;
 
@@ -1065,7 +1103,8 @@ fn watch_loop() {
             poll_count = poll_count.wrapping_add(1);
             #[allow(clippy::manual_is_multiple_of)]
             if poll_count % 12 == 0 {
-                let next_skip = mode_skips_takeover(effective_computer_mode());
+                let next_skip =
+                    mode_skips_takeover(effective_computer_mode()) || takeover_watch_disabled();
                 if skip_takeover && !next_skip {
                     takeover_detector.reset(
                         cursor_pos,
@@ -1075,7 +1114,7 @@ fn watch_loop() {
                 }
                 skip_takeover = next_skip;
             }
-            if !skip_takeover && !takeover_disabled_by_env() {
+            if !skip_takeover && !takeover_watch_disabled() {
                 let busy = IN_FLIGHT_INPUT.load(Ordering::SeqCst) > 0;
                 if takeover_detector.observe(cursor_pos, hid_input_counter(), esc_down, busy, now) {
                     trigger_stop(StopReason::UserTakeover);
@@ -1084,14 +1123,16 @@ fn watch_loop() {
                 }
             }
             // Glide the companion Drop smoothly alongside the pointer while armed.
-            if let Some((cx, cy)) = cursor_pos {
-                let moved = match last_followed {
-                    Some((lx, ly)) => (cx - lx).hypot(cy - ly) >= 2.0,
-                    None => true,
-                };
-                if moved {
-                    last_followed = Some((cx, cy));
-                    crate::computer_point_overlay::move_to(cx, cy);
+            if companion_overlay_enabled() {
+                if let Some((cx, cy)) = cursor_pos {
+                    let moved = match last_followed {
+                        Some((lx, ly)) => (cx - lx).hypot(cy - ly) >= 2.0,
+                        None => true,
+                    };
+                    if moved {
+                        last_followed = Some((cx, cy));
+                        crate::computer_point_overlay::move_to(cx, cy);
+                    }
                 }
             }
             thread::sleep(POLL_INTERVAL);

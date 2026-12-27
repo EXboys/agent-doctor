@@ -1331,6 +1331,11 @@ export type ComputerPrivacy = {
   strict_single_app: boolean;
 };
 
+export type ComputerCompanion = {
+  enabled: boolean;
+  mouse_takeover: boolean;
+};
+
 export type AppNotesConfig = {
   enabled: boolean;
   apps: Record<string, string[]>;
@@ -1369,6 +1374,16 @@ export function computerSetMode(mode: ComputerMode): Promise<SetComputerModeResu
   return invoke("computer_set_mode", { mode });
 }
 
+export function computerGetCompanion(): Promise<ComputerCompanion> {
+  return invoke("computer_get_companion");
+}
+
+export function computerSetCompanion(
+  companion: ComputerCompanion,
+): Promise<{ companion: ComputerCompanion }> {
+  return invoke("computer_set_companion", { companion });
+}
+
 export type ComputerPhase =
   | "idle"
   | "thinking"
@@ -1394,6 +1409,8 @@ export type ComputerLiveState = {
   reason: "esc" | "takeover" | null;
   startedAtMs: number | null;
   steps: ComputerStep[];
+  companionEnabled?: boolean;
+  mouseTakeover?: boolean;
 };
 
 export function computerLiveState(): Promise<ComputerLiveState> {

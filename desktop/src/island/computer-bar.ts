@@ -3,6 +3,7 @@ import { activeVoiceRoute } from "../chat/voice/route";
 import { t, type MessageKey } from "../i18n";
 import { islandComputerChrome } from "./computer-chrome";
 import {
+  computerGetCompanion,
   computerGetMode,
   computerLiveState,
   computerSetMode,
@@ -33,6 +34,7 @@ const LINGER_MS = 18_000;
 const MAX_STEPS = 12;
 
 let currentMode: ComputerMode = "drive";
+let mouseTakeover = true;
 let armed = false;
 let phase: ComputerPhase = "idle";
 let stopReason: "esc" | "takeover" | null = null;
@@ -104,6 +106,11 @@ function isValidPhase(raw: unknown): raw is ComputerPhase {
 
 function modeEntry(mode: ComputerMode) {
   return MODES.find((item) => item.id === mode) ?? MODES[MODES.length - 1]!;
+}
+
+function modeHintKey(mode: ComputerMode): MessageKey {
+  if (mode === "drive" && !mouseTakeover) return "chat.computerModeHintDriveEsc";
+  return modeEntry(mode).hintKey;
 }
 
 function hasRecentNow(): boolean {
@@ -541,7 +548,9 @@ function renderNowCard(): HTMLElement | null {
   foot.className = "island-computer-foot";
   if (armed) {
     const raw =
-      currentMode === "drive" ? t("island.computerLiveHint") : t("island.computerLiveHintEsc");
+      currentMode === "drive" && mouseTakeover
+        ? t("island.computerLiveHint")
+        : t("island.computerLiveHintEsc");
     appendHintWithEsc(foot, raw);
     card.append(foot);
   } else if (phase === "paused") {
@@ -645,7 +654,7 @@ function renderModePicker(): HTMLElement[] {
 
   const desc = document.createElement("p");
   desc.className = "island-computer-desc";
-  desc.textContent = t(modeEntry(currentMode).hintKey);
+  desc.textContent = t(modeHintKey(currentMode));
 
   const nodes: HTMLElement[] = [group, desc];
   if (modeNotice) {
@@ -785,9 +794,17 @@ export function bindIslandComputerBar(options?: { onResize?: () => void }): void
     .then((state) => applyVoiceState(state))
     .catch(() => {});
 
+  void computerGetCompanion()
+    .then((companion) => {
+      mouseTakeover = companion.mouse_takeover;
+      refreshIslandComputerBar();
+    })
+    .catch(() => {});
+
   void computerLiveState()
     .then((state) => {
       if (isValidMode(state.mode)) currentMode = state.mode;
+      if (typeof state.mouseTakeover === "boolean") mouseTakeover = state.mouseTakeover;
       armed = Boolean(state.armed);
       phase = isValidPhase(state.phase) ? state.phase : armed ? "thinking" : "idle";
       stopReason = state.reason === "esc" || state.reason === "takeover" ? state.reason : null;
@@ -798,9 +815,10 @@ export function bindIslandComputerBar(options?: { onResize?: () => void }): void
       refreshIslandComputerBar();
     })
     .catch(() => {
-      void computerGetMode()
-        .then((mode) => {
+      void Promise.all([computerGetMode(), computerGetCompanion()])
+        .then(([mode, companion]) => {
           if (isValidMode(mode)) currentMode = mode;
+          mouseTakeover = companion.mouse_takeover;
           refreshIslandComputerBar();
         })
         .catch(() => {});
@@ -843,6 +861,13 @@ export function bindIslandComputerBar(options?: { onResize?: () => void }): void
         scheduleLingerClear();
       }
       refreshIslandComputerBar();
+    }).catch(() => {});
+
+    void listen<{ mouseTakeover?: unknown }>("computer-companion-changed", (event) => {
+      if (typeof event.payload?.mouseTakeover === "boolean") {
+        mouseTakeover = event.payload.mouseTakeover;
+        refreshIslandComputerBar();
+      }
     }).catch(() => {});
 
     void listen<{ mode?: unknown }>("computer-mode-changed", (event) => {

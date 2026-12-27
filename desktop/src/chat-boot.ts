@@ -779,6 +779,8 @@ function bootChatTail(): void {
     }
     const el = document.querySelector<HTMLElement>("#chat-settings-transcript");
     if (!el) return;
+    const live = channelSignedIn && channelEnabled && transcriptEnabled;
+    el.classList.toggle("is-on", live);
     if (!channelSignedIn) el.textContent = t("chat.settingsChannelSignedOut");
     else if (!channelEnabled) el.textContent = t("chat.settingsChannelClosed");
     else el.textContent = transcriptEnabled
