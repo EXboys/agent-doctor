@@ -109,6 +109,34 @@ assert(quotaLog.failedLogs.has(2), "a quota log owns the stop even after the tur
 const quotaLabel = runLogFailureLabel("API Error: 402 额度用完了，官方对话先停一下。再买一档就能继续。", "claude-code");
 assert(quotaLabel.includes("官方额度用完了"), `quota log label: ${quotaLabel}`);
 assert(!quotaLabel.includes("402") && !quotaLabel.includes("/tmp/"), "the quota row hides the raw error");
+const buriedQuota = [
+  "[skills] Skipping escaped skill path outside its configured root",
+  "402 额度用完了，官方对话先停一下。再买一档就能继续。",
+].join("\n");
+const buriedLabel = runLogFailureLabel(buriedQuota, "openclaw");
+assert(buriedLabel.includes("官方额度用完了"), `quota after a run log: ${buriedLabel}`);
+assert(!buriedLabel.includes("skills") && !buriedLabel.includes("symlink"), "the row hides the startup log");
+const skillsOnly = runLogFailureLabel("[skills] Skipping escaped skill path outside its configured root", "openclaw");
+assert(skillsOnly.includes("OpenClaw") && skillsOnly.includes("报错了"), `skills-only label: ${skillsOnly}`);
+assert(!skillsOnly.includes("skills") && !skillsOnly.includes("symlink"), "a startup log is not the sentence");
+
+const answeredFetch = [
+  user("你好"),
+  {
+    id: "fetch-log",
+    role: "meta" as const,
+    content: [
+      "[skills] Skipping escaped skill path outside its configured root",
+      "[provider-transport-fetch] [model-fetch] start provider=personal timeoutMs=undefined",
+      "[provider-transport-fetch] [model-fetch] response status=200",
+    ].join("\n"),
+    at: 1,
+    log: true,
+  },
+  { id: "hello", role: "assistant" as const, content: "你好！有什么可以帮你的吗？", at: 2 },
+];
+const answered = coveredRunLogPointers(answeredFetch);
+assert(!answered.failedLogs.has(1), "a replied turn does not paint its fetch log as a failure");
 
 const timeout = timedOutNotice({
   kind: "idle",

@@ -829,7 +829,10 @@ export function setActiveSessionAutoApprove(on: boolean): void {
 
 export function setStatus(text: string, tone: "ok" | "warn" | "error" | "muted" = "muted"): void {
   if (!statusEl) return;
-  statusEl.textContent = text;
+  const textEl = statusEl.querySelector<HTMLElement>(".chat-status-text");
+  if (textEl) textEl.textContent = text;
+  else statusEl.textContent = text;
+  statusEl.hidden = !text.trim();
   statusEl.classList.remove("is-ok", "is-warn", "is-error");
   if (tone === "ok") statusEl.classList.add("is-ok");
   if (tone === "warn") statusEl.classList.add("is-warn");

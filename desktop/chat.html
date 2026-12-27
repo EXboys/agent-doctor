@@ -1476,7 +1476,10 @@
         </div>
 
         <footer class="chat-composer">
-          <p id="chat-status" class="chat-status" role="status" aria-live="polite"></p>
+          <div id="chat-status" class="chat-status" role="status" aria-live="polite" hidden>
+            <span class="chat-status-text"></span>
+            <button type="button" class="chat-status-dismiss" data-i18n-aria="chat.close" aria-label="关闭">×</button>
+          </div>
           <div id="chat-proactive-toast" class="chat-proactive-toast" hidden role="status" aria-live="polite">
             <span class="chat-proactive-toast-dot" aria-hidden="true"></span>
             <span id="chat-proactive-toast-text" class="chat-proactive-toast-text"></span>

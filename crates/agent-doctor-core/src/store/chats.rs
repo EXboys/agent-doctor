@@ -427,24 +427,32 @@ fn cap_event(event: &mut Value) {
         .and_then(|value| value.as_bool())
         .unwrap_or(false);
     if role == "tool" || (role == "meta" && is_log) {
-        cap_field(obj, "content");
+        cap_field(obj, "content", is_log);
     }
     if let Some(step) = obj.get_mut("step").and_then(|value| value.as_object_mut()) {
-        cap_field(step, "output");
+        cap_field(step, "output", false);
     }
     if let Some(permission) = obj
         .get_mut("permission")
         .and_then(|value| value.as_object_mut())
     {
-        cap_field(permission, "detail");
+        cap_field(permission, "detail", false);
     }
 }
 
-fn cap_field(obj: &mut serde_json::Map<String, Value>, key: &str) {
+fn cap_field(obj: &mut serde_json::Map<String, Value>, key: &str, keep_tail: bool) {
     let Some(text) = obj.get(key).and_then(|value| value.as_str()) else {
         return;
     };
     if text.chars().count() <= TOOL_TEXT_CAP {
+        return;
+    }
+    if keep_tail {
+        // The end of a run log is where the failure usually lands. Keeping the
+        // head would drop that sentence and leave only the startup chatter.
+        let skip = text.chars().count() - TOOL_TEXT_CAP;
+        let trimmed: String = text.chars().skip(skip).collect();
+        obj.insert(key.into(), json!(format!("…\n{trimmed}")));
         return;
     }
     let trimmed: String = text.chars().take(TOOL_TEXT_CAP).collect();
@@ -528,6 +536,36 @@ mod tests {
             .as_str()
             .unwrap()
             .ends_with('…'));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_long_log_keeps_the_ending() {
+        let (path, log) = temp_db();
+        let head = "startup chatter ".repeat(2_000);
+        let tail = "HTTP 402 insufficient_quota";
+        let content = format!("{head}{tail}");
+        assert!(content.chars().count() > TOOL_TEXT_CAP);
+        let store = json!({
+            "activeId": "a",
+            "sessions": [{
+                "id": "a",
+                "title": "",
+                "runtime": "openclaw",
+                "updatedAt": 1,
+                "messages": [
+                    {"id": "log", "role": "meta", "content": content, "at": 1, "log": true}
+                ]
+            }]
+        });
+        log.save(&store).unwrap();
+        let loaded = log.load().unwrap().unwrap();
+        let saved = loaded["sessions"][0]["messages"][0]["content"]
+            .as_str()
+            .unwrap();
+        assert!(saved.starts_with("…\n"), "{saved}");
+        assert!(saved.ends_with(tail), "{saved}");
+        assert!(saved.chars().count() <= TOOL_TEXT_CAP + 2);
         let _ = std::fs::remove_file(&path);
     }
 

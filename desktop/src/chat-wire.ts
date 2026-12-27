@@ -175,7 +175,6 @@ import {
 } from "./chat/chat-failure-ui";
 import {
   explainChatFailure,
-  formatChatFailureLine,
   type ChatFailureExplain,
 } from "./friendly-error";
 import { markChatFailureBubbleShown } from "./chat/turn-errors";
@@ -222,7 +221,6 @@ export function wireChatControllers(): void {
     if (!markChatFailureBubbleShown()) return;
     explain.runtime ??= selectedRuntime();
     mountChatFailureBubble(logEl, explain, chatFailureHandlers);
-    setStatus(formatChatFailureLine(explain), "error");
   };
   chatState.backupUi = createBackupUiController({
     logEl,

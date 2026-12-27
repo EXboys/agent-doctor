@@ -59,6 +59,7 @@ export function mountFailedCommand(parent: HTMLElement, raw: string): boolean {
   detail.className = "chat-permission-detail";
   detail.textContent = script;
   more.append(moreSummary, detail);
+  more.open = false;
   parent.append(summary, more);
   return true;
 }
@@ -134,8 +135,11 @@ export function coveredRunLogPointers(
   const hidden = new Set<number>();
   let logAt = -1;
   let hadAssistant = false;
+  let markedFailed = false;
+  let logContent = "";
   const finish = () => {
-    if (logAt >= 0 && !hadAssistant) failedLogs.add(logAt);
+    if (logAt < 0) return;
+    if (markedFailed || !hadAssistant || logStopsAfterReply(logContent)) failedLogs.add(logAt);
   };
   for (let i = 0; i < messages.length; i += 1) {
     const message = messages[i];
@@ -143,23 +147,43 @@ export function coveredRunLogPointers(
       finish();
       logAt = -1;
       hadAssistant = false;
+      markedFailed = false;
+      logContent = "";
       continue;
     }
     if (message.role === "assistant" && message.content.trim()) hadAssistant = true;
     if (isLogMessage(message)) {
       logAt = i;
-      if (message.summary === "commandFailed" || explainChatFailure(message.content)) {
-        failedLogs.add(i);
-      }
+      logContent = message.content;
+      if (message.summary === "commandFailed") markedFailed = true;
       continue;
     }
     if (logAt >= 0 && message.role === "meta" && isRunLogPointer(message.content)) {
-      failedLogs.add(logAt);
+      markedFailed = true;
       hidden.add(i);
     }
   }
   finish();
   return { failedLogs, hidden };
+}
+
+/** A stop that can still land after the turn already wrote a sentence. */
+function logStopsAfterReply(content: string): boolean {
+  const kind = explainChatFailure(content)?.kind;
+  return (
+    kind === "provider_key" ||
+    kind === "account_balance" ||
+    kind === "rate_limit" ||
+    kind === "session_expired" ||
+    kind === "stream_interrupted" ||
+    kind === "account_model" ||
+    kind === "model_no_vision" ||
+    kind === "local_storage" ||
+    kind === "macos_denied" ||
+    kind === "glm_coding_plan" ||
+    kind === "agy_region" ||
+    kind === "geo_blocked"
+  );
 }
 
 /** The log of this turn failed and never became a reply. Returns whether one was found. */
@@ -217,6 +241,7 @@ export function appendRunLog(logEl: HTMLElement, raw: string, summaryText = t("c
   pre.className = "chat-permission-detail";
   pre.textContent = text;
   more.append(moreSummary, pre);
+  more.open = false;
   // The tail kept here can be hundreds of lines; a copy button is how the
   // person actually collects it (the mirror keeps 64k of this row).
   const copy = document.createElement("button");

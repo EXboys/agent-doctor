@@ -129,6 +129,14 @@ async function main() {
   );
   assert(!unreachable!.actions.includes("repair"), "unreachable address does not offer a settings apply");
   assert(unreachable!.actions.includes("provider"), "unreachable address offers the provider button");
+  assert(!unreachable!.next.includes("验证"), "chat address copy points at the card action");
+
+  const fetchField = explainChatFailure(
+    "[provider-transport-fetch] [model-fetch] start provider=personal timeoutMs=undefined",
+  );
+  assert(fetchField === null, "a fetch field named timeoutMs is not an address failure");
+  const timedOut = explainChatFailure("request timed out");
+  assert(timedOut?.kind === "network" || timedOut?.kind === "provider_url", "a real timeout is still a failure");
 
   const expired = explainChatFailure(
     'HTTP 401: {"error":{"code":"token_expired","message":"Provided authentication token is expired. Please try signing in again."}}',
@@ -425,7 +433,9 @@ async function main() {
   const officialQuota = explainChatFailure("API Error: 402 额度用完了，官方对话先停一下。再买一档就能继续。");
   assert(officialQuota?.kind === "provider_key", `official quota kind: ${officialQuota?.kind}`);
   assert(officialQuota!.actions.includes("officialBuy"), "official quota offers the buy button");
+  assert(officialQuota!.actions.includes("modelMenu"), "official quota also offers switching models");
   assert(officialQuota!.message.includes("官方额度用完了"), `official quota sentence: ${officialQuota!.message}`);
+  assert(officialQuota!.next.includes("换模型"), `official quota next step: ${officialQuota!.next}`);
   assert(!officialQuota!.message.includes("402") && !officialQuota!.message.includes("API Error"), "official quota hides the raw status");
 
   const cursorLogin = explainChatFailure(

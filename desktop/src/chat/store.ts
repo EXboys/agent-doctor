@@ -316,8 +316,9 @@ export function loadStore(fallbackRuntime: AskRuntime): SessionStore {
 
 const TOOL_TEXT_CAP = 16_000;
 
-function capDiskText(text: string): string {
+function capDiskText(text: string, keep: "head" | "tail" = "head"): string {
   if (text.length <= TOOL_TEXT_CAP) return text;
+  if (keep === "tail") return `…\n${text.slice(text.length - TOOL_TEXT_CAP)}`;
   return `${text.slice(0, TOOL_TEXT_CAP)}\n…`;
 }
 
@@ -333,7 +334,7 @@ export function chatStoreForDisk(store: SessionStore): SessionStore {
       let next = message;
       let touched = false;
       if ((message.role === "tool" || isLog) && message.content.length > TOOL_TEXT_CAP) {
-        next = { ...next, content: capDiskText(next.content) };
+        next = { ...next, content: capDiskText(next.content, isLog ? "tail" : "head") };
         touched = true;
       }
       if (next.step?.output && next.step.output.length > TOOL_TEXT_CAP) {
@@ -774,11 +775,18 @@ function preferChatMessage(older: ChatMessage, newer: ChatMessage): ChatMessage 
   return newer.content.length >= older.content.length ? newer : older;
 }
 
-/** Disk cap appends a newline and an ellipsis. That copy should stay capped. */
+/** Disk cap marks the cut with an ellipsis. That copy should stay capped. */
 function isCappedCopy(shorter: ChatMessage, longer: ChatMessage): boolean {
-  if (!shorter.content.endsWith("\n…") || shorter.content.length >= longer.content.length) return false;
-  const prefix = shorter.content.slice(0, -2);
-  return prefix.length >= TOOL_TEXT_CAP && longer.content.startsWith(prefix);
+  if (shorter.content.length >= longer.content.length) return false;
+  if (shorter.content.endsWith("\n…")) {
+    const prefix = shorter.content.slice(0, -2);
+    return prefix.length >= TOOL_TEXT_CAP && longer.content.startsWith(prefix);
+  }
+  if (shorter.content.startsWith("…\n")) {
+    const suffix = shorter.content.slice(2);
+    return suffix.length >= TOOL_TEXT_CAP && longer.content.endsWith(suffix);
+  }
+  return false;
 }
 
 export function sessionTitle(session: ChatSession, untitled: string): string {

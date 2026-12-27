@@ -1,7 +1,7 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { appState } from "../app-state";
-import { formatChatFailureLine, phraseDesktopLoginFailure, type ChatFailureExplain } from "../friendly-error";
+import { phraseDesktopLoginFailure, type ChatFailureExplain } from "../friendly-error";
 import { t } from "../i18n";
 import type { PlanStep } from "../plan";
 import { markModelRequest, markTurnStarted } from "./activity";
@@ -329,7 +329,6 @@ export function createStreamController(deps: StreamDeps) {
               if (logged) {
                 failureSaid = true;
                 markChatFailureBubbleShown();
-                deps.setStatus(logged, "error");
               } else {
                 failureSaid = showChatTurnFailure(deps, null, { turnStatus: payload.status, runtime: completedRuntime });
                 if (!failureSaid && !hadAssistantText) {
@@ -343,7 +342,6 @@ export function createStreamController(deps: StreamDeps) {
               if (logged) {
                 failureSaid = true;
                 markChatFailureBubbleShown();
-                deps.setStatus(logged, "error");
               } else {
                 failureSaid = showChatTurnFailure(deps, null, { turnStatus: payload.status, runtime: completedRuntime });
               }
@@ -381,11 +379,9 @@ export function createStreamController(deps: StreamDeps) {
                 deps.appendBubble("meta", notice, { persist: false });
               }
             }
-          } else if (payload.status !== "succeeded") {
-            if (!chatFailureBubbleAlreadyShown()) deps.setStatus(t("chat.turnFailedStatus"), "error");
-          } else if (finalAssistantText.trim() && viewing) {
+          } else if (payload.status === "succeeded" && finalAssistantText.trim() && viewing) {
             deps.showQuickReplies(finalAssistantText);
-          } else if (!viewing) {
+          } else if (payload.status === "succeeded" && !viewing) {
             deps.setStatus(t("chat.doneElsewhere"), "ok");
           }
           deps.onTurnCompleted(finalAssistantText, payload.status, completedSessionId);
@@ -429,6 +425,5 @@ function showChatTurnFailure(
     }
   }
   deps.appendChatFailure(resolved);
-  deps.setStatus(formatChatFailureLine(resolved), "error");
   return true;
 }

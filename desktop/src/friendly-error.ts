@@ -27,9 +27,18 @@ export function installDoneSentence(runtime: string, update: boolean): string {
   return t("runtime.installOk");
 }
 
+/** Match timeout as a whole word, so a field name stays out of the failure. */
+function looksLikeTimeoutFailure(lower: string): boolean {
+  return /\b(?:etimedout|timed?\s*out|timeout)\b/.test(lower);
+}
+
 function installLooksLikeNetwork(detail: string): boolean {
-  return /claude\.ai|chatgpt\.com|enotfound|econnrefused|etimedout|timed?\s*out|timeout|could not resolve|could not connect|internet connection|failed to download|connection refused|firewall|curl: \([0-9]+\)|network|dns|连不上|网络|下载不下来/.test(
-    detail.toLowerCase(),
+  const lower = detail.toLowerCase();
+  return (
+    looksLikeTimeoutFailure(lower) ||
+    /claude\.ai|chatgpt\.com|enotfound|econnrefused|could not resolve|could not connect|internet connection|failed to download|connection refused|firewall|curl: \([0-9]+\)|network|dns|连不上|网络|下载不下来/.test(
+      lower,
+    )
   );
 }
 
@@ -274,7 +283,8 @@ export function explainProviderFailure(
 
   if (
     status === 404 ||
-    /enotfound|getaddrinfo|name.?resolution|econnrefused|connection.?refused|timed?\s*out|timeout|network|unreachable|ssl|certificate|tls|dns|no models endpoint|request failed|failed to fetch|http 404|404/.test(
+    looksLikeTimeoutFailure(lower) ||
+    /enotfound|getaddrinfo|name.?resolution|econnrefused|connection.?refused|network|unreachable|ssl|certificate|tls|dns|no models endpoint|request failed|failed to fetch|http 404|\b404\b/.test(
       lower,
     )
   ) {
@@ -520,7 +530,7 @@ export function explainChatFailure(raw: string): ChatFailureExplain | null {
       kind: "provider_key",
       message: t("chat.fail.officialQuotaOut.message"),
       next: t("chat.fail.officialQuotaOut.next"),
-      actions: ["officialBuy"],
+      actions: ["modelMenu", "officialBuy"],
     };
   }
 
@@ -758,11 +768,12 @@ export function explainChatFailure(raw: string): ChatFailureExplain | null {
   else if (provider.kind === "url") kind = "provider_url";
   else if (provider.kind === "model") kind = "provider_model";
   else if (
-    /reconnecting|network|timeout|connection|unreachable|dns|certificate|tls/.test(lower)
+    looksLikeTimeoutFailure(lower) ||
+    /reconnecting|network|connection|unreachable|dns|certificate|tls/.test(lower)
   ) {
     kind = "network";
   } else if (
-    /unexpected status|401|403|404|500|502|503|not found|forbidden/.test(lower)
+    /unexpected status|\b401\b|\b403\b|\b404\b|\b500\b|\b502\b|\b503\b|not found|forbidden/.test(lower)
   ) {
     kind = "unknown";
   } else {
@@ -781,9 +792,18 @@ export function explainChatFailure(raw: string): ChatFailureExplain | null {
   return {
     kind,
     message: provider.message,
-    next: provider.next,
+    next: chatProviderNext(kind, provider.next),
     actions: [...new Set(actions)],
   };
+}
+
+/** Chat points at the action that is on the card. */
+function chatProviderNext(kind: ChatFailureKind, fallback: string): string {
+  if (kind === "provider_url") return t("chat.fail.url.next");
+  if (kind === "provider_key") return t("chat.fail.key.next");
+  if (kind === "provider_model") return t("chat.fail.model.next");
+  if (kind === "unknown") return t("chat.fail.unknown.next");
+  return fallback;
 }
 
 /**

@@ -49,6 +49,7 @@ import {
   openResourcesEl,
   logEl,
   screenshotEl,
+  statusEl,
 } from "./chat-dom";
 
 import {
@@ -595,6 +596,10 @@ function bootChatTail(): void {
     mentionMenu.renderMentionMenu();
     updateContextMeter();
     chatState.sessions.saveComposerDraft();
+    if (statusEl?.classList.contains("is-error")) setStatus("");
+  });
+  statusEl?.querySelector(".chat-status-dismiss")?.addEventListener("click", () => {
+    setStatus("");
   });
   contextMeterEl?.addEventListener("click", (event) => {
     event.preventDefault();

@@ -179,8 +179,15 @@ fn run_openclaw(
             );
 
             let error = if reply.trim().is_empty() && status != PromptSessionStatus::Succeeded {
-                extract_openclaw_error_text(&stderr)
+                parsed
+                    .as_ref()
+                    .and_then(extract_openclaw_json_error)
+                    .or_else(|| extract_openclaw_error_text(&stderr))
                     .or_else(|| extract_openclaw_error_text(&stdout))
+                    .or_else(|| {
+                        OpenClawSessionTrace::for_session(&agent, &runtime_thread_id)
+                            .and_then(|trace| trace.last_turn_error())
+                    })
             } else {
                 None
             };
@@ -622,6 +629,12 @@ impl OpenClawSessionTrace {
             .map(|text| collect_last_turn_openclaw_tools_from(&text))
             .unwrap_or_default()
     }
+
+    /// The runtime's own reason for the last turn, when that turn ended in error.
+    fn last_turn_error(&self) -> Option<String> {
+        self.read_text()
+            .and_then(|text| last_turn_openclaw_error_from(&text))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -786,6 +799,7 @@ fn extract_openclaw_reply(value: &Value) -> Option<String> {
     if let Some(arr) = value.get("payloads").and_then(|v| v.as_array()) {
         let parts: Vec<String> = arr
             .iter()
+            .filter(|item| item.get("isError").and_then(|v| v.as_bool()) != Some(true))
             .filter_map(|item| item.get("text").and_then(value_to_text))
             .filter_map(|s| normalize_openclaw_reply_text(&s))
             .collect();
@@ -865,7 +879,7 @@ fn extract_openclaw_error_text(text: &str) -> Option<String> {
         }
         if trimmed.starts_with("Error:")
             || trimmed.starts_with("OpenClaw does not recognize")
-            || trimmed.contains("HTTP 401")
+            || looks_like_http_status(trimmed)
             || trimmed.contains("does not recognize option")
         {
             lines.push(trimmed);
@@ -876,6 +890,97 @@ fn extract_openclaw_error_text(text: &str) -> Option<String> {
     } else {
         Some(lines.join("\n"))
     }
+}
+
+/// JSON `--json` reports the failed turn in the result object, not in a reply.
+fn extract_openclaw_json_error(value: &Value) -> Option<String> {
+    if let Some(arr) = value.get("payloads").and_then(|v| v.as_array()) {
+        for item in arr {
+            if item.get("isError").and_then(|v| v.as_bool()) != Some(true) {
+                continue;
+            }
+            if let Some(text) = item
+                .get("text")
+                .and_then(value_to_text)
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            {
+                return Some(text);
+            }
+        }
+    }
+    json_error_message(value)
+        .or_else(|| value.get("meta").and_then(json_error_message))
+        .or_else(|| value.get("error").and_then(json_error_message))
+        .or_else(|| value.pointer("/meta/error").and_then(json_error_message))
+}
+
+fn json_error_message(value: &Value) -> Option<String> {
+    for key in ["errorMessage", "error_message"] {
+        if let Some(text) = value
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(text.to_string());
+        }
+    }
+    if let Some(error) = value.get("error") {
+        if let Some(text) = error.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(text.to_string());
+        }
+        if let Some(text) = error
+            .get("message")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(text.to_string());
+        }
+    }
+    None
+}
+
+fn last_turn_openclaw_error_from(text: &str) -> Option<String> {
+    let mut error = None;
+    for line in text.lines() {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        let message = value.get("message").unwrap_or(&value);
+        let role = message.get("role").and_then(|v| v.as_str()).unwrap_or("");
+        if role == "user" {
+            error = None;
+            continue;
+        }
+        if role != "assistant" {
+            continue;
+        }
+        let stop = message
+            .get("stopReason")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if stop != "error"
+            && stop != "aborted"
+            && message.get("errorMessage").is_none()
+            && message.get("error").is_none()
+        {
+            continue;
+        }
+        if let Some(text) = json_error_message(message) {
+            error = Some(text);
+        }
+    }
+    error
+}
+
+fn looks_like_http_status(text: &str) -> bool {
+    let Some(at) = text.find("HTTP ") else {
+        return false;
+    };
+    let digits = text[at + 5..].chars().take(3).collect::<String>();
+    digits.len() == 3 && digits.chars().all(|c| c.is_ascii_digit())
 }
 
 fn summarize_openclaw_failure(stderr: &str, stdout: &str) -> String {
@@ -1359,6 +1464,101 @@ exit 1\n",
         assert!(!evs
             .iter()
             .any(|e| matches!(e, PromptSessionEvent::Delta { .. })));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            PromptSessionEvent::StderrLine { line, .. } if line.starts_with("[skills]")
+        )));
+    }
+
+    #[test]
+    fn json_error_is_the_failed_turn_reason() {
+        let value = serde_json::json!({
+            "payloads": [{"text": "402 额度用完了，官方对话先停一下。再买一档就能继续。", "isError": true}],
+            "meta": {"error": {"message": "ignored because the payload already said why"}}
+        });
+        assert_eq!(extract_openclaw_reply(&value), None);
+        assert_eq!(
+            extract_openclaw_json_error(&value).as_deref(),
+            Some("402 额度用完了，官方对话先停一下。再买一档就能继续。")
+        );
+        let meta_only = serde_json::json!({
+            "payloads": [],
+            "meta": {"error": {"message": "HTTP 402 insufficient_quota"}}
+        });
+        assert_eq!(
+            extract_openclaw_json_error(&meta_only).as_deref(),
+            Some("HTTP 402 insufficient_quota")
+        );
+    }
+
+    #[test]
+    fn last_turn_error_comes_from_the_transcript() {
+        let raw = r#"
+{"type":"message","message":{"role":"user","content":"你好"}}
+{"type":"message","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"你好"}]}}
+{"type":"message","message":{"role":"user","content":"再问"}}
+{"type":"message","message":{"role":"assistant","stopReason":"error","errorCode":"402","errorType":"insufficient_quota","errorMessage":"402 额度用完了，官方对话先停一下。再买一档就能继续。","content":[]}}
+"#;
+        assert_eq!(
+            last_turn_openclaw_error_from(raw).as_deref(),
+            Some("402 额度用完了，官方对话先停一下。再买一档就能继续。")
+        );
+        assert!(extract_openclaw_error_text("[skills] Skipping escaped skill path").is_none());
+        assert_eq!(
+            extract_openclaw_error_text("HTTP 402 Payment Required").as_deref(),
+            Some("HTTP 402 Payment Required")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_turn_reports_the_json_error_not_the_log() {
+        let _guard = TEST_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempdir().unwrap();
+        let bin = write_fake_bin(
+            dir.path(),
+            "fake-openclaw",
+            "#!/bin/bash\n\
+echo '[skills] Skipping escaped skill path outside its configured root: /tmp/x' >&2\n\
+echo '{\"payloads\":[],\"meta\":{\"error\":{\"message\":\"402 额度用完了，官方对话先停一下。再买一档就能继续。\"}}}'\n\
+exit 1\n",
+        );
+        std::env::set_var("AGENT_DOCTOR_OPENCLAW_BIN", &bin);
+        let events = StdMutex::new(Vec::new());
+        let report = OpenClawAskBackend
+            .run(
+                &PromptSessionOptions {
+                    runtime: "openclaw".into(),
+                    prompt: "你好".into(),
+                    cwd: Some(dir.path().to_path_buf()),
+                    timeout_sec: 30,
+                    dangerously_skip_permissions: false,
+                    full_auto: true,
+                    resume_thread_id: None,
+                    selected_mcps: Vec::new(),
+                    image_paths: Vec::new(),
+                    workspace_name: None,
+                    provider_id: None,
+                    model: None,
+                    browser_tools_enabled: None,
+                    computer_use_enabled: None,
+                    resume_fallback: None,
+                },
+                PromptSessionCancel::new(),
+                None,
+                &mut |ev| events.lock().unwrap().push(ev),
+            )
+            .expect("session");
+        std::env::remove_var("AGENT_DOCTOR_OPENCLAW_BIN");
+        assert_eq!(report.status, PromptSessionStatus::Failed);
+        let evs = events.lock().unwrap();
+        assert!(!evs
+            .iter()
+            .any(|e| matches!(e, PromptSessionEvent::Delta { .. })));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            PromptSessionEvent::TurnError { message, .. } if message.contains("402")
+        )));
         assert!(evs.iter().any(|e| matches!(
             e,
             PromptSessionEvent::StderrLine { line, .. } if line.starts_with("[skills]")

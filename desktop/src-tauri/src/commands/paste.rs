@@ -133,7 +133,7 @@ fn existing_local_path(path: &str) -> Option<String> {
 fn read_clipboard_file_paths() -> Vec<String> {
     #[cfg(target_os = "windows")]
     {
-        return read_windows_clipboard_files();
+        read_windows_clipboard_files()
     }
     #[cfg(not(target_os = "windows"))]
     {
