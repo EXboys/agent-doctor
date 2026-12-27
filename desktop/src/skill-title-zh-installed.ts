@@ -6,6 +6,14 @@ import type { SkillZhCopy } from "./skill-title-zh";
  * `name` is the original package name, kept so search still hits English.
  */
 export const INSTALLED_SKILL_ZH: Record<string, SkillZhCopy> = {
+  "recruiting-desk": { title: "招聘台", desc: "从需求、JD、筛简历到邀约草稿和周复盘。关键一步等人确认", name: "recruiting-desk" },
+  "recruiting-intake": { title: "招聘需求录入", desc: "把用人需求收成需求单，并先对一下有没有现成 JD", name: "recruiting-intake" },
+  "recruiting-jd": { title: "JD 起草", desc: "起草待审岗位说明书，通过前不发布", name: "recruiting-jd" },
+  "recruiting-screen": { title: "简历筛选", desc: "按 JD 给出推荐清单，只推荐不淘汰", name: "recruiting-screen" },
+  "recruiting-outreach": { title: "招聘对外草稿", desc: "写打招呼和邀约草稿，确认前不发送", name: "recruiting-outreach" },
+  "recruiting-followup": { title: "招聘跟催", desc: "看谁还没回，起草跟催，不替人决定约不约面", name: "recruiting-followup" },
+  "recruiting-interview": { title: "面试要点", desc: "准备考察问题和纪要，不改面试结论", name: "recruiting-interview" },
+  "recruiting-review": { title: "招聘周复盘", desc: "按项目里的记录看这周卡在哪，建议等人确认", name: "recruiting-review" },
   "apple-reminders": { title: "苹果提醒事项", desc: "在 Mac 上添加、查看和完成提醒事项", name: "apple-reminders" },
   "macos-computer-use": { title: "操控 Mac 桌面", desc: "在后台截图、点击和输入，不抢走你的鼠标", name: "macos-computer-use" },
   imessage: { title: "发 iMessage", desc: "在 Mac 上收发 iMessage 和短信", name: "imessage" },

@@ -1,0 +1,61 @@
+{
+  "slug": "recruiting-desk",
+  "version": "1.2.0",
+  "kind": "pack",
+  "artifact": {
+    "url": "recruiting-desk-1.2.0.zip",
+    "sha256": "adb42df83fb026e909eafaec52b2736909a2c8bf253dd5c4ff339f43821d625a",
+    "skillZip": "recruiting-desk.zip",
+    "skillSha256": "81e9cabee5a05060c587cb89e44d87b358827d8f6f2f4dff71a887e674d04c61"
+  },
+  "skills": [
+    {
+      "id": "recruiting-desk",
+      "version": "1.2.0",
+      "sha256": "81e9cabee5a05060c587cb89e44d87b358827d8f6f2f4dff71a887e674d04c61",
+      "artifact": "skills/recruiting-desk.zip"
+    },
+    {
+      "id": "recruiting-intake",
+      "version": "1.2.0",
+      "sha256": "7fe15984a6a3bb047e200003a2ea102067c54a921f8690e75553bf211e7333b6",
+      "artifact": "skills/recruiting-intake.zip"
+    },
+    {
+      "id": "recruiting-jd",
+      "version": "1.2.0",
+      "sha256": "262cc743fef9b5e69e6fc585afcf53a715373661cfe6ff99303a786954b98425",
+      "artifact": "skills/recruiting-jd.zip"
+    },
+    {
+      "id": "recruiting-screen",
+      "version": "1.2.0",
+      "sha256": "dccc5fdaeab0078841cce4c946290227546b5db2a5314b4b31199e52f647d392",
+      "artifact": "skills/recruiting-screen.zip"
+    },
+    {
+      "id": "recruiting-outreach",
+      "version": "1.2.0",
+      "sha256": "d1bc04e2c6c050e1f60fd34e991ac1a6ace34246e365b439b23d46a618c17f45",
+      "artifact": "skills/recruiting-outreach.zip"
+    },
+    {
+      "id": "recruiting-followup",
+      "version": "1.2.0",
+      "sha256": "c61aea81145808e8343e08ffcfb33c2e4a7c805e0b6a7aead658b4e631c8f301",
+      "artifact": "skills/recruiting-followup.zip"
+    },
+    {
+      "id": "recruiting-interview",
+      "version": "1.2.0",
+      "sha256": "3d1fcc39230d2ec9c352c6114a59eb3051ce66b640315fba8b7fed18bd4bc965",
+      "artifact": "skills/recruiting-interview.zip"
+    },
+    {
+      "id": "recruiting-review",
+      "version": "1.2.0",
+      "sha256": "153a7a199488796dc66481250c05bc701293d92ac62f6faf2175c43f17106ed7",
+      "artifact": "skills/recruiting-review.zip"
+    }
+  ]
+}

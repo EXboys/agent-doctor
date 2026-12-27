@@ -150,4 +150,12 @@ export const SKILL_ASK: Record<string, string> = {
   spotify: "在 Spotify 里搜这首歌，加到我的播放队列",
   songsee: "看一下这个音频的频谱，用一句话说明特点",
   "gif-search": "找一张适合回复「收到」的 GIF",
+  "recruiting-desk": "按这份需求匹配 JD 库，再告诉我下一步要我确认什么",
+  "recruiting-intake": "按这份需求匹配 JD 库，再告诉我下一步要我确认什么",
+  "recruiting-jd": "库里没有的话，起草一份待审 JD",
+  "recruiting-screen": "按这份 JD 筛一下简历",
+  "recruiting-outreach": "给张三写一封面试邀约草稿",
+  "recruiting-followup": "谁还没确认要不要面试",
+  "recruiting-interview": "给下一轮面试列考察问题",
+  "recruiting-review": "这周招聘卡在哪",
 };

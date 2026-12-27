@@ -1,0 +1,33 @@
+{
+  "slug": "recruiting-desk",
+  "kind": "pack",
+  "title": "招聘台",
+  "priceCents": 9900,
+  "tagline": "从需求、JD、筛简历到邀约草稿和周复盘。关键一步等人确认。",
+  "version": "1.2.0",
+  "author": "Agent Doctor",
+  "category": "用助手",
+  "openBoxMinutes": 10,
+  "firstAsk": "按这份需求匹配 JD 库，再告诉我下一步要我确认什么",
+  "scorecard": {
+    "usability": null,
+    "fullChain": null,
+    "openBoxMinutes": 10,
+    "testedAt": "2026-12-27",
+    "sampleSize": 1,
+    "method": "空项目 → 放入样例 → 匹配 JD → 筛选文本/Word/PDF → 台账停在待审；按客户端解压规则检查安装包",
+    "summary": "空项目开箱已跑通：样例放进项目，命中 Java JD，停在「JD 待审」。张三建议约面，李四建议再看，王五信息不全；Word 和 PDF 都能读。安装包按「增加技能」的解压规则能找到 8 个技能。还没有非技术人员在真机对话里走完第一句，可用性分数先不填。"
+  },
+  "includes": [
+    "招聘台总入口技能，可单独完成整条链路",
+    "需求匹配、JD 起草、简历筛选、对外草稿、跟催、面试要点、周复盘",
+    "默认 JD 库、闸门规则、筛选口径、隐私口径",
+    "一套可直接试跑的样例项目"
+  ],
+  "excludes": [
+    "不自动写入北森或其他招聘系统",
+    "不自动向候选人发送消息",
+    "不代替面试结论和录用决定",
+    "不登录或抓取招聘网站"
+  ]
+}
