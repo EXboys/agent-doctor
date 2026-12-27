@@ -1322,6 +1322,8 @@ pub fn run() {
             save_pasted_image_command,
             save_pasted_text_command,
             read_pasted_text_command,
+            clipboard_file_paths_command,
+            existing_local_paths_command,
             resolve_chat_image_command,
             reveal_chat_file_command,
             open_chat_file_command,

@@ -379,6 +379,7 @@ export function wireChatControllers(): void {
       chatState.pendingAttachments = items;
     },
     getActiveSessionId: () => chatState.store.activeId,
+    promptEl: () => promptEl,
     setStatus: (text, tone) => setStatus(text, tone),
     onChanged: () => {
       chatState.screenshot.renderChips();

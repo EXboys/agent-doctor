@@ -3,7 +3,16 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { withErrorDetail } from "../friendly-error";
 import { t } from "../i18n";
-import { savePastedImage, savePastedText } from "../ipc";
+import {
+  clipboardFilePaths,
+  existingLocalPaths,
+  savePastedImage,
+  savePastedText,
+} from "../ipc";
+import {
+  pathsFromFileList,
+  planClipboardPaste,
+} from "./clipboard-paste";
 import { isLongPaste } from "./long-paste";
 import { fileNameFromPath, isImagePath } from "./copy-ui";
 import { isPastedTextPath } from "./long-paste";
@@ -17,6 +26,7 @@ export type AttachmentsDeps = {
   getPendingAttachments: () => ChatAttachment[];
   setPendingAttachments: (items: ChatAttachment[]) => void;
   getActiveSessionId?: () => string;
+  promptEl?: () => HTMLTextAreaElement | null;
   setStatus: (text: string, tone?: "ok" | "warn" | "error" | "muted") => void;
   /** Fired after any pending-attachment render, so side UI (screenshot chips) can follow. */
   onChanged?: () => void;
@@ -172,19 +182,30 @@ export function createAttachmentsController(deps: AttachmentsDeps) {
     return text;
   }
 
-  async function pasteClipboardImages(event: ClipboardEvent): Promise<void> {
+  function insertPromptText(text: string): void {
+    const prompt = deps.promptEl?.();
+    if (!prompt || !text) return;
+    const start = prompt.selectionStart ?? prompt.value.length;
+    const end = prompt.selectionEnd ?? prompt.value.length;
+    prompt.setRangeText(text, start, end, "end");
+    prompt.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function clipboardImageFiles(event: ClipboardEvent): File[] {
     const items = [...(event.clipboardData?.items ?? [])];
-    const images = items.filter((item) => item.type.startsWith("image/"));
-    if (images.length === 0) {
-      await pasteLongText(event);
-      return;
+    const files: File[] = [];
+    for (const item of items) {
+      if (!item.type.startsWith("image/")) continue;
+      const file = item.getAsFile();
+      if (file) files.push(file);
     }
-    event.preventDefault();
+    return files;
+  }
+
+  async function saveClipboardImages(files: File[]): Promise<void> {
     const sessionId = deps.getActiveSessionId?.() ?? "";
     const paths: string[] = [];
-    for (const item of images) {
-      const file = item.getAsFile();
-      if (!file) continue;
+    for (const file of files) {
       try {
         const bytes = Array.from(new Uint8Array(await file.arrayBuffer()));
         paths.push(await savePastedImage(bytes, file.type || "image/png"));
@@ -194,6 +215,58 @@ export function createAttachmentsController(deps: AttachmentsDeps) {
       }
     }
     addAttachmentPaths(paths, false, sessionId || undefined);
+  }
+
+  async function pasteClipboardImages(event: ClipboardEvent): Promise<void> {
+    const data = event.clipboardData;
+    const text = data?.getData("text/plain") ?? "";
+    const types = [...(data?.types ?? [])];
+    // Read picture bytes before any await. After the paste event returns, the
+    // clipboard items are no longer readable.
+    const imageFiles = clipboardImageFiles(event);
+    const plan = planClipboardPaste({
+      text,
+      uriList: data?.getData("text/uri-list") ?? "",
+      filePaths: pathsFromFileList(data?.files),
+      hasFilesType: types.includes("Files"),
+      hasImage: imageFiles.length > 0,
+    });
+    if (plan.kind === "text") return;
+    event.preventDefault();
+    if (plan.kind === "long-text") {
+      await pasteLongText(event);
+      return;
+    }
+    if (plan.kind === "images") {
+      await saveClipboardImages(imageFiles);
+      return;
+    }
+    const sessionId = deps.getActiveSessionId?.() ?? "";
+    let paths = plan.paths;
+    try {
+      const native = await clipboardFilePaths();
+      if (native.length) paths = native;
+    } catch {
+      /* The running window may still be on the previous build. */
+    }
+    if (paths.length) {
+      try {
+        const existing = await existingLocalPaths(paths);
+        if (existing.length) paths = existing;
+      } catch {
+        /* keep the paths the paste event already named */
+      }
+    }
+    if (paths.length) {
+      addAttachmentPaths(paths, false, sessionId || undefined);
+      return;
+    }
+    // WebKit sometimes marks a picture paste as Files, with no path and no words.
+    if (imageFiles.length) {
+      await saveClipboardImages(imageFiles);
+      return;
+    }
+    insertPromptText(text);
   }
 
   async function pickAttachments(): Promise<void> {

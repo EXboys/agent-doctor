@@ -1576,6 +1576,14 @@ export function readPastedText(path: string): Promise<string> {
   return invoke("read_pasted_text_command", { path });
 }
 
+export function clipboardFilePaths(): Promise<string[]> {
+  return invoke("clipboard_file_paths_command");
+}
+
+export function existingLocalPaths(paths: string[]): Promise<string[]> {
+  return invoke("existing_local_paths_command", { paths });
+}
+
 export function resolveChatImage(args: { project: string; path: string }): Promise<string | null> {
   return invoke("resolve_chat_image_command", args);
 }

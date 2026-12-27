@@ -314,11 +314,15 @@ export function createDeepChat(session: DiagnoseSession, hooks: DeepChatHooks = 
       setPendingAttachments: (items) => {
         pendingAttachments = items;
       },
+      promptEl: () => inputEl(),
       setStatus: (text) => setStatus(text),
     });
     void attachmentsApi.setupFileDrop();
     attachmentsApi.renderPendingAttachments();
 
+    textarea.addEventListener("paste", (event) => {
+      void attachmentsApi?.pasteClipboardImages(event);
+    });
     attachBtn.addEventListener("click", () => {
       void attachmentsApi?.pickAttachments();
     });
