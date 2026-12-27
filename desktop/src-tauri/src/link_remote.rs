@@ -259,36 +259,40 @@ fn resolve_remote_cwd(
         .unwrap_or_else(|| "~".to_string())
 }
 
+pub struct LinkedPromptRun<'a> {
+    pub link_sessions: &'a LinkSessionState,
+    pub linked_index: &'a LinkedPromptIndex,
+    pub client_key: &'a str,
+    pub host_id: &'a str,
+    pub remote_workspace_name: &'a str,
+    pub workspace_key: &'a str,
+    pub options: &'a PromptSessionOptions,
+    pub cancel: PromptSessionCancel,
+    pub control: PromptSessionControl,
+}
+
 pub fn run_linked_prompt(
-    link_sessions: &LinkSessionState,
-    linked_index: &LinkedPromptIndex,
-    client_key: &str,
-    host_id: &str,
-    remote_workspace_name: &str,
-    workspace_key: &str,
-    options: &PromptSessionOptions,
-    cancel: PromptSessionCancel,
-    control: PromptSessionControl,
+    run: LinkedPromptRun<'_>,
     on_event: impl FnMut(PromptSessionEvent),
 ) -> Result<PromptSessionReport, String> {
-    if linked_agent_place(workspace_key) == AgentPlace::Remote {
+    if linked_agent_place(run.workspace_key) == AgentPlace::Remote {
         return run_remote_linked_prompt(
-            link_sessions,
-            linked_index,
-            client_key,
-            host_id,
-            remote_workspace_name,
-            options,
+            run.link_sessions,
+            run.linked_index,
+            run.client_key,
+            run.host_id,
+            run.remote_workspace_name,
+            run.options,
             on_event,
         );
     }
     run_local_linked_prompt(
-        link_sessions,
-        host_id,
-        remote_workspace_name,
-        options,
-        cancel,
-        control,
+        run.link_sessions,
+        run.host_id,
+        run.remote_workspace_name,
+        run.options,
+        run.cancel,
+        run.control,
         on_event,
     )
 }

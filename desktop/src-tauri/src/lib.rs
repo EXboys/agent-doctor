@@ -61,7 +61,7 @@ use island::{
 };
 use link_remote::{
     cancel_linked_prompt, resolve_linked_permission, run_linked_prompt, split_linked_workspace,
-    LinkedPromptIndex,
+    LinkedPromptIndex, LinkedPromptRun,
 };
 use link_session::LinkSessionState;
 use quit::{confirm_app_quit_command, dismiss_quit_prompt_command, quit_prompt_pending_command};
@@ -471,15 +471,17 @@ async fn start_prompt_session_command(
 
         let run_result = tauri::async_runtime::spawn_blocking(move || {
             run_linked_prompt(
-                &link_sessions,
-                &linked_index,
-                &client_for_events,
-                &host_id,
-                &remote_project,
-                &workspace_key,
-                &options,
-                cancel,
-                control,
+                LinkedPromptRun {
+                    link_sessions: &link_sessions,
+                    linked_index: &linked_index,
+                    client_key: &client_for_events,
+                    host_id: &host_id,
+                    remote_workspace_name: &remote_project,
+                    workspace_key: &workspace_key,
+                    options: &options,
+                    cancel,
+                    control,
+                },
                 |event: PromptSessionEvent| {
                     let event = stamp_client_run(event, &client_for_events);
                     if let Some(sessions) = app_for_emit.try_state::<PromptSessionState>() {
