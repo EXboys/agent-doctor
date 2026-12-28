@@ -21,9 +21,10 @@ use windows::core::{IUnknown, BSTR, HSTRING, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, BOOL, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
-    EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW, MonitorFromWindow, ReleaseDC,
-    SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
-    MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, SRCCOPY,
+    EnumDisplayMonitors, GetDC, GetDIBits, GetMonitorInfoW, GetWindowDC, MonitorFromPoint,
+    MonitorFromWindow, ReleaseDC, ScreenToClient, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
+    BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTOPRIMARY, SRCCOPY,
 };
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
 use windows::Win32::Storage::FileSystem::{
@@ -63,10 +64,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, SendMessageTimeoutW, SetForegroundWindow, ShowWindow,
-    WindowFromPoint, SEND_MESSAGE_TIMEOUT_FLAGS, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE,
-    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, WM_GETTEXT,
+    IsIconic, IsWindowVisible, PostMessageW, RealChildWindowFromPoint, SendMessageTimeoutW,
+    SetForegroundWindow, ShowWindow, WindowFromPoint, SEND_MESSAGE_TIMEOUT_FLAGS, SMTO_ABORTIFHUNG,
+    SMTO_ERRORONEXIT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    SW_RESTORE, SW_SHOWNOACTIVATE, SW_SHOWNORMAL, WM_GETTEXT, WM_LBUTTONDOWN, WM_LBUTTONUP,
 };
 
 use crate::geom::{
@@ -76,6 +77,12 @@ use crate::geom::{
 
 const ADMIN_BLOCK: &str = "这个软件是用管理员打开的，点不了。用普通方式打开它再试。";
 const CONTROLS_MISSING: &str = "控件名单没有读到。按图上的位置点。\n";
+const PW_RENDERFULLCONTENT: u32 = 2;
+
+#[link(name = "user32")]
+extern "system" {
+    fn PrintWindow(hwnd: HWND, hdc_blt: HDC, n_flags: u32) -> BOOL;
+}
 
 static LAST_SCREEN: Mutex<Option<Desktop>> = Mutex::new(None);
 
@@ -312,6 +319,10 @@ impl proto::Hand for WinHand {
     fn look(&self, app: &str) -> Result<Value> {
         screen_look(app)
     }
+
+    fn picture_origin(&self) -> (f64, f64) {
+        picture_origin()
+    }
 }
 
 #[derive(Clone)]
@@ -410,6 +421,9 @@ fn screen_look(app: &str) -> Result<Value> {
             }
         }
     }
+    if background_mode() {
+        return look_app_window(want, hwnd);
+    }
     let mut desk = hwnd.map(monitor_of).unwrap_or_else(primary_monitor);
     let mut shot = capture_png(&desk)?;
     if privacy.has_any_exclusion() {
@@ -445,6 +459,35 @@ fn screen_look(app: &str) -> Result<Value> {
     *LAST_SCREEN.lock().unwrap_or_else(|err| err.into_inner()) = Some(desk);
     let body = format!("{}{}", window_header(hwnd), body);
     let text = proto::look_text(&shot, cropped, &body);
+    Ok(proto::look_value(text, &shot))
+}
+
+/// Background look stays on that app's own window, even when another window covers it.
+fn look_app_window(want: &str, hwnd: Option<HWND>) -> Result<Value> {
+    let hwnd = match hwnd {
+        Some(hwnd) => hwnd,
+        None if !want.is_empty() => bail!("没有看到「{want}」的窗口。"),
+        None => bail!("没有看到窗口。"),
+    };
+    reveal_window_in_background(hwnd);
+    let desk = window_desk(hwnd).context("没有看到窗口。")?;
+    let shot = capture_app_window(hwnd).context("没有看到窗口。")?;
+    let mut body = String::new();
+    if confirmed_elevated(hwnd) {
+        body.push_str(ADMIN_BLOCK);
+        body.push('\n');
+    } else if let Some(controls) = read_controls(hwnd, &desk) {
+        body = controls;
+    } else {
+        body = CONTROLS_MISSING.to_string();
+    }
+    proto::remember_field(window_has_field(&body));
+    if let Some(print) = proto::shot_fingerprint(&shot.path) {
+        proto::remember_print(print);
+    }
+    *LAST_SCREEN.lock().unwrap_or_else(|err| err.into_inner()) = Some(desk);
+    let body = format!("{}{}", window_header(Some(hwnd)), body);
+    let text = proto::look_text(&shot, true, &body);
     Ok(proto::look_value(text, &shot))
 }
 
@@ -497,36 +540,184 @@ fn capture_png(desk: &Desktop) -> Result<proto::Shot> {
         let Some(bgra) = pixels else {
             bail!("could not capture the screen");
         };
-        let mut rgba = bgra;
-        for px in rgba.chunks_exact_mut(4) {
-            px.swap(0, 2);
-        }
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0);
-        let path = std::env::temp_dir().join(format!("agent-doctor-screen-{stamp}.png"));
-        image::save_buffer(
-            &path,
-            &rgba,
-            desk.width as u32,
-            desk.height as u32,
-            image::ColorType::Rgba8,
-        )
-        .context("could not capture the screen")?;
-        let point_w = point_of(desk.origin_x + desk.width, desk.origin_x, desk.scale).max(1);
-        let point_h = point_of(desk.origin_y + desk.height, desk.origin_y, desk.scale).max(1);
-        Ok(proto::Shot {
-            path: path.display().to_string(),
-            pixels: (desk.width as i64, desk.height as i64),
-            points: (point_w, point_h),
-            scale: desk.scale,
-        })
+        shot_from_bgra(desk, bgra)
     })();
     unsafe {
         ReleaseDC(HWND::default(), hdc);
     }
     shot
+}
+
+fn shot_from_bgra(desk: &Desktop, mut bgra: Vec<u8>) -> Result<proto::Shot> {
+    for px in bgra.chunks_exact_mut(4) {
+        px.swap(0, 2);
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let path = std::env::temp_dir().join(format!("agent-doctor-screen-{stamp}.png"));
+    image::save_buffer(
+        &path,
+        &bgra,
+        desk.width as u32,
+        desk.height as u32,
+        image::ColorType::Rgba8,
+    )
+    .context("could not capture the screen")?;
+    let point_w = point_of(desk.origin_x + desk.width, desk.origin_x, desk.scale).max(1);
+    let point_h = point_of(desk.origin_y + desk.height, desk.origin_y, desk.scale).max(1);
+    Ok(proto::Shot {
+        path: path.display().to_string(),
+        pixels: (desk.width as i64, desk.height as i64),
+        points: (point_w, point_h),
+        scale: desk.scale,
+    })
+}
+
+fn window_desk(hwnd: HWND) -> Option<Desktop> {
+    let (x, y, width, height) = window_frame(hwnd)?;
+    let monitor = monitor_of(hwnd);
+    Some(Desktop {
+        origin_x: x,
+        origin_y: y,
+        width,
+        height,
+        scale: monitor.scale,
+    })
+}
+
+fn capture_app_window(hwnd: HWND) -> Option<proto::Shot> {
+    reveal_window_in_background(hwnd);
+    let desk = window_desk(hwnd)?;
+    let hdc = unsafe { GetDC(HWND::default()) };
+    if hdc.is_invalid() {
+        return None;
+    }
+    let shot = (|| {
+        let mem = unsafe { CreateCompatibleDC(hdc) };
+        if mem.is_invalid() {
+            return None;
+        }
+        let bitmap = unsafe { CreateCompatibleBitmap(hdc, desk.width, desk.height) };
+        if bitmap.is_invalid() {
+            unsafe {
+                let _ = DeleteDC(mem);
+            }
+            return None;
+        }
+        let previous = unsafe { SelectObject(mem, HGDIOBJ::from(bitmap)) };
+        let printed = unsafe { PrintWindow(hwnd, mem, PW_RENDERFULLCONTENT) }.as_bool()
+            || unsafe { PrintWindow(hwnd, mem, 0) }.as_bool();
+        let copied = if printed {
+            true
+        } else {
+            let window_dc = unsafe { GetWindowDC(hwnd) };
+            let ok = if window_dc.is_invalid() {
+                false
+            } else {
+                unsafe { BitBlt(mem, 0, 0, desk.width, desk.height, window_dc, 0, 0, SRCCOPY) }
+                    .is_ok()
+            };
+            if !window_dc.is_invalid() {
+                unsafe {
+                    ReleaseDC(hwnd, window_dc);
+                }
+            }
+            ok
+        };
+        if !previous.is_invalid() {
+            unsafe { SelectObject(mem, previous) };
+        }
+        let pixels = if copied {
+            read_bgra(hdc, bitmap, desk.width, desk.height)
+        } else {
+            None
+        };
+        unsafe {
+            let _ = DeleteObject(HGDIOBJ::from(bitmap));
+            let _ = DeleteDC(mem);
+        }
+        pixels.and_then(|bgra| shot_from_bgra(&desk, bgra).ok())
+    })();
+    unsafe {
+        ReleaseDC(HWND::default(), hdc);
+    }
+    shot
+}
+
+fn reveal_window_in_background(hwnd: HWND) {
+    unsafe {
+        if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+    }
+}
+
+fn picture_origin() -> (f64, f64) {
+    let Ok(desk) = saved_screen() else {
+        return (0.0, 0.0);
+    };
+    let monitor = monitor_desk_at(desk.origin_x, desk.origin_y).unwrap_or_else(primary_monitor);
+    (
+        point_of(desk.origin_x, monitor.origin_x, desk.scale) as f64,
+        point_of(desk.origin_y, monitor.origin_y, desk.scale) as f64,
+    )
+}
+
+fn monitor_desk_at(x: i32, y: i32) -> Option<Desktop> {
+    let monitor = unsafe { MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONEAREST) };
+    monitor_desk(monitor)
+}
+
+fn window_print(app: &str) -> String {
+    let Some(hwnd) = window_for(app) else {
+        return String::new();
+    };
+    let desk = monitor_of(hwnd);
+    let mut out = window_title(hwnd);
+    if let Some(body) = read_controls(hwnd, &desk) {
+        for line in body.lines() {
+            let mut parts = line.split('\t');
+            let role = parts.next().unwrap_or("").trim();
+            if !matches!(role, "button" | "text field" | "text" | "row") {
+                continue;
+            }
+            let label = parts.next().unwrap_or("").trim();
+            if label.is_empty() {
+                continue;
+            }
+            out.push('|');
+            out.push_str(label);
+        }
+    }
+    out
+}
+
+fn confirm_click_for(app: &str) -> Result<()> {
+    if background_mode() {
+        let named = app.trim();
+        let target = if !named.is_empty() {
+            named.to_string()
+        } else {
+            proto::last_app()
+        };
+        if !target.is_empty() {
+            let before = window_print(&target);
+            return proto::confirm_app_click(
+                || {
+                    let hwnd = window_for(&target)
+                        .ok_or_else(|| anyhow::anyhow!("没有看到「{target}」的窗口。"))?;
+                    capture_app_window(hwnd)
+                        .ok_or_else(|| anyhow::anyhow!("没有看到「{target}」的窗口。"))
+                },
+                &before,
+                || window_print(&target),
+            );
+        }
+    }
+    let desk = saved_screen()?;
+    proto::confirm_picture(|| capture_png(&desk))
 }
 
 fn read_bgra(hdc: HDC, bitmap: HBITMAP, width: i32, height: i32) -> Option<Vec<u8>> {
@@ -1199,7 +1390,9 @@ fn open_named(app: &str) -> Result<Value> {
     }
     let background = background_mode();
     if let Some(hwnd) = window_for(app) {
-        if !background {
+        if background {
+            reveal_window_in_background(hwnd);
+        } else {
             bring_forward(hwnd)?;
         }
         return Ok(json!({ "opened": app }));
@@ -1214,9 +1407,10 @@ fn open_named(app: &str) -> Result<Value> {
             }
             std::thread::sleep(std::time::Duration::from_millis(150));
         }
-        if window_for(app).is_none() {
+        let Some(hwnd) = window_for(app) else {
             bail!("打开了「{app}」，但还没有看到窗口。");
-        }
+        };
+        reveal_window_in_background(hwnd);
     }
     Ok(json!({ "opened": app }))
 }
@@ -1345,19 +1539,50 @@ fn click_label(app: &str, label: &str) -> Result<Value> {
     let hwnd = window_for(app).context("没有看到窗口。")?;
     refuse_if_higher(hwnd)?;
     if background_mode() {
+        reveal_window_in_background(hwnd);
         let Some(element) = named_element(hwnd, label, false) else {
             bail!("没有找到「{label}」。");
         };
-        if invoke_named(&element) {
-            return Ok(json!({ "clicked": label }));
+        if !invoke_named(&element) && !click_element_in_background(hwnd, &element) {
+            bail!("后台点不到「{label}」。可以到设置里改成正常，再用鼠标点。");
         }
-        bail!("后台点不到「{label}」。可以到设置里改成正常，再用鼠标点。");
+        confirm_click_for(app)?;
+        return Ok(json!({ "clicked": label }));
     }
     let desk = saved_screen()?;
     let (x, y) =
         named_center(hwnd, &desk, label).ok_or_else(|| anyhow::anyhow!("没有找到「{label}」。"))?;
     click_at(x, y)?;
     Ok(json!({ "clicked": label }))
+}
+
+/// Click inside that window. The person's pointer stays where they left it.
+fn click_element_in_background(hwnd: HWND, element: &IUIAutomationElement) -> bool {
+    let Ok(rect) = (unsafe { element.CurrentBoundingRectangle() }) else {
+        return false;
+    };
+    let x = rect
+        .left
+        .saturating_add(rect.right.saturating_sub(rect.left) / 2);
+    let y = rect
+        .top
+        .saturating_add(rect.bottom.saturating_sub(rect.top) / 2);
+    let mut client = POINT { x, y };
+    if !unsafe { ScreenToClient(hwnd, &mut client) }.as_bool() {
+        return false;
+    }
+    let child = unsafe { RealChildWindowFromPoint(hwnd, client) };
+    let target = if child.is_invalid() { hwnd } else { child };
+    let mut target_pt = POINT { x, y };
+    if !unsafe { ScreenToClient(target, &mut target_pt) }.as_bool() {
+        return false;
+    }
+    let lp = LPARAM(((target_pt.y as u32) << 16 | (target_pt.x as u32 & 0xffff)) as isize);
+    unsafe {
+        let _ = PostMessageW(target, WM_LBUTTONDOWN, WPARAM(1), lp);
+    }
+    thread::sleep(Duration::from_millis(40));
+    unsafe { PostMessageW(target, WM_LBUTTONUP, WPARAM(0), lp).is_ok() }
 }
 
 fn invoke_named(element: &IUIAutomationElement) -> bool {
@@ -1407,7 +1632,7 @@ fn click_menu(app: &str, names: Vec<String>) -> Result<Value> {
             let Some(element) = named_element(hwnd, name, false) else {
                 bail!("没有找到菜单「{name}」。");
             };
-            if !invoke_named(&element) {
+            if !invoke_named(&element) && !click_element_in_background(hwnd, &element) {
                 bail!("后台点不到菜单「{name}」。可以到设置里改成正常，再用鼠标点。");
             }
             thread::sleep(Duration::from_millis(220));

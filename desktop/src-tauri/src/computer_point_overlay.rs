@@ -443,7 +443,14 @@ pub fn show_status(state: &str, global_x: f64, global_y: f64, hint: &str, durati
             if ARMED_KEEP_ALIVE.load(Ordering::SeqCst) && !matches!(parsed, OverlayState::Paused) {
                 let fallback = IDLE_HINT.lock().map(|g| g.clone()).unwrap_or_default();
                 PIN_UNTIL_MS.store(0, Ordering::SeqCst);
-                let (cx, cy) = win::current_cursor_pos().unwrap_or((global_x, global_y));
+                let drive = agent_doctor_core::computer_prefs::effective_computer_mode()
+                    == agent_doctor_core::computer_prefs::ComputerMode::Drive;
+                let (cx, cy) = idle_drop_point(
+                    drive,
+                    win::last_drop_pos(),
+                    win::current_cursor_pos(),
+                    (global_x, global_y),
+                );
                 win::show(OverlayState::Thinking, cx, cy, &fallback);
             } else {
                 win::hide();
@@ -534,7 +541,13 @@ pub fn companion_anchor() -> Option<(f64, f64)> {
     }
     #[cfg(windows)]
     {
-        win::current_cursor_pos()
+        let last = win::last_drop_pos();
+        let cursor = win::current_cursor_pos();
+        if last.is_none() && cursor.is_none() {
+            None
+        } else {
+            Some(idle_drop_point(drive, last, cursor, (0.0, 0.0)))
+        }
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
@@ -570,7 +583,13 @@ pub fn show_flight(state: &str, from_x: f64, from_y: f64, to_x: f64, to_y: f64, 
     #[cfg(target_os = "macos")]
     mac::show_flight(parsed, from_x, from_y, to_x, to_y, duration_sec);
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        let _ = duration_sec;
+        win::show_flight(parsed, from_x, from_y, to_x, to_y);
+    }
+
+    #[cfg(not(any(target_os = "macos", windows)))]
     let _ = (parsed, from_x, from_y, to_x, to_y, duration_sec);
 }
 
@@ -2250,10 +2269,25 @@ mod win {
     }
 
     static HANDLE: OnceLock<Option<Mutex<Handle>>> = OnceLock::new();
+    static LAST_DROP_POS: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 
     thread_local! {
         static VIEW: RefCell<View> = RefCell::new(View::default());
         static RX: RefCell<Option<mpsc::Receiver<Cmd>>> = const { RefCell::new(None) };
+    }
+
+    fn remember_drop(state: OverlayState, x: f64, y: f64) {
+        if matches!(
+            state,
+            OverlayState::Point
+                | OverlayState::Working
+                | OverlayState::Done
+                | OverlayState::Thinking
+        ) {
+            if let Ok(mut slot) = LAST_DROP_POS.lock() {
+                *slot = Some((x, y));
+            }
+        }
     }
 
     fn wide(s: &str) -> Vec<u16> {
@@ -2619,6 +2653,7 @@ mod win {
     }
 
     pub fn show(state: OverlayState, global_x: f64, global_y: f64, hint: &str) {
+        remember_drop(state, global_x, global_y);
         send(Cmd::Show(state, global_x, global_y, clean_hint(hint)));
     }
 
@@ -2627,7 +2662,25 @@ mod win {
     }
 
     pub fn hide() {
+        if let Ok(mut slot) = LAST_DROP_POS.lock() {
+            *slot = None;
+        }
         send(Cmd::Hide);
+    }
+
+    pub fn last_drop_pos() -> Option<(f64, f64)> {
+        LAST_DROP_POS.lock().ok().and_then(|slot| *slot)
+    }
+
+    /// Land the drop on the target. Later flights start from this landing,
+    /// not from the person's real pointer.
+    pub fn show_flight(state: OverlayState, from_x: f64, from_y: f64, to_x: f64, to_y: f64) {
+        let start =
+            super::flight_start_point(from_x, from_y, last_drop_pos(), current_cursor_pos());
+        if start.is_none() {
+            return;
+        }
+        show(state, to_x, to_y, "");
     }
 
     pub fn current_cursor_pos() -> Option<(f64, f64)> {
