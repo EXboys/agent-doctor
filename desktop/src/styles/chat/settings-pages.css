@@ -448,6 +448,118 @@ html[data-theme="dark"] .chat-settings-tabs .chat-mode-btn.is-on {
   gap: 8px;
 }
 
+.chat-settings-stack[hidden] {
+  display: none;
+}
+
+.chat-settings-inline[hidden],
+.chat-settings-live[hidden],
+.chat-settings-live-line[hidden] {
+  display: none;
+}
+
+.chat-settings-live {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-soft);
+}
+
+.chat-settings-live-line {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+}
+
+.chat-settings-live-line + .chat-settings-live-line {
+  border-top: 1px solid var(--line);
+}
+
+.chat-settings-live-line .chat-settings-live-label {
+  flex: 1;
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 550;
+}
+
+.chat-settings-live-key {
+  flex-wrap: wrap;
+}
+
+.chat-settings-live-key > .chat-settings-copy {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.chat-settings-live-edit {
+  flex: 1 0 100%;
+}
+
+.chat-settings-live .chat-settings-input,
+.chat-settings-live .chat-settings-mini-btn {
+  background: var(--panel);
+}
+
+.chat-settings-live-saved {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(52, 199, 89, 0.16);
+  color: var(--ok);
+  font-size: 0.72rem;
+}
+
+.chat-settings-live-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.chat-settings-live-status {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.chat-settings-live-status.is-live {
+  color: var(--text);
+}
+
+.chat-settings-live-status.is-live::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: #34c759;
+}
+
+.chat-settings-live-status.is-warn {
+  color: var(--warn);
+}
+
+.chat-settings-live .chat-settings-live-start:not(.is-stop) {
+  border-color: transparent;
+  background: var(--text);
+  color: var(--panel);
+  font-weight: 600;
+}
+
+.chat-settings-live .chat-settings-live-start:hover {
+  opacity: 0.88;
+}
+
+.chat-settings-live .chat-settings-mini-btn:disabled,
+.chat-settings-live .chat-mode-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .chat-settings-inline {
   display: flex;
   align-items: center;
@@ -480,6 +592,10 @@ html[data-theme="dark"] .chat-settings-tabs .chat-mode-btn.is-on {
   font: inherit;
   font-size: 0.8rem;
   cursor: pointer;
+}
+
+.chat-settings-mini-btn[hidden] {
+  display: none;
 }
 
 .chat-settings-mini-btn:hover {

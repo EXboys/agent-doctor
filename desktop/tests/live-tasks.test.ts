@@ -1,0 +1,185 @@
+/**
+ * Standalone check for jobs handed over by voice (src/chat/live-tasks.ts).
+ *
+ * Run from desktop/:
+ *   bash scripts/run-tests.sh tests/live-tasks.test.ts
+ */
+import assert from "node:assert/strict";
+
+const storage = new Map<string, string>([["agent-doctor-locale", "zh"]]);
+Object.defineProperty(globalThis, "localStorage", {
+  configurable: true,
+  value: { getItem: (k: string) => storage.get(k) ?? null, setItem: () => {}, removeItem: () => {} },
+});
+Object.defineProperty(globalThis, "navigator", { configurable: true, value: { language: "zh-CN" } });
+
+const { createLiveTasks } = await import("../src/chat/live-tasks.ts");
+const { t } = await import("../src/i18n.ts");
+
+type Message = Record<string, unknown>;
+
+function setup() {
+  const sessions: Record<string, { id: string; messages: Message[] }> = {
+    a: { id: "a", messages: [] },
+    b: { id: "b", messages: [] },
+  };
+  const running = new Set<string>();
+  const endTurn: Record<string, (result: string) => void> = {};
+  const state = {
+    active: "a",
+    sendResult: null as string | null,
+    steer: "added" as "added" | "restarted" | "idle",
+    duringSteer: () => {},
+    queued: [] as string[],
+    steered: [] as string[],
+    stopped: [] as string[],
+    reports: [] as { state: string; text: string; speech: string }[],
+  };
+  const api = createLiveTasks({
+    activeId: () => state.active,
+    sessionById: (id) => sessions[id] as never,
+    isRunning: (id) => running.has(id),
+    send: (draft) => {
+      if (state.sendResult) return Promise.resolve(state.sendResult);
+      running.add(draft.sessionId);
+      sessions[draft.sessionId]!.messages.push({ role: "user", content: draft.text });
+      return new Promise((done) => (endTurn[draft.sessionId] = done));
+    },
+    queue: (draft) => void state.queued.push(draft.text),
+    queuedCount: () => state.queued.length,
+    steer: async (id, text) => {
+      state.steered.push(`${id}:${text}`);
+      state.duringSteer();
+      return state.steer;
+    },
+    stop: async (id) => {
+      state.stopped.push(id);
+      return "stopped";
+    },
+    report: (taskState, text, speech) => void state.reports.push({ state: taskState, text, speech }),
+    wait: () => new Promise((done) => setTimeout(done, 0)),
+  });
+  const say = (action: string, request = "") => api.handle({ id: "x", action, request });
+  const end = (id: string, status: string, reply = "") => {
+    if (reply) sessions[id]!.messages.push({ role: "assistant", content: reply });
+    running.delete(id);
+    api.onChatEvent(id, { type: "completed", session_id: "s", status } as never);
+  };
+  return { api, state, sessions, running, endTurn, say, end, last: () => state.reports.at(-1)! };
+}
+
+const tick = () => new Promise((done) => setTimeout(done, 5));
+
+{
+  const { say, end, last, api } = setup();
+  assert.deepEqual((await say("start_task", "数一下发票")).output, { status: "started" });
+  assert.equal(last().state, "running");
+  assert.equal(api.speaksFor("a"), true);
+  end("a", "succeeded", "一共 **三张** 发票。");
+  assert.deepEqual(last(), {
+    state: "done",
+    text: "数一下发票",
+    speech: t("live.saidDone", { result: "一共 三张 发票。" }),
+  });
+  assert.equal(api.speaksFor("a"), false);
+  const jobs = (await say("check_task")).output.jobs as { result: string }[];
+  assert.equal(jobs[0]!.result, "一共 三张 发票。");
+}
+
+// The correction goes to the job's own chat, not the one on screen.
+{
+  const { say, state, last } = setup();
+  await say("start_task", "订今天的会议室");
+  state.active = "b";
+  assert.deepEqual((await say("change_task", "不对，改成明天")).output, { status: "changed" });
+  assert.deepEqual(state.steered, ["a:不对，改成明天"]);
+  assert.deepEqual(last(), { state: "running", text: "不对，改成明天", speech: "" });
+  await say("stop_task");
+  assert.deepEqual(state.stopped, ["a"]);
+  assert.equal(last().state, "idle");
+}
+
+// Another agent has to stop first. That stop is not the end of the job.
+{
+  const { say, state, end, running, api, last } = setup();
+  await say("start_task", "订今天的会议室");
+  state.steer = "restarted";
+  state.duringSteer = () => end("a", "cancelled");
+  await say("change_task", "改成明天");
+  assert.equal(last().state, "running");
+  running.add("a");
+  api.onChatEvent("a", { type: "started", session_id: "s2" } as never);
+  end("a", "succeeded", "订好了。");
+  assert.equal(last().state, "done");
+}
+
+// It finished just before the correction arrived: say so once, do not hang.
+{
+  const { say, state, end, last } = setup();
+  await say("start_task", "订会议室");
+  state.steer = "idle";
+  state.duringSteer = () => end("a", "succeeded", "订好了。");
+  assert.equal((await say("change_task", "改成明天")).output.status, "nothing_running");
+  assert.equal(last().state, "done");
+  assert.equal(state.reports.filter((item) => item.speech).length, 1);
+}
+
+// Only a card that stays needs a click. Auto-approved ones are never mentioned.
+{
+  const { say, sessions, api, last, state } = setup();
+  await say("start_task", "发邮件");
+  const ask = (id: string, allowed: boolean | null) => {
+    sessions.a!.messages.push({ role: "permission", content: "", permission: { requestId: id, allowed } });
+    api.onChatEvent("a", { type: "permission_request", session_id: "s", request_id: id } as never);
+  };
+  ask("auto", true);
+  await tick();
+  assert.equal(last().state, "running");
+  ask("card", null);
+  await tick();
+  assert.deepEqual(last(), { state: "needs_you", text: "发邮件", speech: t("live.saidNeedsYou") });
+  api.onChatEvent("a", { type: "permission_resolved", session_id: "s", request_id: "card", allowed: true } as never);
+  assert.equal(last().state, "running");
+  assert.equal(state.reports.filter((item) => item.speech).length, 1);
+}
+
+// A second request waits, and the first result is still told.
+{
+  const { say, state, end, last } = setup();
+  await say("start_task", "数发票");
+  assert.equal((await say("start_task", "再发给小王")).output.status, "queued");
+  end("a", "succeeded", "三张。");
+  assert.deepEqual(last(), {
+    state: "running",
+    text: "再发给小王",
+    speech: t("live.saidDone", { result: "三张。" }),
+  });
+  state.queued = [];
+  end("a", "succeeded", "发了。");
+  assert.equal(last().state, "done");
+}
+
+// Refused before it began: the voice model says why, and nothing hangs or speaks twice.
+{
+  const { say, state } = setup();
+  for (const [result, status] of [["blocked", "needs_switch"], ["capped", "too_many"], ["started", "failed"]]) {
+    state.sendResult = result!;
+    const reply = await say("start_task", "打开计算器");
+    assert.equal(reply.output.status, status);
+    assert.equal(reply.isError, true);
+  }
+  assert.deepEqual(state.reports, []);
+  assert.deepEqual((await say("check_task")).output, { jobs: [] });
+}
+
+// The agent died without a closing event.
+{
+  const { say, running, endTurn, last } = setup();
+  await say("start_task", "打开计算器");
+  running.delete("a");
+  endTurn.a!("started");
+  await tick();
+  assert.deepEqual(last(), { state: "failed", text: "打开计算器", speech: t("live.saidFailed") });
+}
+
+console.log("live tasks: ok");

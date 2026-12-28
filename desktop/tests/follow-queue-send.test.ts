@@ -50,6 +50,7 @@ const invokes: InvokeCall[] = [];
 let onRoundStart: (() => Promise<void> | void) | null = null;
 let onReadImages: (() => Promise<void> | void) | null = null;
 let cancelReply = false;
+let steerReply = false;
 const timers: number[] = [];
 
 Object.defineProperty(globalThis, "window", {
@@ -69,6 +70,7 @@ Object.defineProperty(globalThis, "window", {
       invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
         invokes.push({ cmd, args });
         if (cmd === "cancel_prompt_session_command") return cancelReply;
+        if (cmd === "steer_prompt_session_command") return steerReply;
         if (cmd === "read_image_texts_command") {
           if (onReadImages) await onReadImages();
           return { readings: [], available: true };
@@ -437,6 +439,79 @@ await check("'insert now' wins over an earlier Stop", async () => {
   eq(roundCalls().length, 2, "round count");
   ok(String(roundCalls()[1].args.prompt).includes("inserted note"), "the inserted note should be sent");
   eq(followUpsFor("w-now").length, 0, "queue should be empty after the drain");
+});
+
+console.log("\nfollow-queue wiring: changing a running turn");
+
+await check("the built-in assistant takes the words without stopping", async () => {
+  invokes.length = 0;
+  steerReply = true;
+  const { api, state } = newController("w-steer");
+  state.busy = true;
+
+  eq(await api.steerAsk("w-steer", "改成明天"), "added", "result");
+
+  steerReply = false;
+  eq(cancelCalls().length, 0, "nothing is stopped");
+  eq(followUpsFor("w-steer").length, 0, "nothing is queued");
+});
+
+await check("another agent is stopped and asked again in the same chat", async () => {
+  invokes.length = 0;
+  consumeDrainIntent();
+  cancelReply = true;
+  const { api, promptEl } = newController("w-restart");
+  promptEl.value = "订今天的";
+  onRoundStart = async () => {
+    eq(await api.steerAsk("w-restart", "改成明天"), "restarted", "result");
+  };
+
+  await api.sendAsk();
+  onRoundStart = null;
+  cancelReply = false;
+
+  eq(cancelCalls().map((call) => call.args.clientRunId), ["w-restart"], "stopped chat");
+  eq(roundCalls().length, 2, "round count");
+  ok(String(roundCalls()[1].args.prompt).includes("改成明天"), "the correction is sent");
+});
+
+await check("one chat's correction does not release or hold another chat's queue", async () => {
+  consumeDrainIntent();
+  insertFollowUpsNow("w-one");
+  holdFollowUps("w-two");
+  eq(consumeDrainIntent("w-three"), "when-ready", "unrelated chat");
+  eq(consumeDrainIntent("w-one"), "now", "corrected chat");
+  eq(consumeDrainIntent("w-two"), "hold", "stopped chat");
+  eq(consumeDrainIntent("w-one"), "when-ready", "used once");
+});
+
+await check("'insert now' joins the running turn, or stops it when it cannot", async () => {
+  for (const joins of [true, false]) {
+    invokes.length = 0;
+    steerReply = joins;
+    const { api, state, promptEl } = newController("w-insert");
+    state.busy = true;
+    promptEl.value = "再加一条";
+    await api.sendAsk();
+
+    await api.insertQueuedNow();
+
+    eq(cancelCalls().length, joins ? 0 : 1, "stops");
+    eq(followUpsFor("w-insert").length, joins ? 0 : 1, "left in the queue");
+    eq(consumeDrainIntent(), joins ? "when-ready" : "now", "intent");
+    takeFollowUps("w-insert");
+  }
+  steerReply = false;
+});
+
+await check("a step begun before added words is finished in place", async () => {
+  const { storeToolStep } = await import("../src/chat/tool-records.ts");
+  const step = (status: string) => ({ id: "s1", kind: "read", name: "read_file", status, path: "/a" }) as never;
+  const messages = [{ id: "u", role: "user", content: "看看", at: 1 }] as never[];
+  storeToolStep(messages, step("running"), null, () => "t1");
+  messages.push({ id: "u2", role: "user", content: "快点", at: 2, added: true } as never);
+  storeToolStep(messages, step("done"), null, () => "t2");
+  eq(messages.map((message: { id: string }) => message.id), ["u", "t1", "u2"], "messages");
 });
 
 console.log("\nfollow-queue wiring: quick replies come back on a real send");

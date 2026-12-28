@@ -140,6 +140,8 @@ export interface ChatMessage {
   log?: boolean;
   /** Collapsed log row uses a failure sentence instead of the generic label. */
   summary?: "commandFailed";
+  /** `role: "user"` said while the turn was running. The turn goes on around it. */
+  added?: boolean;
   /** The user's rating on this assistant turn's reply. */
   feedback?: "up" | "down";
 }

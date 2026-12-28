@@ -13,10 +13,13 @@ mod activity;
 mod backend;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod barge;
+pub mod duplex;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod live_ctrl;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod macos_duplex;
 #[cfg(target_os = "macos")]
 mod macos_pcm;
 #[cfg(target_os = "macos")]
@@ -40,6 +43,10 @@ use std::time::{Duration, Instant};
 use backend::active_backend;
 
 pub use barge::{BargeAction, BleedGate};
+pub use duplex::{
+    pcm16_rms, start_duplex_audio, synth_test_tone_pcm16, DuplexAudio, DuplexConfig, DuplexFrame,
+    FramePacer, DUPLEX_FRAME_BYTES, DUPLEX_FRAME_MS, DUPLEX_INPUT_SAMPLE_RATE,
+};
 pub use policy::{
     ack_sentence, asks_about_permission, classify_decision, classify_utterance, failure_sentence,
     permission_brief, permission_sentence, reduce, spoken_reply, status_sentence, HostedEffect,

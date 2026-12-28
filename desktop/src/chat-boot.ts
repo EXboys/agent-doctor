@@ -24,6 +24,8 @@ import {
   officialQuotaState,
 } from "./official-quota";
 import { chatState } from "./chat-state";
+import type { LiveTaskRequest } from "./chat/live-tasks";
+import { liveTaskReply } from "./ipc";
 import { syncQuestionRail } from "./chat/question-rail";
 
 import {
@@ -239,7 +241,7 @@ export function bootChat(): void {
   };
   if (win.__AD_ASK_BOOTED__) return;
   setFollowQueueInsertHandler(() => {
-    void cancelAsk();
+    void chatState.send.insertQueuedNow();
   });
   wireChatControllers();
   applyThemePreference(readThemePreference(), false);
@@ -1594,6 +1596,14 @@ function bootChatTail(): void {
     const text = event.payload?.text?.trim() ?? "";
     if (!requestId || !text) return;
     void applyChannelAnswer(requestId, text).catch(() => {});
+  });
+  void listen<LiveTaskRequest>("live-task-request", (event) => {
+    const { id } = event.payload;
+    void chatState.liveTasks
+      ?.handle(event.payload)
+      .catch(() => ({ output: { status: "failed" }, isError: true }))
+      .then((reply) => liveTaskReply(id, reply.output, reply.isError === true))
+      .catch(() => {});
   });
   void listen<{ sessionId?: string; text?: string; paths?: string[]; fromVoice?: boolean }>("island-send-text", (event) => {
     const text = event.payload?.text?.trim() ?? "";

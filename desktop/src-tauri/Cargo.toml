@@ -17,6 +17,8 @@ tauri-build = { version = "2", features = [] }
 agent-doctor-cluster.workspace = true
 agent-doctor-computer.workspace = true
 agent-doctor-core.workspace = true
+agent-doctor-live.workspace = true
+uuid.workspace = true
 agent-doctor-mcp.workspace = true
 agent-doctor-ocr.workspace = true
 agent-doctor-prompt.workspace = true

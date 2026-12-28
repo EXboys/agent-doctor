@@ -150,12 +150,17 @@ export function appendRunLogMessage(messages: ChatMessage[], text: string, newId
 
 const SAVED_LOG_CHARS = 64_000;
 
+/** Words added mid-turn do not start a new one: a step begun before them ends after them. */
+function startsTurn(message: ChatMessage | undefined): boolean {
+  return message?.role === "user" && !message.added;
+}
+
 /** True when this turn already has a tool message recorded for `stepId`. */
 export function hasTurnToolStep(messages: ChatMessage[], stepId: string): boolean {
   if (!stepId) return false;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
-    if (message?.role === "user") break;
+    if (startsTurn(message)) break;
     if (message?.role === "tool" && message.step?.id === stepId) return true;
   }
   return false;
@@ -173,7 +178,7 @@ export function storeToolStep(
 ): boolean {
   let userAt = -1;
   for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i]?.role === "user") {
+    if (startsTurn(messages[i])) {
       userAt = i;
       break;
     }

@@ -8,6 +8,9 @@ import {
   computerLiveState,
   computerSetMode,
   computerStopRuns,
+  liveDuplexStart,
+  liveDuplexState,
+  liveDuplexStop,
   voicePttCancel,
   voicePttSetRoute,
   voicePttState,
@@ -15,9 +18,12 @@ import {
   type ComputerMode,
   type ComputerPhase,
   type ComputerStep,
+  type LiveSnapshot,
   type VoicePttPhase,
   type VoicePttState,
 } from "../ipc";
+import { liveCost, liveElapsed, liveErrorText } from "../live-copy";
+import { liveTaskLine } from "../live-task-line";
 
 const MODES: readonly {
   id: ComputerMode;
@@ -50,6 +56,27 @@ let timerId: number | null = null;
 let bound = false;
 let resizeCallback: (() => void) | null = null;
 let voiceState: VoicePttState = { phase: "idle", text: "", error: "" };
+let liveDuplex: LiveSnapshot = {
+  active: false,
+  phase: "off",
+  region: "domestic",
+  adapter: "local-loopback",
+  aecActive: false,
+  muted: false,
+  micRms: 0,
+  elapsedSecs: 0,
+  billedSecs: 0,
+  endedIdle: false,
+  bargeCount: 0,
+  userTranscript: "",
+  assistantTranscript: "",
+  error: "",
+  task: { state: "idle", text: "" },
+};
+
+/** The call broke off, and nobody closed that notice yet. */
+let liveDropped = false;
+let liveRestarting = false;
 
 const barEl = () => document.querySelector<HTMLElement>("#island-computer-bar");
 const tagEl = () => document.querySelector<HTMLElement>("#island-computer-tag");
@@ -709,6 +736,85 @@ function renderIdleRow(showModeChip: boolean): HTMLElement {
   return row;
 }
 
+function renderLiveDuplexStrip(): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "island-live-duplex";
+  row.dataset.phase = liveDuplex.phase;
+
+  const dot = document.createElement("span");
+  dot.className = "island-live-duplex-dot";
+  dot.setAttribute("aria-hidden", "true");
+
+  const label = document.createElement("span");
+  label.className = "island-live-duplex-label";
+  const elapsed = [liveElapsed(liveDuplex.elapsedSecs), liveCost(liveDuplex)].filter(Boolean).join(" · ");
+  row.title = elapsed;
+  const job = liveTaskLine(liveDuplex.task);
+  if (liveDuplex.phase === "reconnecting") {
+    label.textContent = t("live.reconnecting");
+  } else if (job) {
+    label.textContent = job;
+    label.title = liveDuplex.task.text;
+  } else if (liveDuplex.phase === "speaking") {
+    const reply = liveDuplex.assistantTranscript.trim();
+    label.textContent = reply ? reply.slice(-28) : t("island.liveDuplexSpeaking");
+  } else if (liveDuplex.phase === "interrupted") {
+    label.textContent = t("island.liveDuplexInterrupted");
+  } else {
+    const heard = liveDuplex.userTranscript.trim();
+    label.textContent = heard
+      ? heard.slice(-28)
+      : t("island.liveDuplexListening", { elapsed });
+  }
+
+  const stopBtn = document.createElement("button");
+  stopBtn.type = "button";
+  stopBtn.className = "island-live-duplex-stop";
+  stopBtn.textContent = t("island.liveDuplexStop");
+  stopBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    void liveDuplexStop().catch(() => {});
+  });
+
+  row.append(dot, label, stopBtn);
+  return row;
+}
+
+function renderLiveDroppedStrip(): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "island-live-duplex";
+  row.dataset.phase = "error";
+
+  const label = document.createElement("span");
+  label.className = "island-live-duplex-label";
+  label.textContent = liveErrorText(liveDuplex.error);
+
+  const restart = document.createElement("button");
+  restart.type = "button";
+  restart.className = "island-live-duplex-stop";
+  restart.textContent = t("live.restart");
+  restart.addEventListener("click", (event) => {
+    event.stopPropagation();
+    liveRestarting = true;
+    void liveDuplexStart(liveDuplex.region).catch(() => {});
+  });
+
+  const dismiss = document.createElement("button");
+  dismiss.type = "button";
+  dismiss.className = "island-live-duplex-stop";
+  dismiss.textContent = "×";
+  dismiss.title = t("live.dismiss");
+  dismiss.setAttribute("aria-label", t("live.dismiss"));
+  dismiss.addEventListener("click", (event) => {
+    event.stopPropagation();
+    liveDropped = false;
+    refreshIslandComputerBar();
+  });
+
+  row.append(label, restart, dismiss);
+  return row;
+}
+
 function renderBar(): void {
   const bar = barEl();
   if (!bar) return;
@@ -742,6 +848,11 @@ function renderBar(): void {
   if (chrome.showNowCard) {
     const nowCard = renderNowCard();
     if (nowCard) nodes.push(nowCard);
+  }
+  if (liveDuplex.active) {
+    nodes.push(renderLiveDuplexStrip());
+  } else if (liveDropped) {
+    nodes.push(renderLiveDroppedStrip());
   }
 
   bar.replaceChildren(...nodes);
@@ -792,6 +903,13 @@ export function bindIslandComputerBar(options?: { onResize?: () => void }): void
 
   void voicePttState()
     .then((state) => applyVoiceState(state))
+    .catch(() => {});
+
+  void liveDuplexState()
+    .then((state) => {
+      liveDuplex = state;
+      if (state.active) refreshIslandComputerBar();
+    })
     .catch(() => {});
 
   void computerGetCompanion()
@@ -889,6 +1007,23 @@ export function bindIslandComputerBar(options?: { onResize?: () => void }): void
 
     void listen<VoicePttState>("voice-ptt-state", (event) => {
       applyVoiceState(event.payload);
+    }).catch(() => {});
+
+    void listen<LiveSnapshot>("live-duplex-state", (event) => {
+      if (!event.payload) return;
+      const wasActive = liveDuplex.active;
+      const prevPhase = liveDuplex.phase;
+      const prevSecs = liveDuplex.elapsedSecs;
+      liveDuplex = event.payload;
+      // A start that fails in settings is explained there, next to the button.
+      liveDropped =
+        !liveDuplex.active &&
+        Boolean(liveDuplex.error) &&
+        (liveDropped || (wasActive && (liveDuplex.elapsedSecs > 0 || liveRestarting)));
+      if (!liveDuplex.active || liveDuplex.phase === "listening") liveRestarting = false;
+      if (wasActive || liveDuplex.active || prevPhase !== liveDuplex.phase || prevSecs !== liveDuplex.elapsedSecs) {
+        refreshIslandComputerBar();
+      }
     }).catch(() => {});
   } catch {
     // Non-Tauri environments have no active event runtime.

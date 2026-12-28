@@ -16,15 +16,29 @@ import {
   computerSetMode,
   computerSetPrivacy,
   computerSetWhisperLocal,
+  liveDuplexGetPrefs,
+  liveDuplexKeyStatus,
+  liveDuplexSaveKey,
+  liveDuplexSetPrefs,
+  liveDuplexStart,
+  liveDuplexState,
+  liveDuplexStop,
+  liveDuplexTestAec,
   type AppNotesConfig,
   type ComputerClockRecord,
   type ComputerCompanion,
   type ComputerMode,
   type ComputerPrivacy,
   type ComputerReadiness,
+  type LiveKeyStatus,
+  type LivePrefs,
+  type LiveRegion,
+  type LiveSnapshot,
   type ReadinessProblem,
   type WhisperLocalConfig,
 } from "../ipc";
+import { liveCost, liveElapsed, liveErrorText, liveLastCall } from "../live-copy";
+import { liveTaskLine } from "../live-task-line";
 import { openMacAccessibility } from "./computer-grant";
 import { computerTakeoverApplies, paintComputerTakeoverRow } from "./computer-takeover";
 import { readVoicePttAutoSpeak, writeVoicePttAutoSpeak } from "./voice/route";
@@ -46,6 +60,30 @@ const noteSaveEl = () => document.querySelector<HTMLButtonElement>("#chat-settin
 const noteFeedbackEl = () => document.querySelector<HTMLElement>("#chat-settings-note-feedback");
 const notesListEl = () => document.querySelector<HTMLElement>("#chat-settings-notes-list");
 const voiceTtsEl = () => document.querySelector<HTMLInputElement>("#chat-settings-voice-tts");
+const liveEnabledEl = () =>
+  document.querySelector<HTMLInputElement>("#chat-settings-live-enabled");
+const liveControlsEl = () =>
+  document.querySelector<HTMLElement>("#chat-settings-live-controls");
+const liveRegionEls = () =>
+  document.querySelectorAll<HTMLButtonElement>("[data-live-region]");
+const liveKeySavedEl = () =>
+  document.querySelector<HTMLElement>("#chat-settings-live-key-saved");
+const liveKeyEditEl = () =>
+  document.querySelector<HTMLElement>("#chat-settings-live-key-edit");
+const liveToggleEl = () =>
+  document.querySelector<HTMLButtonElement>("#chat-settings-live-toggle");
+const liveTestAecEl = () =>
+  document.querySelector<HTMLButtonElement>("#chat-settings-live-test-aec");
+const liveKeyEl = () =>
+  document.querySelector<HTMLInputElement>("#chat-settings-live-key");
+const liveKeySaveEl = () =>
+  document.querySelector<HTMLButtonElement>("#chat-settings-live-key-save");
+const liveKeyClearEl = () =>
+  document.querySelector<HTMLButtonElement>("#chat-settings-live-key-clear");
+const liveKeyGetEl = () =>
+  document.querySelector<HTMLButtonElement>("#chat-settings-live-key-get");
+const liveFeedbackEl = () =>
+  document.querySelector<HTMLElement>("#chat-settings-live-feedback");
 const whisperEnabledEl = () =>
   document.querySelector<HTMLInputElement>("#chat-settings-whisper-enabled");
 const whisperUrlEl = () => document.querySelector<HTMLInputElement>("#chat-settings-whisper-url");
@@ -90,6 +128,40 @@ let currentWhisper: WhisperLocalConfig = {
   base_url: "http://127.0.0.1:8178/v1",
   language: null,
 };
+
+let currentLivePrefs: LivePrefs = {
+  enabled: false,
+  region: "domestic",
+  aecEnabled: true,
+  idleTimeoutSecs: 60,
+};
+
+let currentLiveState: LiveSnapshot = {
+  active: false,
+  phase: "off",
+  region: "domestic",
+  adapter: "local-loopback",
+  aecActive: false,
+  muted: false,
+  micRms: 0,
+  elapsedSecs: 0,
+  billedSecs: 0,
+  endedIdle: false,
+  bargeCount: 0,
+  userTranscript: "",
+  assistantTranscript: "",
+  error: "",
+  task: { state: "idle", text: "" },
+};
+
+let currentLiveKeys: LiveKeyStatus = {
+  doubao: false,
+  qwen: false,
+  gemini: false,
+  openai: false,
+};
+
+let liveListenerBound = false;
 
 function modeHintText(mode: ComputerMode): string {
   switch (mode) {
@@ -598,8 +670,145 @@ export async function syncComputerSettings(): Promise<void> {
     computerGetPrivacy().then(renderPrivacy).catch(() => {}),
     computerGetAppNotes().then(renderNotes).catch(() => {}),
     computerGetWhisperLocal().then(renderWhisper).catch(() => {}),
+    liveDuplexGetPrefs().then(renderLivePrefs).catch(() => {}),
+    liveDuplexKeyStatus().then(renderLiveKeys).catch(() => {}),
+    liveDuplexState().then(renderLiveState).catch(() => {}),
     computerRecentClocks(50).then(renderClocks).catch(() => {}),
   ]);
+}
+
+type LiveTone = "idle" | "live" | "warn";
+
+function showLiveStatus(message: string, tone: LiveTone): void {
+  const el = liveFeedbackEl();
+  if (!el) return;
+  el.textContent = message;
+  el.classList.toggle("is-live", tone === "live");
+  el.classList.toggle("is-warn", tone === "warn");
+}
+
+const LIVE_KEY_COPY = {
+  doubao: {
+    label: "chat.liveDuplexDoubaoKey",
+    hint: "chat.liveDuplexDoubaoKeyHint",
+    note: "live.noteDoubao",
+    getKeyUrl: "https://console.volcengine.com/speech/new/setting/apikeys?projectName=default",
+    placeholder: "chat.liveDuplexDoubaoKeyPlaceholder",
+  },
+  gemini: {
+    label: "chat.liveDuplexGeminiKey",
+    hint: "chat.liveDuplexGeminiKeyHint",
+    note: "live.noteGemini",
+    getKeyUrl: "https://aistudio.google.com/apikey",
+    placeholder: "chat.liveDuplexGeminiKeyPlaceholder",
+  },
+} as const;
+
+function liveVendor(): keyof typeof LIVE_KEY_COPY {
+  return currentLivePrefs.region === "overseas" ? "gemini" : "doubao";
+}
+
+/** Without a key for the chosen route, starting is only a mic test. */
+function liveCanTalk(): boolean {
+  return currentLiveKeys[liveVendor()];
+}
+
+function renderLiveStatus(): void {
+  const state = currentLiveState;
+  if (!state.active) {
+    if (state.error) showLiveStatus(liveErrorText(state.error), "warn");
+    else if (liveCanTalk()) {
+      showLiveStatus(liveLastCall(state) || t("chat.liveDuplexNoteReady"), "idle");
+    }
+    else showLiveStatus(t("chat.liveDuplexNoteNeedKey"), "idle");
+    return;
+  }
+  const elapsed = [liveElapsed(state.elapsedSecs), liveCost(state)].filter(Boolean).join(" · ");
+  if (state.phase === "connecting") {
+    showLiveStatus(t("chat.liveDuplexStatusConnecting"), "live");
+  } else if (state.phase === "reconnecting") {
+    showLiveStatus(t("live.reconnecting"), "warn");
+  } else if (state.phase === "interrupted") {
+    showLiveStatus(t("chat.liveDuplexStatusInterrupted"), "live");
+  } else {
+    const speaking = state.phase === "speaking";
+    const parts = [
+      t(speaking ? "chat.liveDuplexStatusSpeaking" : "chat.liveDuplexStatusListening", { elapsed }),
+    ];
+    const job = liveTaskLine(state.task);
+    if (job) parts.push(job);
+    const subtitle = job ? "" : (speaking ? state.assistantTranscript : state.userTranscript).trim();
+    if (subtitle) parts.push(subtitle.slice(-36));
+    else if (!job && !state.aecActive) parts.push(t("chat.liveDuplexHeadphones"));
+    showLiveStatus(parts.join(" · "), "live");
+  }
+}
+
+function setLiveText(selector: string, key: Parameters<typeof t>[0]): void {
+  const el = document.querySelector<HTMLElement>(selector);
+  if (!el) return;
+  el.dataset.i18n = key;
+  el.textContent = t(key);
+}
+
+function renderLive(): void {
+  const prefs = currentLivePrefs;
+  const state = currentLiveState;
+  const enabled = liveEnabledEl();
+  if (enabled) enabled.checked = Boolean(prefs.enabled);
+  const controls = liveControlsEl();
+  if (controls) controls.hidden = !prefs.enabled && !state.active;
+  liveRegionEls().forEach((button) => {
+    const on = button.dataset.liveRegion === prefs.region;
+    button.classList.toggle("is-on", on);
+    button.setAttribute("aria-selected", String(on));
+    button.disabled = state.active;
+  });
+
+  const copy = LIVE_KEY_COPY[liveVendor()];
+  setLiveText("#chat-settings-live-key-label", copy.label);
+  setLiveText("#chat-settings-live-key-hint", liveCanTalk() ? "live.keyOnlyHere" : copy.hint);
+  setLiveText("#chat-settings-live-note", copy.note);
+  const getKey = liveKeyGetEl();
+  if (getKey) getKey.hidden = liveCanTalk();
+  const saved = liveKeySavedEl();
+  if (saved) saved.hidden = !liveCanTalk();
+  const edit = liveKeyEditEl();
+  if (edit) edit.hidden = liveCanTalk();
+  const input = liveKeyEl();
+  if (input) input.placeholder = t(copy.placeholder);
+  const clear = liveKeyClearEl();
+  if (clear) clear.disabled = state.active;
+
+  const toggle = liveToggleEl();
+  if (toggle) {
+    const key = state.active
+      ? "chat.liveDuplexStop"
+      : liveCanTalk()
+        ? "chat.liveDuplexStart"
+        : "chat.liveDuplexTryMic";
+    toggle.dataset.i18n = key;
+    toggle.textContent = t(key);
+    toggle.classList.toggle("is-stop", state.active);
+  }
+  const testBtn = liveTestAecEl();
+  if (testBtn) testBtn.hidden = !state.active || state.adapter !== "local-loopback";
+  renderLiveStatus();
+}
+
+function renderLivePrefs(prefs: LivePrefs): void {
+  currentLivePrefs = prefs;
+  renderLive();
+}
+
+function renderLiveKeys(keys: LiveKeyStatus): void {
+  currentLiveKeys = keys;
+  renderLive();
+}
+
+function renderLiveState(state: LiveSnapshot): void {
+  currentLiveState = state;
+  renderLive();
 }
 
 function addExcludedApp(): void {
@@ -741,6 +950,79 @@ export function bindComputerSettings(openControlSettings?: () => void): void {
 
   voiceTtsEl()?.addEventListener("change", () => {
     writeVoicePttAutoSpeak(Boolean(voiceTtsEl()?.checked));
+  });
+
+  if (!liveListenerBound) {
+    liveListenerBound = true;
+    void listen<LiveSnapshot>("live-duplex-state", (event) => {
+      if (event.payload) renderLiveState(event.payload);
+    }).catch(() => {});
+  }
+
+  liveEnabledEl()?.addEventListener("change", () => {
+    const next: LivePrefs = {
+      ...currentLivePrefs,
+      enabled: Boolean(liveEnabledEl()?.checked),
+    };
+    void liveDuplexSetPrefs(next)
+      .then(renderLivePrefs)
+      .catch(() => renderLivePrefs(currentLivePrefs));
+  });
+
+  liveRegionEls().forEach((button) => {
+    button.addEventListener("click", () => {
+      const region: LiveRegion = button.dataset.liveRegion === "overseas" ? "overseas" : "domestic";
+      if (region === currentLivePrefs.region) return;
+      // A half-pasted key belongs to the other vendor.
+      const input = liveKeyEl();
+      if (input) input.value = "";
+      void liveDuplexSetPrefs({ ...currentLivePrefs, region })
+        .then(renderLivePrefs)
+        .catch(() => renderLivePrefs(currentLivePrefs));
+    });
+  });
+
+  liveToggleEl()?.addEventListener("click", () => {
+    if (currentLiveState.active) {
+      void liveDuplexStop().then(renderLiveState).catch(() => {});
+      return;
+    }
+    void liveDuplexStart(currentLivePrefs.region)
+      .then(renderLiveState)
+      .catch(() =>
+        liveDuplexState()
+          .then(renderLiveState)
+          .catch(() => showLiveStatus(liveErrorText(""), "warn")),
+      );
+  });
+
+  liveTestAecEl()?.addEventListener("click", () => {
+    void liveDuplexTestAec()
+      .then(() => showLiveStatus(t("chat.liveDuplexTestHint"), "live"))
+      .catch(() => {});
+  });
+
+  liveKeySaveEl()?.addEventListener("click", () => {
+    const key = liveKeyEl()?.value.trim() ?? "";
+    if (!key) return;
+    void liveDuplexSaveKey(liveVendor(), key)
+      .then((keys) => {
+        const input = liveKeyEl();
+        if (input) input.value = "";
+        renderLiveKeys(keys);
+      })
+      .catch(() => showLiveStatus(t("chat.liveDuplexKeySaveFailed"), "warn"));
+  });
+
+  liveKeyGetEl()?.addEventListener("click", () => {
+    void openUrl(LIVE_KEY_COPY[liveVendor()].getKeyUrl).catch(() => {});
+  });
+
+  liveKeyClearEl()?.addEventListener("click", () => {
+    if (!currentLiveKeys[liveVendor()]) return;
+    void liveDuplexSaveKey(liveVendor(), "")
+      .then(renderLiveKeys)
+      .catch(() => showLiveStatus(t("chat.liveDuplexKeyClearFailed"), "warn"));
   });
 
   companionEl()?.addEventListener("change", () => {

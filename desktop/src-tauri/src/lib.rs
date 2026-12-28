@@ -36,6 +36,8 @@ mod link_place;
 mod link_prompt;
 mod link_remote;
 mod link_session;
+mod live_duplex;
+mod live_tasks;
 #[cfg(target_os = "macos")]
 mod macos_activation;
 mod prompt_log;
@@ -707,6 +709,18 @@ fn replay_prompt_asks_command(
     asks.len()
 }
 
+/// Hand more words to a turn that is still going, without stopping it.
+/// `false` means this turn cannot take them.
+#[tauri::command]
+fn steer_prompt_session_command(
+    window: tauri::Window,
+    state: State<'_, PromptSessionState>,
+    client_run_id: String,
+    text: String,
+) -> bool {
+    state.add_note(window.label(), &client_run_id, &text)
+}
+
 #[tauri::command]
 async fn cancel_prompt_session_command(
     window: tauri::Window,
@@ -1248,6 +1262,7 @@ pub fn run() {
             prewarm_prompt_session_command,
             start_prompt_session_command,
             cancel_prompt_session_command,
+            steer_prompt_session_command,
             list_prompt_runs_command,
             replay_prompt_asks_command,
             resolve_permission_session_command,
@@ -1271,6 +1286,17 @@ pub fn run() {
             voice_ptt_cancel,
             voice_ptt_set_route,
             voice_ptt_state,
+            live_duplex_get_prefs,
+            live_duplex_set_prefs,
+            live_duplex_state,
+            live_duplex_start,
+            live_duplex_stop,
+            live_task_reply,
+            live_task_report,
+            live_duplex_set_muted,
+            live_duplex_test_aec,
+            live_duplex_key_status,
+            live_duplex_save_key,
             computer_get_privacy,
             computer_set_privacy,
             computer_get_app_notes,

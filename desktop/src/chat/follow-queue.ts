@@ -29,16 +29,32 @@ export function setFollowQueueInsertHandler(handler: () => void): void {
   onInsertNow = handler;
 }
 
+/** What to do with one chat's queue. Other chats may end their turn first. */
+const chatIntents = new Map<string, "now" | "hold">();
+
 /** Stop should not send the queue. "现在插入" sets now first, and must win. */
-export function holdFollowUps(): void {
+export function holdFollowUps(sessionId?: string): void {
+  if (sessionId) {
+    if (chatIntents.get(sessionId) !== "now") chatIntents.set(sessionId, "hold");
+    return;
+  }
   if (drainIntent !== "now") drainIntent = "hold";
 }
 
-export function insertFollowUpsNow(): void {
+export function insertFollowUpsNow(sessionId?: string): void {
+  if (sessionId) {
+    chatIntents.set(sessionId, "now");
+    return;
+  }
   drainIntent = "now";
 }
 
-export function consumeDrainIntent(): "when-ready" | "now" | "hold" {
+export function consumeDrainIntent(sessionId?: string): "when-ready" | "now" | "hold" {
+  const own = sessionId ? chatIntents.get(sessionId) : undefined;
+  if (sessionId && own) {
+    chatIntents.delete(sessionId);
+    return own;
+  }
   const intent = drainIntent;
   drainIntent = "when-ready";
   return intent;

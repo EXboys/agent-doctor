@@ -204,6 +204,15 @@ impl PromptSessionState {
         Ok(true)
     }
 
+    /// Add the person's words to a turn that is still going. `false` when this
+    /// turn cannot take them.
+    pub fn add_note(&self, owner: &str, client_run_id: &str, text: &str) -> bool {
+        self.runs.lock().is_ok_and(|runs| {
+            runs.get(client_run_id.trim())
+                .is_some_and(|run| run.owner == owner && run.control.add_note(text))
+        })
+    }
+
     /// Mark active computer-use run(s) as having touched the desktop so the
     /// double-Esc emergency stop watcher arms only for turns driving the screen.
     pub fn mark_computer_active(&self) -> bool {

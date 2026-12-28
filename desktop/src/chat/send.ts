@@ -39,6 +39,7 @@ import {
   readPastedText,
   replayPromptAsks,
   startPromptSession,
+  steerPromptSession,
   adDebug,
   type PromptSessionFinished,
 } from "../ipc";
@@ -58,6 +59,7 @@ import {
   resetUiCustomFromChat,
   undoUiCustomFromChat,
 } from "./ui-custom";
+import { sealBackgroundReply } from "./background-run";
 import { bindBackendSession, MAX_PARALLEL_RUNS } from "./live-runs";
 import { planPictures, type PictureInput, type PictureTurn } from "./picture-route";
 import {
@@ -65,6 +67,7 @@ import {
   enqueueFollowUp,
   followUpsFor,
   holdFollowUps,
+  insertFollowUpsNow,
   mergedFollowUp,
   takeFollowUps,
   type FollowDraft,
@@ -151,6 +154,8 @@ export type SendDeps = {
   reportVerifyMcpIfNeeded: () => void;
   expireLivePermissionCards: () => void;
   settleRunRouting: (chatSessionId?: string | null) => void;
+  /** Close the reply and the step list being written, so a new bubble goes below them. */
+  sealLiveReply?: () => void;
   renderSessionList: () => void;
   readImageTextEnabled: () => boolean;
   refreshComposer: () => void;
@@ -166,6 +171,10 @@ export type SendDeps = {
 export type SendApi = ReturnType<typeof createSendController>;
 
 export type SendAskResult = "started" | "queued" | "empty" | "capped" | "blocked";
+
+/** `added`: the running turn took it. `restarted`: it stopped and began again with it. */
+export type SteerResult = "added" | "restarted" | "idle";
+export type StopResult = "stopped" | "idle";
 
 function appendUserOnSession(
   session: ChatSession,
@@ -312,6 +321,101 @@ export function createSendController(deps: SendDeps) {
       deps.setStatus(withErrorDetail(t("chat.cancelFailed"), error), "error");
     }
   }
+
+  /** The running turn took these words. Show them where they were said. */
+  function showAddedWords(chatSessionId: string, text: string): void {
+    const session = deps.sessionById(chatSessionId);
+    if (!session) return;
+    noteIslandUserText(text);
+    if (deps.getStore().activeId === chatSessionId) {
+      deps.sealLiveReply?.();
+      const message = deps.persistMessage("user", text);
+      message.added = true;
+      deps.appendBubble("user", text, { id: message.id, persist: false });
+      return;
+    }
+    sealBackgroundReply(session);
+    const message = appendUserOnSession(session, text, []);
+    if (message) message.added = true;
+    deps.touchSession(session);
+    deps.saveStore();
+    deps.renderSessionList();
+  }
+
+  async function handToRunningTurn(chatSessionId: string, text: string): Promise<boolean> {
+    try {
+      return (await steerPromptSession(chatSessionId, text)) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Change what a chat is doing right now. The built-in assistant reads the new
+   * words and carries on. Another agent is stopped and asked again in the same chat.
+   */
+  async function steerAsk(chatSessionId: string, text: string, opts?: { fromVoice?: boolean }): Promise<SteerResult> {
+    if (!targetIsRunning(chatSessionId)) return "idle";
+    if (await handToRunningTurn(chatSessionId, text)) {
+      showAddedWords(chatSessionId, text);
+      return "added";
+    }
+    if (!targetIsRunning(chatSessionId)) return "idle";
+    enqueueFollowUp(chatSessionId, {
+      sessionId: chatSessionId,
+      text,
+      attachments: [],
+      mentions: [],
+      fromVoice: opts?.fromVoice,
+    });
+    insertFollowUpsNow(chatSessionId);
+    deps.refreshComposer();
+    // The queue goes out when the stopped turn has ended.
+    await cancelPromptSession(chatSessionId).catch(() => false);
+    return "restarted";
+  }
+
+  /** "Insert now" on the queue. Plain words join the running turn without stopping it. */
+  async function insertQueuedNow(): Promise<void> {
+    const chatSessionId = deps.getStore().activeId;
+    const items = followUpsFor(chatSessionId);
+    const plain = items.every(
+      (item) =>
+        item.text &&
+        item.attachments.length === 0 &&
+        item.mentions.length === 0 &&
+        !item.verifyMcp &&
+        !item.channelJobId &&
+        !item.proactivePermission,
+    );
+    if (items.length > 0 && plain) {
+      const text = items.map((item) => item.text).join("\n");
+      const count = items.length;
+      if (await handToRunningTurn(chatSessionId, text)) {
+        // More may have been typed while waiting; that stays in the queue.
+        for (const item of takeFollowUps(chatSessionId).slice(count)) enqueueFollowUp(chatSessionId, item);
+        consumeDrainIntent();
+        showAddedWords(chatSessionId, text);
+        deps.refreshComposer();
+        return;
+      }
+    }
+    insertFollowUpsNow();
+    await cancelAsk();
+  }
+
+  /** Stop one chat, on screen or not. Its queue stays put, as with the Stop button. */
+  async function stopChat(chatSessionId: string): Promise<StopResult> {
+    if (!targetIsRunning(chatSessionId)) return "idle";
+    if (deps.getStore().activeId === chatSessionId) {
+      await cancelAsk();
+      return "stopped";
+    }
+    holdFollowUps(chatSessionId);
+    await cancelPromptSession(chatSessionId).catch(() => false);
+    return "stopped";
+  }
+
   function draftFromComposer(opts?: { verifyMcp?: boolean; fromVoice?: boolean }): FollowDraft {
     return {
       id: crypto.randomUUID(),
@@ -814,7 +918,7 @@ export function createSendController(deps: SendDeps) {
   }
 
   async function sendFollowUps(chatSessionId: string): Promise<void> {
-    const intent = consumeDrainIntent();
+    const intent = consumeDrainIntent(chatSessionId);
     const queuedCount = followUpsFor(chatSessionId).length;
     void import("../ipc")
       .then((ipc) => void ipc.adDebug(`drain: intent=${intent} queued=${queuedCount}`))
@@ -912,5 +1016,5 @@ export function createSendController(deps: SendDeps) {
     return count;
   }
 
-  return { adoptLiveRuns, cancelAsk, sendAsk };
+  return { adoptLiveRuns, cancelAsk, insertQueuedNow, sendAsk, steerAsk, stopChat };
 }

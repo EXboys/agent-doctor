@@ -15,6 +15,7 @@ import type { AttachmentsApi } from "./chat/attachments";
 import type { ScreenshotApi } from "./chat/screenshot";
 import type { VoiceInputApi } from "./chat/voice";
 import type { HostedApi } from "./chat/hosted";
+import type { LiveTasksApi } from "./chat/live-tasks";
 import type { ContextMeterApi } from "./chat/context-meter";
 import type { ShellUiApi } from "./chat/shell-ui";
 import type { BackupUiApi } from "./chat/backup-ui";
@@ -51,6 +52,7 @@ export const chatState = {
   screenshot: undefined as unknown as ScreenshotApi,
   voiceInput: undefined as unknown as VoiceInputApi,
   hosted: null as HostedApi | null,
+  liveTasks: null as LiveTasksApi | null,
   latestActivityText: "",
   contextMeter: undefined as unknown as ContextMeterApi,
   shellUi: undefined as unknown as ShellUiApi,

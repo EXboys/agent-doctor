@@ -92,6 +92,8 @@ export type StreamDeps = {
   /** Turn ended successfully: fold any open plan steps into done. */
   sealPlanOnTurnEnd: () => void;
   onTurnCompleted: (text: string, status: string, sessionId?: string) => void;
+  /** Every event of every chat, after the page has taken it in. */
+  onChatEvent?: (chatSessionId: string, event: PromptSessionEvent) => void;
   onPermissionNeeded: (payload: {
     session_id: string;
     request_id: string;
@@ -143,6 +145,7 @@ export function createStreamController(deps: StreamDeps) {
       if (!chatId) return;
       if (!deps.isForegroundChat(chatId)) {
         deps.applyBackgroundEvent(chatId, payload);
+        deps.onChatEvent?.(chatId, payload);
         return;
       }
       const thinkingStatus = payload.type === "status" && payload.phase === "thinking";
@@ -391,6 +394,7 @@ export function createStreamController(deps: StreamDeps) {
           break;
         }
       }
+      deps.onChatEvent?.(chatId, payload);
     });
     holder.__adPromptSessionUnlisten = unlisten;
   }

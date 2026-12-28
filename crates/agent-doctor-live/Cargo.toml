@@ -1,0 +1,18 @@
+[package]
+name = "agent-doctor-live"
+description = "Provider-agnostic full-duplex live voice and screen session core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+agent-doctor-core.workspace = true
+agent-doctor-voice.workspace = true
+anyhow.workspace = true
+base64 = "0.23"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde.workspace = true
+serde_json.workspace = true
+tungstenite.workspace = true
+uuid.workspace = true

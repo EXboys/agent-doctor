@@ -247,6 +247,15 @@ export function applyBackgroundEvent(ctx: BackgroundRunCtx, chatId: string, payl
   }
 }
 
+/** End the reply written so far, so the next words land below what comes now. */
+export function sealBackgroundReply(session: ChatSession): void {
+  const run = liveRun(session.id);
+  if (!run) return;
+  run.thinkingMessageId = null;
+  run.thinkingText = "";
+  sealBackgroundAssistant(session, run);
+}
+
 function sealBackgroundAssistant(session: ChatSession, run: LiveRun): void {
   if (!run.assistantMessageId) {
     run.assistantRaw = "";

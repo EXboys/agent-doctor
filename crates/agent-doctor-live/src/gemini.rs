@@ -1,0 +1,1019 @@
+//! Google Gemini Live Duplex (`gemini-live-duplex-1`) adapter.
+//!
+//! Protocol (Live Interactions API, `v1beta`):
+//! - `POST /v1beta/interactions` creates the session and returns its id.
+//! - `wss://.../v1beta/interactions/live`, then `interaction.connect` with that id.
+//! - Header on both: `x-goog-api-key`.
+//! - Input: 16 kHz mono s16le PCM without gaps. Muted time is sent as silence,
+//!   because a stalled stream stalls the model and ends the session.
+//! - Output: 24 kHz mono s16le PCM, ahead of real time, with no "interrupted"
+//!   event. [`Playout`] keeps the speaker close to live.
+//! - The server asks for a reconnect now and then; the same id continues.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::ErrorKind;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::{anyhow, Result};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
+use serde_json::{json, Value};
+use tungstenite::client::IntoClientRequest;
+use tungstenite::http::HeaderValue;
+use tungstenite::protocol::frame::coding::CloseCode;
+use tungstenite::{Error as WsError, Message};
+
+use crate::adapter::LiveAdapter;
+use crate::link::{send_json, Back, Heartbeat, Outbound, Retry};
+use crate::net::{connect_ws, https_proxy, Socket};
+use crate::playout::Playout;
+use crate::types::{LiveClientEvent, LiveRegion, LiveServerEvent};
+
+pub const GEMINI_DUPLEX_MODEL: &str = "gemini-live-duplex-1";
+pub const GEMINI_OUTPUT_SAMPLE_RATE: u32 = 24_000;
+const CREATE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/interactions";
+const LIVE_URL: &str = "wss://generativelanguage.googleapis.com/v1beta/interactions/live";
+const API_REVISION: &str = "2026-05-20";
+
+// Stable error codes. The UI turns them into plain sentences.
+pub const ERR_KEY: &str = "gemini_key_rejected";
+pub const ERR_REGION: &str = "gemini_region_blocked";
+pub const ERR_QUOTA: &str = "gemini_quota";
+pub const ERR_SERVICE: &str = "gemini_unavailable";
+pub const ERR_NETWORK: &str = "gemini_network";
+pub const ERR_ENDED: &str = "gemini_ended";
+
+const CREATE_TIMEOUT: Duration = Duration::from_secs(15);
+/// Lines of talk carried into a new session when the old one is lost.
+const RECAP_LINES: usize = 16;
+/// How long to wait for the server to confirm the end of a session.
+const CLOSE_GRACE: Duration = Duration::from_secs(2);
+
+/// 16 kHz mono s16le.
+const INPUT_BYTES_PER_MS: usize = 32;
+const INPUT_CHUNK_BYTES: usize = 100 * INPUT_BYTES_PER_MS;
+const INPUT_GAP_MS: u64 = 200;
+const INPUT_MAX_FILL_MS: u64 = 500;
+
+const INSTRUCTIONS: &str = "You are Agent Doctor's live voice companion. \
+Speak the language the user is speaking. \
+Keep every spoken reply to one or two short, everyday sentences. \
+Never read out file paths or raw error messages. \
+Let brief acknowledgements pass without losing your train of thought, \
+and yield right away when the user changes direction.";
+
+#[derive(Debug, Clone)]
+pub struct GeminiConfig {
+    pub api_key: String,
+    pub instructions: String,
+    pub tools: Vec<Value>,
+    /// Without echo cancellation our own voice looks like user speech, so the
+    /// skip-ahead in [`Playout`] stays off.
+    pub aec_active: bool,
+}
+
+impl GeminiConfig {
+    pub fn new(api_key: impl Into<String>, aec_active: bool) -> Self {
+        Self {
+            api_key: api_key.into(),
+            instructions: INSTRUCTIONS.to_string(),
+            tools: Vec::new(),
+            aec_active,
+        }
+    }
+
+    /// Let the model hand work to the desktop agent.
+    pub fn with_task_tools(mut self) -> Self {
+        self.instructions.push_str(crate::tasks::INSTRUCTIONS_EN);
+        self.tools = crate::tasks::task_tools();
+        self
+    }
+}
+
+enum Inbound {
+    Audio(Vec<u8>),
+    Event(LiveServerEvent),
+}
+
+type Inbox = Arc<Mutex<VecDeque<Inbound>>>;
+
+pub struct GeminiDuplexAdapter {
+    config: GeminiConfig,
+    outbound: Option<Sender<Outbound>>,
+    inbox: Inbox,
+    playout: Playout,
+    started: Instant,
+    tool_names: HashMap<String, String>,
+}
+
+impl GeminiDuplexAdapter {
+    pub fn new(config: GeminiConfig) -> Self {
+        Self {
+            config,
+            outbound: None,
+            inbox: Inbox::default(),
+            playout: Playout::new(GEMINI_OUTPUT_SAMPLE_RATE),
+            started: Instant::now(),
+            tool_names: HashMap::new(),
+        }
+    }
+}
+
+impl LiveAdapter for GeminiDuplexAdapter {
+    fn id(&self) -> &'static str {
+        "gemini-live-duplex"
+    }
+
+    fn region(&self) -> LiveRegion {
+        LiveRegion::Overseas
+    }
+
+    fn model_led_turns(&self) -> bool {
+        true
+    }
+
+    fn set_aec_active(&mut self, active: bool) {
+        self.config.aec_active = active;
+    }
+
+    fn connect(&mut self) -> Result<()> {
+        let id = create_interaction(&self.config)?;
+        let link = Link {
+            url: LIVE_URL.to_string(),
+            config: self.config.clone(),
+            id,
+            create: create_interaction,
+        };
+        let socket = link.open()?;
+        let (tx, rx) = mpsc::channel();
+        let inbox = self.inbox.clone();
+        // Dropping `tx` also ends the thread, so the paid session never outlives us.
+        thread::Builder::new()
+            .name("live-gemini-ws".into())
+            .spawn(move || run_loop(socket, link, rx, inbox))?;
+        self.outbound = Some(tx);
+        Ok(())
+    }
+
+    fn send(&mut self, event: LiveClientEvent) -> Result<()> {
+        let outbound = match event {
+            LiveClientEvent::AudioFrame {
+                pcm16_16k,
+                rms,
+                duration_ms,
+            } => {
+                if self.config.aec_active {
+                    self.playout.observe_user(rms, duration_ms);
+                }
+                Outbound::Audio(pcm16_16k)
+            }
+            LiveClientEvent::ScreenFrame { jpeg, .. } => Outbound::Event(json!({
+                "event_type": "input.video.append",
+                "mime_type": "image/jpeg",
+                "data": STANDARD.encode(jpeg),
+            })),
+            LiveClientEvent::ToolResult {
+                call_id,
+                output,
+                is_error,
+            } => {
+                let name = self.tool_names.remove(&call_id).unwrap_or_default();
+                Outbound::Event(json!({
+                    "event_type": "function_result",
+                    "call_id": call_id,
+                    "name": name,
+                    "is_error": is_error,
+                    "result": serde_json::from_str::<Value>(&output)
+                        .unwrap_or(Value::String(output)),
+                }))
+            }
+            // The model yields by itself once it hears the user.
+            LiveClientEvent::CancelResponse => {
+                self.playout.skip();
+                return Ok(());
+            }
+            // The uplink fills the gap with silence.
+            LiveClientEvent::MuteChanged { .. } => return Ok(()),
+            LiveClientEvent::Close => Outbound::Close,
+        };
+        if let Some(tx) = &self.outbound {
+            let _ = tx.send(outbound);
+        }
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Vec<LiveServerEvent> {
+        let incoming: Vec<Inbound> = match self.inbox.lock() {
+            Ok(mut inbox) => inbox.drain(..).collect(),
+            Err(_) => Vec::new(),
+        };
+        let mut out = Vec::new();
+        for item in incoming {
+            match item {
+                Inbound::Audio(pcm16) => self.playout.push(&pcm16),
+                Inbound::Event(event) => {
+                    if let LiveServerEvent::ToolCall { call_id, name, .. } = &event {
+                        self.tool_names.insert(call_id.clone(), name.clone());
+                    }
+                    out.push(event);
+                }
+            }
+        }
+        let step = self.playout.poll(self.started.elapsed().as_millis() as u64);
+        if !step.pcm16.is_empty() {
+            out.push(LiveServerEvent::AudioOut {
+                pcm16: step.pcm16,
+                sample_rate: GEMINI_OUTPUT_SAMPLE_RATE,
+            });
+        }
+        if step.finished {
+            out.push(LiveServerEvent::ResponseDone);
+        }
+        out
+    }
+}
+
+pub fn build_create_body(config: &GeminiConfig) -> Value {
+    let mut body = json!({
+        "model": GEMINI_DUPLEX_MODEL,
+        "store": false,
+        "system_instruction": config.instructions,
+        "generation_config": {
+            "thinking_level": "low",
+            "audio_config": { "input_stream": "audio/pcm;rate=16000" },
+        },
+    });
+    if !config.tools.is_empty() {
+        body["tools"] = Value::Array(config.tools.clone());
+    }
+    body
+}
+
+/// Map a server failure to one of the codes above.
+fn classify(status: u16, detail: &str) -> &'static str {
+    let detail = detail.to_ascii_lowercase();
+    let has = |needles: &[&str]| needles.iter().any(|needle| detail.contains(needle));
+    if has(&["location is not supported"]) {
+        ERR_REGION
+    } else if status == 429 || has(&["resource_exhausted", "quota"]) {
+        ERR_QUOTA
+    } else if matches!(status, 401 | 403)
+        || has(&[
+            "api_key_invalid",
+            "api key",
+            "permission_denied",
+            "unauthenticated",
+        ])
+    {
+        ERR_KEY
+    } else {
+        ERR_SERVICE
+    }
+}
+
+fn log_failure(code: &'static str, detail: impl std::fmt::Display) -> anyhow::Error {
+    eprintln!("[live-gemini] {code}: {detail}");
+    anyhow!(code)
+}
+
+fn create_interaction(config: &GeminiConfig) -> Result<String> {
+    let mut builder = reqwest::blocking::Client::builder().timeout(CREATE_TIMEOUT);
+    builder = match https_proxy() {
+        Some(proxy) => builder
+            .proxy(reqwest::Proxy::https(&proxy).map_err(|err| log_failure(ERR_NETWORK, err))?),
+        None => builder.no_proxy(),
+    };
+    let response = builder
+        .build()
+        .and_then(|client| {
+            client
+                .post(CREATE_URL)
+                .header("x-goog-api-key", config.api_key.trim())
+                .json(&build_create_body(config))
+                .send()
+        })
+        .map_err(|err| {
+            // A key with characters no header allows never leaves this computer.
+            let code = if err.is_builder() {
+                ERR_KEY
+            } else {
+                ERR_NETWORK
+            };
+            log_failure(code, err)
+        })?;
+    let status = response.status().as_u16();
+    let text = response
+        .text()
+        .map_err(|err| log_failure(ERR_NETWORK, err))?;
+    if status != 200 {
+        return Err(log_failure(classify(status, &text), text));
+    }
+    serde_json::from_str::<Value>(&text)
+        .ok()
+        .and_then(|body| body.get("id")?.as_str().map(str::to_string))
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| log_failure(ERR_SERVICE, "created session has no id"))
+}
+
+/// What it takes to attach to one session, again after a reconnect notice.
+struct Link {
+    url: String,
+    config: GeminiConfig,
+    id: String,
+    create: fn(&GeminiConfig) -> Result<String>,
+}
+
+impl Link {
+    fn open(&self) -> Result<Socket> {
+        let mut request = self
+            .url
+            .as_str()
+            .into_client_request()
+            .map_err(|err| log_failure(ERR_SERVICE, err))?;
+        let key = HeaderValue::from_str(self.config.api_key.trim())
+            .map_err(|err| log_failure(ERR_KEY, err))?;
+        request.headers_mut().insert("x-goog-api-key", key);
+        request
+            .headers_mut()
+            .insert("api-revision", HeaderValue::from_static(API_REVISION));
+        let mut socket = connect_ws(request, https_proxy().as_deref()).map_err(|err| {
+            let code = match err.downcast_ref::<WsError>() {
+                Some(WsError::Http(response)) => classify(response.status().as_u16(), ""),
+                _ => ERR_NETWORK,
+            };
+            log_failure(code, err)
+        })?;
+        send_json(
+            &mut socket,
+            &json!({ "event_type": "interaction.connect", "id": self.id }),
+        )
+        .map_err(|err| log_failure(ERR_NETWORK, err))?;
+        Ok(socket)
+    }
+
+    /// The server forgot this session, so start another that knows the talk.
+    fn renew(&mut self, recap: &str) -> Result<()> {
+        let mut config = self.config.clone();
+        config.instructions.push_str(recap);
+        self.id = (self.create)(&config)?;
+        Ok(())
+    }
+}
+
+/// Turns mic frames into an unbroken stream of ~100 ms chunks.
+#[derive(Default)]
+struct Uplink {
+    pending: Vec<u8>,
+    last_ms: u64,
+}
+
+impl Uplink {
+    fn push(&mut self, pcm16: &[u8]) {
+        self.pending.extend_from_slice(pcm16);
+    }
+
+    fn due(&mut self, now_ms: u64) -> Option<Vec<u8>> {
+        if self.pending.len() >= INPUT_CHUNK_BYTES {
+            self.last_ms = now_ms;
+            return Some(self.pending.drain(..INPUT_CHUNK_BYTES).collect());
+        }
+        let gap = now_ms.saturating_sub(self.last_ms);
+        if gap < INPUT_GAP_MS {
+            return None;
+        }
+        self.last_ms = now_ms;
+        let mut chunk = std::mem::take(&mut self.pending);
+        let fill = gap.min(INPUT_MAX_FILL_MS) as usize * INPUT_BYTES_PER_MS;
+        chunk.resize(fill.max(chunk.len()), 0);
+        Some(chunk)
+    }
+
+    fn restart(&mut self, now_ms: u64) {
+        self.pending.clear();
+        self.last_ms = now_ms;
+    }
+}
+
+enum Leg {
+    /// The user stopped, or the session loop is gone.
+    Closed,
+    Reconnect,
+    Failed(&'static str),
+}
+
+fn run_loop(mut socket: Socket, mut link: Link, rx: Receiver<Outbound>, inbox: Inbox) {
+    let push = |item: Inbound| {
+        if let Ok(mut inbox) = inbox.lock() {
+            inbox.push_back(item);
+        }
+    };
+    let fail = |code: &str| {
+        push(Inbound::Event(LiveServerEvent::Error {
+            message: code.to_string(),
+            recoverable: false,
+        }));
+    };
+    let clock = Instant::now();
+    let mut uplink = Uplink::default();
+    let mut decoder = Decoder::default();
+    let mut retry = Retry::default();
+    let mut first = true;
+    loop {
+        let leg_started = Instant::now();
+        decoder.attached = false;
+        let leg = run_leg(&mut socket, &rx, &mut uplink, &mut decoder, &clock, &push);
+        // Turned away on the way back: the old session is gone, not the service.
+        let mut forgotten = false;
+        match leg {
+            Leg::Closed => return,
+            Leg::Failed(ERR_SERVICE | ERR_ENDED) if !first && !decoder.attached => {
+                forgotten = true;
+            }
+            Leg::Failed(code) => return fail(code),
+            Leg::Reconnect => {}
+        }
+        first = false;
+        push(Inbound::Event(LiveServerEvent::Reconnecting));
+        let _ = send_json(
+            &mut socket,
+            &json!({ "event_type": "interaction.disconnect" }),
+        );
+        let _ = socket.close(None);
+        let _ = socket.flush();
+        retry.dropped(leg_started.elapsed());
+        let mut keep = Vec::new();
+        let back = retry.reopen(
+            &rx,
+            &mut keep,
+            |code| code == ERR_KEY,
+            || {
+                if forgotten {
+                    link.renew(&decoder.recap())?;
+                    forgotten = false;
+                }
+                link.open()
+            },
+        );
+        socket = match back {
+            Back::Open(socket) => *socket,
+            Back::Closing(mut socket) => return finish(&mut socket),
+            Back::Closed => return,
+            Back::Failed(code) => return fail(&code),
+        };
+        for event in keep {
+            let _ = send_json(&mut socket, &event);
+        }
+        uplink.restart(clock.elapsed().as_millis() as u64);
+    }
+}
+
+fn run_leg(
+    socket: &mut Socket,
+    rx: &Receiver<Outbound>,
+    uplink: &mut Uplink,
+    decoder: &mut Decoder,
+    clock: &Instant,
+    push: &dyn Fn(Inbound),
+) -> Leg {
+    let mut heartbeat = Heartbeat::new();
+    loop {
+        loop {
+            match rx.try_recv() {
+                Ok(Outbound::Audio(pcm16)) => uplink.push(&pcm16),
+                Ok(Outbound::Event(event)) => {
+                    if send_json(socket, &event).is_err() {
+                        return Leg::Reconnect;
+                    }
+                }
+                Ok(Outbound::Close) | Err(TryRecvError::Disconnected) => {
+                    finish(socket);
+                    return Leg::Closed;
+                }
+                Err(TryRecvError::Empty) => break,
+            }
+        }
+        while let Some(chunk) = uplink.due(clock.elapsed().as_millis() as u64) {
+            let event = json!({
+                "event_type": "input.audio.append",
+                "data": STANDARD.encode(chunk),
+            });
+            if send_json(socket, &event).is_err() {
+                return Leg::Reconnect;
+            }
+        }
+
+        if !heartbeat.beat(socket) {
+            eprintln!("[live-gemini] connection went silent");
+            return Leg::Reconnect;
+        }
+
+        let message = socket.read();
+        if let Ok(message) = &message {
+            heartbeat.heard(message);
+        }
+        let text = match message {
+            Ok(Message::Text(text)) => text.as_str().to_string(),
+            Ok(Message::Binary(bytes)) => String::from_utf8_lossy(&bytes).into_owned(),
+            Ok(Message::Close(frame)) => {
+                let Some(frame) = frame else {
+                    return Leg::Reconnect;
+                };
+                return match frame.code {
+                    // A drained server closes cleanly after its reconnect notice.
+                    CloseCode::Normal | CloseCode::Away | CloseCode::Restart => Leg::Reconnect,
+                    code => {
+                        let code = u16::from(code);
+                        let kind = classify(0, &frame.reason);
+                        eprintln!("[live-gemini] closed {code}: {}", frame.reason);
+                        Leg::Failed(kind)
+                    }
+                };
+            }
+            Ok(_) => continue,
+            Err(WsError::Io(err))
+                if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
+            {
+                continue
+            }
+            Err(err) => {
+                eprintln!("[live-gemini] connection lost: {err}");
+                return Leg::Reconnect;
+            }
+        };
+        for decoded in decoder.decode(&text) {
+            match decoded {
+                Decoded::Item(item) => push(item),
+                Decoded::Reconnect => return Leg::Reconnect,
+                Decoded::Ended => return Leg::Failed(ERR_ENDED),
+                Decoded::Failed(code) => return Leg::Failed(code),
+            }
+        }
+    }
+}
+
+/// End the session on the server. An open session keeps costing money.
+fn finish(socket: &mut Socket) {
+    if send_json(socket, &json!({ "event_type": "interaction.complete" })).is_ok() {
+        let until = Instant::now() + CLOSE_GRACE;
+        let mut decoder = Decoder::default();
+        while Instant::now() < until {
+            match socket.read() {
+                Ok(Message::Text(text)) => {
+                    let ended = |item: &Decoded| matches!(item, Decoded::Ended);
+                    if decoder.decode(text.as_str()).iter().any(ended) {
+                        break;
+                    }
+                }
+                Ok(Message::Close(_)) => break,
+                Ok(_) => {}
+                Err(WsError::Io(err))
+                    if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+        }
+    }
+    let _ = socket.close(None);
+    let _ = socket.flush();
+}
+
+enum Decoded {
+    Item(Inbound),
+    Reconnect,
+    Ended,
+    Failed(&'static str),
+}
+
+/// Both speakers can talk at once, so transcripts are tracked per stream.
+#[derive(Default)]
+struct Decoder {
+    transcripts: HashMap<String, (bool, String)>,
+    /// Finished lines, oldest first, for [`Link::renew`].
+    said: VecDeque<(bool, String)>,
+    /// The server accepted this connection.
+    attached: bool,
+}
+
+impl Decoder {
+    fn recap(&self) -> String {
+        if self.said.is_empty() {
+            return String::new();
+        }
+        let mut recap = String::from(
+            "\n\nThe line dropped and is back now. Do not greet the user again. The talk so far:",
+        );
+        for (from_user, text) in &self.said {
+            let who = if *from_user { "User" } else { "You" };
+            recap.push_str(&format!("\n{who}: {text}"));
+        }
+        recap
+    }
+
+    fn decode(&mut self, raw: &str) -> Vec<Decoded> {
+        let Ok(frame) = serde_json::from_str::<Value>(raw) else {
+            return Vec::new();
+        };
+        match frame.get("events").and_then(Value::as_array) {
+            Some(events) => events.iter().filter_map(|e| self.decode_one(e)).collect(),
+            None => self.decode_one(&frame).into_iter().collect(),
+        }
+    }
+
+    fn decode_one(&mut self, event: &Value) -> Option<Decoded> {
+        let text = |key: &str| event.get(key).and_then(Value::as_str).unwrap_or("");
+        let item = match text("event_type") {
+            "interaction.connected" => {
+                self.attached = true;
+                Inbound::Event(LiveServerEvent::SessionReady {
+                    session_id: String::new(),
+                })
+            }
+            "output.audio.append" => Inbound::Audio(
+                STANDARD
+                    .decode(text("data"))
+                    .ok()
+                    .filter(|p| !p.is_empty())?,
+            ),
+            "output.transcript.start" => {
+                let from_user = text("source") == "user";
+                self.transcripts.insert(
+                    text("transcript_id").to_string(),
+                    (from_user, String::new()),
+                );
+                return None;
+            }
+            "output.transcript.delta" => {
+                if text("transcription_type") == "interim" || text("text").is_empty() {
+                    return None;
+                }
+                let (from_user, so_far) = self.transcripts.get_mut(text("transcript_id"))?;
+                so_far.push_str(text("text"));
+                // `is_final` replaces the shown line, so each delta sends all of it.
+                let text = so_far.trim().to_string();
+                Inbound::Event(if *from_user {
+                    LiveServerEvent::UserTranscript {
+                        text,
+                        is_final: true,
+                    }
+                } else {
+                    LiveServerEvent::AssistantTranscript {
+                        text,
+                        is_final: true,
+                    }
+                })
+            }
+            "output.transcript.stop" => {
+                let (from_user, line) = self.transcripts.remove(text("transcript_id"))?;
+                if !line.trim().is_empty() {
+                    self.said.push_back((from_user, line.trim().to_string()));
+                    if self.said.len() > RECAP_LINES {
+                        self.said.pop_front();
+                    }
+                }
+                return None;
+            }
+            "function_call" => Inbound::Event(LiveServerEvent::ToolCall {
+                call_id: text("call_id").to_string(),
+                name: text("name").to_string(),
+                arguments: event.get("arguments").cloned().unwrap_or_else(|| json!({})),
+            }),
+            "interaction.requires_reconnection" => return Some(Decoded::Reconnect),
+            "interaction.completed" | "interaction.cancelled" | "interaction.canceled" => {
+                return Some(Decoded::Ended)
+            }
+            "interaction.status_update" => {
+                return match text("status") {
+                    "failed" => Some(Decoded::Failed(ERR_SERVICE)),
+                    "completed" | "cancelled" => Some(Decoded::Ended),
+                    _ => None,
+                }
+            }
+            "error" => {
+                let detail = event.get("error").unwrap_or(event).to_string();
+                eprintln!("[live-gemini] server error: {detail}");
+                return Some(Decoded::Failed(classify(0, &detail)));
+            }
+            _ => return None,
+        };
+        Some(Decoded::Item(item))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn events(decoder: &mut Decoder, raw: Value) -> Vec<LiveServerEvent> {
+        decoder
+            .decode(&raw.to_string())
+            .into_iter()
+            .filter_map(|item| match item {
+                Decoded::Item(Inbound::Event(event)) => Some(event),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn create_body_uses_only_what_the_duplex_model_accepts() {
+        let body = build_create_body(&GeminiConfig::new("k", true));
+        assert_eq!(body["model"], "gemini-live-duplex-1");
+        assert_eq!(body["store"], false);
+        // "minimal" is rejected by this model.
+        assert_eq!(body["generation_config"]["thinking_level"], "low");
+        assert!(body.get("input").is_none());
+        assert!(!body.to_string().contains("vad_mode"));
+    }
+
+    #[test]
+    fn real_error_bodies_map_to_plain_reasons() {
+        let bad_key = r#"[{"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"reason":"API_KEY_INVALID"}]}}]"#;
+        assert_eq!(classify(400, bad_key), ERR_KEY);
+        assert_eq!(
+            classify(
+                400,
+                "User location is not supported for the API use without a billing account linked."
+            ),
+            ERR_REGION
+        );
+        assert_eq!(classify(429, ""), ERR_QUOTA);
+        assert_eq!(classify(503, "overloaded"), ERR_SERVICE);
+    }
+
+    #[test]
+    fn mic_stream_never_has_a_gap() {
+        let mut uplink = Uplink::default();
+        for _ in 0..5 {
+            uplink.push(&[1; 640]);
+        }
+        assert_eq!(uplink.due(100).unwrap(), vec![1; 3200]);
+        assert!(uplink.due(250).is_none());
+
+        // Muted: silence covers exactly the time that passed.
+        let mut sent = 0;
+        for now in (100..=2_100).step_by(20) {
+            if let Some(chunk) = uplink.due(now) {
+                assert!(chunk.iter().all(|byte| *byte == 0));
+                sent += chunk.len();
+            }
+        }
+        assert_eq!(sent, 2_000 * INPUT_BYTES_PER_MS);
+    }
+
+    #[test]
+    fn overlapping_transcripts_stay_apart() {
+        let mut decoder = Decoder::default();
+        for (id, source) in [("m", "model"), ("u", "user")] {
+            events(
+                &mut decoder,
+                json!({"event_type": "output.transcript.start", "transcript_id": id, "source": source}),
+            );
+        }
+        let delta = |id: &str, kind: &str, text: &str| json!({"event_type": "output.transcript.delta", "transcript_id": id, "transcription_type": kind, "text": text});
+        events(&mut decoder, delta("m", "final", "The first"));
+        let user = events(&mut decoder, delta("u", "final", "uh-huh"));
+        assert!(events(&mut decoder, delta("m", "interim", " guess")).is_empty());
+        let model = events(&mut decoder, delta("m", "final", " step"));
+        assert!(
+            matches!(&user[..], [LiveServerEvent::UserTranscript { text, .. }] if text == "uh-huh")
+        );
+        assert!(
+            matches!(&model[..], [LiveServerEvent::AssistantTranscript { text, .. }] if text == "The first step")
+        );
+    }
+
+    #[test]
+    fn batched_frames_and_control_events_decode() {
+        let mut decoder = Decoder::default();
+        let batch = json!({"events": [
+            {"event_type": "interaction.connected"},
+            {"event_type": "output.audio.append", "data": STANDARD.encode([1u8, 2])},
+            {"event_type": "step.start"},
+            {"event_type": "interaction.requires_reconnection"},
+        ]});
+        let decoded = decoder.decode(&batch.to_string());
+        assert!(matches!(
+            &decoded[..],
+            [
+                Decoded::Item(Inbound::Event(LiveServerEvent::SessionReady { .. })),
+                Decoded::Item(Inbound::Audio(pcm)),
+                Decoded::Reconnect,
+            ] if pcm == &[1, 2]
+        ));
+    }
+
+    #[test]
+    fn tool_result_carries_the_name_of_its_call() {
+        let mut adapter = GeminiDuplexAdapter::new(GeminiConfig::new("k", true));
+        let (tx, rx) = mpsc::channel();
+        adapter.outbound = Some(tx);
+        adapter
+            .inbox
+            .lock()
+            .unwrap()
+            .push_back(Inbound::Event(LiveServerEvent::ToolCall {
+                call_id: "c1".into(),
+                name: "screen_open".into(),
+                arguments: json!({}),
+            }));
+        adapter.poll();
+        adapter
+            .send(LiveClientEvent::ToolResult {
+                call_id: "c1".into(),
+                output: r#"{"ok":true}"#.into(),
+                is_error: false,
+            })
+            .unwrap();
+        let Ok(Outbound::Event(event)) = rx.try_recv() else {
+            panic!("no event sent");
+        };
+        assert_eq!(event["event_type"], "function_result");
+        assert_eq!(event["name"], "screen_open");
+        assert_eq!(event["result"]["ok"], true);
+    }
+
+    #[test]
+    fn session_survives_a_reconnect_notice_and_ends_on_the_server() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/live", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let accept = || {
+                let (tcp, _) = listener.accept().unwrap();
+                let mut ws = tungstenite::accept(tcp).unwrap();
+                let hello: Value =
+                    serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+                assert_eq!(hello["event_type"], "interaction.connect");
+                assert_eq!(hello["id"], "same-id");
+                ws.send(Message::Text(
+                    r#"{"event_type":"interaction.connected"}"#.into(),
+                ))
+                .unwrap();
+                ws
+            };
+            let mut first = accept();
+            first
+                .send(Message::Text(
+                    r#"{"event_type":"interaction.requires_reconnection"}"#.into(),
+                ))
+                .unwrap();
+            while first.read().is_ok() {}
+
+            let mut second = accept();
+            let mut audio_chunks = 0;
+            loop {
+                let message = second.read().unwrap();
+                let Ok(text) = message.to_text() else {
+                    continue;
+                };
+                let event: Value = serde_json::from_str(text).unwrap();
+                match event["event_type"].as_str().unwrap() {
+                    "input.audio.append" => audio_chunks += 1,
+                    "interaction.complete" => break,
+                    other => panic!("unexpected {other}"),
+                }
+            }
+            second
+                .send(Message::Text(
+                    r#"{"event_type":"interaction.completed"}"#.into(),
+                ))
+                .unwrap();
+            audio_chunks
+        });
+
+        let link = Link {
+            url,
+            config: GeminiConfig::new("k", true),
+            id: "same-id".into(),
+            create: |_| panic!("the session is still there"),
+        };
+        let socket = link.open().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let inbox = Inbox::default();
+        let seen = inbox.clone();
+        let client = thread::spawn(move || run_loop(socket, link, rx, inbox));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while seen.lock().unwrap().len() < 3 {
+            assert!(Instant::now() < deadline, "never reconnected");
+            thread::sleep(Duration::from_millis(10));
+        }
+        // No mic frames at all, like a muted mic: silence must still flow.
+        thread::sleep(Duration::from_millis(600));
+        drop(tx);
+        client.join().unwrap();
+        assert!(server.join().unwrap() >= 2);
+        assert!(matches!(
+            seen.lock().unwrap().make_contiguous(),
+            [
+                Inbound::Event(LiveServerEvent::SessionReady { .. }),
+                Inbound::Event(LiveServerEvent::Reconnecting),
+                Inbound::Event(LiveServerEvent::SessionReady { .. }),
+            ]
+        ));
+    }
+
+    #[test]
+    fn a_forgotten_session_starts_again_with_the_talk_so_far() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/live", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let accept = |id: &str, replies: &[Value]| {
+                let (tcp, _) = listener.accept().unwrap();
+                let mut ws = tungstenite::accept(tcp).unwrap();
+                let hello: Value =
+                    serde_json::from_str(ws.read().unwrap().to_text().unwrap()).unwrap();
+                assert_eq!(hello["id"], id);
+                for reply in replies {
+                    ws.send(Message::Text(reply.to_string().into())).unwrap();
+                }
+                ws
+            };
+            let mut cut = accept(
+                "old",
+                &[
+                    json!({"event_type": "interaction.connected"}),
+                    json!({"event_type": "output.transcript.start", "transcript_id": "u", "source": "user"}),
+                    json!({"event_type": "output.transcript.delta", "transcript_id": "u", "text": "book a table"}),
+                    json!({"event_type": "output.transcript.stop", "transcript_id": "u"}),
+                    json!({"event_type": "interaction.requires_reconnection"}),
+                ],
+            );
+            while cut.read().is_ok() {}
+            let mut gone = accept(
+                "old",
+                &[json!({"event_type": "error", "error": {"message": "interaction not found"}})],
+            );
+            while gone.read().is_ok() {}
+            let mut fresh = accept("new", &[json!({"event_type": "interaction.connected"})]);
+            while fresh.read().is_ok() {}
+        });
+
+        let link = Link {
+            url,
+            config: GeminiConfig::new("k", true),
+            id: "old".into(),
+            create: |config| {
+                assert!(config.instructions.contains("User: book a table"));
+                Ok("new".into())
+            },
+        };
+        let socket = link.open().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let inbox = Inbox::default();
+        let seen = inbox.clone();
+        let client = thread::spawn(move || run_loop(socket, link, rx, inbox));
+        let ready = || {
+            let is_ready = |item: &&Inbound| {
+                matches!(item, Inbound::Event(LiveServerEvent::SessionReady { .. }))
+            };
+            seen.lock().unwrap().iter().filter(is_ready).count()
+        };
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while ready() < 2 {
+            assert!(Instant::now() < deadline, "never came back");
+            thread::sleep(Duration::from_millis(10));
+        }
+        drop(tx);
+        client.join().unwrap();
+        server.join().unwrap();
+        let failed = |item: &Inbound| matches!(item, Inbound::Event(LiveServerEvent::Error { .. }));
+        assert!(!seen.lock().unwrap().iter().any(failed));
+    }
+
+    /// Proves TLS and the upgrade request reach Google. Run by hand.
+    #[test]
+    #[ignore = "needs network"]
+    fn live_socket_reaches_google() {
+        let link = Link {
+            url: LIVE_URL.to_string(),
+            config: GeminiConfig::new("invalid-test", true),
+            id: "none".into(),
+            create: |_| Err(anyhow!(ERR_KEY)),
+        };
+        let code = match link.open() {
+            Err(err) => err.to_string(),
+            Ok(socket) => {
+                let (_tx, rx) = mpsc::channel();
+                let inbox = Inbox::default();
+                run_loop(socket, link, rx, inbox.clone());
+                let mut inbox = inbox.lock().unwrap();
+                match inbox.pop_back() {
+                    Some(Inbound::Event(LiveServerEvent::Error { message, .. })) => message,
+                    _ => panic!("no error reported"),
+                }
+            }
+        };
+        assert_ne!(code, ERR_NETWORK);
+        eprintln!("google answered: {code}");
+    }
+
+    /// Talks to Google with a key that cannot work. Run by hand:
+    /// `cargo test -p agent-doctor-live -- --ignored`
+    #[test]
+    #[ignore = "needs network"]
+    fn bad_key_is_reported_as_a_key_problem() {
+        let mut adapter = GeminiDuplexAdapter::new(GeminiConfig::new("invalid-test", true));
+        assert_eq!(adapter.connect().unwrap_err().to_string(), ERR_KEY);
+    }
+}

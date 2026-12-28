@@ -1,4 +1,6 @@
-import { focusMainTab, voiceSpeak } from "./ipc";
+import { focusMainTab, liveTaskReport, voiceSpeak } from "./ipc";
+import { enqueueFollowUp, followUpsFor } from "./chat/follow-queue";
+import { createLiveTasks } from "./chat/live-tasks";
 import { getLocale } from "./i18n";
 import {
   activeVoiceRoute,
@@ -894,6 +896,7 @@ export function wireChatControllers(): void {
       if (
         !chatState.hosted?.isActive() &&
         wasVoiceTurn &&
+        !chatState.liveTasks?.speaksFor(sessionId) &&
         readVoicePttAutoSpeak() &&
         status === "succeeded"
       ) {
@@ -907,6 +910,7 @@ export function wireChatControllers(): void {
       }
     },
     onPermissionNeeded: (payload) => chatState.hosted?.notePermission(payload),
+    onChatEvent: (chatId, event) => chatState.liveTasks?.onChatEvent(chatId, event),
   });
 
   chatState.send = createSendController({
@@ -989,6 +993,12 @@ export function wireChatControllers(): void {
     reportVerifyMcpIfNeeded: () => reportVerifyMcpIfNeeded(),
     expireLivePermissionCards: () => expireLivePermissionCards(),
     settleRunRouting: (chatSessionId) => settleRunRouting(chatSessionId),
+    sealLiveReply: () => {
+      flushPendingTextSync();
+      chatState.thinking.seal();
+      sealAssistantBubble();
+      chatState.activity.sealProcessStream();
+    },
     renderSessionList: () => renderSessionList(),
     readImageTextEnabled: () => readImageTextEnabled(),
     refreshComposer: () => syncComposerUi(),
@@ -1005,6 +1015,21 @@ export function wireChatControllers(): void {
       if (!wired) return "";
       return providerHostTag(wired);
     },
+  });
+
+  chatState.liveTasks = createLiveTasks({
+    activeId: () => chatState.store?.activeId ?? "",
+    sessionById: (id) => sessionById(id),
+    isRunning: (id) => isChatRunning(id),
+    send: (draft) => chatState.send.sendAsk({ draft, fromVoice: true }),
+    queue: (draft) => {
+      enqueueFollowUp(draft.sessionId, draft);
+      syncComposerUi();
+    },
+    queuedCount: (id) => followUpsFor(id).length,
+    steer: (id, text) => chatState.send.steerAsk(id, text, { fromVoice: true }),
+    stop: (id) => chatState.send.stopChat(id),
+    report: (state, text, speech) => void liveTaskReport(state, text, speech).catch(() => {}),
   });
 
   chatState.hosted = createHostedController({

@@ -84,6 +84,77 @@ pub fn voice_ptt_state() -> serde_json::Value {
 }
 
 #[tauri::command]
+pub fn live_duplex_get_prefs() -> agent_doctor_live::LivePrefs {
+    crate::live_duplex::get_prefs()
+}
+
+#[tauri::command]
+pub fn live_duplex_set_prefs(
+    app: tauri::AppHandle,
+    prefs: agent_doctor_live::LivePrefs,
+) -> Result<agent_doctor_live::LivePrefs, String> {
+    crate::live_duplex::set_prefs(&app, prefs)
+}
+
+#[tauri::command]
+pub fn live_duplex_state() -> agent_doctor_live::LiveSnapshot {
+    crate::live_duplex::current_state()
+}
+
+// Connecting can take seconds. Off the main thread, so the window keeps painting.
+#[tauri::command(async)]
+pub fn live_duplex_start(
+    app: tauri::AppHandle,
+    region: Option<String>,
+) -> Result<agent_doctor_live::LiveSnapshot, String> {
+    crate::live_duplex::start(&app, region)
+}
+
+#[tauri::command]
+pub fn live_duplex_stop(app: tauri::AppHandle) -> agent_doctor_live::LiveSnapshot {
+    crate::live_duplex::stop(&app)
+}
+
+/// The Ask window's answer to one request from the call.
+#[tauri::command]
+pub fn live_task_reply(id: String, output: serde_json::Value, is_error: bool) -> bool {
+    crate::live_tasks::deliver(&id, output.to_string(), is_error)
+}
+
+#[tauri::command]
+pub fn live_task_report(
+    state: agent_doctor_live::LiveTaskState,
+    text: String,
+    speech: Option<String>,
+) {
+    crate::live_duplex::report_task(state, text, speech.unwrap_or_default());
+}
+
+#[tauri::command]
+pub fn live_duplex_set_muted(muted: bool) -> agent_doctor_live::LiveSnapshot {
+    crate::live_duplex::set_muted(muted)
+}
+
+#[tauri::command]
+pub fn live_duplex_test_aec() -> Result<agent_doctor_live::LiveSnapshot, String> {
+    crate::live_duplex::test_aec()
+}
+
+#[tauri::command]
+pub fn live_duplex_key_status() -> agent_doctor_live::LiveKeyStatus {
+    crate::live_duplex::key_status()
+}
+
+#[tauri::command]
+pub fn live_duplex_save_key(
+    app: tauri::AppHandle,
+    vendor: String,
+    api_key: String,
+) -> Result<agent_doctor_live::LiveKeyStatus, String> {
+    crate::live_duplex::save_key(&app, &vendor, &api_key)
+}
+
+#[tauri::command]
 pub fn computer_get_companion() -> ComputerCompanion {
     load_computer_companion()
 }

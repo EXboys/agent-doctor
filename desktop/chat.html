@@ -510,16 +510,6 @@
                     <button type="button" class="chat-mode-btn" role="tab" data-settings-enter="newline" aria-selected="false" data-i18n="chat.settingsEnterNewline">换行</button>
                   </div>
                 </div>
-                <div class="chat-settings-row" data-settings-item="voice">
-                  <div class="chat-settings-copy">
-                    <strong data-i18n="chat.settingsVoice">语音</strong>
-                    <span id="chat-settings-voice-hint">在这台电脑上听和读。</span>
-                  </div>
-                  <div class="chat-mode chat-settings-tabs" role="tablist" aria-label="语音">
-                    <button type="button" class="chat-mode-btn is-on" role="tab" data-settings-voice="local" aria-selected="true">这台电脑</button>
-                    <button type="button" class="chat-mode-btn" role="tab" data-settings-voice="cloud" aria-selected="false">云端（更准）</button>
-                  </div>
-                </div>
                 <div class="chat-settings-row" data-settings-item="read_image">
                   <div class="chat-settings-copy">
                     <strong data-i18n="chat.readImageText">图中文字</strong>
@@ -573,6 +563,95 @@
                     checked
                     aria-label="同步知识库到账号"
                   />
+                </div>
+              </div>
+              <div class="chat-settings-card chat-settings-computer-card">
+                <div class="chat-settings-row" data-settings-item="voice">
+                  <div class="chat-settings-copy">
+                    <strong data-i18n="chat.settingsVoice">语音</strong>
+                    <span id="chat-settings-voice-hint">在这台电脑上听和读。</span>
+                  </div>
+                  <div class="chat-mode chat-settings-tabs" role="tablist" aria-label="语音">
+                    <button type="button" class="chat-mode-btn is-on" role="tab" data-settings-voice="local" aria-selected="true">这台电脑</button>
+                    <button type="button" class="chat-mode-btn" role="tab" data-settings-voice="cloud" aria-selected="false">云端（更准）</button>
+                  </div>
+                </div>
+                <div class="chat-settings-row" data-settings-item="computer_voice_tts">
+                  <div class="chat-settings-copy">
+                    <strong data-i18n="chat.computerVoiceTtsTitle">语音提问后自动朗读简短回复</strong>
+                    <span data-i18n="chat.computerVoiceTtsHint">用快捷键或灵动岛说完任务并完成后，用语音简短念出结果。再次按住说话会立刻打断。</span>
+                  </div>
+                  <input
+                    id="chat-settings-voice-tts"
+                    class="chat-settings-switch"
+                    type="checkbox"
+                    role="switch"
+                    aria-label="语音提问后自动朗读简短回复"
+                  />
+                </div>
+                <div class="chat-settings-row chat-settings-row-col" data-settings-item="computer_live_duplex">
+                  <div class="chat-settings-row-head">
+                    <div class="chat-settings-copy">
+                      <strong data-i18n="chat.liveDuplexTitle">实时对话（预览）</strong>
+                      <span data-i18n="chat.liveDuplexHint">像打电话一样和助手说话，可以随时插话。让它做事时可以接着聊，说“不对，改成……”就会改。</span>
+                    </div>
+                    <input
+                      id="chat-settings-live-enabled"
+                      class="chat-settings-switch"
+                      type="checkbox"
+                      role="switch"
+                      data-i18n-aria="chat.liveDuplexTitle"
+                      aria-label="实时对话（预览）"
+                    />
+                  </div>
+                  <div id="chat-settings-live-controls" class="chat-settings-live" hidden>
+                    <div class="chat-settings-live-line">
+                      <span class="chat-settings-live-label" data-i18n="chat.liveDuplexRegion">线路</span>
+                      <div class="chat-mode chat-settings-tabs" role="tablist" data-i18n-aria="chat.liveDuplexRegion" aria-label="线路">
+                        <button type="button" class="chat-mode-btn is-on" role="tab" data-live-region="domestic" aria-selected="true" data-i18n="chat.liveDuplexRegionDomestic">国内</button>
+                        <button type="button" class="chat-mode-btn" role="tab" data-live-region="overseas" aria-selected="false" data-i18n="chat.liveDuplexRegionOverseas">国外</button>
+                      </div>
+                    </div>
+                    <div id="chat-settings-live-key-row" class="chat-settings-live-line chat-settings-live-key">
+                      <div class="chat-settings-copy">
+                        <span id="chat-settings-live-key-label" class="chat-settings-live-label" data-i18n="chat.liveDuplexDoubaoKey">豆包语音钥匙</span>
+                        <span id="chat-settings-live-key-hint" data-i18n="chat.liveDuplexDoubaoKeyHint">登录火山引擎，开通“实时音视频通话”，再到“API Key 管理”里复制。和聊天用的不是同一把。</span>
+                      </div>
+                      <div id="chat-settings-live-key-saved" class="chat-settings-inline" hidden>
+                        <span class="chat-settings-live-saved" data-i18n="chat.liveDuplexKeySaved">已保存</span>
+                        <button type="button" id="chat-settings-live-key-clear" class="chat-settings-mini-btn" data-i18n="chat.liveDuplexKeyClear">清除</button>
+                      </div>
+                      <button type="button" id="chat-settings-live-key-get" class="chat-settings-mini-btn" data-i18n="live.getKey">去申请钥匙</button>
+                      <div id="chat-settings-live-key-edit" class="chat-settings-inline chat-settings-live-edit">
+                        <input id="chat-settings-live-key" class="chat-settings-input" type="password" autocomplete="off" placeholder="粘贴豆包语音钥匙" />
+                        <button type="button" id="chat-settings-live-key-save" class="chat-settings-mini-btn" data-i18n="chat.liveDuplexKeySave">保存</button>
+                      </div>
+                    </div>
+                    <div class="chat-settings-live-line">
+                      <span id="chat-settings-live-feedback" class="chat-settings-live-status" role="status"></span>
+                      <button type="button" id="chat-settings-live-test-aec" class="chat-settings-mini-btn" data-i18n="chat.liveDuplexTestAec" hidden>放一段提示音</button>
+                      <button type="button" id="chat-settings-live-toggle" class="chat-settings-mini-btn chat-settings-live-start" data-i18n="chat.liveDuplexTryMic">试试麦克风</button>
+                    </div>
+                    <p id="chat-settings-live-note" class="chat-settings-live-line chat-settings-live-note" data-i18n="live.noteDoubao">每分钟约 0.2 元，挂断就不再计费。通话时声音会传给豆包，不传屏幕画面，电脑上不存录音。</p>
+                  </div>
+                </div>
+                <div class="chat-settings-row chat-settings-row-col" data-settings-item="computer_whisper">
+                  <details class="chat-settings-details">
+                    <summary data-i18n="chat.computerWhisperSummary">本机语音服务（进阶，可选）</summary>
+                    <div class="chat-settings-stack chat-settings-details-body">
+                      <span class="chat-settings-muted" data-i18n="chat.computerWhisperHint">开启后，本地语音优先发给这台电脑上 127.0.0.1 的 whisper-server，不经过外部网络。默认关闭。</span>
+                      <label class="chat-settings-check">
+                        <input id="chat-settings-whisper-enabled" type="checkbox" />
+                        <span data-i18n="chat.computerWhisperEnable">使用本机语音服务识别语音（仅 macOS 生效）</span>
+                      </label>
+                      <div class="chat-settings-inline">
+                        <input id="chat-settings-whisper-url" class="chat-settings-input" type="text" placeholder="http://127.0.0.1:8178/v1" />
+                        <button type="button" id="chat-settings-whisper-save" class="chat-settings-mini-btn" data-i18n="chat.computerWhisperSave">保存</button>
+                        <button type="button" id="chat-settings-whisper-probe" class="chat-settings-mini-btn" data-i18n="chat.computerWhisperProbe">测试连接</button>
+                      </div>
+                      <div id="chat-settings-whisper-feedback" class="chat-settings-feedback" hidden></div>
+                    </div>
+                  </details>
                 </div>
               </div>
             </section>
@@ -716,39 +795,6 @@
                   </div>
                   <div id="chat-settings-note-feedback" class="chat-settings-feedback" hidden></div>
                   <div id="chat-settings-notes-list" class="chat-settings-stack"></div>
-                </div>
-              </div>
-              <div class="chat-settings-card chat-settings-computer-card">
-                <div class="chat-settings-row" data-settings-item="computer_voice_tts">
-                  <div class="chat-settings-copy">
-                    <strong data-i18n="chat.computerVoiceTtsTitle">语音提问后自动朗读简短回复</strong>
-                    <span data-i18n="chat.computerVoiceTtsHint">用快捷键或灵动岛说完任务并完成后，用语音简短念出结果。再次按住说话会立刻打断。</span>
-                  </div>
-                  <input
-                    id="chat-settings-voice-tts"
-                    class="chat-settings-switch"
-                    type="checkbox"
-                    role="switch"
-                    aria-label="语音提问后自动朗读简短回复"
-                  />
-                </div>
-                <div class="chat-settings-row chat-settings-row-col" data-settings-item="computer_whisper">
-                  <details class="chat-settings-details">
-                    <summary data-i18n="chat.computerWhisperSummary">本机语音服务（进阶，可选）</summary>
-                    <div class="chat-settings-stack chat-settings-details-body">
-                      <span class="chat-settings-muted" data-i18n="chat.computerWhisperHint">开启后，本地语音优先发给这台电脑上 127.0.0.1 的 whisper-server，不经过外部网络。默认关闭。</span>
-                      <label class="chat-settings-check">
-                        <input id="chat-settings-whisper-enabled" type="checkbox" />
-                        <span data-i18n="chat.computerWhisperEnable">使用本机语音服务识别语音（仅 macOS 生效）</span>
-                      </label>
-                      <div class="chat-settings-inline">
-                        <input id="chat-settings-whisper-url" class="chat-settings-input" type="text" placeholder="http://127.0.0.1:8178/v1" />
-                        <button type="button" id="chat-settings-whisper-save" class="chat-settings-mini-btn" data-i18n="chat.computerWhisperSave">保存</button>
-                        <button type="button" id="chat-settings-whisper-probe" class="chat-settings-mini-btn" data-i18n="chat.computerWhisperProbe">测试连接</button>
-                      </div>
-                      <div id="chat-settings-whisper-feedback" class="chat-settings-feedback" hidden></div>
-                    </div>
-                  </details>
                 </div>
               </div>
               <div class="chat-settings-card chat-settings-computer-card">

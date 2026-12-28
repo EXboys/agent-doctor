@@ -1445,6 +1445,102 @@ export function voicePttState(): Promise<VoicePttState> {
   return invoke("voice_ptt_state");
 }
 
+export type LiveRegion = "domestic" | "overseas";
+
+export type LivePhase =
+  | "off"
+  | "connecting"
+  | "reconnecting"
+  | "listening"
+  | "speaking"
+  | "working"
+  | "interrupted"
+  | "error";
+
+export type LivePrefs = {
+  enabled: boolean;
+  region: LiveRegion;
+  aecEnabled: boolean;
+  idleTimeoutSecs: number;
+};
+
+export type LiveSnapshot = {
+  active: boolean;
+  phase: LivePhase;
+  region: LiveRegion;
+  adapter: string;
+  aecActive: boolean;
+  muted: boolean;
+  micRms: number;
+  elapsedSecs: number;
+  /** Connected time the vendor charges for. */
+  billedSecs: number;
+  /** Nobody spoke, so the call hung up by itself. */
+  endedIdle: boolean;
+  bargeCount: number;
+  userTranscript: string;
+  assistantTranscript: string;
+  error: string;
+  /** The job handed over by voice. It goes on while the talk does. */
+  task: { state: LiveTaskState; text: string };
+};
+
+export type LiveTaskState = "idle" | "running" | "needs_you" | "done" | "failed";
+
+export function liveTaskReply(id: string, output: Record<string, unknown>, isError: boolean): Promise<boolean> {
+  return invoke("live_task_reply", { id, output, isError });
+}
+
+export function liveTaskReport(state: LiveTaskState, text: string, speech: string): Promise<void> {
+  return invoke("live_task_report", { state, text, speech });
+}
+
+export type LiveKeyStatus = {
+  doubao: boolean;
+  qwen: boolean;
+  gemini: boolean;
+  openai: boolean;
+};
+
+export function liveDuplexKeyStatus(): Promise<LiveKeyStatus> {
+  return invoke("live_duplex_key_status");
+}
+
+export function liveDuplexSaveKey(
+  vendor: "doubao" | "qwen" | "gemini" | "openai",
+  apiKey: string,
+): Promise<LiveKeyStatus> {
+  return invoke("live_duplex_save_key", { vendor, apiKey });
+}
+
+export function liveDuplexGetPrefs(): Promise<LivePrefs> {
+  return invoke("live_duplex_get_prefs");
+}
+
+export function liveDuplexSetPrefs(prefs: LivePrefs): Promise<LivePrefs> {
+  return invoke("live_duplex_set_prefs", { prefs });
+}
+
+export function liveDuplexState(): Promise<LiveSnapshot> {
+  return invoke("live_duplex_state");
+}
+
+export function liveDuplexStart(region?: LiveRegion): Promise<LiveSnapshot> {
+  return invoke("live_duplex_start", { region: region ?? null });
+}
+
+export function liveDuplexStop(): Promise<LiveSnapshot> {
+  return invoke("live_duplex_stop");
+}
+
+export function liveDuplexSetMuted(muted: boolean): Promise<LiveSnapshot> {
+  return invoke("live_duplex_set_muted", { muted });
+}
+
+export function liveDuplexTestAec(): Promise<LiveSnapshot> {
+  return invoke("live_duplex_test_aec");
+}
+
 export function computerGetPrivacy(): Promise<ComputerPrivacy> {
   return invoke("computer_get_privacy");
 }
@@ -1747,6 +1843,11 @@ export type PromptSessionFinished = {
 
 export function cancelPromptSession(clientRunId?: string | null): Promise<boolean> {
   return invoke("cancel_prompt_session_command", { clientRunId: clientRunId ?? null });
+}
+
+/** Hand more words to a running turn without stopping it. `false`: this turn cannot take them. */
+export function steerPromptSession(clientRunId: string, text: string): Promise<boolean> {
+  return invoke("steer_prompt_session_command", { clientRunId, text });
 }
 
 export function resolvePermissionSession(args: {
