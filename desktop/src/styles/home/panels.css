@@ -487,6 +487,17 @@ body.is-diagnose-open .diagnose-detail {
   color: var(--text);
 }
 
+.remote-setting-subrow {
+  margin-left: 14px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border-style: dashed;
+}
+
+.remote-setting-subrow[hidden] {
+  display: none;
+}
+
 .remote-peers-block {
   display: flex;
   flex-direction: column;

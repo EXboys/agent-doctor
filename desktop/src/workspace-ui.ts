@@ -45,6 +45,7 @@ import {
   teamupsChannelPref,
   teamupsChannelSetEnabled,
   teamupsChannelSetNodeEnabled,
+  teamupsChannelSetNodeRelax,
   listLinkedHostStatus,
   linkedWorkspaceDoctor,
   linkedWorkspaceFix,
@@ -73,6 +74,11 @@ const nodeShareInputEl = document.querySelector<HTMLInputElement>("#node-share-i
 const nodeShareLabelEl = document.querySelector<HTMLElement>("#node-share-label");
 const nodeShareHintEl = document.querySelector<HTMLElement>("#node-share-hint");
 let nodeShareEpoch = 0;
+const nodeRelaxRowEl = document.querySelector<HTMLElement>("#node-relax-row");
+const nodeRelaxEl = document.querySelector<HTMLLabelElement>("#node-relax");
+const nodeRelaxInputEl = document.querySelector<HTMLInputElement>("#node-relax-input");
+const nodeRelaxLabelEl = document.querySelector<HTMLElement>("#node-relax-label");
+let nodeRelaxEpoch = 0;
 const nearbyShareEl = document.querySelector<HTMLLabelElement>("#nearby-share")!;
 const nearbyShareInputEl = document.querySelector<HTMLInputElement>("#nearby-share-input")!;
 const nearbyShareLabelEl = document.querySelector<HTMLElement>("#nearby-share-label")!;
@@ -431,12 +437,23 @@ let selfChannelClientId = "";
 let accountSignedIn: boolean | null = null;
 let lastCloudNodesRefreshAt = 0;
 
+function paintNodeRelax(enabled: boolean): void {
+  if (!nodeRelaxEl || !nodeRelaxInputEl || !nodeRelaxLabelEl) return;
+  nodeRelaxInputEl.checked = enabled;
+  nodeRelaxInputEl.setAttribute("aria-checked", enabled ? "true" : "false");
+  nodeRelaxEl.classList.toggle("is-on", enabled);
+  nodeRelaxLabelEl.textContent = t(enabled ? "chat.settingsNodeRelaxOn" : "chat.settingsNodeRelaxOff");
+}
+
 function paintNodeShare(enabled: boolean): void {
   if (!nodeShareEl || !nodeShareInputEl || !nodeShareLabelEl) return;
   nodeShareInputEl.checked = enabled;
   nodeShareInputEl.setAttribute("aria-checked", enabled ? "true" : "false");
   nodeShareEl.classList.toggle("is-on", enabled);
   nodeShareLabelEl.textContent = t(enabled ? "remote.nodeOn" : "remote.nodeOff");
+  if (nodeRelaxRowEl) {
+    nodeRelaxRowEl.hidden = !enabled;
+  }
   if (nodeShareHintEl) {
     paintQuietHint(nodeShareHintEl, accountSignedIn === false ? t("remote.shareHintOffSignedOut") : "");
   }
@@ -444,11 +461,15 @@ function paintNodeShare(enabled: boolean): void {
 
 async function refreshNodeShare(): Promise<void> {
   const epoch = nodeShareEpoch;
+  const relaxEpoch = nodeRelaxEpoch;
   try {
     const pref = await teamupsChannelPref();
     if (epoch !== nodeShareEpoch) return;
     selfChannelClientId = (pref.client_id || "").trim();
     paintNodeShare(Boolean(pref.enabled && pref.node_enabled));
+    if (relaxEpoch === nodeRelaxEpoch) {
+      paintNodeRelax(Boolean(pref.node_relax));
+    }
     renderUnifiedPeers();
   } catch {
     // Ignore when channel IPC is unavailable.
@@ -1242,6 +1263,20 @@ export function initWorkspaceUi(d: WorkspaceUiDeps): WorkspaceUiApi {
         if (epoch !== nodeShareEpoch) return;
         paintNodeShare(!next);
         if (nodeShareHintEl) paintQuietHint(nodeShareHintEl, t("remote.nodeFailed"));
+      });
+  });
+
+  nodeRelaxInputEl?.addEventListener("change", () => {
+    const next = nodeRelaxInputEl.checked;
+    const epoch = ++nodeRelaxEpoch;
+    paintNodeRelax(next);
+    void teamupsChannelSetNodeRelax(next)
+      .then(() => {
+        if (epoch === nodeRelaxEpoch) paintNodeRelax(next);
+      })
+      .catch(() => {
+        if (epoch !== nodeRelaxEpoch) return;
+        paintNodeRelax(!next);
       });
   });
 
