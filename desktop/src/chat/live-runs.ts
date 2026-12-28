@@ -1,7 +1,7 @@
 import type { PendingPermission } from "./types";
 
-/** How many chats may be working at the same time. */
-export const MAX_PARALLEL_RUNS = 4;
+/** How many chats may be working at the same time (matches node pool cap 5). */
+export const MAX_PARALLEL_RUNS = 5;
 
 export type LiveRun = {
   chatSessionId: string;
