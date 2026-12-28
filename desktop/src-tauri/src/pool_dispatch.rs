@@ -2,7 +2,7 @@
 //! and stream progress + final reply back to the Ask window in real time.
 
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use agent_doctor_core::teamups_pool_channel_auth;
@@ -20,8 +20,10 @@ const CONNECT_WAIT: Duration = Duration::from_secs(10);
 const READY_WAIT: Duration = Duration::from_secs(15);
 const PING_EVERY: Duration = Duration::from_secs(25);
 
-static ACTIVE_RUNS: LazyLock<Mutex<HashMap<String, oneshot::Sender<()>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+fn active_runs() -> &'static Mutex<HashMap<String, oneshot::Sender<()>>> {
+    static RUNS: OnceLock<Mutex<HashMap<String, oneshot::Sender<()>>>> = OnceLock::new();
+    RUNS.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 struct RunGuard {
     key: String,
@@ -29,7 +31,7 @@ struct RunGuard {
 
 impl Drop for RunGuard {
     fn drop(&mut self) {
-        if let Ok(mut guard) = ACTIVE_RUNS.lock() {
+        if let Ok(mut guard) = active_runs().lock() {
             guard.remove(&self.key);
         }
     }
@@ -41,7 +43,10 @@ pub fn cancel_pool_run(client_run_id: &str) -> bool {
     if key.is_empty() {
         return false;
     }
-    let tx = ACTIVE_RUNS.lock().ok().and_then(|mut map| map.remove(key));
+    let tx = active_runs()
+        .lock()
+        .ok()
+        .and_then(|mut map| map.remove(key));
     if let Some(tx) = tx {
         let _ = tx.send(());
         true
@@ -101,7 +106,7 @@ pub async fn dispatch_advanced_job(
 
     let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
     {
-        let mut guard = ACTIVE_RUNS.lock().expect("pool runs");
+        let mut guard = active_runs().lock().expect("pool runs");
         if let Some(prev) = guard.insert(run_key.clone(), cancel_tx) {
             let _ = prev.send(());
         }
