@@ -629,12 +629,12 @@
                 <div class="chat-settings-row" data-settings-item="computer_mode">
                   <div class="chat-settings-copy">
                     <strong data-i18n="chat.computerModeTitle">操作方式</strong>
-                    <span id="chat-settings-computer-mode-hint">像你一样点按和打字；动一下鼠标或连按两次 Esc 就能立刻停下。</span>
+                    <span id="chat-settings-computer-mode-hint">在目标软件内部操作，不抢你的鼠标和当前窗口。</span>
                     <div id="chat-settings-mode-feedback" class="chat-settings-feedback" hidden></div>
                   </div>
                   <div class="chat-mode chat-settings-tabs" role="tablist" aria-label="操作方式">
-                    <button type="button" class="chat-mode-btn is-on" role="tab" data-computer-mode="drive" aria-selected="true" data-i18n="chat.computerModeDrive">正常</button>
-                    <button type="button" class="chat-mode-btn" role="tab" data-computer-mode="background" aria-selected="false" data-i18n="chat.computerModeBackground">后台</button>
+                    <button type="button" class="chat-mode-btn" role="tab" data-computer-mode="drive" aria-selected="false" data-i18n="chat.computerModeDrive">正常</button>
+                    <button type="button" class="chat-mode-btn is-on" role="tab" data-computer-mode="background" aria-selected="true" data-i18n="chat.computerModeBackground">后台</button>
                     <button type="button" class="chat-mode-btn" role="tab" data-computer-mode="guide" aria-selected="false" data-i18n="chat.computerModeGuide">只指不点</button>
                     <button type="button" class="chat-mode-btn" role="tab" data-computer-mode="dry-run" aria-selected="false" data-i18n="chat.computerModeDryRun">试运行</button>
                   </div>
@@ -656,8 +656,8 @@
                 </div>
                 <div class="chat-settings-row" data-settings-item="computer_takeover">
                   <div class="chat-settings-copy">
-                    <strong data-i18n="chat.computerTakeoverTitle">动一下鼠标就停下</strong>
-                    <span data-i18n="chat.computerTakeoverHint">打开后，助手正在操作时，你一动鼠标或按键就会停下，改由你来操作。连按两次 Esc 始终可以停下。</span>
+                    <strong id="chat-settings-computer-takeover-title" data-i18n="chat.computerTakeoverTitle" hidden>动一下鼠标就停下</strong>
+                    <span id="chat-settings-computer-takeover-hint" data-i18n="chat.computerTakeoverIdleHint">这时动鼠标不会停下，连按两次 Esc 仍可停下。</span>
                   </div>
                   <input
                     id="chat-settings-computer-takeover"
@@ -665,6 +665,8 @@
                     type="checkbox"
                     role="switch"
                     checked
+                    hidden
+                    disabled
                     aria-label="动一下鼠标就停下"
                   />
                 </div>

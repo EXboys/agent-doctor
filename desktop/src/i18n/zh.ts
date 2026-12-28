@@ -930,6 +930,7 @@ export const zh = {
     "chat.computerCompanionSaveFailed": "没能保存屏幕跟随提示，已恢复原状态。",
     "chat.computerTakeoverTitle": "动一下鼠标就停下",
     "chat.computerTakeoverHint": "打开后，助手正在操作时，你一动鼠标或按键就会停下，改由你来操作。连按两次 Esc 始终可以停下。",
+    "chat.computerTakeoverIdleHint": "这时动鼠标不会停下，连按两次 Esc 仍可停下。",
     "chat.computerTakeoverSwitch": "动一下鼠标就停下",
     "chat.computerModeHintBackground": "在目标软件内部操作，不抢你的鼠标和当前窗口。",
     "chat.computerModeHintGuide": "只在屏幕上画圈提示你点哪里，绝不替你点击或打字。",

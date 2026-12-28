@@ -40,6 +40,7 @@ pub use agent_doctor_core::usage::TokenUsage;
 
 pub use backend::AskBackend;
 pub use control::{send_error_class, PromptSessionControl};
+pub use mcp_ensure::turn_wants_computer_use;
 pub use plan::{PlanStep, PlanStepState};
 pub use tool_step::ToolStep;
 pub use vision::{

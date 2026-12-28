@@ -56,7 +56,13 @@ pub fn scroll_cursor(lines: i32) -> Result<(), String> {
 pub fn click_control(app: &str, label: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        super::mac::click_control(app, label)
+        if agent_doctor_core::computer_prefs::effective_computer_mode()
+            == agent_doctor_core::computer_prefs::ComputerMode::Background
+        {
+            super::mac::click_control_ax(app, label)
+        } else {
+            super::mac::click_control(app, label)
+        }
     }
     #[cfg(not(target_os = "macos"))]
     {

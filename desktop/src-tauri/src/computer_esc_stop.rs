@@ -264,7 +264,7 @@ impl WatcherControl {
                     let hint = armed_idle_hint(mode, zh);
                     if companion_overlay_enabled() {
                         crate::computer_point_overlay::set_armed_keep_alive(true, hint);
-                        if let Some((x, y)) = current_cursor_pos() {
+                        if let Some((x, y)) = overlay_anchor() {
                             crate::computer_point_overlay::show_persistent("thinking", x, y, hint);
                         }
                         crate::island::set_computer_hud(app, true);
@@ -317,7 +317,7 @@ impl WatcherControl {
                             crate::computer_point_overlay::dismiss();
                         }
                         None => {
-                            if let Some((x, y)) = current_cursor_pos() {
+                            if let Some((x, y)) = overlay_anchor() {
                                 let label = if zh { "已完成" } else { "Done" };
                                 crate::computer_point_overlay::show_status(
                                     "done", x, y, label, 1.0,
@@ -496,7 +496,7 @@ fn apply_companion_overlay() {
         let mode = effective_computer_mode();
         let hint = armed_idle_hint(mode, is_zh_app(app));
         crate::computer_point_overlay::set_armed_keep_alive(true, hint);
-        if let Some((x, y)) = current_cursor_pos() {
+        if let Some((x, y)) = overlay_anchor() {
             crate::computer_point_overlay::show_persistent("thinking", x, y, hint);
         }
         crate::island::set_computer_hud(app, true);
@@ -879,6 +879,11 @@ pub fn on_run_finished(has_remaining_computer_active: bool) {
     }
 }
 
+/// Overlay park point. Background keeps the last landing; Drive follows the mouse.
+fn overlay_anchor() -> Option<(f64, f64)> {
+    crate::computer_point_overlay::companion_anchor().or_else(current_cursor_pos)
+}
+
 fn mode_skips_takeover(mode: ComputerMode) -> bool {
     matches!(
         mode,
@@ -964,7 +969,7 @@ pub fn note_computer_tool(tool: &str, args: &Value) -> Result<()> {
             && args.get("x").is_some()
             && args.get("y").is_some();
         if !click_has_coords {
-            if let Some((x, y)) = current_cursor_pos() {
+            if let Some((x, y)) = overlay_anchor() {
                 crate::computer_point_overlay::show_persistent(drop_state, x, y, &label);
             }
         }
@@ -1030,7 +1035,7 @@ pub fn after_computer_tool(tool: &str, ok: bool) {
         }
         if still_armed && tool != "screen_click" {
             let zh = is_zh_app(app);
-            if let Some((x, y)) = current_cursor_pos() {
+            if let Some((x, y)) = overlay_anchor() {
                 if !ok {
                     let msg = if zh {
                         "这一步没成功"
@@ -1122,8 +1127,9 @@ fn watch_loop() {
                     break;
                 }
             }
-            // Glide the companion Drop smoothly alongside the pointer while armed.
-            if companion_overlay_enabled() {
+            // Drive mode keeps the drop beside the real pointer. Background
+            // leaves it on the last landing, so the next flight starts there.
+            if companion_overlay_enabled() && !mode_skips_takeover(effective_computer_mode()) {
                 if let Some((cx, cy)) = cursor_pos {
                     let moved = match last_followed {
                         Some((lx, ly)) => (cx - lx).hypot(cy - ly) >= 2.0,

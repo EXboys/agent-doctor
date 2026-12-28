@@ -26,6 +26,7 @@ import {
   type WhisperLocalConfig,
 } from "../ipc";
 import { openMacAccessibility } from "./computer-grant";
+import { computerTakeoverApplies, paintComputerTakeoverRow } from "./computer-takeover";
 import { readVoicePttAutoSpeak, writeVoicePttAutoSpeak } from "./voice/route";
 
 const modeHintEl = () => document.querySelector<HTMLElement>("#chat-settings-computer-mode-hint");
@@ -65,12 +66,16 @@ const takeoverEl = () =>
 const companionFeedbackEl = () =>
   document.querySelector<HTMLElement>("#chat-settings-companion-feedback");
 
-let currentMode: ComputerMode = "drive";
+const BANNER_DISMISS_KEY = "agent-doctor.chat.computer-banner-dismissed";
+
+let currentMode: ComputerMode = "background";
 let currentCompanion: ComputerCompanion = {
   enabled: true,
   mouse_takeover: true,
 };
 let computerArmed = false;
+let idleBannerDismissedMode: ComputerMode | null = readIdleBannerDismiss();
+let armedBannerDismissed = false;
 let openControlSettingsHandler: (() => void) | null = null;
 let armedListenerBound = false;
 
@@ -101,6 +106,28 @@ function modeHintText(mode: ComputerMode): string {
   }
 }
 
+function readIdleBannerDismiss(): ComputerMode | null {
+  try {
+    const raw = localStorage.getItem(BANNER_DISMISS_KEY);
+    if (raw === "drive" || raw === "background" || raw === "guide" || raw === "dry-run") {
+      return raw;
+    }
+  } catch {
+    // Private windows can refuse storage. The banner can still be closed for this visit.
+  }
+  return null;
+}
+
+function writeIdleBannerDismiss(mode: ComputerMode | null): void {
+  idleBannerDismissedMode = mode;
+  try {
+    if (mode) localStorage.setItem(BANNER_DISMISS_KEY, mode);
+    else localStorage.removeItem(BANNER_DISMISS_KEY);
+  } catch {
+    // Ignore storage failures; the in-memory close still hides the banner.
+  }
+}
+
 function bannerText(mode: ComputerMode, armed: boolean): string | null {
   if (mode === "drive") {
     if (!armed) return null;
@@ -122,6 +149,15 @@ function renderBanner(): void {
   if (!el) return;
   const text = bannerText(currentMode, computerArmed);
   if (!text) {
+    el.hidden = true;
+    el.classList.remove("is-armed");
+    el.replaceChildren();
+    return;
+  }
+  const dismissed = computerArmed
+    ? armedBannerDismissed
+    : idleBannerDismissedMode === currentMode;
+  if (dismissed) {
     el.hidden = true;
     el.classList.remove("is-armed");
     el.replaceChildren();
@@ -171,21 +207,28 @@ function renderBanner(): void {
     open.addEventListener("click", () => openControlSettingsHandler?.());
     actions.append(open);
   }
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "chat-computer-banner-close";
+  close.setAttribute("aria-label", t("chat.close"));
+  close.textContent = "×";
+  close.addEventListener("click", () => {
+    if (computerArmed) armedBannerDismissed = true;
+    else writeIdleBannerDismiss(currentMode);
+    renderBanner();
+  });
+  actions.append(close);
   el.replaceChildren(copy, actions);
 }
 
 function renderCompanion(companion: ComputerCompanion): void {
   currentCompanion = companion;
   const overlay = companionEl();
-  const takeover = takeoverEl();
   if (overlay) {
     overlay.checked = companion.enabled;
     overlay.setAttribute("aria-label", t("chat.computerCompanionSwitch"));
   }
-  if (takeover) {
-    takeover.checked = companion.mouse_takeover;
-    takeover.setAttribute("aria-label", t("chat.computerTakeoverSwitch"));
-  }
+  paintComputerTakeoverRow(currentMode, companion.mouse_takeover);
   const hint = modeHintEl();
   if (hint) hint.textContent = modeHintText(currentMode);
   renderBanner();
@@ -214,6 +257,7 @@ function renderMode(mode: ComputerMode): void {
   });
   const hint = modeHintEl();
   if (hint) hint.textContent = modeHintText(mode);
+  paintComputerTakeoverRow(mode, currentCompanion.mouse_takeover);
   renderBanner();
 }
 
@@ -593,12 +637,15 @@ function bindArmedListener(): void {
   armedListenerBound = true;
   try {
     void listen<{ armed?: boolean }>("computer-control-armed", (event) => {
-      computerArmed = Boolean(event.payload?.armed);
+      const next = Boolean(event.payload?.armed);
+      if (next && !computerArmed) armedBannerDismissed = false;
+      computerArmed = next;
       renderBanner();
     }).catch(() => {});
     void listen<{ mode?: ComputerMode }>("computer-mode-changed", (event) => {
       const next = event.payload?.mode;
       if (next === "drive" || next === "background" || next === "guide" || next === "dry-run") {
+        if (next !== currentMode) writeIdleBannerDismiss(null);
         renderMode(next);
       }
     }).catch(() => {});
@@ -641,6 +688,7 @@ export function bindComputerSettings(openControlSettings?: () => void): void {
     const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-computer-mode]");
     const next = btn?.dataset.computerMode as ComputerMode | undefined;
     if (!next) return;
+    if (next !== currentMode) writeIdleBannerDismiss(null);
     renderMode(next);
     showFeedback(modeFeedbackEl(), null);
     void computerSetMode(next)
@@ -702,6 +750,10 @@ export function bindComputerSettings(openControlSettings?: () => void): void {
     });
   });
   takeoverEl()?.addEventListener("change", () => {
+    if (!computerTakeoverApplies(currentMode)) {
+      paintComputerTakeoverRow(currentMode, currentCompanion.mouse_takeover);
+      return;
+    }
     saveCompanion({
       ...currentCompanion,
       mouse_takeover: Boolean(takeoverEl()?.checked),
@@ -734,3 +786,4 @@ export function bindComputerSettings(openControlSettings?: () => void): void {
 
   clocksRefreshEl()?.addEventListener("click", refreshClocks);
 }
+

@@ -41,13 +41,14 @@ use windows::Win32::System::Threading::{
     QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Accessibility::{
-    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTreeWalker,
-    IUIAutomationValuePattern, UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId,
-    UIA_ComboBoxControlTypeId, UIA_DataItemControlTypeId, UIA_DocumentControlTypeId,
-    UIA_EditControlTypeId, UIA_HyperlinkControlTypeId, UIA_ListItemControlTypeId,
+    CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern,
+    IUIAutomationSelectionItemPattern, IUIAutomationTreeWalker, IUIAutomationValuePattern,
+    UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId, UIA_ComboBoxControlTypeId,
+    UIA_DataItemControlTypeId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+    UIA_HyperlinkControlTypeId, UIA_InvokePatternId, UIA_ListItemControlTypeId,
     UIA_MenuBarControlTypeId, UIA_MenuControlTypeId, UIA_MenuItemControlTypeId,
-    UIA_RadioButtonControlTypeId, UIA_TabItemControlTypeId, UIA_TextControlTypeId,
-    UIA_TreeItemControlTypeId, UIA_ValuePatternId,
+    UIA_RadioButtonControlTypeId, UIA_SelectionItemPatternId, UIA_TabItemControlTypeId,
+    UIA_TextControlTypeId, UIA_TreeItemControlTypeId, UIA_ValuePatternId,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -65,7 +66,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     IsIconic, IsWindowVisible, SendMessageTimeoutW, SetForegroundWindow, ShowWindow,
     WindowFromPoint, SEND_MESSAGE_TIMEOUT_FLAGS, SMTO_ABORTIFHUNG, SMTO_ERRORONEXIT,
     SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE,
-    SW_SHOWNORMAL, WM_GETTEXT,
+    SW_SHOWNOACTIVATE, SW_SHOWNORMAL, WM_GETTEXT,
 };
 
 use crate::geom::{
@@ -243,7 +244,11 @@ struct WinHand;
 impl proto::Hand for WinHand {
     fn cua_open(&self, args: &Value) -> Option<Value> {
         let name = args.get("app").and_then(Value::as_str).unwrap_or("").trim();
-        if name.is_empty() || !crate::contrl::cua::launch(None, name) {
+        if name.is_empty()
+            || agent_doctor_core::computer_prefs::effective_computer_mode()
+                == agent_doctor_core::computer_prefs::ComputerMode::Background
+            || !crate::contrl::cua::launch(None, name)
+        {
             return None;
         }
         Some(json!({ "opened": name }))
@@ -1182,17 +1187,37 @@ fn crop_to_window(
     ))
 }
 
+fn background_mode() -> bool {
+    agent_doctor_core::computer_prefs::effective_computer_mode()
+        == agent_doctor_core::computer_prefs::ComputerMode::Background
+}
+
 fn open_named(app: &str) -> Result<Value> {
     let app = app.trim();
     if app.is_empty() {
         bail!("说一下要打开的应用名字。");
     }
+    let background = background_mode();
     if let Some(hwnd) = window_for(app) {
-        bring_forward(hwnd)?;
+        if !background {
+            bring_forward(hwnd)?;
+        }
         return Ok(json!({ "opened": app }));
     }
     let (file, params) = launch_target(app);
-    shell_open(&file, &params)?;
+    shell_open(&file, &params, background)?;
+    if background {
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(4) {
+            if window_for(app).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        if window_for(app).is_none() {
+            bail!("打开了「{app}」，但还没有看到窗口。");
+        }
+    }
     Ok(json!({ "opened": app }))
 }
 
@@ -1212,7 +1237,7 @@ fn launch_target(app: &str) -> (String, String) {
     }
 }
 
-fn shell_open(file: &str, params: &str) -> Result<()> {
+fn shell_open(file: &str, params: &str, background: bool) -> Result<()> {
     let file = HSTRING::from(file);
     let params = HSTRING::from(params);
     let mut info = SHELLEXECUTEINFOW {
@@ -1226,7 +1251,11 @@ fn shell_open(file: &str, params: &str) -> Result<()> {
         } else {
             windows::core::PCWSTR(params.as_ptr())
         },
-        nShow: SW_SHOWNORMAL.0,
+        nShow: if background {
+            SW_SHOWNOACTIVATE.0
+        } else {
+            SW_SHOWNORMAL.0
+        },
         ..Default::default()
     };
     unsafe { ShellExecuteExW(&mut info) }.context("没有找到这个应用。看一下它的名字再试。")
@@ -1315,11 +1344,38 @@ fn click_label(app: &str, label: &str) -> Result<Value> {
     }
     let hwnd = window_for(app).context("没有看到窗口。")?;
     refuse_if_higher(hwnd)?;
+    if background_mode() {
+        let Some(element) = named_element(hwnd, label, false) else {
+            bail!("没有找到「{label}」。");
+        };
+        if invoke_named(&element) {
+            return Ok(json!({ "clicked": label }));
+        }
+        bail!("后台点不到「{label}」。可以到设置里改成正常，再用鼠标点。");
+    }
     let desk = saved_screen()?;
     let (x, y) =
         named_center(hwnd, &desk, label).ok_or_else(|| anyhow::anyhow!("没有找到「{label}」。"))?;
     click_at(x, y)?;
     Ok(json!({ "clicked": label }))
+}
+
+fn invoke_named(element: &IUIAutomationElement) -> bool {
+    if let Ok(pattern) =
+        unsafe { element.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) }
+    {
+        if unsafe { pattern.Invoke() }.is_ok() {
+            return true;
+        }
+    }
+    if let Ok(pattern) = unsafe {
+        element.GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+    } {
+        if unsafe { pattern.Select() }.is_ok() {
+            return true;
+        }
+    }
+    false
 }
 
 fn set_labeled(app: &str, label: &str, text: &str) -> Result<Value> {
@@ -1346,6 +1402,18 @@ fn click_menu(app: &str, names: Vec<String>) -> Result<Value> {
     }
     let hwnd = window_for(app).context("没有看到窗口。")?;
     refuse_if_higher(hwnd)?;
+    if background_mode() {
+        for name in &names {
+            let Some(element) = named_element(hwnd, name, false) else {
+                bail!("没有找到菜单「{name}」。");
+            };
+            if !invoke_named(&element) {
+                bail!("后台点不到菜单「{name}」。可以到设置里改成正常，再用鼠标点。");
+            }
+            thread::sleep(Duration::from_millis(220));
+        }
+        return Ok(json!({ "menu": names }));
+    }
     bring_forward(hwnd)?;
     for name in &names {
         let desk = saved_screen().unwrap_or_else(|_| monitor_of(hwnd));

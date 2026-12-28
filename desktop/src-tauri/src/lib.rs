@@ -7,8 +7,8 @@ use agent_doctor_core::{
 };
 use agent_doctor_prompt::{
     enter_standby_chat, prewarm_prompt_session, run_prompt_session_with_cancel,
-    PromptSessionCancel, PromptSessionControl, PromptSessionEvent, PromptSessionOptions,
-    PromptSessionReport,
+    turn_wants_computer_use, PromptSessionCancel, PromptSessionControl, PromptSessionEvent,
+    PromptSessionOptions, PromptSessionReport,
 };
 
 use std::path::PathBuf;
@@ -530,14 +530,6 @@ async fn start_prompt_session_command(
 
     let cancel = PromptSessionCancel::new();
     let control = PromptSessionControl::new();
-    let computer_use_active = computer_use_enabled == Some(true);
-    state.try_insert(
-        client_key.clone(),
-        ActivePromptRun::new(cancel.clone(), control.clone(), owner_label.clone())
-            .with_computer_use(computer_use_active),
-    )?;
-    computer_esc_stop::on_run_started(computer_use_active);
-
     let options = PromptSessionOptions {
         runtime,
         prompt,
@@ -576,6 +568,13 @@ async fn start_prompt_session_command(
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
     };
+    let computer_use_active = turn_wants_computer_use(&options);
+    state.try_insert(
+        client_key.clone(),
+        ActivePromptRun::new(cancel.clone(), control.clone(), owner_label.clone())
+            .with_computer_use(computer_use_active),
+    )?;
+    computer_esc_stop::on_run_started(computer_use_active);
 
     // The window's Allow button writes through this control. DeepSeek always
     // needs it: auto-approve can be turned on after the reply has started.

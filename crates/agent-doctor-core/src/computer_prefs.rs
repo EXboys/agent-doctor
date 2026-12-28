@@ -42,10 +42,10 @@ pub const DEFAULT_EXCLUDED_APPS: &[&str] = &[
 #[serde(rename_all = "kebab-case")]
 pub enum ComputerMode {
     /// Normal mode: reads the screen and sends real input after confirmation.
-    #[default]
     Drive,
     /// Background mode: acts inside the target app via Accessibility without
     /// moving the user's pointer or stealing focus; refuses raw cursor/focus tools.
+    #[default]
     Background,
     /// Point-only mode: blocks every click/type/key/scroll/open tool and asks
     /// the model to use `screen_point` to guide the user instead.
@@ -213,6 +213,10 @@ impl Default for ComputerCompanion {
 #[serde(default)]
 pub struct ComputerPrefs {
     pub mode: ComputerMode,
+    /// True after the person picked a mode. An old saved `drive` without this
+    /// flag was the previous default and now resolves to background.
+    #[serde(default)]
+    pub mode_explicit: bool,
     pub privacy: ComputerPrivacy,
     pub whisper_local: WhisperLocalConfig,
     pub companion: ComputerCompanion,
@@ -444,12 +448,23 @@ pub fn effective_computer_mode() -> ComputerMode {
             return mode;
         }
     }
-    load_computer_prefs().mode
+    saved_computer_mode(&load_computer_prefs())
+}
+
+/// Disk mode after the old default (`drive` with no explicit choice) is treated
+/// as background.
+pub fn saved_computer_mode(prefs: &ComputerPrefs) -> ComputerMode {
+    if !prefs.mode_explicit && prefs.mode == ComputerMode::Drive {
+        ComputerMode::Background
+    } else {
+        prefs.mode
+    }
 }
 
 pub fn set_computer_mode(mode: ComputerMode) -> Result<ComputerPrefs> {
     let mut prefs = load_computer_prefs();
     prefs.mode = mode;
+    prefs.mode_explicit = true;
     save_computer_prefs(&prefs)?;
     Ok(prefs)
 }
@@ -585,12 +600,24 @@ mod tests {
     #[test]
     fn companion_defaults_keep_overlay_and_takeover_on() {
         let prefs = ComputerPrefs::default();
+        assert_eq!(prefs.mode, ComputerMode::Background);
+        assert!(!prefs.mode_explicit);
         assert!(prefs.companion.enabled);
         assert!(prefs.companion.mouse_takeover);
 
         let parsed: ComputerPrefs = serde_json::from_str("{}").unwrap();
+        assert_eq!(parsed.mode, ComputerMode::Background);
         assert!(parsed.companion.enabled);
         assert!(parsed.companion.mouse_takeover);
+
+        let old_drive: ComputerPrefs = serde_json::from_str(r#"{"mode":"drive"}"#).unwrap();
+        assert_eq!(old_drive.mode, ComputerMode::Drive);
+        assert!(!old_drive.mode_explicit);
+        assert_eq!(saved_computer_mode(&old_drive), ComputerMode::Background);
+
+        let chosen_drive: ComputerPrefs =
+            serde_json::from_str(r#"{"mode":"drive","mode_explicit":true}"#).unwrap();
+        assert_eq!(saved_computer_mode(&chosen_drive), ComputerMode::Drive);
 
         let off: ComputerCompanion =
             serde_json::from_str(r#"{"enabled":false,"mouse_takeover":false}"#).unwrap();

@@ -194,7 +194,7 @@ impl proto::Hand for MacHand {
 
     fn click_label(&self, app: &str, label: &str) -> Result<Value> {
         crate::contrl::click_control(app, label).map_err(anyhow::Error::msg)?;
-        confirm_click()?;
+        confirm_click_for(app)?;
         Ok(json!({ "clicked": label }))
     }
 
@@ -216,6 +216,10 @@ impl proto::Hand for MacHand {
 
     fn look(&self, app: &str) -> Result<Value> {
         screen_look(app)
+    }
+
+    fn picture_origin(&self) -> (f64, f64) {
+        last_origin()
     }
 }
 
@@ -367,22 +371,13 @@ unsafe fn ax_look(want: &str) -> Result<Look> {
         }
         out.push_str(&format!("front app: {name}\n"));
     }
-    if let Some(windows) = copy_attr(app, "AXWindows") {
-        let count = CFArrayGetCount(windows).min(3);
-        for i in 0..count {
-            let window = CFArrayGetValueAtIndex(windows, i);
-            if window.is_null() {
-                continue;
-            }
-            let title = attr_string(window, "AXTitle").unwrap_or_default();
-            if i == 0 {
-                out.push_str(&format!("window: {title}\n"));
-                frame = attr_box(window);
-                let mut seen = 0;
-                append_controls(&mut out, window, frame, 0, &mut seen);
-            }
-        }
-        CFRelease(windows);
+    if let Some(window) = first_ax_window(app) {
+        let title = attr_string(window, "AXTitle").unwrap_or_default();
+        out.push_str(&format!("window: {title}\n"));
+        frame = attr_box(window);
+        let mut seen = 0;
+        append_controls(&mut out, window, frame, 0, &mut seen);
+        CFRelease(window);
     }
     CFRelease(app);
     if let Ok(menus) = ax_menu_text() {
@@ -512,40 +507,24 @@ unsafe fn append_controls(
 
 #[cfg(target_os = "macos")]
 unsafe fn app_element_named(name: &str) -> Option<*const std::ffi::c_void> {
-    let mut pids = vec![0i32; 1024];
-    let bytes = proc_listpids(
-        1,
-        0,
-        pids.as_mut_ptr() as *mut std::ffi::c_void,
-        (pids.len() * 4) as i32,
-    );
-    if bytes <= 0 {
-        return None;
+    let pid = crate::contrl::named_app_pid(name)?;
+    limit_element(AXUIElementCreateApplication(pid))
+}
+
+#[cfg(target_os = "macos")]
+fn named_window_ready(name: &str) -> bool {
+    crate::contrl::window_state(name).is_ok() || window_id_for_app(name).is_some()
+}
+
+fn wait_for_named_window(name: &str) -> bool {
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(4) {
+        if named_window_ready(name) {
+            return true;
+        }
+        thread::sleep(Duration::from_millis(150));
     }
-    let count = (bytes as usize / 4).min(pids.len());
-    for pid in pids.into_iter().take(count) {
-        if pid <= 0 {
-            continue;
-        }
-        let mut buf = [0u8; 256];
-        if proc_name(
-            pid,
-            buf.as_mut_ptr() as *mut std::ffi::c_void,
-            buf.len() as u32,
-        ) <= 0
-        {
-            continue;
-        }
-        let proc =
-            std::ffi::CStr::from_ptr(buf.as_ptr() as *const std::ffi::c_char).to_string_lossy();
-        if proc.eq_ignore_ascii_case(name) {
-            let app = AXUIElementCreateApplication(pid);
-            if let Some(app) = limit_element(app) {
-                return Some(app);
-            }
-        }
-    }
-    None
+    named_window_ready(name)
 }
 
 fn try_cua_open(args: &Value) -> Option<Value> {
@@ -557,6 +536,11 @@ fn try_cua_open(args: &Value) -> Option<Value> {
     {
         let apps = installed_apps(name);
         let app = pick_named_app(name, &apps)?;
+        if agent_doctor_core::computer_prefs::effective_computer_mode()
+            == agent_doctor_core::computer_prefs::ComputerMode::Background
+        {
+            return None;
+        }
         if !crate::contrl::cua::launch(app.bundle_id.as_deref(), name) {
             return None;
         }
@@ -627,10 +611,25 @@ fn open_named_app(name: &str) -> Result<Value> {
         let Some(app) = pick_named_app(name, &apps) else {
             bail!("没有找到叫「{name}」的应用。");
         };
-        let status = crate::contrl::bring_to_front(app.bundle_id.as_deref(), &app.path)
-            .context("打不开这个应用")?;
+        let background = agent_doctor_core::computer_prefs::effective_computer_mode()
+            == agent_doctor_core::computer_prefs::ComputerMode::Background;
+        let status = if background {
+            crate::contrl::apps_open_background(app.bundle_id.as_deref(), &app.path)
+        } else {
+            crate::contrl::bring_to_front(app.bundle_id.as_deref(), &app.path)
+        }
+        .context("打不开这个应用")?;
         if !status.success() {
             bail!("没有打开「{name}」。");
+        }
+        if background {
+            if !wait_for_named_window(name) {
+                let _ = crate::contrl::reveal_windows_in_background(name);
+                let _ = crate::contrl::apps_open_background(app.bundle_id.as_deref(), &app.path);
+                if !wait_for_named_window(name) {
+                    bail!("打开了「{name}」，但还没有看到窗口。");
+                }
+            }
         }
         Ok(json!({ "opened": name, "path": app.path, "bundleId": app.bundle_id }))
     }
@@ -787,6 +786,14 @@ fn capture_png(app: &str) -> Result<proto::Shot> {
                 "还没有允许录制屏幕。打开系统设置里的「录屏与系统录音」，打开这个应用的开关，然后完全退出再打开。开关打开之前不要再点屏幕。"
             );
         }
+        let background = agent_doctor_core::computer_prefs::effective_computer_mode()
+            == agent_doctor_core::computer_prefs::ComputerMode::Background;
+        if background && !app.trim().is_empty() {
+            if let Some(shot) = capture_app_window(app) {
+                return Ok(shot);
+            }
+            bail!("没有看到「{}」的窗口。", app.trim());
+        }
         let display = display_for_app(app);
         let shot = capture_rect(
             display.origin_x,
@@ -883,6 +890,237 @@ pub fn capture_screen_region(
     {
         let _ = (display, x, y, width, height);
         Err("the screen is captured on macOS".to_string())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn owner_matches(owner: &str, want: &str) -> bool {
+    let owner = owner.trim();
+    let want = want.trim();
+    if owner.eq_ignore_ascii_case(want) || owner == want {
+        return true;
+    }
+    const PAIRS: &[(&str, &str)] = &[
+        ("微信", "WeChat"),
+        ("企业微信", "WeCom"),
+        ("备忘录", "Notes"),
+        ("访达", "Finder"),
+        ("邮件", "Mail"),
+        ("日历", "Calendar"),
+        ("短信", "Messages"),
+        ("计算器", "Calculator"),
+        ("Safari浏览器", "Safari"),
+    ];
+    PAIRS.iter().any(|(zh, en)| {
+        (owner == *zh || owner.eq_ignore_ascii_case(en))
+            && (want == *zh || want.eq_ignore_ascii_case(en))
+    })
+}
+
+/// Capture one app window without bringing it forward. Covered windows still
+/// have their own picture, so the person's current window stays in front.
+#[cfg(target_os = "macos")]
+fn capture_app_window(app: &str) -> Option<proto::Shot> {
+    let (window_id, x, y, width, height) = window_id_for_app(app)?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let path = format!("/tmp/agent-doctor-screen-{stamp}.png");
+    if !screencapture_window(window_id, &path) && !capture_window_image(window_id, &path) {
+        let _ = fs::remove_file(&path);
+        return None;
+    }
+    let (px_w, px_h) = png_size(&path)?;
+    let pt_w = width.round().max(1.0);
+    let pt_h = height.round().max(1.0);
+    let scale = if px_w > 0 && pt_w > 0.0 {
+        px_w as f64 / pt_w
+    } else {
+        1.0
+    };
+    remember_origin(x, y);
+    remember_size(width, height);
+    Some(proto::Shot {
+        path,
+        pixels: (px_w, px_h),
+        points: (pt_w as i64, pt_h as i64),
+        scale,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn screencapture_window(window_id: u32, path: &str) -> bool {
+    let mut child = match std::process::Command::new("/usr/sbin/screencapture")
+        .args(["-x", "-l", &window_id.to_string(), path])
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(_) => return false,
+    };
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success() && png_size(path).is_some(),
+            Ok(None) => {}
+            Err(_) => return false,
+        }
+        if started.elapsed() > Duration::from_secs(3) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return false;
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
+/// Covered and off-Space windows still have their own pixels.
+#[cfg(target_os = "macos")]
+fn capture_window_image(window_id: u32, path: &str) -> bool {
+    unsafe {
+        let image = CGWindowListCreateImage(
+            CGRect {
+                origin: CGPoint {
+                    x: f64::INFINITY,
+                    y: f64::INFINITY,
+                },
+                size: CGSize {
+                    width: 0.0,
+                    height: 0.0,
+                },
+            },
+            8,
+            window_id,
+            1,
+        );
+        if image.is_null() {
+            return false;
+        }
+        let wrote = write_cgimage_png(image, path);
+        CFRelease(image);
+        wrote
+    }
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn write_cgimage_png(image: *const std::ffi::c_void, path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let url = CFURLCreateFromFileSystemRepresentation(
+        std::ptr::null(),
+        bytes.as_ptr(),
+        bytes.len() as isize,
+        false,
+    );
+    if url.is_null() {
+        return false;
+    }
+    let Some(kind) = cf_string("public.png") else {
+        CFRelease(url);
+        return false;
+    };
+    let dest = CGImageDestinationCreateWithURL(url, kind, 1, std::ptr::null());
+    CFRelease(kind);
+    CFRelease(url);
+    if dest.is_null() {
+        return false;
+    }
+    CGImageDestinationAddImage(dest, image, std::ptr::null());
+    let ok = CGImageDestinationFinalize(dest) != 0;
+    CFRelease(dest);
+    ok && png_size(path).is_some()
+}
+
+#[cfg(target_os = "macos")]
+fn window_id_for_app(app: &str) -> Option<(u32, f64, f64, f64, f64)> {
+    // All windows except desktop chrome, including covered and other Spaces.
+    const OPTIONS: u32 = 16;
+    unsafe {
+        let list = CGWindowListCopyWindowInfo(OPTIONS, 0);
+        if list.is_null() {
+            return None;
+        }
+        let owner_key = cf_string("kCGWindowOwnerName")?;
+        let bounds_key = cf_string("kCGWindowBounds")?;
+        let layer_key = cf_string("kCGWindowLayer")?;
+        let id_key = cf_string("kCGWindowNumber")?;
+        let mut best: Option<(u32, f64, f64, f64, f64, f64)> = None;
+        let count = CFArrayGetCount(list);
+        for i in 0..count {
+            let dict = CFArrayGetValueAtIndex(list, i);
+            if dict.is_null() {
+                continue;
+            }
+            let layer_val = CFDictionaryGetValue(dict, layer_key);
+            if !layer_val.is_null() {
+                let mut layer: i64 = 0;
+                if CFNumberGetValue(
+                    layer_val,
+                    4,
+                    &mut layer as *mut i64 as *mut std::ffi::c_void,
+                ) && layer != 0
+                {
+                    continue;
+                }
+            }
+            let owner_val = CFDictionaryGetValue(dict, owner_key);
+            if owner_val.is_null() {
+                continue;
+            }
+            let Some(owner) = cf_string_value(owner_val) else {
+                continue;
+            };
+            if !owner_matches(&owner, app) {
+                continue;
+            }
+            let id_val = CFDictionaryGetValue(dict, id_key);
+            let bounds_val = CFDictionaryGetValue(dict, bounds_key);
+            if id_val.is_null() || bounds_val.is_null() {
+                continue;
+            }
+            let mut window_id: i64 = 0;
+            if !CFNumberGetValue(
+                id_val,
+                4,
+                &mut window_id as *mut i64 as *mut std::ffi::c_void,
+            ) || window_id <= 0
+            {
+                continue;
+            }
+            let mut rect = CGRect {
+                origin: CGPoint { x: 0.0, y: 0.0 },
+                size: CGSize {
+                    width: 0.0,
+                    height: 0.0,
+                },
+            };
+            if !CGRectMakeWithDictionaryRepresentation(bounds_val, &mut rect)
+                || rect.size.width <= 1.0
+                || rect.size.height <= 1.0
+            {
+                continue;
+            }
+            let area = rect.size.width * rect.size.height;
+            let better = best
+                .as_ref()
+                .map(|(_, _, _, _, _, best_area)| area > *best_area)
+                .unwrap_or(true);
+            if better {
+                best = Some((
+                    window_id as u32,
+                    rect.origin.x,
+                    rect.origin.y,
+                    rect.size.width,
+                    rect.size.height,
+                    area,
+                ));
+            }
+        }
+        CFRelease(owner_key);
+        CFRelease(bounds_key);
+        CFRelease(layer_key);
+        CFRelease(id_key);
+        CFRelease(list);
+        best.map(|(id, x, y, w, h, _)| (id, x, y, w, h))
     }
 }
 
@@ -1275,8 +1513,31 @@ fn last_size() -> (f64, f64) {
 
 /// The verification shot after a click: whatever the last picture showed.
 fn confirm_click() -> Result<()> {
+    confirm_click_for("")
+}
+
+fn confirm_click_for(app: &str) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
+        let background = agent_doctor_core::computer_prefs::effective_computer_mode()
+            == agent_doctor_core::computer_prefs::ComputerMode::Background;
+        let named = app.trim();
+        let target = if !named.is_empty() {
+            named.to_string()
+        } else {
+            proto::last_app()
+        };
+        if background && !target.is_empty() {
+            let before = crate::contrl::window_print(&target);
+            return proto::confirm_app_click(
+                || {
+                    capture_app_window(&target)
+                        .ok_or_else(|| anyhow::anyhow!("没有看到「{target}」的窗口。"))
+                },
+                &before,
+                || crate::contrl::window_print(&target),
+            );
+        }
         proto::confirm_picture(|| {
             let (origin_x, origin_y) = last_origin();
             let (width, height) = last_size();
@@ -1285,6 +1546,7 @@ fn confirm_click() -> Result<()> {
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = app;
         Ok(())
     }
 }
@@ -1302,23 +1564,56 @@ unsafe fn window_anchor(want: &str) -> Option<(f64, f64)> {
     } else {
         app_element_named(want).or_else(|| front_app_element())
     }?;
-    let windows = copy_attr(app, "AXWindows");
-    let center = windows.and_then(|windows| {
-        let center = if CFArrayGetCount(windows) <= 0 {
-            None
-        } else {
-            let window = CFArrayGetValueAtIndex(windows, 0);
-            if window.is_null() {
-                None
-            } else {
-                attr_center(window)
-            }
-        };
-        CFRelease(windows);
+    let center = first_ax_window(app).and_then(|window| {
+        let center = attr_center(window);
+        CFRelease(window);
         center
     });
     CFRelease(app);
     center
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn first_ax_window(app: *const std::ffi::c_void) -> Option<*const std::ffi::c_void> {
+    if let Some(windows) = copy_attr(app, "AXWindows") {
+        let window = if CFArrayGetCount(windows) > 0 {
+            let window = CFArrayGetValueAtIndex(windows, 0);
+            if window.is_null() {
+                None
+            } else {
+                CFRetain(window);
+                Some(window)
+            }
+        } else {
+            None
+        };
+        CFRelease(windows);
+        if window.is_some() {
+            return window;
+        }
+    }
+    if let Some(window) =
+        copy_attr(app, "AXFocusedWindow").or_else(|| copy_attr(app, "AXMainWindow"))
+    {
+        return Some(window);
+    }
+    let children = copy_attr(app, "AXChildren")?;
+    let count = CFArrayGetCount(children).min(16);
+    let mut found = None;
+    for i in 0..count {
+        let child = CFArrayGetValueAtIndex(children, i);
+        if child.is_null() {
+            continue;
+        }
+        let role = attr_string(child, "AXRole").unwrap_or_default();
+        if role == "AXWindow" || role == "AXSheet" || role == "AXDialog" {
+            CFRetain(child);
+            found = Some(child);
+            break;
+        }
+    }
+    CFRelease(children);
+    found
 }
 
 fn menu_text() -> Result<String> {
@@ -1616,6 +1911,8 @@ unsafe fn cf_string_value(value: *const std::ffi::c_void) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    use super::owner_matches;
     use super::{pick_named_app, place_menu_rows, MenuRow, NamedApp};
 
     #[test]
@@ -1644,6 +1941,13 @@ mod tests {
             .path
             .contains("wechatwebdevtools"));
         assert!(pick_named_app("扫描全能王", &apps).is_none());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn safari_window_owner_matches_the_chinese_name() {
+        assert!(owner_matches("Safari浏览器", "Safari"));
+        assert!(owner_matches("Safari", "Safari浏览器"));
     }
 
     #[test]
@@ -1807,6 +2111,7 @@ struct CGPoint {
 
 #[cfg(target_os = "macos")]
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct CGSize {
     width: f64,
     height: f64,
@@ -1814,6 +2119,7 @@ struct CGSize {
 
 #[cfg(target_os = "macos")]
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct CGRect {
     origin: CGPoint,
     size: CGSize,
@@ -1823,6 +2129,13 @@ struct CGRect {
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
     fn CFRelease(value: *const std::ffi::c_void);
+    fn CFRetain(value: *const std::ffi::c_void) -> *const std::ffi::c_void;
+    fn CFURLCreateFromFileSystemRepresentation(
+        allocator: *const std::ffi::c_void,
+        buffer: *const u8,
+        buf_len: isize,
+        is_directory: bool,
+    ) -> *const std::ffi::c_void;
     fn CFStringCreateWithCString(
         alloc: *const std::ffi::c_void,
         cstr: *const std::ffi::c_char,
@@ -1859,10 +2172,33 @@ extern "C" {
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *const std::ffi::c_void;
+    fn CGWindowListCreateImage(
+        screen_bounds: CGRect,
+        list_option: u32,
+        window_id: u32,
+        image_option: u32,
+    ) -> *const std::ffi::c_void;
     fn CGRectMakeWithDictionaryRepresentation(
         dict: *const std::ffi::c_void,
         rect: *mut CGRect,
     ) -> bool;
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "ImageIO", kind = "framework")]
+extern "C" {
+    fn CGImageDestinationCreateWithURL(
+        url: *const std::ffi::c_void,
+        type_id: *const std::ffi::c_void,
+        count: usize,
+        options: *const std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
+    fn CGImageDestinationAddImage(
+        dest: *mut std::ffi::c_void,
+        image: *const std::ffi::c_void,
+        properties: *const std::ffi::c_void,
+    );
+    fn CGImageDestinationFinalize(dest: *mut std::ffi::c_void) -> u8;
 }
 
 #[cfg(target_os = "macos")]
@@ -1874,6 +2210,5 @@ extern "C" {
         buffer: *mut std::ffi::c_void,
         buffersize: i32,
     ) -> i32;
-    fn proc_name(pid: i32, buffer: *mut std::ffi::c_void, buffersize: u32) -> i32;
     fn proc_pidpath(pid: i32, buffer: *mut std::ffi::c_void, buffersize: u32) -> i32;
 }

@@ -89,6 +89,16 @@ pub(crate) fn picture_changed(before: &[u8], after: &[u8]) -> bool {
     changed >= 4
 }
 
+pub(crate) fn labels_changed(before: &str, after: &str) -> bool {
+    !before.is_empty() && before != after
+}
+
+/// A background click counts when that app's window picture moved, or when
+/// the labels in that window changed. The covering desktop does not count.
+pub(crate) fn click_took_effect(before: &[u8], after: &[u8], ax_changed: bool) -> bool {
+    ax_changed || picture_changed(before, after)
+}
+
 /// Pixel box of a window inside a screenshot. None when it misses the picture
 /// or already fills it. `scale` turns window points into pixels; pass `1.0`
 /// when the window rect is already in pixels.
@@ -327,8 +337,9 @@ impl BezierArc {
 #[cfg(test)]
 mod tests {
     use super::{
-        absolute_axis, control_line, crop_pixels, parse_key, picture_changed, pixel_of,
-        point_inside, point_of, scale_of, window_has_control, window_has_field,
+        absolute_axis, click_took_effect, control_line, crop_pixels, labels_changed, parse_key,
+        picture_changed, pixel_of, point_inside, point_of, scale_of, window_has_control,
+        window_has_field,
     };
 
     #[test]
@@ -423,6 +434,16 @@ mod tests {
         }
         assert!(picture_changed(&still, &moved));
         assert!(picture_changed(&[], &still));
+    }
+
+    #[test]
+    fn a_background_click_counts_when_that_window_changed() {
+        let still = vec![10u8; 48 * 48];
+        assert!(!click_took_effect(&still, &still, false));
+        assert!(click_took_effect(&still, &still, true));
+        assert!(labels_changed("15", "0"));
+        assert!(!labels_changed("15", "15"));
+        assert!(!labels_changed("", "0"));
     }
 
     #[test]

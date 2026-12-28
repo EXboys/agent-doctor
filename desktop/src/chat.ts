@@ -827,8 +827,18 @@ export function setActiveSessionAutoApprove(on: boolean): void {
   }
 }
 
+const STATUS_AUTO_HIDE_MS = 5000;
+let statusHideTimer: number | null = null;
+
+function clearStatusHideTimer(): void {
+  if (statusHideTimer == null) return;
+  window.clearTimeout(statusHideTimer);
+  statusHideTimer = null;
+}
+
 export function setStatus(text: string, tone: "ok" | "warn" | "error" | "muted" = "muted"): void {
   if (!statusEl) return;
+  clearStatusHideTimer();
   const textEl = statusEl.querySelector<HTMLElement>(".chat-status-text");
   if (textEl) textEl.textContent = text;
   else statusEl.textContent = text;
@@ -837,6 +847,13 @@ export function setStatus(text: string, tone: "ok" | "warn" | "error" | "muted" 
   if (tone === "ok") statusEl.classList.add("is-ok");
   if (tone === "warn") statusEl.classList.add("is-warn");
   if (tone === "error") statusEl.classList.add("is-error");
+  // A finished note leaves on its own. Warnings, errors, and in-progress notes stay.
+  if (!statusEl.hidden && tone === "ok") {
+    statusHideTimer = window.setTimeout(() => {
+      statusHideTimer = null;
+      setStatus("");
+    }, STATUS_AUTO_HIDE_MS);
+  }
 }
 
 export function syncActionButton(): void {

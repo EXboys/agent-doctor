@@ -66,10 +66,43 @@ impl El {
     }
 
     unsafe fn press(&self) -> bool {
-        let Some(action) = cf_string("AXPress") else {
+        self.perform("AXPress")
+    }
+
+    unsafe fn perform(&self, name: &str) -> bool {
+        let Some(action) = cf_string(name) else {
             return false;
         };
         AXUIElementPerformAction(self.0 as *mut c_void, action.ptr()) == 0
+    }
+
+    unsafe fn action_names(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        let mut value: *const c_void = std::ptr::null();
+        if AXUIElementCopyActionNames(self.0 as *mut c_void, &mut value) != 0 || value.is_null() {
+            return names;
+        }
+        let count = CFArrayGetCount(value);
+        for i in 0..count {
+            let item = CFArrayGetValueAtIndex(value, i);
+            if item.is_null() || CFGetTypeID(item) != CFStringGetTypeID() {
+                continue;
+            }
+            if let Some(name) = cf_string_value(item) {
+                names.push(name);
+            }
+        }
+        CFRelease(value);
+        names
+    }
+
+    unsafe fn pid(&self) -> Option<i32> {
+        let mut pid = 0i32;
+        if AXUIElementGetPid(self.0 as *mut c_void, &mut pid) == 0 && pid > 0 {
+            Some(pid)
+        } else {
+            None
+        }
     }
 
     unsafe fn set_string(&self, name: &str, text: &str) -> bool {
@@ -80,6 +113,21 @@ impl El {
             return false;
         };
         AXUIElementSetAttributeValue(self.0 as *mut c_void, attr.ptr(), value.ptr()) == 0
+    }
+
+    unsafe fn flag(&self, name: &str) -> bool {
+        let Some(value) = self.copy(name) else {
+            return false;
+        };
+        CFGetTypeID(value.ptr()) == CFBooleanGetTypeID() && CFBooleanGetValue(value.ptr()) != 0
+    }
+
+    unsafe fn set_flag(&self, name: &str, yes: bool) -> bool {
+        let Some(attr) = cf_string(name) else {
+            return false;
+        };
+        let value = if yes { kCFBooleanTrue } else { kCFBooleanFalse };
+        AXUIElementSetAttributeValue(self.0 as *mut c_void, attr.ptr(), value) == 0
     }
 }
 
@@ -99,7 +147,11 @@ fn spent() -> bool {
 }
 
 fn with_budget<T>(read: impl FnOnce() -> T) -> T {
-    BUDGET.with(|cell| cell.set(Some(Instant::now() + Duration::from_millis(1200))));
+    with_budget_ms(1200, read)
+}
+
+fn with_budget_ms<T>(ms: u64, read: impl FnOnce() -> T) -> T {
+    BUDGET.with(|cell| cell.set(Some(Instant::now() + Duration::from_millis(ms))));
     let value = read();
     BUDGET.with(|cell| cell.set(None));
     value
@@ -145,6 +197,16 @@ pub fn list_windows(app: &str) -> Result<Vec<Window>, String> {
 
 pub fn window_state(app: &str) -> Result<WindowState, String> {
     with_budget(|| unsafe { window_state_inner(app) })
+}
+
+/// Labels currently showing in that app's window. Empty when no window is readable.
+pub fn window_print(app: &str) -> String {
+    with_budget(|| unsafe { Ok::<String, String>(window_fingerprint(app)) }).unwrap_or_default()
+}
+
+/// Unhide and unminimize that app's windows. Does not raise them or steal focus.
+pub fn reveal_windows_in_background(app: &str) -> Result<(), String> {
+    with_budget(|| unsafe { reveal_windows_inner(app) })
 }
 
 pub fn scroll_point(x: f64, y: f64, lines: i32) -> Result<(), String> {
@@ -286,11 +348,20 @@ pub fn click_cursor() -> Result<(), String> {
 }
 
 pub fn click_control(app: &str, label: &str) -> Result<(), String> {
+    click_control_with(app, label, false)
+}
+
+/// Press the named control. The real pointer stays where the person left it.
+pub fn click_control_ax(app: &str, label: &str) -> Result<(), String> {
+    click_control_with(app, label, true)
+}
+
+fn click_control_with(app: &str, label: &str, ax_only: bool) -> Result<(), String> {
     let label = label.trim();
     if label.is_empty() {
         return Err("说一下要点的名字。".into());
     }
-    with_budget(|| unsafe { click_control_inner(app, label) })
+    with_budget_ms(2500, || unsafe { click_control_inner(app, label, ax_only) })
 }
 
 pub fn type_text(text: &str) -> Result<(), String> {
@@ -341,19 +412,12 @@ unsafe fn list_windows_inner(app: &str) -> Result<Vec<Window>, String> {
         .string("AXTitle")
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| app.to_string());
-    let Some(windows) = element.copy("AXWindows") else {
-        return Ok(Vec::new());
-    };
     let mut out = Vec::new();
-    let count = CFArrayGetCount(windows.ptr()).min(8);
-    for i in 0..count {
-        let Some(window) = array_at(&windows, i) else {
-            continue;
-        };
-        let title = window.string("AXTitle").unwrap_or_default();
-        if title.is_empty() {
-            continue;
-        }
+    for window in ax_windows_of(&element).into_iter().take(8) {
+        let title = window
+            .string("AXTitle")
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| app_name.clone());
         out.push(Window {
             title,
             app: app_name.clone(),
@@ -368,13 +432,7 @@ unsafe fn window_state_inner(app: &str) -> Result<WindowState, String> {
         .string("AXTitle")
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| app.to_string());
-    let Some(windows) = element.copy("AXWindows") else {
-        return Err("没有看到窗口。".into());
-    };
-    if CFArrayGetCount(windows.ptr()) <= 0 {
-        return Err("没有看到窗口。".into());
-    }
-    let Some(window) = array_at(&windows, 0) else {
+    let Some(window) = ax_windows_of(&element).into_iter().next() else {
         return Err("没有看到窗口。".into());
     };
     let title = window.string("AXTitle").unwrap_or_default();
@@ -387,23 +445,191 @@ unsafe fn window_state_inner(app: &str) -> Result<WindowState, String> {
     })
 }
 
-unsafe fn click_control_inner(app: &str, label: &str) -> Result<(), String> {
+/// `AXWindows` hides windows on another Space. The main and focused windows
+/// still come back, and children can still list a covered or off-Space window.
+unsafe fn ax_windows_of(app: &El) -> Vec<El> {
+    let mut out = Vec::new();
+    if let Some(windows) = app.copy("AXWindows") {
+        let count = CFArrayGetCount(windows.ptr()).min(8);
+        for i in 0..count {
+            if let Some(window) = array_at(&windows, i) {
+                push_ax_window(&mut out, window);
+            }
+        }
+    }
+    for name in ["AXFocusedWindow", "AXMainWindow"] {
+        if let Some(window) = app.copy(name) {
+            push_ax_window(&mut out, window);
+        }
+    }
+    if let Some(children) = app.copy("AXChildren") {
+        let count = CFArrayGetCount(children.ptr()).min(16);
+        for i in 0..count {
+            if let Some(child) = array_at(&children, i) {
+                let role = child.string("AXRole").unwrap_or_default();
+                if role == "AXWindow" || role == "AXSheet" || role == "AXDialog" {
+                    push_ax_window(&mut out, child);
+                }
+            }
+        }
+    }
+    out
+}
+
+unsafe fn reveal_windows_inner(app: &str) -> Result<(), String> {
     let element = app_element(app)?;
-    let Some(control) = find_labeled(&element, label, 0) else {
+    let _ = element.set_flag("AXHidden", false);
+    for window in ax_windows_of(&element) {
+        if window.flag("AXMinimized") {
+            let _ = window.set_flag("AXMinimized", false);
+        }
+    }
+    Ok(())
+}
+
+unsafe fn push_ax_window(out: &mut Vec<El>, window: El) {
+    if out
+        .iter()
+        .any(|have| unsafe { CFEqual(have.ptr(), window.ptr()) != 0 })
+    {
+        return;
+    }
+    out.push(window);
+}
+
+unsafe fn find_labeled_in_app(app: &El, want: &str) -> Option<El> {
+    if let Some(found) = find_labeled(app, want, 0) {
+        return Some(found);
+    }
+    for window in ax_windows_of(app) {
+        if let Some(found) = find_labeled(&window, want, 0) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+unsafe fn window_fingerprint(app: &str) -> String {
+    match window_state_inner(app) {
+        Ok(state) => {
+            let mut out = state.title;
+            for control in state.controls {
+                out.push('|');
+                out.push_str(&control.label);
+            }
+            out
+        }
+        Err(_) => String::new(),
+    }
+}
+
+unsafe fn click_control_inner(app: &str, label: &str, ax_only: bool) -> Result<(), String> {
+    let element = app_element(app)?;
+    let Some(control) = find_labeled_in_app(&element, label) else {
         return Err(format!("没有找到「{label}」。"));
     };
+    if ax_only {
+        if press_control(&control) {
+            return Ok(());
+        }
+        let before = window_fingerprint(app);
+        if let (Some((x, y)), Some(pid)) = (center(&control), control.pid()) {
+            click_pid(pid, x, y);
+            std::thread::sleep(Duration::from_millis(280));
+            if window_fingerprint(app) != before {
+                return Ok(());
+            }
+        }
+        return Err(format!(
+            "后台点不到「{label}」。可以到设置里改成正常，再用鼠标点。"
+        ));
+    }
     if let Some((x, y)) = center(&control) {
         return click_point(x, y);
     }
-    if control.press() {
+    if press_control(&control) {
         return Ok(());
     }
     Err(format!("没有点到「{label}」。"))
 }
 
+unsafe fn press_control(control: &El) -> bool {
+    if control.press() {
+        return true;
+    }
+    for name in control.action_names() {
+        if matches!(
+            name.as_str(),
+            "AXPress" | "AXShowMenu" | "AXCancel" | "AXRaise" | "AXOpen"
+        ) {
+            continue;
+        }
+        if control.perform(&name) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Click inside one app. The person's pointer stays where they left it.
+unsafe fn click_pid(pid: i32, x: f64, y: f64) {
+    let source = CGEventSourceCreate(1);
+    if !source.is_null() {
+        CGEventSourceSetLocalEventsSuppressionInterval(source, 0.0);
+    }
+    let point = CGPoint { x, y };
+    post_mouse_to_pid(pid, 5, point, source);
+    std::thread::sleep(Duration::from_millis(18));
+    post_mouse_to_pid(pid, 1, point, source);
+    std::thread::sleep(Duration::from_millis(40));
+    post_mouse_to_pid(pid, 2, point, source);
+    if !source.is_null() {
+        CFRelease(source as *const c_void);
+    }
+}
+
+unsafe fn post_mouse_to_pid(pid: i32, kind: u32, point: CGPoint, source: *mut c_void) {
+    let event = CGEventCreateMouseEvent(source, kind, point, 0);
+    if event.is_null() {
+        return;
+    }
+    if kind == 1 || kind == 2 {
+        CGEventSetIntegerValueField(event, 1, 1);
+    }
+    post_event_to_pid(pid, event);
+    CFRelease(event as *const c_void);
+}
+
+unsafe fn post_event_to_pid(pid: i32, event: *mut c_void) {
+    if let Some(post) = sl_event_post_to_pid() {
+        post(pid, event);
+    } else {
+        CGEventPostToPid(pid, event);
+    }
+}
+
+fn sl_event_post_to_pid() -> Option<unsafe extern "C" fn(i32, *mut c_void)> {
+    static POST: std::sync::OnceLock<Option<unsafe extern "C" fn(i32, *mut c_void)>> =
+        std::sync::OnceLock::new();
+    *POST.get_or_init(|| unsafe {
+        let path = b"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight\0";
+        let handle = dlopen(path.as_ptr() as *const c_char, 2);
+        let symbol = if handle.is_null() {
+            std::ptr::null_mut()
+        } else {
+            dlsym(handle, b"SLEventPostToPid\0".as_ptr() as *const c_char)
+        };
+        if symbol.is_null() {
+            None
+        } else {
+            Some(std::mem::transmute(symbol))
+        }
+    })
+}
+
 unsafe fn set_value_inner(app: &str, label: &str, text: &str) -> Result<(), String> {
     let element = app_element(app)?;
-    let Some(control) = find_labeled(&element, label, 0) else {
+    let Some(control) = find_labeled_in_app(&element, label) else {
         return Err(format!("没有找到「{label}」。"));
     };
     if control.set_string("AXValue", text) {
@@ -452,38 +678,159 @@ unsafe fn app_element(name: &str) -> Result<El, String> {
     })
 }
 
+/// Pid of the real app, not a helper that only shares the bundle name.
+pub fn named_app_pid(name: &str) -> Option<i32> {
+    unsafe { named_app_pid_inner(name) }
+}
+
 unsafe fn find_named_app(name: &str) -> Option<El> {
+    let pid = named_app_pid_inner(name)?;
+    app_from_pid(pid)
+}
+
+unsafe fn named_app_pid_inner(name: &str) -> Option<i32> {
     let want = name.trim();
     if want.is_empty() {
         return None;
     }
+    let mut named = Vec::new();
+    let mut titled = Vec::new();
+    for pid in listed_pids() {
+        let path = pid_path(pid).unwrap_or_default();
+        if nested_helper(&path) {
+            continue;
+        }
+        let stem = stem_from_path(&path).unwrap_or_default();
+        let proc = proc_name_of(pid).unwrap_or_default();
+        if app_name_matches(&stem, want) || app_name_matches(&proc, want) {
+            named.push((pid, path, proc, false));
+            continue;
+        }
+        if !main_app_binary(&path) {
+            continue;
+        }
+        let title = app_from_pid(pid)
+            .and_then(|app| app.string("AXTitle"))
+            .unwrap_or_default();
+        if app_name_matches(&title, want) {
+            titled.push((pid, path, proc, true));
+        }
+    }
+    let pool = if named.is_empty() { titled } else { named };
+    let mut best: Option<(u8, bool, i32)> = None;
+    for (pid, path, proc, is_titled) in pool {
+        let rank = app_match_rank(&path, &proc, want, is_titled);
+        let windows = app_from_pid(pid).is_some_and(|app| app_has_window(&app));
+        let better = match best {
+            None => true,
+            Some((best_rank, best_windows, _)) => {
+                rank > best_rank || (rank == best_rank && windows && !best_windows)
+            }
+        };
+        if better {
+            best = Some((rank, windows, pid));
+        }
+    }
+    best.map(|(_, _, pid)| pid)
+}
+
+fn listed_pids() -> Vec<i32> {
     let mut pids = vec![0i32; 1024];
-    let bytes = proc_listpids(
-        1,
-        0,
-        pids.as_mut_ptr() as *mut c_void,
-        (pids.len() * 4) as i32,
-    );
+    let bytes = unsafe {
+        proc_listpids(
+            1,
+            0,
+            pids.as_mut_ptr() as *mut c_void,
+            (pids.len() * 4) as i32,
+        )
+    };
     if bytes <= 0 {
-        return None;
+        return Vec::new();
     }
     let count = (bytes as usize / 4).min(pids.len());
-    for pid in pids.into_iter().take(count) {
-        if pid <= 0 {
-            continue;
-        }
-        let stem = app_stem(pid).unwrap_or_default();
-        let proc = proc_name_of(pid).unwrap_or_default();
-        if !same_name(&stem, want) && !same_name(&proc, want) {
-            continue;
-        }
-        let created = AXUIElementCreateApplication(pid);
-        if let Some(app) = El::own(created as *const c_void) {
-            AXUIElementSetMessagingTimeout(app.ptr() as *mut c_void, TIMEOUT);
-            return Some(app);
-        }
+    pids.into_iter()
+        .take(count)
+        .filter(|pid| *pid > 0)
+        .collect()
+}
+
+unsafe fn app_from_pid(pid: i32) -> Option<El> {
+    let created = AXUIElementCreateApplication(pid);
+    let app = El::own(created as *const c_void)?;
+    AXUIElementSetMessagingTimeout(app.ptr() as *mut c_void, TIMEOUT);
+    Some(app)
+}
+
+unsafe fn app_has_window(app: &El) -> bool {
+    !ax_windows_of(app).is_empty()
+}
+
+fn nested_helper(path: &str) -> bool {
+    path.contains(".xpc/")
+        || path.contains("/XPCServices/")
+        || path.contains(".appex/")
+        || path.contains("/Helpers/")
+}
+
+fn main_app_binary(path: &str) -> bool {
+    path.contains(".app/Contents/MacOS/") && !nested_helper(path)
+}
+
+fn app_match_rank(path: &str, proc: &str, want: &str, titled: bool) -> u8 {
+    let main = main_app_binary(path);
+    let exact_proc = app_name_matches(proc, want);
+    match (main, exact_proc, titled) {
+        (true, true, _) => 4,
+        (true, false, false) => 3,
+        (true, false, true) => 3,
+        (false, true, _) => 2,
+        _ => 1,
     }
-    None
+}
+
+fn app_name_matches(have: &str, want: &str) -> bool {
+    if same_name(have, want) {
+        return true;
+    }
+    const PAIRS: &[(&str, &str)] = &[
+        ("Safari", "Safari浏览器"),
+        ("微信", "WeChat"),
+        ("企业微信", "WeCom"),
+        ("备忘录", "Notes"),
+        ("访达", "Finder"),
+        ("邮件", "Mail"),
+        ("日历", "Calendar"),
+        ("短信", "Messages"),
+        ("计算器", "Calculator"),
+    ];
+    PAIRS.iter().any(|(left, right)| {
+        (same_name(have, left) && same_name(want, right))
+            || (same_name(have, right) && same_name(want, left))
+    })
+}
+
+fn pid_path(pid: i32) -> Option<String> {
+    let mut buf = vec![0u8; 4096];
+    let n = unsafe { proc_pidpath(pid, buf.as_mut_ptr() as *mut c_void, buf.len() as u32) };
+    if n <= 0 {
+        return None;
+    }
+    let path = unsafe { CStr::from_ptr(buf.as_ptr() as *const c_char).to_string_lossy() };
+    if path.is_empty() {
+        None
+    } else {
+        Some(path.into_owned())
+    }
+}
+
+fn stem_from_path(path: &str) -> Option<String> {
+    let bundle = path.split(".app/").next()?;
+    let name = bundle.rsplit('/').next()?.trim_end_matches(".app");
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_string())
+    }
 }
 
 unsafe fn front_app() -> Option<El> {
@@ -668,19 +1015,7 @@ fn same_name(have: &str, want: &str) -> bool {
 }
 
 fn app_stem(pid: i32) -> Option<String> {
-    let mut buf = vec![0u8; 4096];
-    let n = unsafe { proc_pidpath(pid, buf.as_mut_ptr() as *mut c_void, buf.len() as u32) };
-    if n <= 0 {
-        return None;
-    }
-    let path = unsafe { CStr::from_ptr(buf.as_ptr() as *const c_char).to_string_lossy() };
-    let bundle = path.split(".app/").next()?;
-    let name = bundle.rsplit('/').next()?.trim_end_matches(".app");
-    if name.is_empty() {
-        None
-    } else {
-        Some(name.to_string())
-    }
+    stem_from_path(&pid_path(pid)?)
 }
 
 fn proc_name_of(pid: i32) -> Option<String> {
@@ -781,6 +1116,8 @@ extern "C" {
         value: *mut *const c_void,
     ) -> i32;
     fn AXUIElementPerformAction(element: *mut c_void, action: *const c_void) -> i32;
+    fn AXUIElementCopyActionNames(element: *mut c_void, names: *mut *const c_void) -> i32;
+    fn AXUIElementGetPid(element: *mut c_void, pid: *mut i32) -> i32;
     fn AXUIElementSetAttributeValue(
         element: *mut c_void,
         attribute: *const c_void,
@@ -795,6 +1132,7 @@ extern "C" {
 extern "C" {
     fn CFRelease(value: *const c_void);
     fn CFRetain(value: *const c_void) -> *const c_void;
+    fn CFEqual(left: *const c_void, right: *const c_void) -> u8;
     fn CFStringCreateWithCString(
         alloc: *const c_void,
         cstr: *const c_char,
@@ -811,6 +1149,16 @@ extern "C" {
     fn CFArrayGetCount(array: *const c_void) -> isize;
     fn CFArrayGetValueAtIndex(array: *const c_void, index: isize) -> *const c_void;
     fn CFGetTypeID(value: *const c_void) -> usize;
+    fn CFBooleanGetTypeID() -> usize;
+    fn CFBooleanGetValue(value: *const c_void) -> u8;
+    static kCFBooleanTrue: *const c_void;
+    static kCFBooleanFalse: *const c_void;
+}
+
+#[link(name = "System")]
+extern "C" {
+    fn dlopen(path: *const c_char, mode: i32) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -830,6 +1178,7 @@ extern "C" {
     fn CGEventKeyboardSetUnicodeString(event: *mut c_void, length: usize, chars: *const u16);
     fn CGEventSetFlags(event: *mut c_void, flags: u64);
     fn CGEventPost(tap: u32, event: *mut c_void);
+    fn CGEventPostToPid(pid: i32, event: *mut c_void);
     fn CGEventSetLocation(event: *mut c_void, point: CGPoint);
     fn CGEventCreateScrollWheelEvent(
         source: *mut c_void,
@@ -844,4 +1193,33 @@ extern "C" {
     fn proc_listpids(kind: u32, typeinfo: u32, buffer: *mut c_void, buffersize: i32) -> i32;
     fn proc_name(pid: i32, buffer: *mut c_void, buffersize: u32) -> i32;
     fn proc_pidpath(pid: i32, buffer: *mut c_void, buffersize: u32) -> i32;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{app_match_rank, app_name_matches, nested_helper};
+
+    #[test]
+    fn safari_helpers_are_not_the_app() {
+        assert!(nested_helper(
+            "/Applications/Safari.app/Contents/XPCServices/com.apple.Safari.SandboxBroker.xpc/Contents/MacOS/com.apple.Safari.SandboxBroker"
+        ));
+        assert!(!nested_helper(
+            "/Applications/Safari.app/Contents/MacOS/Safari"
+        ));
+        assert!(app_name_matches("Safari", "Safari浏览器"));
+        assert!(
+            app_match_rank(
+                "/Applications/Safari.app/Contents/MacOS/Safari",
+                "Safari",
+                "Safari",
+                false
+            ) > app_match_rank(
+                "/Applications/Safari.app/Contents/MacOS/SafariForWebKitDevelopment",
+                "SafariForWebKitDevelopment",
+                "Safari",
+                false
+            )
+        );
+    }
 }

@@ -417,7 +417,14 @@ pub fn show_status(state: &str, global_x: f64, global_y: f64, hint: &str, durati
             if ARMED_KEEP_ALIVE.load(Ordering::SeqCst) && !matches!(parsed, OverlayState::Paused) {
                 let fallback = IDLE_HINT.lock().map(|g| g.clone()).unwrap_or_default();
                 PIN_UNTIL_MS.store(0, Ordering::SeqCst);
-                let (cx, cy) = mac::current_cursor_pos().unwrap_or((global_x, global_y));
+                let drive = agent_doctor_core::computer_prefs::effective_computer_mode()
+                    == agent_doctor_core::computer_prefs::ComputerMode::Drive;
+                let (cx, cy) = idle_drop_point(
+                    drive,
+                    mac::last_drop_pos(),
+                    mac::current_cursor_pos(),
+                    (global_x, global_y),
+                );
                 mac::show(OverlayState::Thinking, cx, cy, &fallback);
             } else {
                 mac::hide();
@@ -493,6 +500,63 @@ pub fn move_to(global_x: f64, global_y: f64) {
 
     #[cfg(not(any(target_os = "macos", windows)))]
     let _ = (global_x, global_y);
+}
+
+/// Next flight starts here: an explicit point, otherwise the last landing,
+/// otherwise the real cursor on the first move of a run.
+fn flight_start_point(
+    from_x: f64,
+    from_y: f64,
+    last_drop: Option<(f64, f64)>,
+    cursor: Option<(f64, f64)>,
+) -> Option<(f64, f64)> {
+    if from_x.is_finite() && from_y.is_finite() {
+        Some((from_x, from_y))
+    } else {
+        last_drop.or(cursor)
+    }
+}
+
+/// Screen point the companion should use right now. Drive mode follows the
+/// real pointer. Background stays on the last landing after the first move.
+pub fn companion_anchor() -> Option<(f64, f64)> {
+    let drive = agent_doctor_core::computer_prefs::effective_computer_mode()
+        == agent_doctor_core::computer_prefs::ComputerMode::Drive;
+    #[cfg(target_os = "macos")]
+    {
+        let last = mac::last_drop_pos();
+        let cursor = mac::current_cursor_pos();
+        if last.is_none() && cursor.is_none() {
+            None
+        } else {
+            Some(idle_drop_point(drive, last, cursor, (0.0, 0.0)))
+        }
+    }
+    #[cfg(windows)]
+    {
+        win::current_cursor_pos()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = drive;
+        None
+    }
+}
+
+/// Where the idle drop sits after a step. Drive mode stays beside the real
+/// pointer. Background keeps the last landing, so the next flight continues
+/// from there instead of jumping back to the person's mouse.
+fn idle_drop_point(
+    drive_mode: bool,
+    last_drop: Option<(f64, f64)>,
+    cursor: Option<(f64, f64)>,
+    fallback: (f64, f64),
+) -> (f64, f64) {
+    if drive_mode {
+        cursor.or(last_drop).unwrap_or(fallback)
+    } else {
+        last_drop.or(cursor).unwrap_or(fallback)
+    }
 }
 
 /// Animate a curved dotted flight trail with a rotating teardrop from
@@ -620,7 +684,18 @@ mod mac {
         }
     }
 
+    pub fn last_drop_pos() -> Option<(f64, f64)> {
+        LAST_DROP_POS
+            .lock()
+            .ok()
+            .and_then(|slot| *slot)
+            .map(|(x, y, _)| (x, y))
+    }
+
     pub fn hide() {
+        if let Ok(mut slot) = LAST_DROP_POS.lock() {
+            *slot = None;
+        }
         unsafe {
             dispatch_async_f(
                 &_dispatch_main_q as *const _ as *mut c_void,
@@ -1420,7 +1495,10 @@ mod mac {
         PANEL_IS_POINT.store(payload.state == OverlayState::Point, Ordering::Relaxed);
         if matches!(
             payload.state,
-            OverlayState::Point | OverlayState::Working | OverlayState::Done
+            OverlayState::Point
+                | OverlayState::Working
+                | OverlayState::Done
+                | OverlayState::Thinking
         ) {
             if let Ok(mut slot) = LAST_DROP_POS.lock() {
                 *slot = Some((payload.global_x, payload.global_y, super::now_epoch_ms()));
@@ -1659,19 +1737,13 @@ mod mac {
             return;
         }
         let now_ms = super::now_epoch_ms();
-        let start = if payload.from_x.is_finite() && payload.from_y.is_finite() {
-            (payload.from_x, payload.from_y)
-        } else {
-            let recent = LAST_DROP_POS
-                .lock()
-                .ok()
-                .and_then(|g| *g)
-                .filter(|(_, _, ts)| now_ms.saturating_sub(*ts) <= 6_000)
-                .map(|(x, y, _)| (x, y));
-            match recent.or_else(current_cursor_pos) {
-                Some(pt) => pt,
-                None => return,
-            }
+        let Some(start) = super::flight_start_point(
+            payload.from_x,
+            payload.from_y,
+            last_drop_pos(),
+            current_cursor_pos(),
+        ) else {
+            return;
         };
         if let Ok(mut slot) = LAST_DROP_POS.lock() {
             *slot = Some((payload.to_x, payload.to_y, now_ms));
@@ -2047,11 +2119,34 @@ mod mac {
             return;
         }
         let ptr = TRAIL_PANEL_PTR.load(Ordering::SeqCst);
-        if ptr == 0 {
+        if ptr != 0 {
+            let win: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
+            win.orderOut(None);
+        }
+        restore_companion_after_flight();
+    }
+
+    fn restore_companion_after_flight() {
+        if !super::companion_overlay_on() || !super::ARMED_KEEP_ALIVE.load(Ordering::SeqCst) {
             return;
         }
-        let win: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
-        win.orderOut(None);
+        if PANEL_VISIBLE.load(Ordering::Relaxed) {
+            return;
+        }
+        let landing = LAST_DROP_POS
+            .lock()
+            .ok()
+            .and_then(|slot| *slot)
+            .map(|(x, y, _)| (x, y))
+            .or_else(current_cursor_pos);
+        let Some((x, y)) = landing else {
+            return;
+        };
+        let hint = super::IDLE_HINT
+            .lock()
+            .map(|guard| guard.clone())
+            .unwrap_or_default();
+        show(OverlayState::Working, x, y, &hint);
     }
 
     extern "C" fn hide_on_main(_ctx: *mut c_void) {
@@ -2585,6 +2680,26 @@ mod tests {
         let hint_above = near_bottom.hint.as_ref().expect("hint rect");
         let ring_above = near_bottom.ring.as_ref().expect("ring rect");
         assert!(hint_above.y > ring_above.y);
+    }
+
+    #[test]
+    fn later_flights_start_from_the_last_landing() {
+        assert_eq!(
+            flight_start_point(f64::NAN, f64::NAN, Some((120.0, 80.0)), Some((10.0, 10.0))),
+            Some((120.0, 80.0))
+        );
+        assert_eq!(
+            flight_start_point(f64::NAN, f64::NAN, None, Some((10.0, 10.0))),
+            Some((10.0, 10.0))
+        );
+        assert_eq!(
+            idle_drop_point(false, Some((120.0, 80.0)), Some((10.0, 10.0)), (0.0, 0.0)),
+            (120.0, 80.0)
+        );
+        assert_eq!(
+            idle_drop_point(true, Some((120.0, 80.0)), Some((10.0, 10.0)), (0.0, 0.0)),
+            (10.0, 10.0)
+        );
     }
 
     #[test]

@@ -136,17 +136,247 @@ role|label|text|placeholder|testid (optional action=click|fill).\n\
      - Old `@eN` refs become stale after page changes — always re-snapshot before the next click/fill."
 }
 
-/// The desktop switch is on. The model must see real tools, not a skill note.
-pub(crate) fn wants_computer_use(options: &PromptSessionOptions) -> bool {
-    options.computer_use_enabled == Some(true)
+/// Desktop apps a beginner names when they want this computer used.
+const DESKTOP_APPS: &[&str] = &[
+    "企业微信",
+    "微信",
+    "钉钉",
+    "飞书",
+    "千牛",
+    "备忘录",
+    "访达",
+    "短信",
+    "日历",
+    "邮件",
+    "计算器",
+    "WPS",
+    "QQ",
+];
+
+fn names_desktop_app(text: &str) -> bool {
+    DESKTOP_APPS.iter().any(|name| text.contains(name))
 }
 
-pub(crate) fn computer_use_tool_instructions() -> &'static str {
-    "COMPUTER MCP REQUIRED for this turn:\n\
-     - The app switch for controlling this computer is ON. You have an MCP server named `computer`.\n\
+fn asks_to_create_file(text: &str) -> bool {
+    if text.contains("直径")
+        || text.contains("画一个圆")
+        || text.contains("画个圆")
+        || text.contains("画圆")
+    {
+        return true;
+    }
+    let names_file = text.contains("海报")
+        || text.contains("表格")
+        || text.contains("文档")
+        || text.contains("幻灯片")
+        || text.to_ascii_lowercase().contains("pptx")
+        || text.to_ascii_lowercase().contains("docx")
+        || text.to_ascii_lowercase().contains("xlsx");
+    if !names_file {
+        return false;
+    }
+    let sending_to_app = names_desktop_app(text)
+        && (text.contains("发给")
+            || text.contains("发到")
+            || text.contains("传给")
+            || text.contains("发一条")
+            || text.contains("发消息"));
+    !sending_to_app
+}
+
+fn asks_to_use_browser(text: &str) -> bool {
+    text.contains("浏览器") || text.contains("网页") || text.contains("网站")
+}
+
+fn asks_how_or_broken(text: &str) -> bool {
+    text.contains("打不开")
+        || text.contains("启动不了")
+        || text.contains("怎么打开")
+        || text.contains("怎么启动")
+        || text.contains("怎么发")
+        || text.contains("怎么用")
+        || text.contains("怎么开")
+        || text.contains("如何打开")
+        || text.contains("如何启动")
+        || text.contains("如何发")
+        || text.contains("如何用")
+        || (text.contains("为什么")
+            && (text.contains("打不开") || text.contains("闪退") || text.contains("连不上")))
+}
+
+fn operate_verb(text: &str) -> bool {
+    let open = text.contains("打开") && !text.contains("打不开");
+    let launch = text.contains("启动") && !text.contains("启动不了");
+    open || launch
+        || text.contains("发给")
+        || text.contains("发到")
+        || text.contains("传给")
+        || text.contains("发一条")
+        || text.contains("发消息")
+        || text.contains("发个")
+        || text.contains("发段")
+        || text.contains("发句")
+        || text.contains("发微信")
+        || text.contains("发短信")
+        || text.contains("发邮件")
+        || text.contains("发QQ")
+        || text.contains("发钉钉")
+        || text.contains("发企业微信")
+        || text.contains("发飞书")
+        || text.contains("回复")
+        || text.contains("回这句")
+        || text.contains("回一句")
+        || text.contains("回个")
+        || text.contains("就回")
+        || text.contains("切到")
+        || text.contains("切换")
+        || text.contains("回到")
+        || text.contains("点一下")
+        || text.contains("点击")
+        || text.contains("粘贴")
+        || text.contains("复制到")
+        || text.contains("看一下")
+        || text.contains("看看")
+        || text.contains("看下")
+        || text.contains("填一下")
+        || text.contains("输入框")
+}
+
+fn current_window_verb(text: &str) -> bool {
+    text.contains("点一下")
+        || text.contains("按一下")
+        || text.contains("填一下")
+        || text.contains("这个窗口")
+        || text.contains("当前窗口")
+}
+
+fn names_computer_tool(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("computer use")
+        || lower.contains("screen_snapshot")
+        || lower.contains("screen_click")
+        || lower.contains("screen_open")
+        || lower.contains("screen_type")
+        || text.contains("电脑控制")
+    {
+        return true;
+    }
+    // 「操作一下电脑」「操作这台电脑」都是在要操作这台电脑。
+    let compact = text.replace("一下", "").replace("这台", "");
+    compact.contains("操作电脑") || compact.contains("控制电脑")
+}
+
+/// The sentence is asking to click other apps on this computer.
+pub(crate) fn prompt_requests_computer_use(text: &str) -> bool {
+    if names_computer_tool(text) {
+        return true;
+    }
+    if asks_how_or_broken(text) {
+        return false;
+    }
+    if asks_to_create_file(text) {
+        return false;
+    }
+    if names_desktop_app(text) && operate_verb(text) {
+        return true;
+    }
+    if asks_to_use_browser(text) {
+        return false;
+    }
+    current_window_verb(text)
+}
+
+fn doctor_current_turn(prompt: &str) -> Option<&str> {
+    let start = prompt.rfind("\n[[ad-current:")?;
+    let rest = prompt.get(start..)?;
+    let end = rest.find("]]\n")?;
+    Some(rest[end + 3..].trim())
+}
+
+/// This sentence only. History and the doctor split stay out of the decision
+/// unless a later follow-up check asks for the previous user turn.
+pub(crate) fn current_turn_for_intent(prompt: &str) -> &str {
+    if let Some(current) = doctor_current_turn(prompt) {
+        return last_user_prompt_for_intent(current);
+    }
+    last_user_prompt_for_intent(prompt)
+}
+
+fn history_before_current_turn(prompt: &str) -> &str {
+    if let Some(start) = prompt.rfind("\n[[ad-current:") {
+        return prompt[..start].trim();
+    }
+    if let Some(idx) = prompt.rfind("\nUser: ") {
+        return prompt[..idx].trim();
+    }
+    ""
+}
+
+fn previous_user_requested_computer(prompt: &str) -> bool {
+    let history = history_before_current_turn(prompt);
+    if history.is_empty() {
+        return false;
+    }
+    let previous = last_user_prompt_for_intent(history);
+    if previous.is_empty() || previous == history && !history.contains("User:") {
+        return false;
+    }
+    prompt_requests_computer_use(previous)
+}
+
+fn starts_unrelated_task(text: &str) -> bool {
+    asks_how_or_broken(text)
+        || text.contains("分析")
+        || text.contains("解释")
+        || text.contains("总结")
+        || text.contains("翻译")
+        || text.contains("提取")
+        || text.contains("这张图")
+        || text.contains("这个图")
+        || text.contains("图片里")
+        || text.contains("附件")
+}
+
+fn computer_follow_up(text: &str) -> bool {
+    if starts_unrelated_task(text) {
+        return false;
+    }
+    names_desktop_app(text)
+        || operate_verb(text)
+        || current_window_verb(text)
+        || text.contains("发送")
+}
+
+/// The switch is permission. Tools ride only when this sentence needs them.
+pub(crate) fn wants_computer_use(options: &PromptSessionOptions) -> bool {
+    if options.computer_use_enabled != Some(true) {
+        return false;
+    }
+    let current = current_turn_for_intent(&options.prompt);
+    if prompt_requests_computer_use(current) {
+        return true;
+    }
+    // A picture already attached to this turn is not a reason to look at the screen.
+    if !options.image_paths.is_empty() {
+        return false;
+    }
+    previous_user_requested_computer(&options.prompt) && computer_follow_up(current)
+}
+
+/// Public so the desktop can arm takeover only when this turn actually uses the computer.
+pub fn turn_wants_computer_use(options: &PromptSessionOptions) -> bool {
+    wants_computer_use(options)
+}
+
+pub(crate) fn computer_use_tool_instructions() -> String {
+    let mut text = String::from(
+        "COMPUTER MCP REQUIRED for this turn:\n\
+     - This request needs another app on this computer. You have an MCP server named `computer`.\n\
+     - Use these tools only when this sentence clearly needs another app: open it, look at it, click, type, or send. A question, a file, code, or a picture already attached is not a reason to touch the computer.\n\
      - Its tools are `screen_apps`, `screen_open`, `screen_snapshot`, `screen_click`, `screen_type`, `screen_press`, `screen_scroll`, `screen_windows`, `screen_state`, `screen_set`, and `screen_menu`.\n\
      - Call the form that is already in your tool list. That is the bare name (`screen_snapshot`), `computer__screen_snapshot`, or `mcp__computer__screen_snapshot`. The same three forms apply to the other computer tools.\n\
-     - The tool list may have changed since earlier turns. Earlier replies that said it was not connected are out of date. Do not decide from memory: call one of these tools now.\n\
+     - Use these tools only to open, look at, click, type, or send in that app. Do not call them for a question, a file, code, or a picture the person already attached.\n\
+     - An attached picture is already in this message. Do not screenshot the screen to look at it.\n\
      - Say 操作这台电脑还没接上 only after a call to one of these tools returns an error saying the tool does not exist. Do not offer other tasks.\n\
      - Do not say computer use is only a skill, and do not say you only have browser MCP.\n\
      - To open an app or switch to it, call `screen_open` with the exact name (`app`: 微信). This is the only way to open an app. Do not click the Dock, Launchpad, Spotlight, or a green icon. Do not press command+space or command+tab to open or switch apps. 微信 and 微信开发者工具 are different apps.\n\
@@ -160,7 +390,27 @@ pub(crate) fn computer_use_tool_instructions() -> &'static str {
      - Do not use Bash, `screencapture`, `osascript`, `cliclick`, or `open` to look at or click the screen.\n\
      - If `screen_snapshot` fails, say its error in one sentence and stop. Do not click, type, or press keys after that. A missing screenshot means you cannot see the screen.\n\
      - If a click says the settings page is already open, say that in one sentence and stop. Do not retry the click, and do not describe an Allow dialog that is not on screen. If control is already allowed, never ask for it again.\n\
-     - Ask the user before sending a message, paying, or deleting."
+     - Ask the user before sending a message, paying, or deleting.",
+    );
+    match agent_doctor_core::computer_prefs::effective_computer_mode() {
+        agent_doctor_core::computer_prefs::ComputerMode::Background => {
+            text.push_str(
+                "\n- Background mode is on. Do not move the real mouse or steal the front window. Open apps with screen_open; they stay in the background. After opening, look once with screen_snapshot. Click with screen_click using the @eN ref or the control label. Fill with screen_set. Open menus with screen_menu. Do not click by x,y, and do not call screen_type, screen_press, or screen_scroll.",
+            );
+        }
+        agent_doctor_core::computer_prefs::ComputerMode::Guide => {
+            text.push_str(
+                "\n- Point-only mode is on. Do not click, type, or open apps. Circle the place with screen_point and tell the person what to do.",
+            );
+        }
+        agent_doctor_core::computer_prefs::ComputerMode::DryRun => {
+            text.push_str(
+                "\n- Preview mode is on. Clicks only draw a circle. Tell the person this is a preview.",
+            );
+        }
+        agent_doctor_core::computer_prefs::ComputerMode::Drive => {}
+    }
+    text
 }
 
 /// The app already showed the user one sentence about the missing tools.
@@ -210,7 +460,7 @@ impl Hands {
             blocks.push(hand_missing_instructions("BROWSER"));
         }
         if self.computer {
-            blocks.push(computer_use_tool_instructions().to_string());
+            blocks.push(computer_use_tool_instructions());
         }
         if self.computer_missing {
             blocks.push(hand_missing_instructions("COMPUTER"));
@@ -608,6 +858,32 @@ mod tests {
         assert!(!wants_browser_mcp(&opts));
         assert!(!wants_computer_use(&opts));
         opts.computer_use_enabled = Some(true);
+        opts.prompt = "打开浏览器访问百度".into();
+        assert!(!wants_computer_use(&opts));
+        opts.prompt = "去千牛里回这句".into();
+        assert!(wants_computer_use(&opts));
+        opts.prompt = "千牛是什么".into();
+        assert!(!wants_computer_use(&opts));
+        opts.prompt = "看看这个项目".into();
+        assert!(!wants_computer_use(&opts));
+        opts.prompt = "操作一下电脑试下".into();
+        assert!(wants_computer_use(&opts));
+        opts.prompt = "分析一下这个".into();
+        assert!(!wants_computer_use(&opts));
+        opts.image_paths = vec![std::path::PathBuf::from("/tmp/shot.png")];
+        assert!(!wants_computer_use(&opts));
+        opts.image_paths.clear();
+        opts.prompt = "你好".into();
+        assert!(!wants_computer_use(&opts));
+        opts.prompt = "Conversation so far:\n\nUser: 去微信回张三\n\nAssistant: 已经打开\n\nUser: 就回好的\n\nAssistant:".into();
+        assert!(wants_computer_use(&opts));
+        opts.prompt = "Conversation so far:\n\nUser: 去微信回张三\n\nAssistant: 已经打开\n\nUser: 继续\n\nAssistant:".into();
+        assert!(!wants_computer_use(&opts));
+        opts.prompt = "Conversation so far:\n\nUser: 去微信回张三\n\nAssistant: 已经打开\n\nUser: 确认\n\nAssistant:".into();
+        assert!(!wants_computer_use(&opts));
+        opts.prompt = "Conversation so far:\n\nUser: 去微信回张三\n\nAssistant: 已经打开\n\nUser: 分析一下这个\n\nAssistant:".into();
+        assert!(!wants_computer_use(&opts));
+        opts.prompt = "调用一次电脑控制工具 screen_snapshot 截图。成功后只回复：截图完成".into();
         assert!(wants_computer_use(&opts));
         let hands = Hands {
             computer: true,
@@ -618,6 +894,8 @@ mod tests {
         assert!(lined.contains("screen_snapshot"));
         assert!(lined.contains("mcp__computer__screen_snapshot"));
         assert!(lined.contains("computer__screen_snapshot"));
+        assert!(lined.contains("already attached"));
+        assert!(!lined.contains("call one of these tools now"));
         assert!(lined.contains("你好"));
         let missing = Hands {
             computer_missing: true,

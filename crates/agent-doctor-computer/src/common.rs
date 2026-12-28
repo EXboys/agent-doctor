@@ -182,6 +182,11 @@ pub(crate) trait Hand {
     fn click_menu(&self, app: &str, names: Vec<String>) -> Result<Value>;
     /// The screen picture and its clickable rows.
     fn look(&self, app: &str) -> Result<Value>;
+    /// Screenshot origin in global points. Click x,y from a snapshot are
+    /// relative to this origin.
+    fn picture_origin(&self) -> (f64, f64) {
+        (0.0, 0.0)
+    }
 }
 
 /// True when a hand tool only observes or guides without injecting input.
@@ -231,7 +236,94 @@ fn filter_excluded_windows(value: Value) -> Value {
 /// user's pointer or stealing focus.
 fn is_background_safe_tool(tool: &str) -> bool {
     is_read_or_guide_tool(tool)
-        || matches!(tool, "screen_click_label" | "screen_set" | "screen_menu")
+        || matches!(
+            tool,
+            "screen_click_label" | "screen_set" | "screen_menu" | "screen_open"
+        )
+}
+
+/// Background clicks never move the real pointer. A snapshot `@eN` often
+/// arrives here as x,y, so map that point onto the named control and press it.
+fn background_screen_click(hand: &dyn Hand, args: &Value) -> Result<Value> {
+    hand.ensure_trusted()?;
+    if args.get("at_cursor").and_then(Value::as_bool) == Some(true) {
+        bail!("现在是后台操作，不会动你的鼠标，也不会把别的窗口抢到前面。可以按名字点按钮、填写或打开菜单。要像你一样点按，请到设置里改成正常。");
+    }
+    let mut app = args
+        .get("app")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if app.is_empty() {
+        app = last_app();
+    }
+    if let Some(label) = args
+        .get("label")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|label| !label.is_empty())
+    {
+        return press_named_control(hand, &app, label);
+    }
+    let (Some(x), Some(y)) = (
+        args.get("x").and_then(Value::as_f64),
+        args.get("y").and_then(Value::as_f64),
+    ) else {
+        bail!("说一下要点的名字。");
+    };
+    let state = hand.window_state(&app)?;
+    let origin = hand.picture_origin();
+    let Some(label) = nearest_control_label(&state, x, y, origin) else {
+        bail!("后台请按按钮名字点。先看一下窗口，再点清单里的名字。");
+    };
+    press_named_control(hand, &app, &label)
+}
+
+fn press_named_control(hand: &dyn Hand, app: &str, label: &str) -> Result<Value> {
+    before_tool("screen_click_label", &json!({ "app": app, "label": label }))?;
+    if let Some((gx, gy)) = locate_control_global(hand, app, label) {
+        show_flight("working", f64::NAN, f64::NAN, gx, gy, 0.0);
+    }
+    let mut guard = AfterToolGuard {
+        tool: "screen_click_label".into(),
+        ok: false,
+    };
+    let result = hand.click_label(app, label);
+    guard.ok = result.is_ok();
+    result
+}
+
+fn nearest_control_label(state: &Value, x: f64, y: f64, origin: (f64, f64)) -> Option<String> {
+    let controls = state.get("controls")?.as_array()?;
+    let probes = [(x, y), (x + origin.0, y + origin.1)];
+    let mut best: Option<(f64, String)> = None;
+    for item in controls {
+        let label = item
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if label.is_empty() {
+            continue;
+        }
+        let cx = item.get("x").and_then(Value::as_f64)?;
+        let cy = item.get("y").and_then(Value::as_f64)?;
+        for (px, py) in probes {
+            let dist = (cx - px).hypot(cy - py);
+            if dist > 48.0 {
+                continue;
+            }
+            let better = best
+                .as_ref()
+                .map(|(best_dist, _)| dist < *best_dist)
+                .unwrap_or(true);
+            if better {
+                best = Some((dist, label.to_string()));
+            }
+        }
+    }
+    best.map(|(_, label)| label)
 }
 
 /// Look up a named control's global center point via `window_state` for dry-run
@@ -256,13 +348,19 @@ fn locate_control_global(hand: &dyn Hand, app: &str, want_label: &str) -> Option
     None
 }
 
+/// One computer step at a time. Parallel clicks used to overlap and then
+/// report a miss even when a later step had already changed the window.
+static HAND_LOCK: Mutex<()> = Mutex::new(());
+
 /// One request line, dispatched. This is the whole tool contract.
 pub(crate) fn handle_line(hand: &dyn Hand, line: &str) -> Result<Value> {
+    let _guard = HAND_LOCK.lock().unwrap_or_else(|err| err.into_inner());
     let started = Instant::now();
     let req: Value = serde_json::from_str(line).context("bad request")?;
     let tool = req.get("tool").and_then(Value::as_str).unwrap_or("");
-    let args = req.get("args").cloned().unwrap_or(json!({}));
+    let mut args = req.get("args").cloned().unwrap_or(json!({}));
     let mode = effective_computer_mode();
+    resolve_target_app(tool, &mut args, mode);
     let outcome = dispatch_line(hand, tool, &args, mode, started);
     let total_ms = started.elapsed().as_millis() as u64;
     if !tool.is_empty() {
@@ -313,8 +411,11 @@ fn dispatch_line(
             ComputerMode::Guide => {
                 bail!("当前是只指不点模式，不会点击或输入。请改用引导圈提示用户。");
             }
+            ComputerMode::Background if tool == "screen_click" => {
+                return background_screen_click(hand, args);
+            }
             ComputerMode::Background if !is_background_safe_tool(tool) => {
-                bail!("当前是后台模式，不会移动鼠标或抢占前台窗口。请改用按控件名点击/填写/菜单工具，或切回正常模式。");
+                bail!("现在是后台操作，不会动你的鼠标，也不会把别的窗口抢到前面。可以按名字点按钮、填写或打开菜单。要像你一样点按，请到设置里改成正常。");
             }
             ComputerMode::DryRun => {
                 if tool == "screen_click" {
@@ -425,7 +526,12 @@ fn dispatch_line(
             }
             "screen_menus" => Ok(json!({ "text": hand.menu_text()? })),
             "screen_apps" => Ok(json!({ "apps": filter_excluded_apps(hand.app_names()?) })),
-            "screen_open" => hand.open_named(args.get("app").and_then(Value::as_str).unwrap_or("")),
+            "screen_open" => {
+                let app = args.get("app").and_then(Value::as_str).unwrap_or("");
+                let opened = hand.open_named(app)?;
+                remember_app(app);
+                Ok(opened)
+            }
             "screen_windows" => Ok(filter_excluded_windows(
                 hand.list_windows(args.get("app").and_then(Value::as_str).unwrap_or(""))?,
             )),
@@ -549,6 +655,61 @@ pub struct DisplayBox {
 static LAST_PRINT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 /// Whether the last read saw a text field, which `screen_set` needs.
 static LAST_FIELD: AtomicBool = AtomicBool::new(false);
+/// Last app this turn opened or looked at. Background snapshots reuse it
+/// so an empty name does not fall back to the person's front window.
+static LAST_APP: Mutex<String> = Mutex::new(String::new());
+
+fn remember_app(app: &str) {
+    let app = app.trim();
+    if app.is_empty() {
+        return;
+    }
+    *LAST_APP.lock().unwrap_or_else(|err| err.into_inner()) = app.to_string();
+}
+
+pub(crate) fn last_app() -> String {
+    LAST_APP
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .clone()
+}
+
+fn resolve_target_app(tool: &str, args: &mut Value, mode: ComputerMode) {
+    if !matches!(
+        tool,
+        "screen_look"
+            | "screen_snapshot"
+            | "screen_state"
+            | "screen_windows"
+            | "screen_click"
+            | "screen_click_label"
+            | "screen_set"
+            | "screen_menu"
+            | "screen_open"
+    ) {
+        return;
+    }
+    let named = args
+        .get("app")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !named.is_empty() {
+        remember_app(&named);
+        return;
+    }
+    if mode != ComputerMode::Background {
+        return;
+    }
+    let previous = last_app();
+    if previous.is_empty() {
+        return;
+    }
+    if let Some(obj) = args.as_object_mut() {
+        obj.insert("app".into(), json!(previous));
+    }
+}
 
 pub(crate) fn remember_print(print: Vec<u8>) {
     *LAST_PRINT.lock().unwrap_or_else(|err| err.into_inner()) = print;
@@ -608,6 +769,41 @@ pub(crate) fn confirm_picture(capture: impl FnOnce() -> Result<Shot>) -> Result<
     }
 }
 
+/// After a background click, look at that app's own window. A covering window
+/// does not count. If the picture cannot be taken, the control labels still can.
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+pub(crate) fn confirm_app_click(
+    capture: impl FnOnce() -> Result<Shot>,
+    ax_before: &str,
+    ax_after: impl FnOnce() -> String,
+) -> Result<()> {
+    let before = last_print();
+    thread::sleep(Duration::from_millis(280));
+    let ax_after = ax_after();
+    let ax_changed = crate::geom::labels_changed(ax_before, &ax_after);
+    match capture() {
+        Ok(shot) => {
+            let after = shot_fingerprint(&shot.path).unwrap_or_default();
+            let _ = std::fs::remove_file(&shot.path);
+            if crate::geom::click_took_effect(&before, &after, ax_changed) {
+                if !after.is_empty() {
+                    remember_print(after);
+                }
+                Ok(())
+            } else {
+                bail!("这一下没有点到。画面没有变化。先看一眼屏幕，再点一次。");
+            }
+        }
+        Err(_) => {
+            if ax_changed || before.is_empty() {
+                Ok(())
+            } else {
+                bail!("这一下没有点到。画面没有变化。先看一眼屏幕，再点一次。");
+            }
+        }
+    }
+}
+
 /// The `screen_look` text: the row legend, the platform's body, then the
 /// screenshot footer with the pixel/point scale. Long bodies are truncated —
 /// the picture carries the rest.
@@ -640,4 +836,28 @@ pub(crate) fn look_value(text: String, shot: &Shot) -> Value {
         "point_width": shot.points.0,
         "point_height": shot.points.1,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::nearest_control_label;
+    use serde_json::json;
+
+    #[test]
+    fn a_snapshot_point_maps_back_to_the_named_button() {
+        let state = json!({
+            "controls": [
+                { "label": "Google", "x": 595.0, "y": 413.0 },
+                { "label": "百度", "x": 501.0, "y": 387.0 }
+            ]
+        });
+        assert_eq!(
+            nearest_control_label(&state, 500.0, 300.0, (95.0, 113.0)).as_deref(),
+            Some("Google")
+        );
+        assert_eq!(
+            nearest_control_label(&state, 595.0, 413.0, (0.0, 0.0)).as_deref(),
+            Some("Google")
+        );
+    }
 }

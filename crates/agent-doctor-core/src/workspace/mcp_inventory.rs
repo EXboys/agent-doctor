@@ -627,6 +627,7 @@ pub fn resolve_agent_doctor_binary() -> Result<PathBuf> {
     // installed builds prefer whichever of these actually sits in the install dir.
     if let Some(dir) = current_dir.as_deref() {
         candidates.extend(bundled_cli_candidates(dir, true));
+        candidates.extend(dev_bundle_cli_candidates(dir));
     }
     for dir in &registered_dirs {
         candidates.extend(bundled_cli_candidates(dir, false));
@@ -677,8 +678,11 @@ pub fn resolve_agent_doctor_binary() -> Result<PathBuf> {
 
     // Installed apps must follow the directory the user chose. A newer CLI
     // left in the default location or on PATH is the wrong program.
+    // A Launch Services start of the dev `.app` has no cargo env, and it is
+    // still this checkout, not an installed copy.
     let dev = std::env::var_os("CARGO_MANIFEST_DIR").is_some()
-        || std::env::var_os("CARGO_TARGET_DIR").is_some();
+        || std::env::var_os("CARGO_TARGET_DIR").is_some()
+        || launched_from_dev_bundle();
     if !dev {
         if let Some(best) = pick_cli_for_install(&real, current_dir.as_deref(), &registered_dirs) {
             return Ok(best);
@@ -713,6 +717,37 @@ pub fn resolve_agent_doctor_binary() -> Result<PathBuf> {
         "Could not find the Agent Doctor CLI. Install with `cargo install --path cli`, \
          or place `agent-doctor-cli` on PATH (note: ~/.local/bin/agent-doctor may be a Hermes shim)."
     )
+}
+
+fn launched_from_dev_bundle() -> bool {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.to_str().map(str::to_string))
+        .is_some_and(|path| {
+            path.contains("Agent Doctor Dev.app") || path.contains("Agent Doctor Team Dev.app")
+        })
+}
+
+/// A dev `.app` launched by Launch Services has no cargo env. The CLI built
+/// next to that bundle is the one this checkout just compiled.
+fn dev_bundle_cli_candidates(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let names = if cfg!(windows) {
+        ["agent-doctor.exe", "agent-doctor-cli.exe"]
+    } else {
+        ["agent-doctor", "agent-doctor-cli"]
+    };
+    for name in names {
+        out.push(dir.join(name));
+    }
+    if dir.file_name().and_then(|name| name.to_str()) == Some("MacOS") {
+        if let Some(target_dir) = dir.parent().and_then(Path::parent).and_then(Path::parent) {
+            for name in names {
+                out.push(target_dir.join(name));
+            }
+        }
+    }
+    out
 }
 
 fn bundled_cli_candidates(dir: &Path, allow_parent_resources: bool) -> Vec<PathBuf> {
@@ -1309,6 +1344,16 @@ mod tests {
         assert_eq!(cmp_version_labels("0.1.61", "0.1.44"), Ordering::Greater);
         assert_eq!(cmp_version_labels("0.1.44", "0.1.61"), Ordering::Less);
         assert_eq!(cmp_version_labels("0.1.60", "0.1.60"), Ordering::Equal);
+    }
+
+    #[test]
+    fn a_dev_app_looks_beside_its_bundle_for_the_cli() {
+        let dir =
+            PathBuf::from("/tmp/agent-doctor/target/debug/Agent Doctor Dev.app/Contents/MacOS");
+        let found = dev_bundle_cli_candidates(&dir);
+        assert!(found
+            .iter()
+            .any(|path| path.ends_with("target/debug/agent-doctor")));
     }
 
     #[test]

@@ -930,6 +930,7 @@ export const en = {
     "chat.computerCompanionSaveFailed": "Could not save the pointer hint setting. The previous choice is back.",
     "chat.computerTakeoverTitle": "Stop when I move the mouse",
     "chat.computerTakeoverHint": "When this is on, moving the mouse or pressing a key pauses the assistant so you can take over. Pressing Esc twice always stops it.",
+    "chat.computerTakeoverIdleHint": "Moving the mouse will not stop it now. Press Esc twice to stop.",
     "chat.computerTakeoverSwitch": "Stop when I move the mouse",
     "chat.computerModeHintBackground": "Works inside the target app without moving your pointer or stealing focus.",
     "chat.computerModeHintGuide": "Circles where to click on screen. Never clicks or types for you.",

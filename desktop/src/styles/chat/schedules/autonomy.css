@@ -384,15 +384,14 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 0 auto 8px;
-  padding: 8px 12px;
-  max-width: 760px;
-  width: calc(100% - 24px);
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+  margin: 0 0 8px;
+  padding: 7px 12px;
+  border: 0;
   border-radius: 10px;
-  background: var(--accent-soft);
-  color: var(--text);
-  font-size: 0.8rem;
+  background: rgba(52, 120, 246, 0.1);
+  color: inherit;
+  font-size: 0.82rem;
+  line-height: 1.4;
 }
 
 .chat-proactive-toast[hidden] {
@@ -416,26 +415,21 @@
 .chat-proactive-toast-open,
 .chat-proactive-toast-dismiss {
   flex: none;
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 7px;
-  font-size: 0.75rem;
-  font-weight: 500;
+  border: 1px solid rgba(127, 127, 127, 0.28);
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.78rem;
   cursor: pointer;
 }
 
-.chat-proactive-toast-open {
-  border: 1px solid transparent;
-  background: var(--accent);
-  color: #fff;
-}
-
-.chat-proactive-toast-dismiss {
-  border: 1px solid var(--line-strong);
-  background: var(--panel);
-  color: var(--muted);
-}
-
+.chat-proactive-toast-open:hover,
 .chat-proactive-toast-dismiss:hover {
-  color: var(--text);
+  background: rgba(127, 127, 127, 0.12);
+}
+
+html[data-theme="dark"] .chat-proactive-toast {
+  background: rgba(96, 154, 255, 0.16);
 }

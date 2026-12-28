@@ -134,7 +134,7 @@ fn prewarm_workbuddy(options: &PromptSessionOptions) -> Result<()> {
         &binary,
         &cwd,
         &overlay,
-        options.computer_use_enabled == Some(true),
+        super::mcp_ensure::wants_computer_use(options),
     );
     let fp = warm::fingerprint(&cmd, &[]);
     if warm::standby_matches(RUNTIME_ID, fp) {

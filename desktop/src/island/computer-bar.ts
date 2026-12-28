@@ -33,7 +33,7 @@ const MODES: readonly {
 const LINGER_MS = 18_000;
 const MAX_STEPS = 12;
 
-let currentMode: ComputerMode = "drive";
+let currentMode: ComputerMode = "background";
 let mouseTakeover = true;
 let armed = false;
 let phase: ComputerPhase = "idle";

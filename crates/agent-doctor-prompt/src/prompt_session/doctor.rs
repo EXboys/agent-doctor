@@ -251,7 +251,7 @@ fn run_doctor(
     // Same switches as 设置 → 对话: browser tools ride unless the switch is
     // off; computer use only when the person explicitly turned it on.
     agent_options.browser_tools = options.browser_tools_enabled != Some(false);
-    agent_options.computer_tools = options.computer_use_enabled == Some(true);
+    agent_options.computer_tools = super::mcp_ensure::wants_computer_use(options);
 
     // The desktop merges a result onto the row its start opened, by step id.
     let mut open_step_id = String::new();

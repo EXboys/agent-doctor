@@ -156,7 +156,7 @@ fn tool_definitions() -> Vec<ToolDefinition> {
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "app": { "type": "string", "description": "App name. Empty uses the front app." }
+                    "app": { "type": "string", "description": "App name. Empty uses the last opened app in background, otherwise the front app." }
                 }
             }),
         },
@@ -202,7 +202,7 @@ fn tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "screen_open".into(),
-            description: "Open an app by its exact name and bring it forward. Use this instead of clicking the Dock. 微信 is not 微信开发者工具.".into(),
+            description: "Open an app by its exact name. Use this instead of clicking the Dock. 微信 is not 微信开发者工具.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -565,14 +565,63 @@ fn write_pipe(pipe: windows::Win32::Foundation::HANDLE, bytes: &[u8]) -> Result<
 }
 
 fn screen_click(args: &Value) -> Result<Value> {
-    if args.get("at_cursor").and_then(Value::as_bool) == Some(true) {
-        return ask_hand("screen_click", &json!({ "at_cursor": true }));
+    let background = agent_doctor_core::computer_prefs::effective_computer_mode()
+        == agent_doctor_core::computer_prefs::ComputerMode::Background;
+    match plan_click(args, background)? {
+        ClickPlan::Cursor => ask_hand("screen_click", &json!({ "at_cursor": true })),
+        ClickPlan::Point { x, y } => ask_hand("screen_click", &json!({ "x": x, "y": y })),
+        ClickPlan::Label { app, label, refer } => {
+            let response = ask_hand("screen_click_label", &json!({ "app": app, "label": label }))?;
+            if let Some(refer) = refer {
+                Ok(finish_ref_click(response, &refer, &label))
+            } else {
+                Ok(response)
+            }
+        }
     }
-    if let (Some(x), Some(y)) = (
-        args.get("x").and_then(Value::as_f64),
-        args.get("y").and_then(Value::as_f64),
-    ) {
-        return ask_hand("screen_click", &json!({ "x": x, "y": y }));
+}
+
+#[derive(Debug, PartialEq)]
+enum ClickPlan {
+    Cursor,
+    Point {
+        x: f64,
+        y: f64,
+    },
+    Label {
+        app: String,
+        label: String,
+        refer: Option<String>,
+    },
+}
+
+fn plan_click(args: &Value, background: bool) -> Result<ClickPlan> {
+    if args.get("at_cursor").and_then(Value::as_bool) == Some(true) {
+        return Ok(ClickPlan::Cursor);
+    }
+    let app = args
+        .get("app")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if let Some(refer) = args
+        .get("ref")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|refer| !refer.is_empty())
+    {
+        let (x, y, label) = lookup(refer)?;
+        if background {
+            if label.trim().is_empty() {
+                bail!("后台请按按钮名字点。先看一下窗口，再点清单里的名字。");
+            }
+            return Ok(ClickPlan::Label {
+                app,
+                label,
+                refer: Some(refer.to_string()),
+            });
+        }
+        return Ok(ClickPlan::Point { x, y });
     }
     if let Some(label) = args
         .get("label")
@@ -580,18 +629,50 @@ fn screen_click(args: &Value) -> Result<Value> {
         .map(str::trim)
         .filter(|label| !label.is_empty())
     {
-        return ask_hand(
-            "screen_click_label",
-            &json!({
-                "app": args.get("app").and_then(Value::as_str).unwrap_or(""),
-                "label": label
-            }),
-        );
+        return Ok(ClickPlan::Label {
+            app,
+            label: label.to_string(),
+            refer: None,
+        });
     }
-    let refer = args.get("ref").and_then(Value::as_str).unwrap_or("");
-    let (x, y, label) = lookup(refer)?;
-    let response = ask_hand("screen_click", &json!({ "x": x, "y": y }))?;
-    Ok(finish_ref_click(response, refer, &label))
+    if let (Some(x), Some(y)) = (
+        args.get("x").and_then(Value::as_f64),
+        args.get("y").and_then(Value::as_f64),
+    ) {
+        if background {
+            if let Some(label) = nearest_label(x, y) {
+                return Ok(ClickPlan::Label {
+                    app,
+                    label,
+                    refer: None,
+                });
+            }
+            bail!("后台请按按钮名字点。先看一下窗口，再点清单里的名字。");
+        }
+        return Ok(ClickPlan::Point { x, y });
+    }
+    bail!("说一下要点的名字。");
+}
+
+fn nearest_label(x: f64, y: f64) -> Option<String> {
+    let guard = TARGETS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut best: Option<(f64, String)> = None;
+    for target in guard.iter() {
+        let dx = target.x - x;
+        let dy = target.y - y;
+        let dist = (dx * dx + dy * dy).sqrt();
+        if dist > 36.0 {
+            continue;
+        }
+        let better = best
+            .as_ref()
+            .map(|(best_dist, _)| dist < *best_dist)
+            .unwrap_or(true);
+        if better {
+            best = Some((dist, target.label.clone()));
+        }
+    }
+    best.map(|(_, label)| label)
 }
 
 fn finish_ref_click(mut response: Value, refer: &str, label: &str) -> Value {
@@ -792,7 +873,10 @@ fn write_response(response: &McpResponse, content_length: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{finish_ref_click, number_controls, parse_hand_reply, tool_result_blocks};
+    use super::{
+        finish_ref_click, number_controls, parse_hand_reply, plan_click, tool_result_blocks,
+        ClickPlan, Target, TARGETS,
+    };
     use serde_json::json;
 
     #[test]
@@ -877,5 +961,38 @@ mod tests {
 
         let normal = finish_ref_click(json!({ "clicked": "point" }), "@e5", "删除");
         assert_eq!(normal, json!({ "clicked": "@e5", "label": "删除" }));
+    }
+
+    #[test]
+    fn background_ref_click_uses_the_control_name() {
+        *TARGETS.lock().unwrap_or_else(|e| e.into_inner()) = vec![Target {
+            x: 746.0,
+            y: 70.0,
+            label: "智能搜索栏".into(),
+        }];
+        let plan = plan_click(
+            &json!({ "ref": "@e1", "app": "Safari", "x": 746.0, "y": 70.0 }),
+            true,
+        )
+        .unwrap();
+        assert_eq!(
+            plan,
+            ClickPlan::Label {
+                app: "Safari".into(),
+                label: "智能搜索栏".into(),
+                refer: Some("@e1".into()),
+            }
+        );
+        let nearby = plan_click(&json!({ "x": 750.0, "y": 72.0, "app": "Safari" }), true).unwrap();
+        assert_eq!(
+            nearby,
+            ClickPlan::Label {
+                app: "Safari".into(),
+                label: "智能搜索栏".into(),
+                refer: None,
+            }
+        );
+        let drive = plan_click(&json!({ "ref": "@e1" }), false).unwrap();
+        assert_eq!(drive, ClickPlan::Point { x: 746.0, y: 70.0 });
     }
 }

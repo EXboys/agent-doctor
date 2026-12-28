@@ -35,9 +35,16 @@ export function showHandsNotice(
             ? t("chat.handsNeedComputer")
             : t("chat.handsNeedBrowser");
   const sentence = document.createElement("span");
+  sentence.className = "chat-hands-notice-copy";
   sentence.textContent = text;
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "chat-hands-notice-close";
+  close.setAttribute("aria-label", t("chat.close"));
+  close.textContent = "×";
+  close.addEventListener("click", () => hideHandsNotice());
   if (mode === "pending") {
-    el.replaceChildren(sentence);
+    el.replaceChildren(sentence, close);
     el.hidden = false;
     return;
   }
@@ -65,6 +72,9 @@ export function showHandsNotice(
       openChatSettings("control", block === "computer" ? "computer" : "browser");
     });
   }
-  el.replaceChildren(sentence, button);
+  const actions = document.createElement("span");
+  actions.className = "chat-hands-notice-actions";
+  actions.append(button, close);
+  el.replaceChildren(sentence, actions);
   el.hidden = false;
 }

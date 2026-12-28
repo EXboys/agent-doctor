@@ -341,7 +341,7 @@ pub fn computer_tool_definitions() -> Value {
             "type": "function",
             "function": {
                 "name": "screen_open",
-                "description": "Open an app by its exact name and bring it forward. Use this instead of clicking the Dock. 微信 is not 微信开发者工具.",
+                "description": "Open an app by its exact name. Use this instead of clicking the Dock. 微信 is not 微信开发者工具.",
                 "parameters": {
                     "type": "object",
                     "properties": {

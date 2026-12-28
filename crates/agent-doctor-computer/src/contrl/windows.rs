@@ -50,3 +50,17 @@ pub fn window_state(app: &str) -> Result<WindowState, String> {
         Err("目前只在 Mac 上。".into())
     }
 }
+
+#[cfg(not(target_os = "macos"))]
+pub fn window_print(app: &str) -> String {
+    window_state(app)
+        .map(|state| {
+            let mut out = state.title;
+            for control in state.controls {
+                out.push('|');
+                out.push_str(&control.label);
+            }
+            out
+        })
+        .unwrap_or_default()
+}

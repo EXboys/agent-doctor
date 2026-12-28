@@ -8,7 +8,7 @@ pub use prompt_session::{
     ask_image_support, ask_image_support_for_session, ask_runtime_ids, enable_warm_sessions,
     enter_standby_chat, installed_ask_agents, prewarm_prompt_session, retire_app_provider_sessions,
     retire_warm_runtime, retire_warm_sessions, run_prompt_session, run_prompt_session_with_cancel,
-    send_error_class, shutdown_warm_sessions, AskImageSupport, PlanStep, PlanStepState,
-    PromptSessionCancel, PromptSessionControl, PromptSessionEvent, PromptSessionOptions,
-    PromptSessionReport, PromptSessionStatus, StandbyChat,
+    send_error_class, shutdown_warm_sessions, turn_wants_computer_use, AskImageSupport, PlanStep,
+    PlanStepState, PromptSessionCancel, PromptSessionControl, PromptSessionEvent,
+    PromptSessionOptions, PromptSessionReport, PromptSessionStatus, StandbyChat,
 };

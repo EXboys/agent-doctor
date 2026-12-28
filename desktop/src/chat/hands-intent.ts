@@ -72,13 +72,8 @@ function currentWindowVerb(text: string): boolean {
 export function promptRequestsComputerUse(text: string): boolean {
   const lower = text.toLowerCase();
   if (lower.includes("computer use")) return true;
-  if (
-    text.includes("操作这台电脑") ||
-    text.includes("操作电脑") ||
-    text.includes("控制这台电脑") ||
-    text.includes("控制电脑") ||
-    text.includes("千牛")
-  ) {
+  const compact = text.replaceAll("一下", "").replaceAll("这台", "");
+  if (compact.includes("操作电脑") || compact.includes("控制电脑")) {
     return true;
   }
   if (asksHowOrBroken(text)) return false;

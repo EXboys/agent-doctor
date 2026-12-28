@@ -273,6 +273,11 @@
   cursor: default;
 }
 
+.chat-settings-copy strong[hidden],
+.chat-settings-switch[hidden] {
+  display: none !important;
+}
+
 .chat-settings-action {
   flex: none;
   height: 30px;
