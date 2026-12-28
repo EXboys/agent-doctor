@@ -1,5 +1,7 @@
 # Product boundary: Personal vs Team editions
 
+**In Agent Doctor, talk to the AI assistants on this computer. When one breaks, repair it here.**
+
 Agent Doctor is one codebase with a shared ops core. **Personal** and **team** ship as **separate install packages** (editions), not as an in-app mode switch.
 
 Set `AGENT_DOCTOR_EDITION=personal|team` at build time (default: `personal`).
@@ -106,7 +108,7 @@ Workspace **company baseline** drift checks against `company-profile.env` only.
 
 ## Narrative rules
 
-1. Default story: laptop ops — doctor / repair / workspace.
+1. Default story: in Agent Doctor, talk to the AI assistants on this computer; when one breaks, repair it here. Doctor / repair / workspace stay the typed machinery underneath.
 2. The subscription pool and local model deployment ship only in the **team** edition.
 3. UI copy for personal setup stays in wiring/repair language (“endpoint”, “verify”, “apply to runtimes”), not marketplace language (“pick a provider plan”).
 4. Hermes scene `profile` presets (local model scenes) are workspace/dev convenience, not a personal proxy catalog — keep them scoped to Hermes scene switching.

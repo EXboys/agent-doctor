@@ -1,10 +1,8 @@
 # Agent Doctor
 
-**The steward for the agents on this computer.**
+**In Agent Doctor, talk to the AI assistants on this computer. When one breaks, repair it here.**
 
-Talk to them here. When several are installed — OpenClaw, Hermes, Claude Code, Codex, DeepSeek Harness — Agent Doctor connects them, keeps each project separate, and repairs them when they break.
-
-Chat is the daily window. Connecting, separating, and repairing stay typed underneath: find what is installed, write this computer's model service, keep each project's memory and skills apart, then back up, fix from a playbook, and check again.
+Those assistants include OpenClaw, Hermes, Claude Code, Codex, and DeepSeek Harness. Chat is where you talk to them. If several are installed, Agent Doctor also connects them to your model service and keeps each project's memory and skills separate. When one breaks, it backs up the config, applies a known fix, and checks again.
 
 ![Agent Doctor desktop — environment health, runtime inventory, and suggested repairs](docs/screenshot-desktop.png)
 
@@ -83,7 +81,7 @@ One computer often runs **several** agents:
 | [Claude Code](https://docs.anthropic.com/en/docs/claude-code) | `~/.claude/settings.json` |
 | Codex CLI | `~/.codex/config.toml` |
 
-Each one has its own install path, model service, skills, and way of breaking. Agent Doctor is the local steward that answers:
+Each one has its own install path, model service, skills, and way of breaking. In Agent Doctor, talk to the AI assistants on this computer. When one breaks, repair it here. Agent Doctor answers:
 
 - What is installed on this laptop?
 - Where do configs live?
@@ -96,7 +94,7 @@ Each one has its own install path, model service, skills, and way of breaking. A
   Your laptop
  ┌──────────────────────────────────────────┐
  │ Agent Doctor                             │
- │ talk · connect · separate · repair       │
+ │ talk to them · repair them               │
  └───────────────────┬──────────────────────┘
                      │
    OpenClaw · Hermes · DeepSeek Harness · Claude Code · Codex
@@ -110,15 +108,15 @@ Each one has its own install path, model service, skills, and way of breaking. A
 | --- | --- |
 | **[ClawPanel](https://github.com/qingchencloud/clawpanel)** | Rich GUI for OpenClaw + Hermes |
 | **[ClawPal](https://github.com/lay2dev/clawpal)** | OpenClaw desktop config companion |
-| **Agent Doctor** | **The steward for the agents on this computer: talk to them here, and connect, separate, and repair them. The team package adds a subscription pool, local deployment, and the SkillLite sandbox.** |
+| **Agent Doctor** | **In Agent Doctor, talk to the AI assistants on this computer. When one breaks, repair it here. The team package adds a subscription pool, local deployment, and the SkillLite sandbox.** |
 
 ---
 
 ## 中文
 
-**Agent Doctor 是这台电脑的智能体管家：平时在这里跟 Agent 说话；装了好几个时，帮你接上、分开，坏了修好。**
+**在 Agent Doctor 里，跟这台电脑上的 AI 助手说话。它们坏了，也在这里修好。**
 
-管的是已经装在这台电脑上的 Agent（OpenClaw、Hermes、Claude Code、Codex、DeepSeek Harness）。问答是平时用的窗口。接上、分开、修好，走的是诊断、备份修复和项目隔离。
+这些助手包括 OpenClaw、Hermes、Claude Code、Codex、DeepSeek Harness。平时在问答窗口跟它们说话。装了好几个时，Agent Doctor 会帮你接上模型服务，并让每个项目的记忆和技能分开。坏了就先备份，再按固定步骤修，然后复检。
 
 - **个人版**：单独安装包。在项目里说话，留知识库，定时再发一句。接上你自己的模型服务，项目分开，坏了能查、能修。
 - **团队版**：另一套安装包。和个人版同一套模型服务，另外有订阅池、本地部署和 SkillLite 沙箱。两套包各自更新。

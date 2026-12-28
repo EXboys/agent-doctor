@@ -1,8 +1,8 @@
 # Agent Doctor 中文说明
 
-**Agent Doctor 是这台电脑的智能体管家：平时在这里跟 Agent 说话；装了好几个时，帮你接上、分开，坏了修好。**
+**在 Agent Doctor 里，跟这台电脑上的 AI 助手说话。它们坏了，也在这里修好。**
 
-管的是已经装在这台电脑上的 Agent（OpenClaw、Hermes、DeepSeek Harness、Claude Code、Codex 等）。问答是平时用的窗口。接上、分开、修好，走的是诊断、备份修复和项目隔离。
+这些助手包括 OpenClaw、Hermes、DeepSeek Harness、Claude Code、Codex。平时在问答窗口跟它们说话。装了好几个时，Agent Doctor 会帮你接上模型服务，并让每个项目的记忆和技能分开。坏了就先备份，再按固定步骤修，然后复检。
 
 默认安装包是**个人版**。团队版是另一套安装包，多了订阅池、本地部署和 SkillLite 沙箱。边界见 [product-boundary.md](product-boundary.md)。
 
@@ -18,11 +18,11 @@
 - **Claude Code** — 写代码的 Agent
 - **Codex CLI** — 另一套写代码的 Agent
 
-它们各有各的安装位置、模型服务、技能和坏法。你要一个地方跟它们说话，也要能接上模型、让项目分开、坏了修好。
+它们各有各的安装位置、模型服务、技能和坏法。在 Agent Doctor 里，跟这台电脑上的 AI 助手说话。它们坏了，也在这里修好。接上模型、让项目分开，是为了这两件事一直能做成。
 
 Agent Doctor 做这四件事：
 
-1. **说话** — 在项目里问答。技能、工具、知识库都能用，也能定时再发一句。登录后，飞书的一句话可以送到这台电脑。
+1. **跟助手说话** — 在项目里问答。技能、工具、知识库都能用，也能定时再发一句。登录后，飞书的一句话可以送到这台电脑。
 2. **接上** — 看清装了哪些、配置在哪，把这台电脑自己的模型服务写进去。
 3. **分开** — 每个项目的记忆、工具、技能各管各的。
 4. **修好** — 先备份，再按固定步骤修，然后复检。
@@ -59,7 +59,7 @@ npm run tauri:dev:team       # 团队版
 ## 和 ClawPanel 的区别
 
 - [ClawPanel](https://github.com/qingchencloud/clawpanel) 侧重 OpenClaw + Hermes 图形化管理。
-- Agent Doctor 是这台电脑的智能体管家：在这里跟 Agent 说话，并帮你接上、分开、修好。团队版是另一套安装包，在本机增加订阅池、本地部署和 SkillLite 沙箱。
+- 在 Agent Doctor 里，跟这台电脑上的 AI 助手说话。它们坏了，也在这里修好。团队版是另一套安装包，在本机增加订阅池、本地部署和 SkillLite 沙箱。
 
 ## 团队版
 

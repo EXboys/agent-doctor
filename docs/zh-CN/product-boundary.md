@@ -1,5 +1,7 @@
 # 产品边界：个人版 vs 团队版
 
+**在 Agent Doctor 里，跟这台电脑上的 AI 助手说话。它们坏了，也在这里修好。**
+
 Agent Doctor 是同一套代码、共用运维内核。**个人**与**团队**以**两套安装包（edition）**分发，应用内不再互切。
 
 构建时设置 `AGENT_DOCTOR_EDITION=personal|team`（默认 `personal`）。
