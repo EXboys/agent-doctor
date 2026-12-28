@@ -266,7 +266,7 @@ pub fn browser_tool_definitions() -> Value {
 /// happens in the desktop app over its local socket. Never offered to the
 /// repair planner or deep diagnose.
 pub fn computer_tool_definitions() -> Value {
-    json!([
+    let mut tools = json!([
         {
             "type": "function",
             "function": {
@@ -432,7 +432,18 @@ pub fn computer_tool_definitions() -> Value {
                 }
             }
         }
-    ])
+    ]);
+    for tool in tools.as_array_mut().into_iter().flatten() {
+        let function = &mut tool["function"];
+        let changes_window = function["name"]
+            .as_str()
+            .is_some_and(agent_doctor_mcp::is_computer_action);
+        if changes_window {
+            function["parameters"]["properties"]["look"] =
+                agent_doctor_core::anthropic_screen_proxy::screen_look_option();
+        }
+    }
+    tools
 }
 
 /// Tools that never change files or run commands (deep diagnose Q&A).

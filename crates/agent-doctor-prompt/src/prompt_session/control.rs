@@ -242,11 +242,79 @@ pub struct PromptSessionControl {
     /// it went out. A second submission for one of these is a duplicate —
     /// it gets refused instead of writing a degraded reply into the backend.
     consumed: Arc<Mutex<HashMap<String, std::time::Instant>>>,
+    /// What the person added while the turn runs. `None` while no loop reads it.
+    notes: Arc<Mutex<Option<Vec<String>>>>,
 }
 
 impl PromptSessionControl {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Add words to the running turn. `false` means this turn cannot take them
+    /// (another kind of agent, or it is already over), so the caller has to
+    /// send them another way.
+    pub fn add_note(&self, text: &str) -> bool {
+        let text = text.trim();
+        if text.is_empty() {
+            return false;
+        }
+        match self.notes.lock() {
+            Ok(mut guard) => match guard.as_mut() {
+                Some(notes) => {
+                    notes.push(text.to_string());
+                    true
+                }
+                None => false,
+            },
+            Err(_) => false,
+        }
+    }
+
+    pub(crate) fn open_notes(&self) {
+        if let Ok(mut guard) = self.notes.lock() {
+            guard.get_or_insert_with(Vec::new);
+        }
+    }
+
+    pub(crate) fn close_notes(&self) {
+        if let Ok(mut guard) = self.notes.lock() {
+            *guard = None;
+        }
+    }
+
+    pub(crate) fn has_notes(&self) -> bool {
+        self.notes
+            .lock()
+            .is_ok_and(|guard| guard.as_ref().is_some_and(|notes| !notes.is_empty()))
+    }
+
+    pub(crate) fn take_notes(&self) -> Vec<String> {
+        self.notes
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.as_mut().map(std::mem::take))
+            .unwrap_or_default()
+    }
+
+    /// Take what is waiting, or stop accepting when nothing is. One lock, so a
+    /// sentence is either in the result or refused, never lost in between.
+    pub(crate) fn take_notes_or_close(&self) -> Vec<String> {
+        let Ok(mut guard) = self.notes.lock() else {
+            return Vec::new();
+        };
+        let waiting = guard.as_mut().map(std::mem::take).unwrap_or_default();
+        if waiting.is_empty() {
+            *guard = None;
+        }
+        waiting
+    }
+
+    /// The loop stopped waiting for this one. A late click must not count.
+    pub(crate) fn forget_doctor_confirmation(&self, request_id: &str) {
+        if let Ok(mut guard) = self.doctor.lock() {
+            guard.remove(request_id);
+        }
     }
 
     /// Arm one built-in doctor confirmation. The loop blocks on the returned
@@ -684,6 +752,23 @@ mod tests {
         let gone = anyhow::anyhow!("no active ask session for permission reply");
         assert_eq!(send_error_class(&gone), "session-gone");
         assert_eq!(send_error_class(&anyhow::anyhow!("boom")), "transient");
+    }
+
+    #[test]
+    fn added_words_are_kept_or_refused_but_never_lost() {
+        let control = PromptSessionControl::new();
+        assert!(!control.add_note("太早"), "no loop reads it yet");
+
+        control.open_notes();
+        assert!(control.add_note(" 改成明天 "));
+        assert!(control.has_notes());
+        assert_eq!(control.take_notes_or_close(), vec!["改成明天"]);
+
+        // It took one, so the turn goes on and still listens.
+        assert!(control.add_note("再加一条"));
+        assert_eq!(control.take_notes(), vec!["再加一条"]);
+        assert!(control.take_notes_or_close().is_empty());
+        assert!(!control.add_note("太晚"), "the turn is over");
     }
 
     #[test]

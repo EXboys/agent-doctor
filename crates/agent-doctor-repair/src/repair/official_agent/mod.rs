@@ -167,6 +167,8 @@ pub enum OfficialAgentEvent {
         tool: String,
         detail: String,
     },
+    /// That question no longer needs an answer: the person said something else.
+    ConfirmationDropped { request_id: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -225,7 +227,45 @@ pub fn strip_think_blocks(content: &str) -> (String, Option<String>) {
 /// answers; returning `false` skips the call without counting as a failure.
 pub trait PermissionGate {
     fn confirm(&mut self, request_id: &str, tool: &str, detail: &str) -> bool;
+
+    /// The person said something more since the last [`Self::take_notes`].
+    /// `confirm` must stop waiting when this turns true.
+    fn has_notes(&self) -> bool {
+        false
+    }
+
+    /// What the person added while this turn was running, oldest first.
+    fn take_notes(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Like [`Self::take_notes`]. When nothing is waiting, later words are
+    /// refused, so a sentence cannot land in a turn that is already over.
+    fn take_notes_or_close(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
+
+/// Hand the person's added words to the model. They also count as words the
+/// person said when a screen step is checked for approval.
+fn append_notes(messages: &mut Vec<Value>, allowed: &mut String, notes: &[String], zh: bool) {
+    if notes.is_empty() {
+        return;
+    }
+    let words = notes.join("\n");
+    allowed.push('\n');
+    allowed.push_str(&words);
+    messages.push(json!({
+        "role": "user",
+        "content": if zh {
+            format!("（我在你做的过程中又说了一句。和前面不一样的地方以这句为准，已经做好的不用重来，接着做完。）\n{words}")
+        } else {
+            format!("(I added this while you were working. Where it differs from before, follow this. Keep what is already done and carry on to the end.)\n{words}")
+        }
+    }));
+}
+
+const SKIPPED_FOR_NOTE: &str = "The person just said something more, so this step was not run. Read their new message first, then decide.";
 
 /// Gate for callers that pre-approved everything (repair planner, tests).
 pub struct AutoApproveGate;
@@ -387,6 +427,8 @@ pub fn run_official_agent_turn(
 
     for round in 1..=max_rounds {
         ensure_not_cancelled(cancel)?;
+        let notes = gate.take_notes();
+        append_notes(&mut messages, &mut screen_task.allowed, &notes, zh);
         on_event(OfficialAgentEvent::Thinking {
             round: round as u32,
         });
@@ -395,13 +437,21 @@ pub fn run_official_agent_turn(
             let mut saw_text = false;
             let infer_started = std::time::Instant::now();
             let call_result = {
-                let mut on_delta = |delta: LlmStreamDelta| match delta {
-                    LlmStreamDelta::Text(text) => {
-                        saw_text = true;
-                        on_event(OfficialAgentEvent::Delta { text });
+                let gate = &*gate;
+                let mut on_delta = |delta: LlmStreamDelta| {
+                    // This reply answers the old wording. The next round
+                    // answers the new one, below the person's added sentence.
+                    if gate.has_notes() {
+                        return;
                     }
-                    LlmStreamDelta::Reasoning(text) => {
-                        on_event(OfficialAgentEvent::Reasoning { text });
+                    match delta {
+                        LlmStreamDelta::Text(text) => {
+                            saw_text = true;
+                            on_event(OfficialAgentEvent::Delta { text });
+                        }
+                        LlmStreamDelta::Reasoning(text) => {
+                            on_event(OfficialAgentEvent::Reasoning { text });
+                        }
                     }
                 };
                 chat_with_tool_set_stream(config, &messages, Some(&tools), &mut on_delta)
@@ -454,6 +504,14 @@ pub fn run_official_agent_turn(
 
         if turn.tool_calls.is_empty() {
             let (answer, reasoning) = strip_think_blocks(turn.content.as_deref().unwrap_or(""));
+            let notes = gate.take_notes_or_close();
+            if !notes.is_empty() {
+                if !answer.is_empty() {
+                    messages.push(json!({ "role": "assistant", "content": answer }));
+                }
+                append_notes(&mut messages, &mut screen_task.allowed, &notes, zh);
+                continue;
+            }
             let transcript = parked_transcript(&mut messages, &answer);
             return Ok(OfficialAgentReport {
                 answer,
@@ -484,8 +542,20 @@ pub fn run_official_agent_turn(
 
         let mut stopped_for_failures = false;
         let mut latest_screen_image: Option<PendingScreenImage> = None;
-        for call in turn.tool_calls {
+        let names: Vec<String> = turn.tool_calls.iter().map(|c| c.name.clone()).collect();
+        // Later steps in one reply were planned on earlier ones working.
+        let mut screen_step_failed = false;
+        for (index, call) in turn.tool_calls.into_iter().enumerate() {
             ensure_not_cancelled(cancel)?;
+            if gate.has_notes() {
+                // Every call still needs an answer, or the next request is refused.
+                messages.push(json!({
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": json!({ "skipped": SKIPPED_FOR_NOTE }).to_string()
+                }));
+                continue;
+            }
             loop_state.tool_calls += 1;
 
             // Typed planning control first: the loop never dispatches these
@@ -550,6 +620,7 @@ pub fn run_official_agent_turn(
                     }
                 }
                 Err(error) => {
+                    screen_step_failed |= agent_doctor_mcp::is_computer_action(&call.name);
                     messages.push(json!({
                         "role": "tool",
                         "tool_call_id": call.id,
@@ -566,6 +637,26 @@ pub fn run_official_agent_turn(
                     "content": json!({ "error": "deep diagnose can only read files" }).to_string()
                 }));
                 continue;
+            }
+
+            if agent_doctor_mcp::is_computer_action(&call.name) {
+                if screen_step_failed {
+                    messages.push(json!({
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "content": json!({ "skipped": "An earlier step in this reply did not go through, so this one was not run. Look at the window, then decide." }).to_string()
+                    }));
+                    continue;
+                }
+                if window_is_seen_later(&names[index + 1..]) {
+                    if let Some(args) = parsed
+                        .computer
+                        .as_mut()
+                        .and_then(|computer| computer.arguments.as_object_mut())
+                    {
+                        args.entry("look").or_insert(Value::Bool(false));
+                    }
+                }
             }
 
             // Models often pass relative paths; resolve them against the
@@ -709,10 +800,17 @@ pub fn run_official_agent_turn(
                     detail: detail.clone(),
                 });
                 if !gate.confirm(&request_id, &call.name, &detail) {
+                    screen_step_failed |= screen_action;
+                    let content = if gate.has_notes() {
+                        on_event(OfficialAgentEvent::ConfirmationDropped { request_id });
+                        json!({ "skipped": SKIPPED_FOR_NOTE })
+                    } else {
+                        json!({ "declined": true, "message": "User declined this action." })
+                    };
                     messages.push(json!({
                         "role": "tool",
                         "tool_call_id": call.id,
-                        "content": json!({ "declined": true, "message": "User declined this action." }).to_string()
+                        "content": content.to_string()
                     }));
                     continue;
                 }
@@ -751,6 +849,7 @@ pub fn run_official_agent_turn(
                 content = format!("⚠️ {note}\n\n{content}");
             }
             if !result.success {
+                screen_step_failed |= screen_action;
                 if let Some(warning) = loop_state.record_failure(&call.name, &content) {
                     content = format!("{content}\n{warning}");
                 }
@@ -785,6 +884,14 @@ pub fn run_official_agent_turn(
 
     // Out of rounds (or out of patience): answer with what is known.
     ensure_not_cancelled(cancel)?;
+    // Nothing more can be done in this turn, so stop accepting added words.
+    loop {
+        let notes = gate.take_notes_or_close();
+        if notes.is_empty() {
+            break;
+        }
+        append_notes(&mut messages, &mut screen_task.allowed, &notes, zh);
+    }
     messages.push(json!({
         "role": "user",
         "content": if zh {
@@ -988,6 +1095,13 @@ fn text_is_allowed(allowed: &str, text: &str) -> bool {
         return true;
     }
     normalize_words(allowed).contains(&needle)
+}
+
+/// Only the last screen step in one reply needs to bring the window back.
+fn window_is_seen_later(later: &[String]) -> bool {
+    later
+        .iter()
+        .any(|name| name == "screen_snapshot" || agent_doctor_mcp::is_computer_action(name))
 }
 
 /// A later click asks again when it opens an app, or types words, that the
@@ -1315,11 +1429,11 @@ fn system_prompt(
         let mode = agent_doctor_core::computer_prefs::effective_computer_mode();
         if zh {
             prompt.push_str(
-                "\n- 你可以操作这台电脑上的软件（用户已打开「操作这台电脑」开关）。只有这句话要打开、查看、点击或发送到另一个软件时才用这些工具。问问题、看附件、改文件、写代码都不要截屏，也不要动鼠标键盘。用户已经附上的图就在这条消息里，不要为了看它去截当前屏幕。一件事只问一次：打开、点击、输入、发送都算同一件事。换了软件或换了要输入的内容，才再问。screen_open 用软件全名打开或切换（微信不是微信开发者工具；不要点 Dock、Spotlight、启动台）。screen_snapshot 会返回当前窗口截图和编号好的控件（@e1、@e2…，含按钮、输入框、列表行），点击和输入前必须先看，界面变化后再看。优先用 @eN 或控件名点击，只有清单里没列出的自绘控件才按截图坐标点。如果用户问「某个按钮在哪」「怎么开」「指给我看」，先用 screen_point 在屏幕上圈出来并附一句简短提示，不要直接替他点。给某人发消息时，用这个软件的搜索对上对方名字，核对截图里已经切到对方聊天框后再输入并发送。只看窗口用 screen_snapshot / screen_state / screen_apps / screen_windows，不要为了看而点击。",
+                "\n- 你可以操作这台电脑上的软件（用户已打开「操作这台电脑」开关）。只有这句话要打开、查看、点击或发送到另一个软件时才用这些工具。问问题、看附件、改文件、写代码都不要截屏，也不要动鼠标键盘。用户已经附上的图就在这条消息里，不要为了看它去截当前屏幕。一件事只问一次：打开、点击、输入、发送都算同一件事。换了软件或换了要输入的内容，才再问。screen_open 用软件全名打开或切换（微信不是微信开发者工具；不要点 Dock、Spotlight、启动台）。screen_snapshot 会返回当前窗口截图和编号好的控件（@e1、@e2…，含按钮、输入框、列表行），点击和输入前必须先看。打开、点击、填写等操作的结果里已经带了操作后的截图和新编号，直接接着做，不要再截一次。后一步用不到前一步的新画面时（比如连着填几个输入框），可以在一次回复里连着发。优先用 @eN 或控件名点击，只有清单里没列出的自绘控件才按截图坐标点。如果用户问「某个按钮在哪」「怎么开」「指给我看」，先用 screen_point 在屏幕上圈出来并附一句简短提示，不要直接替他点。给某人发消息时，用这个软件的搜索对上对方名字，核对截图里已经切到对方聊天框后再输入并发送。只看窗口用 screen_snapshot / screen_state / screen_apps / screen_windows，不要为了看而点击。",
             );
             match mode {
                 agent_doctor_core::computer_prefs::ComputerMode::Background => prompt.push_str(
-                    "\n- 【当前模式：后台模式（Background）】不要移动用户的真实鼠标或抢占前台窗口。用 screen_open 打开软件，窗口留在后台。打开后先看一次 screen_snapshot。看、点、核对都对着这个软件自己的窗口，窗口被挡住或在别的桌面也一样。一次只点一个按钮，等这一下的结果回来再点下一个。点击用 screen_click，带上 @eN 或控件名。填写用 screen_set，菜单用 screen_menu。不要按坐标点，也不要调用 screen_type、screen_press 或 screen_scroll。",
+                    "\n- 【当前模式：后台模式（Background）】不要移动用户的真实鼠标或抢占前台窗口。用 screen_open 打开软件，窗口留在后台。看、点、核对都对着这个软件自己的窗口，窗口被挡住或在别的桌面也一样。下一步要看结果才能定时，等这一下的结果回来再做。点击用 screen_click，带上 @eN 或控件名。填写用 screen_set，菜单用 screen_menu。不要按坐标点，也不要调用 screen_type、screen_press 或 screen_scroll。",
                 ),
                 agent_doctor_core::computer_prefs::ComputerMode::Guide => prompt.push_str(
                     "\n- 【当前模式：只指不点（Guide）】系统已禁止所有点击、输入、按键、滚屏和打开应用工具。你只能看屏并用 screen_point 在屏幕上画圈附短提示，由用户自己操作。",
@@ -1331,11 +1445,11 @@ fn system_prompt(
             }
         } else {
             prompt.push_str(
-                "\n- You can operate apps on this computer (the person turned Use this computer on). Use these tools only when this request needs another app: open it, look at it, click, type, or send. Do not screenshot or move the mouse for a question, an attached picture, a file, or code. An attached picture is already in this message; do not capture the screen to look at it. One task asks once: opening, clicking, typing, and sending are the same task. Ask again only for a different app or different words. screen_open uses the app's exact name (WeChat is not WeChat DevTools; never the Dock, Spotlight, or Launchpad). screen_snapshot returns the window screenshot plus numbered controls (@e1, @e2…, including buttons, fields, and rows); look before clicking or typing, and look again after the window changes. Prefer @eN or control name; use screenshot x,y only for custom controls not listed. When the person asks where a button or setting is or asks you to show them how, call screen_point to circle it on screen with a short hint instead of clicking for them. To message someone, search and match their name, confirm in the screenshot that their chat is active, then type and send. Looking uses screen_snapshot / screen_state / screen_apps / screen_windows and does not click.",
+                "\n- You can operate apps on this computer (the person turned Use this computer on). Use these tools only when this request needs another app: open it, look at it, click, type, or send. Do not screenshot or move the mouse for a question, an attached picture, a file, or code. An attached picture is already in this message; do not capture the screen to look at it. One task asks once: opening, clicking, typing, and sending are the same task. Ask again only for a different app or different words. screen_open uses the app's exact name (WeChat is not WeChat DevTools; never the Dock, Spotlight, or Launchpad). screen_snapshot returns the window screenshot plus numbered controls (@e1, @e2…, including buttons, fields, and rows); look before clicking or typing. The result of opening, clicking, or filling already includes the window afterwards with fresh refs, so carry on from it instead of taking another screenshot. When the next step does not depend on what the last one showed (such as filling several fields), send those steps together in one reply. Prefer @eN or control name; use screenshot x,y only for custom controls not listed. When the person asks where a button or setting is or asks you to show them how, call screen_point to circle it on screen with a short hint instead of clicking for them. To message someone, search and match their name, confirm in the screenshot that their chat is active, then type and send. Looking uses screen_snapshot / screen_state / screen_apps / screen_windows and does not click.",
             );
             match mode {
                 agent_doctor_core::computer_prefs::ComputerMode::Background => prompt.push_str(
-                    "\n- [Mode: Background] Do not move the user's cursor or steal focus. Open apps with screen_open; they stay in the background. After opening, look once with screen_snapshot. Look, click, and check against that app's own window, even when it is covered or on another desktop. Click one control at a time and wait for that result before the next click. Click with screen_click using the @eN ref or the control label. Fill with screen_set. Open menus with screen_menu. Do not click by x,y, and do not call screen_type, screen_press, or screen_scroll.",
+                    "\n- [Mode: Background] Do not move the user's cursor or steal focus. Open apps with screen_open; they stay in the background. Look, click, and check against that app's own window, even when it is covered or on another desktop. When the next step depends on the result, wait for it. Click with screen_click using the @eN ref or the control label. Fill with screen_set. Open menus with screen_menu. Do not click by x,y, and do not call screen_type, screen_press, or screen_scroll.",
                 ),
                 agent_doctor_core::computer_prefs::ComputerMode::Guide => prompt.push_str(
                     "\n- [Mode: Guide (point-only)] All clicking, typing, key presses, scrolling, and opening tools are blocked. Only inspect the screen and call screen_point to circle targets with a short hint so the user can act.",
@@ -1381,6 +1495,152 @@ fn system_prompt(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Streams the given replies one request after another, then hands back
+    /// the request bodies it saw.
+    fn scripted_model(replies: Vec<Value>) -> (LlmConfig, std::thread::JoinHandle<Vec<Value>>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let config = LlmConfig {
+            api_url: format!("http://{}/chat", listener.local_addr().unwrap()),
+            api_key: "k".into(),
+            model: "test".into(),
+            protocol: agent_doctor_core::repair_types::LlmProtocol::OpenAi,
+            turn_id: None,
+        };
+        let server = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for delta in replies {
+                let (mut tcp, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(tcp.try_clone().unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                seen.push(serde_json::from_slice(&body).unwrap());
+                let event = json!({ "choices": [{ "delta": delta }] });
+                write!(
+                    tcp,
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {event}\n\ndata: [DONE]\n\n"
+                )
+                .unwrap();
+            }
+            seen
+        });
+        (config, server)
+    }
+
+    /// The person speaks up at a chosen moment.
+    #[derive(Default)]
+    struct SpeakingGate {
+        waiting: Vec<String>,
+        on_confirm: Option<String>,
+        on_close: Option<String>,
+    }
+
+    impl PermissionGate for SpeakingGate {
+        fn confirm(&mut self, _request_id: &str, _tool: &str, _detail: &str) -> bool {
+            self.waiting.extend(self.on_confirm.take());
+            self.waiting.is_empty()
+        }
+        fn has_notes(&self) -> bool {
+            !self.waiting.is_empty()
+        }
+        fn take_notes(&mut self) -> Vec<String> {
+            std::mem::take(&mut self.waiting)
+        }
+        fn take_notes_or_close(&mut self) -> Vec<String> {
+            self.waiting.extend(self.on_close.take());
+            self.take_notes()
+        }
+    }
+
+    fn last_user_text(body: &Value) -> String {
+        let last = body["messages"].as_array().unwrap().last().unwrap();
+        assert_eq!(last["role"], "user");
+        last["content"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn a_change_of_mind_replaces_the_steps_not_yet_done() {
+        let dir = std::env::temp_dir().join(format!("ad-note-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        let write = |index: usize, name: &str| {
+            json!({ "index": index, "id": format!("c{index}"), "function": {
+                "name": "write_file",
+                "arguments": json!({ "path": file(name), "content": "x" }).to_string(),
+            }})
+        };
+        let (config, server) = scripted_model(vec![
+            json!({ "tool_calls": [write(0, "a.txt"), write(1, "b.txt")] }),
+            json!({ "content": "好，改成明天。" }),
+        ]);
+        let options = OfficialAgentOptions::for_chat("写到今天".into(), None, Some(dir.clone()));
+        let mut gate = SpeakingGate {
+            on_confirm: Some("不对，改成明天".into()),
+            ..Default::default()
+        };
+        let mut events = Vec::new();
+        let report = run_official_agent_turn(
+            &options,
+            &config,
+            &AtomicBool::new(false),
+            |event| events.push(event),
+            &mut gate,
+        )
+        .unwrap();
+        let seen = server.join().unwrap();
+
+        assert_eq!(report.answer, "好，改成明天。");
+        assert!(!dir.join("a.txt").exists() && !dir.join("b.txt").exists());
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, OfficialAgentEvent::ConfirmationDropped { .. })));
+        assert!(last_user_text(&seen[1]).ends_with("不对，改成明天"));
+        // A call without an answer makes the next request fail.
+        let answered = seen[1]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|message| message["role"] == "tool")
+            .count();
+        assert_eq!(answered, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn words_that_arrive_with_the_final_answer_get_their_own_answer() {
+        let (config, server) = scripted_model(vec![
+            json!({ "content": "三张。" }),
+            json!({ "content": "加上昨天的是五张。" }),
+        ]);
+        let options = OfficialAgentOptions::for_chat("今天几张发票".into(), None, None);
+        let mut gate = SpeakingGate {
+            on_close: Some("昨天的也算".into()),
+            ..Default::default()
+        };
+        let report = run_official_agent_turn(
+            &options,
+            &config,
+            &AtomicBool::new(false),
+            |_| {},
+            &mut gate,
+        )
+        .unwrap();
+        let seen = server.join().unwrap();
+        assert_eq!(report.answer, "加上昨天的是五张。");
+        assert!(last_user_text(&seen[1]).ends_with("昨天的也算"));
+    }
 
     #[test]
     fn system_prompt_offers_browser_only_when_enabled() {
@@ -1739,6 +1999,18 @@ mod tests {
         let (clean, reasoning) = strip_think_blocks("没有标签");
         assert_eq!(clean, "没有标签");
         assert!(reasoning.is_none());
+    }
+
+    #[test]
+    fn only_the_last_screen_step_brings_the_window_back() {
+        let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert!(window_is_seen_later(&names(&["screen_click"])));
+        assert!(window_is_seen_later(&names(&["screen_snapshot"])));
+        assert!(!window_is_seen_later(&names(&[
+            "screen_state",
+            "read_file"
+        ])));
+        assert!(!window_is_seen_later(&[]));
     }
 
     #[test]

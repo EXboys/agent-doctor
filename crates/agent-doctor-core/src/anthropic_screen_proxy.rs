@@ -6,9 +6,10 @@
 //! new turn re-prefills all accumulated screenshots and latency grows rapidly.
 //! This proxy applies four targeted rules to `POST .../messages` JSON bodies:
 //!
-//! 1. Keep the 2 most recent `screen_snapshot` images (current + previous).
+//! 1. Keep the 2 most recent screen images (current + previous). They come
+//!    from `screen_snapshot` and from actions that return the window afterwards.
 //! 2. Only prune `image` blocks inside `tool_result` entries paired with a
-//!    `screen_snapshot` `tool_use`. Never touch user-uploaded images or `Read`.
+//!    screen `tool_use`. Never touch user-uploaded images or `Read`.
 //! 3. Replace pruned `image` blocks with a short text placeholder while keeping
 //!    the surrounding `tool_result` text (`front app`, `@eN` controls, etc.).
 //! 4. Prune only when the count exceeds the threshold (`> 2` by default; `> 4`
@@ -394,8 +395,32 @@ fn maybe_prune_request_body(
     serde_json::to_vec(&parsed).ok()
 }
 
-fn is_screen_snapshot_tool_name(name: &str) -> bool {
-    name == "screen_snapshot" || name.ends_with("__screen_snapshot")
+/// Screen tools that change a window. Their results carry a fresh picture.
+pub fn is_screen_action_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "screen_open"
+            | "screen_click"
+            | "screen_type"
+            | "screen_press"
+            | "screen_scroll"
+            | "screen_set"
+            | "screen_menu"
+    )
+}
+
+/// The `look` argument those tools share.
+pub fn screen_look_option() -> Value {
+    json!({
+        "type": "boolean",
+        "description": "Default true: the result includes the window as it looks after this step, with fresh @eN refs. Pass false when the next step does not depend on it."
+    })
+}
+
+/// Clients prefix MCP tools, as in `mcp__computer__screen_click`.
+fn returns_screen_image(name: &str) -> bool {
+    let bare = name.rsplit("__").next().unwrap_or(name);
+    bare == "screen_snapshot" || is_screen_action_tool(bare)
 }
 
 /// Replace older `screen_snapshot` `image` blocks in an Anthropic Messages
@@ -424,7 +449,7 @@ pub fn prune_anthropic_screen_images(
             let Some(name) = part.get("name").and_then(Value::as_str) else {
                 continue;
             };
-            if is_screen_snapshot_tool_name(name) {
+            if returns_screen_image(name) {
                 if let Some(id) = part.get("id").and_then(Value::as_str) {
                     snapshot_tool_ids.insert(id.to_string());
                 }
@@ -565,7 +590,7 @@ mod tests {
                 ]
             }]
         }));
-        msgs.extend(snapshot_turn("s2", "screen_snapshot", "snap2"));
+        msgs.extend(snapshot_turn("s2", "mcp__computer__screen_click", "snap2"));
         msgs.extend(snapshot_turn("s3", "computer__screen_snapshot", "snap3"));
         msgs.extend(snapshot_turn(
             "s4",

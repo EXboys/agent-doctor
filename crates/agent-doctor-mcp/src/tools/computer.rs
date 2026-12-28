@@ -24,6 +24,11 @@ struct Target {
 }
 
 static TARGETS: Mutex<Vec<Target>> = Mutex::new(Vec::new());
+/// The app named by the latest call, for the look that follows an action.
+static LAST_APP: Mutex<String> = Mutex::new(String::new());
+
+/// Menus and pages need a moment to draw before the follow-up look.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(200);
 
 pub fn run_computer_mcp_server() -> Result<()> {
     let stdin = io::stdin();
@@ -119,7 +124,7 @@ fn handle(request: &McpRequest) -> Result<HandleResult> {
                 .and_then(|p| p.get("arguments"))
                 .cloned()
                 .unwrap_or(json!({}));
-            match execute(tool_name, &args) {
+            match call_computer_tool_with_view(tool_name, &args) {
                 Ok(result) => ok_response(
                     id,
                     json!({
@@ -144,7 +149,7 @@ fn handle(request: &McpRequest) -> Result<HandleResult> {
 }
 
 fn tool_definitions() -> Vec<ToolDefinition> {
-    vec![
+    let mut tools = vec![
         ToolDefinition {
             name: "screen_apps".into(),
             description: "List the apps open on this computer.".into(),
@@ -274,7 +279,14 @@ fn tool_definitions() -> Vec<ToolDefinition> {
                 "required": ["path"]
             }),
         },
-    ]
+    ];
+    for tool in &mut tools {
+        if is_computer_action(&tool.name) {
+            tool.input_schema["properties"]["look"] =
+                agent_doctor_core::anthropic_screen_proxy::screen_look_option();
+        }
+    }
+    tools
 }
 
 /// Run one screen tool in-process for a host that embeds the server (the
@@ -283,6 +295,65 @@ fn tool_definitions() -> Vec<ToolDefinition> {
 /// this works only while the app is open.
 pub fn call_computer_tool(name: &str, args: &Value) -> Result<Value> {
     execute(name, args)
+}
+
+/// Same as [`call_computer_tool`], but a finished action also carries the
+/// window as it looks afterwards. Without it the model spends one more request
+/// just to look, and that request costs seconds. `look: false` skips it.
+pub fn call_computer_tool_with_view(name: &str, args: &Value) -> Result<Value> {
+    let done = execute(name, args)?;
+    if let Some(app) = args.get("app").and_then(Value::as_str).map(str::trim) {
+        if !app.is_empty() {
+            *LAST_APP.lock().unwrap_or_else(|e| e.into_inner()) = app.to_string();
+        }
+    }
+    if !wants_view(name, args, &done) {
+        return Ok(done);
+    }
+    let named = args
+        .get("app")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let background = agent_doctor_core::computer_prefs::effective_computer_mode()
+        == agent_doctor_core::computer_prefs::ComputerMode::Background;
+    let app = if named.is_empty() && background {
+        let last = LAST_APP.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if last.is_empty() {
+            // The front window belongs to the person, not to this task.
+            return Ok(done);
+        }
+        last
+    } else {
+        named
+    };
+    std::thread::sleep(SETTLE);
+    Ok(join_view(done, look_after(&app)))
+}
+
+/// Tools that change a window, so the model needs to see it again.
+pub fn is_computer_action(name: &str) -> bool {
+    agent_doctor_core::anthropic_screen_proxy::is_screen_action_tool(name)
+}
+
+fn wants_view(name: &str, args: &Value, done: &Value) -> bool {
+    is_computer_action(name)
+        && args.get("look").and_then(Value::as_bool) != Some(false)
+        && done.get("dry_run").and_then(Value::as_bool) != Some(true)
+}
+
+/// The action already happened. A failed look must not read as a failed
+/// action, or the model clicks twice.
+fn join_view(done: Value, view: Result<Value>) -> Value {
+    match view {
+        Ok(Value::Object(mut view)) => {
+            view.insert("done".into(), done);
+            Value::Object(view)
+        }
+        Ok(_) => done,
+        Err(err) => json!({ "done": done, "look_failed": format!("{err:#}") }),
+    }
 }
 
 fn execute(name: &str, args: &Value) -> Result<Value> {
@@ -322,14 +393,29 @@ fn screen_open(app: &str) -> Result<Value> {
 }
 
 fn screen_snapshot(app: &str) -> Result<Value> {
+    look(app, false)
+}
+
+/// Numbers go on from the last look. A click already on its way with an older
+/// `@eN` then still means the control the model saw, never a new neighbour.
+fn look_after(app: &str) -> Result<Value> {
+    look(app, true)
+}
+
+fn look(app: &str, keep_refs: bool) -> Result<Value> {
     let mut result = ask_hand("screen_look", &json!({ "app": app }))?;
     let raw = result
         .get("text")
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let (text, targets) = number_controls(&raw);
-    *TARGETS.lock().unwrap_or_else(|e| e.into_inner()) = targets;
+    let mut known = TARGETS.lock().unwrap_or_else(|e| e.into_inner());
+    if !keep_refs {
+        known.clear();
+    }
+    let (text, targets) = number_controls(&raw, known.len());
+    known.extend(targets);
+    drop(known);
     if let Some(obj) = result.as_object_mut() {
         obj.insert("text".into(), json!(text));
     }
@@ -376,7 +462,7 @@ fn strip_screenshot_file_line(text: &str) -> String {
         .join("\n")
 }
 
-fn number_controls(text: &str) -> (String, Vec<Target>) {
+fn number_controls(text: &str, offset: usize) -> (String, Vec<Target>) {
     let mut targets = Vec::new();
     let mut lines = Vec::new();
     for line in text.lines() {
@@ -408,7 +494,10 @@ fn number_controls(text: &str) -> (String, Vec<Target>) {
             y,
             label: label.clone(),
         });
-        lines.push(format!("@e{} {role} {label} {x} {y}", targets.len()));
+        lines.push(format!(
+            "@e{} {role} {label} {x} {y}",
+            offset + targets.len()
+        ));
     }
     (lines.join("\n"), targets)
 }
@@ -874,8 +963,8 @@ fn write_response(response: &McpResponse, content_length: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{
-        finish_ref_click, number_controls, parse_hand_reply, plan_click, tool_result_blocks,
-        ClickPlan, Target, TARGETS,
+        finish_ref_click, join_view, number_controls, parse_hand_reply, plan_click,
+        tool_definitions, tool_result_blocks, wants_view, ClickPlan, Target, TARGETS,
     };
     use serde_json::json;
 
@@ -888,11 +977,62 @@ mod tests {
     #[test]
     fn number_controls_includes_rows_and_fields() {
         let raw = "row\t张三\t120\t240\ntext field\t搜索\t80\t60\nbutton\t发送\t500\t400\n";
-        let (numbered, targets) = number_controls(raw);
+        let (numbered, targets) = number_controls(raw, 0);
         assert_eq!(targets.len(), 3);
         assert!(numbered.contains("@e1 row 张三 120 240"));
         assert!(numbered.contains("@e2 text field 搜索 80 60"));
         assert!(numbered.contains("@e3 button 发送 500 400"));
+    }
+
+    #[test]
+    fn numbers_after_an_action_do_not_reuse_old_refs() {
+        let (numbered, _) = number_controls("button\t删除\t10\t20\n", 6);
+        assert!(numbered.contains("@e7 button 删除 10 20"));
+    }
+
+    #[test]
+    fn only_finished_actions_bring_a_view() {
+        let done = json!({ "clicked": "@e1" });
+        assert!(wants_view("screen_click", &json!({}), &done));
+        assert!(wants_view("screen_open", &json!({ "look": true }), &done));
+        assert!(!wants_view(
+            "screen_click",
+            &json!({ "look": false }),
+            &done
+        ));
+        assert!(!wants_view(
+            "screen_click",
+            &json!({}),
+            &json!({ "dry_run": true })
+        ));
+        assert!(!wants_view("screen_state", &json!({}), &done));
+        assert!(!wants_view("screen_point", &json!({}), &done));
+    }
+
+    #[test]
+    fn a_failed_look_keeps_the_action_result() {
+        let done = json!({ "clicked": "@e1" });
+        let joined = join_view(done.clone(), Err(anyhow::anyhow!("no window")));
+        assert_eq!(joined["done"], done);
+        assert_eq!(joined["look_failed"], "no window");
+        let joined = join_view(
+            done.clone(),
+            Ok(json!({ "text": "rows", "image": "a.png" })),
+        );
+        assert_eq!(joined["done"], done);
+        assert_eq!(joined["image"], "a.png");
+    }
+
+    #[test]
+    fn every_action_tool_offers_the_look_switch() {
+        for tool in tool_definitions() {
+            assert_eq!(
+                tool.input_schema["properties"].get("look").is_some(),
+                super::is_computer_action(&tool.name),
+                "{}",
+                tool.name
+            );
+        }
     }
 
     #[test]

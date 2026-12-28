@@ -13,7 +13,7 @@ use super::policy::{allowed_paths_for_runtime, bash_command_allowed, path_is_all
 use crate::repair::browser_tools_allowed;
 use agent_doctor_core::mask::{is_env_file, mask_config_file, unmask_file_content, SecretVault};
 use agent_doctor_core::repair_types::{RepairToolKind, RepairToolResult};
-use agent_doctor_mcp::{call_browser_tool, call_computer_tool, SharedBrowser};
+use agent_doctor_mcp::{call_browser_tool, call_computer_tool_with_view, SharedBrowser};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BrowserToolArgs {
@@ -544,7 +544,7 @@ impl RepairToolExecutor {
             ));
         }
         let started = std::time::Instant::now();
-        match call_computer_tool(&computer.tool, &computer.arguments) {
+        match call_computer_tool_with_view(&computer.tool, &computer.arguments) {
             Ok(value) => {
                 let elapsed_ms = started.elapsed().as_millis() as u64;
                 agent_doctor_core::computer_clock::record_clock(
@@ -562,8 +562,7 @@ impl RepairToolExecutor {
                     },
                 );
                 let mut snippet_vault = SecretVault::default();
-                let mut rendered =
-                    serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
+                let mut value = value;
                 if matches!(
                     computer.tool.as_str(),
                     "screen_snapshot" | "screen_state" | "screen_open"
@@ -573,14 +572,11 @@ impl RepairToolExecutor {
                     {
                         let notes = agent_doctor_core::computer_prefs::load_app_notes()
                             .notes_for_app(&app_name);
-                        if !notes.is_empty() {
-                            rendered.push_str(&format!(
-                                "\n\n[app notes for {app_name} (never skip confirmations): {}]",
-                                notes.join("；")
-                            ));
-                        }
+                        add_app_notes(&mut value, &app_name, &notes);
                     }
                 }
+                let rendered =
+                    serde_json::to_string_pretty(&value).unwrap_or_else(|_| value.to_string());
                 let masked = snippet_vault.mask_text(&rendered);
                 self.vault.absorb(snippet_vault);
                 Ok(ok(RepairToolKind::Screen, !read_only_screen, None, masked))
@@ -900,6 +896,23 @@ pub fn parse_tool_call(name: &str, arguments: &str) -> Result<RepairToolCall> {
     })
 }
 
+/// Notes go inside the result. Text after the JSON makes it unreadable, and the
+/// window picture named in it is then lost.
+fn add_app_notes(value: &mut serde_json::Value, app: &str, notes: &[String]) {
+    if notes.is_empty() {
+        return;
+    }
+    if let Some(result) = value.as_object_mut() {
+        result.insert(
+            "app_notes".into(),
+            serde_json::Value::String(format!(
+                "Notes for {app} (never skip confirmations): {}",
+                notes.join("；")
+            )),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -913,6 +926,17 @@ mod tests {
             apply,
             vec![dir.path().to_path_buf()],
         )
+    }
+
+    #[test]
+    fn app_notes_stay_inside_the_result() {
+        let mut value = serde_json::json!({ "image": "/tmp/a.png" });
+        super::add_app_notes(&mut value, "微信", &["先搜索".to_string()]);
+        assert_eq!(value["image"], "/tmp/a.png");
+        assert!(value["app_notes"].as_str().unwrap().contains("先搜索"));
+        let mut plain = serde_json::json!({ "image": "/tmp/a.png" });
+        super::add_app_notes(&mut plain, "微信", &[]);
+        assert!(plain.get("app_notes").is_none());
     }
 
     #[test]

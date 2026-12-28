@@ -71,12 +71,29 @@ impl PermissionGate for ControlGate {
             if Instant::now() >= deadline {
                 return false;
             }
+            // "No, do it this way" answers the question too.
+            if self.control.has_notes() {
+                self.control.forget_doctor_confirmation(request_id);
+                return false;
+            }
             match receiver.recv_timeout(CONFIRM_POLL) {
                 Ok(allow) => return allow,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return false,
             }
         }
+    }
+
+    fn has_notes(&self) -> bool {
+        self.control.has_notes()
+    }
+
+    fn take_notes(&mut self) -> Vec<String> {
+        self.control.take_notes()
+    }
+
+    fn take_notes_or_close(&mut self) -> Vec<String> {
+        self.control.take_notes_or_close()
     }
 }
 
@@ -311,7 +328,8 @@ fn run_doctor(
         // the monthly gift once per turn, not once per LLM round.
         let mut config = config;
         config.turn_id = Some(session_id.clone());
-        run_official_agent_turn(
+        gate.control.open_notes();
+        let result = run_official_agent_turn(
             &agent_options,
             &config,
             &cancel.handle(),
@@ -326,7 +344,9 @@ fn run_doctor(
                 )
             },
             &mut gate,
-        )
+        );
+        gate.control.close_notes();
+        result
     };
 
     let duration_ms = started.elapsed().as_millis() as u64;
@@ -500,6 +520,13 @@ fn forward_doctor_event<F>(
                 input_json: String::new(),
                 input_mode: "choice".to_string(),
                 suggestions_json: None,
+            });
+        }
+        OfficialAgentEvent::ConfirmationDropped { request_id } => {
+            on_event(PromptSessionEvent::PermissionResolved {
+                session_id: session_id.to_string(),
+                request_id,
+                allowed: false,
             });
         }
     }
