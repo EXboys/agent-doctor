@@ -1350,6 +1350,16 @@ fn system_prompt(
                 prompt.push_str(&format!("\n  - {app}: {}", notes.join("；")));
             }
         }
+    } else if !options.read_only {
+        if zh {
+            prompt.push_str(
+                "\n- 操作这台电脑还关着。不要截屏，也不要去点别的软件。如果这句话要打开、查看或点击另一个软件，用一句话说：要先在设置的对话里打开「操作这台电脑」。",
+            );
+        } else {
+            prompt.push_str(
+                "\n- Use this computer is off. Do not screenshot or click other apps. If this request needs another app, say in one sentence that they should turn on Use this computer in Settings → Chat.",
+            );
+        }
     }
     if let Some(extra) = &options.system_extra {
         prompt.push_str("\n\n");
@@ -1384,6 +1394,11 @@ mod tests {
         assert!(!with_screen.contains("browser_navigate"));
         let without_screen = system_prompt(&options, true, false, false);
         assert!(!without_screen.contains("screen_open"));
+        assert!(without_screen.contains("操作这台电脑还关着"));
+        let mut diagnose = options.clone();
+        diagnose.read_only = true;
+        let diagnose_prompt = system_prompt(&diagnose, true, false, false);
+        assert!(!diagnose_prompt.contains("操作这台电脑还关着"));
     }
 
     #[test]

@@ -34,7 +34,6 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
   askImageSupport,
   cancelPromptSession,
-  computerUseAccess,
   listPromptRuns,
   readImageTexts,
   readPastedText,
@@ -48,7 +47,7 @@ import { isPastedTextPath, pastedTextPromptBlock } from "./long-paste";
 import { beginChannelJob, endChannelJob } from "./channel-ask";
 import { effectiveTurnAutoApprove } from "./proactive/runner";
 import { publishPhoneChats } from "./phone-chats";
-import { handsBlockForText, promptRequestsComputerUse } from "./hands-intent";
+import { handsBlockForText } from "./hands-intent";
 import { hideHandsNotice, showHandsNotice } from "./hands-notice";
 import { readBrowserToolsEnabled, readComputerUseEnabled } from "./hands-pref";
 import { notifyChannelSessionIdle } from "./channel-lane";
@@ -449,17 +448,6 @@ export function createSendController(deps: SendDeps) {
     if (blocked) {
       if (foreground) showHandsNotice(blocked);
       return "blocked";
-    }
-    if (promptRequestsComputerUse(intentText) && readComputerUseEnabled()) {
-      const access = await computerUseAccess().catch(() => null);
-      if (access && !access.trusted && access.step === "accessibility") {
-        if (foreground) showHandsNotice("computer", "system", null, true);
-        return "blocked";
-      }
-      if (access && !access.trusted && access.settings_url) {
-        if (foreground) showHandsNotice("computer", "system", access.settings_url);
-        return "blocked";
-      }
     }
     if (foreground) hideHandsNotice();
 
