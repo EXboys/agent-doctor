@@ -25,6 +25,24 @@ Design and copy are for that person.
 
 Chat failures are diagnosed with [chat-experience.md](zh-CN/chat-experience.md). Do not add a special case for one error string.
 
+## The Ask page is a shell (locked)
+
+The Ask page hands the person's words to the agent and draws the process and the result. Deciding what this sentence needs, which tool to use, and whether to operate the computer stays with the agent.
+
+The shell owns:
+
+1. Projects, conversation, attachments, confirm cards, and stop.
+2. Permission switches. When the person turns on “Use this computer”, attach the computer tools for that turn and let the model decide whether to use them.
+3. Wiring the tools the person already allowed, and drawing each tool result on the step that produced it.
+
+The shell does not judge the sentence before send:
+
+1. Do not use keyword lists, app names, or verb tables to decide whether a turn gets a tool.
+2. Do not add a classifier call in front of the main model to guess intent.
+3. Do not take away a capability the agent could use because the shell thinks the sentence is a question or a file read.
+
+Example: keyword rules once decided which sentences used computer use. A sentence that missed the list never received the computer tools, so the shell blocked the agent. With the switch on, the tools now ride every turn and the model decides.
+
 ## Shared core
 
 | Capability | Meaning |

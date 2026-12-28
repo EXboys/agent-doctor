@@ -16,8 +16,9 @@
 6. **计时从各自的起点算。** thinking 时长从 thinking 开始算，不是从整轮开始算。（a1b3cf1）
 7. **转写的字节预算算上所有副本。** 页面副本、浏览器副本、localStorage 副本占同一份预算；只算一份就会写满存储。写满后必须还能渲染，不能白屏。（154884e、e275620；`chat-store-size.test.ts` 看护）
 8. **长对话保持响应。** 长转写不能整页重画；离开窗口的行不跳动；compaction 之后对话仍是一条消息流。（fb60408、7a71ebc、b4dcfaf）
+9. **问答页是壳，工具交给模型自己选。** 开关是权限：打开「操作这台电脑」后，这一轮把电脑工具交给模型。不要用关键词、应用名单或发送前的分类请求，决定这一句能不能用某个工具。前置规则会把 Agent 本来能做的事挡掉。（f87f18c；产品边界「问答页是壳」）
 
-**看护：** `desktop/tests/turn-clock.test.ts`、`chat-failure.test.ts`、`send-round.test.ts`、`channel-ask.test.ts`（映射存活）、`chat-store-size.test.ts`。
+**看护：** `desktop/tests/turn-clock.test.ts`、`chat-failure.test.ts`、`send-round.test.ts`、`channel-ask.test.ts`（映射存活）、`chat-store-size.test.ts`、`hands-intent.test.ts`。
 
 ## 二、模型服务故障切换
 

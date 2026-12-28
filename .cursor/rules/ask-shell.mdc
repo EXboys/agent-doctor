@@ -1,0 +1,15 @@
+---
+description: Ask page is a shell; do not gate agent tools with upfront rules
+alwaysApply: true
+---
+
+# Ask page is a shell
+
+The Ask page hands the person's words to the agent and draws the result. Tool choice stays with the agent.
+
+This is locked in `docs/zh-CN/product-boundary.md` and `docs/product-boundary.md`. Follow it for every Ask, computer-use, and tool-wiring change.
+
+- A switch is permission. When “Use this computer” is on, attach computer tools every turn and let the model decide.
+- Do not gate tools with keyword lists, app names, or verb tables before send.
+- Do not add a classifier call in front of the main model to guess intent.
+- Do not take away a tool because the shell thinks the sentence is a question or a file read.
