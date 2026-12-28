@@ -1336,6 +1336,13 @@
                   <span class="chat-schedules-label chat-schedules-bind" id="chat-schedules-bind" data-i18n="chat.schedulesRunOn">执行电脑</span>
                   <select id="chat-schedules-client" class="chat-schedules-client"></select>
                 </label>
+                <label id="chat-schedules-pool-field" class="chat-schedules-field chat-schedules-pool-wrap" hidden>
+                  <span class="chat-schedules-label" data-i18n="chat.schedulesPool">派到节点池</span>
+                  <label class="chat-schedules-pool-toggle">
+                    <input id="chat-schedules-pool" type="checkbox" />
+                    <span data-i18n="chat.schedulesPoolHint">打开后，到点由已打开「作为节点」的电脑去做。</span>
+                  </label>
+                </label>
                 <label class="chat-schedules-field chat-schedules-bind-wrap">
                   <span class="chat-schedules-label" data-i18n="chat.schedulesProjectLabel">执行项目</span>
                   <select id="chat-schedules-project" class="chat-schedules-client"></select>

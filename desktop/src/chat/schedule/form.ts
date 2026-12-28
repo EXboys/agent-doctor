@@ -73,17 +73,29 @@ export function paintDays(): void {
 }
 
 
+export function paintPoolField(): void {
+  const field = document.querySelector<HTMLElement>("#chat-schedules-pool-field");
+  const box = document.querySelector<HTMLInputElement>("#chat-schedules-pool");
+  const hasNodes = scheduleState.computersCache.some((item) => item.node);
+  const show = hasNodes && scheduleState.formMode !== "oneshot";
+  if (field) field.hidden = !show;
+  if (scheduleState.formMode === "oneshot") scheduleState.poolMode = false;
+  if (box) box.checked = scheduleState.poolMode;
+}
+
 export function paintClientSelect(): void {
   const select = clientEl();
   if (!select) return;
   select.replaceChildren();
 
+  paintPoolField();
   const { options, selected } = buildScheduleClientOptions({
     ownClientId: scheduleState.ownClientId,
     ownComputerName: scheduleState.ownComputerName,
     computers: scheduleState.computersCache,
     editingSchedule: scheduleState.editingSchedule,
     pickedClientId: scheduleState.pickedClientId,
+    poolMode: scheduleState.poolMode,
   });
 
   for (const item of options) {
@@ -397,6 +409,8 @@ export function applyFormMode(mode: "schedule" | "oneshot"): void {
   if (whenField) whenField.hidden = isOnce;
   if (clientField) clientField.hidden = isOnce;
   if (days) days.hidden = isOnce || (freqEl()?.value || "daily") !== "weekly";
+  paintPoolField();
+  paintClientSelect();
   syncFormHeaderAndSave();
 }
 
@@ -519,6 +533,7 @@ export function paintBindingSelects(selectedProject: string, selectedRuntime: st
 export function openForm(schedule?: TeamupsSchedule, preset?: ScheduleScenePreset): void {
   scheduleState.editingSchedule = schedule ?? null;
   scheduleState.pickedClientId = schedule ? schedule.client_id : null;
+  scheduleState.poolMode = schedule?.mode === "advanced";
   scheduleState.prePolishDraft = null;
   closeTimePicker();
   const prompt = promptEl();
@@ -593,6 +608,7 @@ export function openForm(schedule?: TeamupsSchedule, preset?: ScheduleScenePrese
 export function closeForm(): void {
   scheduleState.editingSchedule = null;
   scheduleState.pickedClientId = null;
+  scheduleState.poolMode = false;
   scheduleState.prePolishDraft = null;
   closeTimePicker();
   formEl()?.setAttribute("hidden", "true");
@@ -680,6 +696,7 @@ export async function submitForm(event: Event): Promise<void> {
         ...(clientId && clientName ? { clientName } : {}),
         projectName: boundProject,
         runtime: boundRuntime,
+        mode: scheduleState.poolMode ? "advanced" : "normal",
       });
       saveScheduleBinding(
         updated.id,
@@ -700,6 +717,7 @@ export async function submitForm(event: Event): Promise<void> {
         ...(clientId && clientName ? { client_name: clientName } : {}),
         project_name: boundProject,
         runtime: boundRuntime,
+        mode: scheduleState.poolMode ? "advanced" : "normal",
       });
       saveScheduleBinding(
         created.id,

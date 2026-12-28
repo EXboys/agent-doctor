@@ -56,10 +56,10 @@ pub use teamups_channel::{
 };
 pub use teamups_schedules::{
     teamups_computers, teamups_create_schedule, teamups_decide_proactive_plan,
-    teamups_delete_schedule, teamups_proactive_plans, teamups_run_schedule, teamups_schedules,
-    teamups_server_clock_offset_ms, teamups_update_schedule, teamups_upsert_proactive_plan,
-    TeamupsComputer, TeamupsProactivePlan, TeamupsProactiveProposal, TeamupsRunOutcome,
-    TeamupsSchedule, TeamupsScheduleInput,
+    teamups_delete_schedule, teamups_pool_channel_auth, teamups_proactive_plans,
+    teamups_run_schedule, teamups_schedules, teamups_server_clock_offset_ms,
+    teamups_update_schedule, teamups_upsert_proactive_plan, TeamupsComputer, TeamupsProactivePlan,
+    TeamupsProactiveProposal, TeamupsRunOutcome, TeamupsSchedule, TeamupsScheduleInput,
 };
 
 use anyhow::Result;

@@ -257,7 +257,7 @@ pub use skills::{
     teamups_channel_signed_in, teamups_channel_since, teamups_channel_transcript_clear_frame,
     teamups_channel_transcript_frame, teamups_channel_ws_url, teamups_computers,
     teamups_create_schedule, teamups_decide_proactive_plan, teamups_delete_schedule,
-    teamups_proactive_plans, teamups_run_schedule, teamups_schedules,
+    teamups_pool_channel_auth, teamups_proactive_plans, teamups_run_schedule, teamups_schedules,
     teamups_server_clock_offset_ms, teamups_transcript_clear_pending,
     teamups_transcript_sync_enabled, teamups_update_schedule, teamups_upsert_proactive_plan,
     teamups_voice_ticket, LocalSkillsLayout, ResolvedSkillsSource, SkillInstallError,

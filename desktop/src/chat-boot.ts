@@ -213,6 +213,7 @@ import { bindMoreMenu, closeMoreMenu } from "./chat/more-menu";
 import { bindKnowledge } from "./chat/knowledge-page";
 import { bindResourcesPage, syncSubagentNames } from "./chat/resources-page";
 import { bindSchedule, refreshProactiveSurfaces } from "./chat/schedule";
+import { bindAskPool } from "./chat/node-pool";
 import { orderedProjectNames } from "./chat/project-order";
 import { syncKnowledgeFolder } from "./chat/knowledge-sync";
 import { sessionWorkspaceName } from "./chat/session-workspace";
@@ -278,6 +279,7 @@ export function bootChat(): void {
       });
     });
   bindChatSettings(() => applyI18n());
+  bindAskPool();
   applyReadComfort();
   bindPhraseMenu();
   bindNarrowChat();

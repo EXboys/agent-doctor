@@ -331,6 +331,7 @@ export type TeamupsSchedule = {
   client_name: string;
   project_name?: string;
   runtime?: string;
+  mode?: string;
   next_run_at: number;
   enabled: boolean;
   last_status: string;
@@ -342,6 +343,7 @@ export type TeamupsComputer = {
   name: string;
   os: string;
   default: boolean;
+  node?: boolean;
 };
 
 export type TeamupsScheduleInput = {
@@ -354,6 +356,7 @@ export type TeamupsScheduleInput = {
   client_name?: string;
   project_name?: string;
   runtime?: string;
+  mode?: string;
 };
 
 export function teamupsSchedules(): Promise<TeamupsSchedule[]> {
@@ -457,6 +460,18 @@ export function proactiveGateCheck(args: {
 
 export function teamupsComputers(): Promise<TeamupsComputer[]> {
   return invoke("teamups_computers_command");
+}
+
+export function teamupsDispatchPool(
+  text: string,
+  clientRunId: string,
+  computerId?: string,
+): Promise<string> {
+  return invoke("teamups_dispatch_pool_command", {
+    clientRunId,
+    text,
+    computerId: computerId?.trim() || null,
+  });
 }
 
 export function teamupsChannelClientId(): Promise<string> {

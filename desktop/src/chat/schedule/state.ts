@@ -85,6 +85,7 @@ export const scheduleState = {
   editingSchedule: null as TeamupsSchedule | null,
   /** `null` 表示跟随当前表单默认（新建=本机，编辑=原绑定），非 `null` 表示用户已明确选过。 */
   pickedClientId: null as string | null,
+  poolMode: false,
   channelSignedIn: null as boolean | null,
   channelEnabled: true,
   loginWaiting: false,

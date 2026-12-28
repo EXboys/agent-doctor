@@ -174,61 +174,80 @@ export type ScheduleClientOptionsResult = {
   selected: string;
 };
 
+function computerLabel(pc: TeamupsComputer): string {
+  const name = (pc.name || pc.id).trim();
+  return pc.node ? t("chat.schedulesNodeMark", { name }) : name;
+}
+
 export function buildScheduleClientOptions(params: {
   ownClientId: string;
   ownComputerName: string;
   computers: TeamupsComputer[];
   editingSchedule: Pick<TeamupsSchedule, "client_id" | "client_name"> | null;
   pickedClientId: string | null;
+  poolMode?: boolean;
 }): ScheduleClientOptionsResult {
   const { ownClientId: ownId, ownComputerName: ownName, computers, editingSchedule: editing, pickedClientId: picked } = params;
+  const poolMode = params.poolMode === true;
   const options: { value: string; label: string }[] = [];
+  const listed = poolMode ? computers.filter((item) => item.node) : computers;
 
-  const ownOnline = ownId ? computers.find((item) => item.id === ownId) : undefined;
-  const rawOwnName = (ownOnline?.name || ownName).trim();
-  const genericOwn = t("chat.schedulesThisComputer");
-  const selfLabel =
-    rawOwnName && rawOwnName !== genericOwn && rawOwnName !== "这台电脑" && rawOwnName !== "This computer"
-      ? t("chat.schedulesNamedThisComputer", { name: rawOwnName })
-      : genericOwn;
+  if (poolMode) {
+    options.push({ value: "", label: t("chat.schedulesPoolAuto") });
+    for (const pc of listed) {
+      options.push({ value: pc.id, label: computerLabel(pc) });
+    }
+  } else {
+    const ownOnline = ownId ? computers.find((item) => item.id === ownId) : undefined;
+    const rawOwnName = (ownOnline?.name || ownName).trim();
+    const genericOwn = t("chat.schedulesThisComputer");
+    const selfLabel =
+      rawOwnName && rawOwnName !== genericOwn && rawOwnName !== "这台电脑" && rawOwnName !== "This computer"
+        ? t("chat.schedulesNamedThisComputer", { name: rawOwnName })
+        : genericOwn;
+    const selfValue = ownId || SELF_PLACEHOLDER;
+    options.push({ value: selfValue, label: selfLabel });
+
+    for (const pc of computers) {
+      if (ownId && pc.id === ownId) continue;
+      options.push({ value: pc.id, label: computerLabel(pc) });
+    }
+
+    if (
+      editing?.client_id &&
+      editing.client_id !== ownId &&
+      !computers.some((pc) => pc.id === editing.client_id)
+    ) {
+      const trimmed = (editing.client_name || "").trim();
+      const offlineLabel = trimmed
+        ? t("chat.schedulesNamedOffline", { name: trimmed })
+        : t("chat.schedulesGoneComputer");
+      options.push({ value: editing.client_id, label: offlineLabel });
+    }
+
+    const defaultPc = computers.find((item) => item.default);
+    const defaultName = defaultPc?.name?.trim() || "";
+    const defaultLabel =
+      defaultName && (!ownId || defaultPc!.id !== ownId)
+        ? t("chat.schedulesFollowNamedDefault", { name: defaultName })
+        : t("chat.schedulesFollowDefault");
+    options.push({ value: "", label: defaultLabel });
+  }
+
   const selfValue = ownId || SELF_PLACEHOLDER;
-  options.push({ value: selfValue, label: selfLabel });
-
-  for (const pc of computers) {
-    if (ownId && pc.id === ownId) continue;
-    options.push({ value: pc.id, label: pc.name || pc.id });
-  }
-
-  if (
-    editing?.client_id &&
-    editing.client_id !== ownId &&
-    !computers.some((pc) => pc.id === editing.client_id)
-  ) {
-    const trimmed = (editing.client_name || "").trim();
-    const offlineLabel = trimmed
-      ? t("chat.schedulesNamedOffline", { name: trimmed })
-      : t("chat.schedulesGoneComputer");
-    options.push({ value: editing.client_id, label: offlineLabel });
-  }
-
-  const defaultPc = computers.find((item) => item.default);
-  const defaultName = defaultPc?.name?.trim() || "";
-  const defaultLabel =
-    defaultName && (!ownId || defaultPc!.id !== ownId)
-      ? t("chat.schedulesFollowNamedDefault", { name: defaultName })
-      : t("chat.schedulesFollowDefault");
-  options.push({ value: "", label: defaultLabel });
-
   let desired: string;
   if (picked !== null) {
     desired = picked === SELF_PLACEHOLDER ? selfValue : picked;
   } else if (editing) {
     desired = editing.client_id;
+  } else if (poolMode) {
+    desired = "";
   } else {
     desired = selfValue;
   }
 
-  const selected = options.some((opt) => opt.value === desired) ? desired : selfValue;
+  const fallback = poolMode ? "" : selfValue;
+  const selected = options.some((opt) => opt.value === desired) ? desired : fallback;
   return { options, selected };
 }
 

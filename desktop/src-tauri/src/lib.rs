@@ -40,6 +40,7 @@ mod live_duplex;
 mod live_tasks;
 #[cfg(target_os = "macos")]
 mod macos_activation;
+mod pool_dispatch;
 mod prompt_log;
 mod quit;
 mod speech;
@@ -735,6 +736,9 @@ async fn cancel_prompt_session_command(
         .filter(|s| !s.is_empty())
         .unwrap_or(window.label())
         .to_string();
+    if pool_dispatch::cancel_pool_run(&key) {
+        return Ok(true);
+    }
     if linked_index.is_remote_client(&key) {
         let link_sessions = (*link_sessions).clone();
         let linked_index = (*linked_index).clone();
@@ -1099,6 +1103,7 @@ pub fn run() {
             teamups_decide_proactive_plan_command,
             proactive_gate_check_command,
             teamups_computers_command,
+            teamups_dispatch_pool_command,
             teamups_channel_client_id_command,
             polish_schedule_prompt_command,
             ui_custom_load_command,

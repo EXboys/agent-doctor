@@ -107,6 +107,9 @@ pub struct TeamupsSchedule {
     /// 绑定的执行助手（跨端同步；空 = 跟随默认助手）。
     #[serde(default)]
     pub runtime: String,
+    /// `advanced` 派到节点池；空或 `normal` 走正常模式。
+    #[serde(default)]
+    pub mode: String,
     pub next_run_at: u64,
     pub enabled: bool,
     pub last_status: String,
@@ -134,6 +137,9 @@ pub struct TeamupsComputer {
     /// SSH public key. Present whenever that computer has published one.
     #[serde(default, rename = "sshPub", skip_serializing_if = "String::is_empty")]
     pub ssh_pub: String,
+    /// That computer turned on 作为节点 and can take advanced jobs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub node: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -151,6 +157,8 @@ pub struct TeamupsScheduleInput {
     pub project_name: String,
     #[serde(default)]
     pub runtime: String,
+    #[serde(default)]
+    pub mode: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -170,6 +178,16 @@ fn auth() -> Result<(String, String)> {
         Some(license) => Ok((base, license)),
         None => bail!("还没登录 TeamUps，登录后才能管理排期。"),
     }
+}
+
+/// Same account line the computer list uses, as a websocket URL.
+/// Dispatching to the node pool does not require this computer to be a node.
+pub fn teamups_pool_channel_auth() -> Result<(String, String)> {
+    let (base, license) = auth()?;
+    Ok((
+        super::teamups_channel::teamups_channel_ws_url(&base),
+        license,
+    ))
 }
 
 fn clip(value: &str, max: usize) -> String {
@@ -243,6 +261,11 @@ fn parse_schedule(value: &Value) -> Option<TeamupsSchedule> {
             value.get("runtime").and_then(Value::as_str).unwrap_or(""),
             64,
         ),
+        mode: if value.get("mode").and_then(Value::as_str) == Some("advanced") {
+            "advanced".to_string()
+        } else {
+            "normal".to_string()
+        },
         next_run_at: value.get("nextRunAt").and_then(Value::as_u64).unwrap_or(0),
         enabled: value
             .get("enabled")
@@ -328,6 +351,7 @@ pub fn teamups_create_schedule(input: &TeamupsScheduleInput) -> Result<TeamupsSc
             "clientName": client_name,
             "projectName": clip(&input.project_name, 120),
             "runtime": clip(&input.runtime, 64),
+            "mode": if input.mode.trim() == "advanced" { "advanced" } else { "normal" },
         })),
     )?;
     parse_schedule(body.get("schedule").unwrap_or(&Value::Null))
@@ -447,6 +471,7 @@ pub fn teamups_computers() -> Result<Vec<TeamupsComputer>> {
                 public_ip: text_field(value, "publicIp"),
                 ssh_user: text_field(value, "sshUser"),
                 ssh_pub: text_field(value, "sshPub"),
+                node: value.get("node").and_then(Value::as_bool).unwrap_or(false),
             })
         })
         .collect())

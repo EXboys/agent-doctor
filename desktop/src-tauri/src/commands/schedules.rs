@@ -69,6 +69,25 @@ pub async fn teamups_computers_command() -> Result<Vec<TeamupsComputer>, String>
         .map_err(|error| error.to_string())
 }
 
+/// 把一句话派到账号节点池，并实时把进度和结果流回当前问答窗口。`computer_id` 空着就由池里空闲的节点接。
+#[tauri::command]
+pub async fn teamups_dispatch_pool_command(
+    window: tauri::Window,
+    app: tauri::AppHandle,
+    client_run_id: String,
+    text: String,
+    computer_id: Option<String>,
+) -> Result<String, String> {
+    crate::pool_dispatch::dispatch_advanced_job(
+        app,
+        window.label().to_string(),
+        client_run_id,
+        &text,
+        computer_id.as_deref().unwrap_or(""),
+    )
+    .await
+}
+
 /// 本机的 channel id，新建排期时绑自己用。
 #[tauri::command]
 pub fn teamups_channel_client_id_command() -> Result<String, String> {

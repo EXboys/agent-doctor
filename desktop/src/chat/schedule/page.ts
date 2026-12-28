@@ -187,6 +187,12 @@ export function bindSchedule(next: Deps): void {
   refreshEl()?.addEventListener("click", () => void loadSchedules());
   newEl()?.addEventListener("click", () => openForm());
   emptyNewEl()?.addEventListener("click", () => openForm());
+  document.querySelector<HTMLInputElement>("#chat-schedules-pool")?.addEventListener("change", (event) => {
+    const box = event.currentTarget as HTMLInputElement;
+    scheduleState.poolMode = box.checked;
+    scheduleState.pickedClientId = box.checked ? "" : null;
+    paintClientSelect();
+  });
   document
     .querySelector("#chat-schedules-cancel")
     ?.addEventListener("click", () => closeForm());

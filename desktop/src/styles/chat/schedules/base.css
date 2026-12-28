@@ -499,6 +499,14 @@
   min-width: 0;
 }
 
+.chat-schedules-pool-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
 .chat-schedules-when-controls {
   display: inline-flex;
   align-items: center;

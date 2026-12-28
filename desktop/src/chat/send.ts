@@ -40,6 +40,7 @@ import {
   replayPromptAsks,
   startPromptSession,
   steerPromptSession,
+  teamupsDispatchPool,
   adDebug,
   type PromptSessionFinished,
 } from "../ipc";
@@ -60,6 +61,7 @@ import {
   undoUiCustomFromChat,
 } from "./ui-custom";
 import { sealBackgroundReply } from "./background-run";
+import { askPoolComputerId, askPoolOn } from "./node-pool";
 import { bindBackendSession, MAX_PARALLEL_RUNS } from "./live-runs";
 import { planPictures, type PictureInput, type PictureTurn } from "./picture-route";
 import {
@@ -567,6 +569,51 @@ export function createSendController(deps: SendDeps) {
     );
     const cleaned = stripMentionTokens(text);
     const userText = cleaned || text || t("chat.attachOnlyPrompt");
+    if (!channel && askPoolOn()) {
+      if (!cleaned && attachments.length > 0) {
+        deps.setStatus(t("chat.poolNeedText"), "warn");
+        return "empty";
+      }
+      await deps.ensureListener();
+      if (foreground) {
+        deps.allowQuickRepliesAgain();
+        markTurnStarted();
+      }
+      deps.setBusy(true, chatSessionId);
+      if (foreground) {
+        deps.clearQuickReplies();
+        deps.setAssistantBubble(null);
+        deps.setAssistantMessageId(null);
+        deps.setAssistantRaw("");
+        deps.setPendingText("");
+        deps.setTurnHadAssistantText(false);
+        const userMessage = deps.persistMessage("user", userText, { attachments });
+        deps.appendBubble("user", userText, { id: userMessage.id, persist: false, attachments });
+        if (!opts?.draft) {
+          clearComposer();
+          clearSessionDraft(chatSessionId);
+        }
+      } else {
+        appendUserOnSession(sendSessionEarly, userText, attachments);
+        deps.touchSession(sendSessionEarly);
+        deps.saveStore();
+      }
+      try {
+        await teamupsDispatchPool(userText, chatSessionId, askPoolComputerId() || undefined);
+        if (here()) deps.setStatus("");
+        return "started";
+      } catch (error) {
+        const message = error instanceof Error ? error.message : t("chat.poolFailed");
+        if (here()) deps.setStatus(message, "error");
+        return "blocked";
+      } finally {
+        if (deps.isChatRunning ? deps.isChatRunning(chatSessionId) : deps.getBusy()) {
+          deps.setBusy(false, chatSessionId);
+          deps.settleRunRouting(chatSessionId);
+        }
+        deps.refreshComposer();
+      }
+    }
     noteIslandUserText(userText);
     const constraint = buildMentionConstraint(mentions);
     const voiceNote = draft.fromVoice

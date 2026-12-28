@@ -17,7 +17,6 @@ import {
   useNativeSubscription,
 } from "../ipc";
 import {
-  builtinQuotaLabel,
   formatOfficialTokens,
   formatResetDate,
   OFFICIAL_GIFT_MODEL,
@@ -26,6 +25,14 @@ import {
   officialQuotaState,
 } from "../official-quota";
 import { modelOptionLabel, modelsForProviderUrl, providerChipForUrl } from "../provider-models";
+import {
+  askPoolNodes,
+  askPoolOn,
+  onAskPoolChange,
+  refreshAskPool,
+  setAskPoolOff,
+  setAskPoolTarget,
+} from "./node-pool";
 import { teamupsAccountPageUrl } from "../teamups-site";
 import type {
   ClusterStatus,
@@ -482,6 +489,14 @@ export function createModelPickerController(deps: ModelPickerDeps) {
   let localCluster: ClusterStatus | null = null;
   let loadingLocalModel = false;
 
+  onAskPoolChange(() => {
+    renderModelPickerLabel();
+    if (deps.getModelMenuOpen()) {
+      renderModelMenu();
+      positionModelMenu();
+    }
+  });
+
   /** Throttled official-account fetch; drives the built-in agent's quota chip and official sign-in gate. */
   async function refreshOfficialStatus(): Promise<void> {
     if (Date.now() - officialFetchedAt < 15_000) return;
@@ -613,6 +628,15 @@ export function createModelPickerController(deps: ModelPickerDeps) {
   }
 
   function renderModelPickerLabel(): void {
+    if (askPoolOn()) {
+      const label = t("chat.poolLabelAuto");
+      deps.modelLabelEl.textContent = label;
+      deps.modelBtnEl.disabled = deps.isComposerLocked();
+      deps.modelBtnEl.title = t("chat.poolSendHint");
+      deps.modelBtnEl.setAttribute("aria-label", label);
+      return;
+    }
+
     const runtime = deps.selectedRuntime();
     const catalog = loggedAccountCatalog();
     const session = deps.activeSession();
@@ -630,14 +654,7 @@ export function createModelPickerController(deps: ModelPickerDeps) {
 
     const quota = officialQuotaState(officialStatus);
     if (runtime === "doctor" && quota.signedIn && !doctorPinnedAwayFromOfficial()) {
-      const pinnedModel = session?.model?.trim() ?? "";
-      const onGift = pinnedModel === "" || pinnedModel === OFFICIAL_GIFT_MODEL;
-      const detail = onGift
-        ? builtinQuotaLabel(quota)
-        : pinnedModel === "deepseek-flash"
-          ? t("chat.modelOfficialAutoModel")
-          : pinnedModel;
-      deps.modelLabelEl.textContent = `${t("chat.modelOfficialGroup")} · ${detail}`;
+      deps.modelLabelEl.textContent = `${t("chat.modelTabOfficial")} · ${t("chat.modelModeBasic")}`;
       deps.modelBtnEl.disabled = deps.isComposerLocked();
       deps.modelBtnEl.title = t("chat.modelOfficialHint");
       deps.modelBtnEl.setAttribute("aria-label", deps.modelLabelEl.textContent);
@@ -647,10 +664,14 @@ export function createModelPickerController(deps: ModelPickerDeps) {
     const runtimeName = runtimeDisplayName(runtime);
     const chosen = chosenModel();
     if (chosen) {
-      deps.modelLabelEl.textContent = chosen.model;
+      const label =
+        chosen.provider.id === OFFICIAL_PROVIDER_ID
+          ? `${t("chat.modelTabOfficial")} · ${t("chat.modelModeBasic")}`
+          : chosen.model;
+      deps.modelLabelEl.textContent = label;
       deps.modelBtnEl.disabled = deps.isComposerLocked();
       deps.modelBtnEl.title = t("chat.modelPickHint");
-      deps.modelBtnEl.setAttribute("aria-label", chosen.model);
+      deps.modelBtnEl.setAttribute("aria-label", label);
       return;
     }
 
@@ -969,12 +990,30 @@ export function createModelPickerController(deps: ModelPickerDeps) {
     return Boolean(pinnedId) && pinnedId !== OFFICIAL_PROVIDER_ID;
   }
 
+  function appendOfficialAdvancedGroup(group: HTMLElement): void {
+    if (askPoolNodes().length === 0) return;
+    const active = askPoolOn();
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `chat-model-option${active ? " is-active" : ""}`;
+    btn.role = "option";
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+    btn.textContent = t("chat.modelModeAdvanced");
+    btn.addEventListener("click", () => {
+      setAskPoolTarget("");
+      renderModelPickerLabel();
+      closeModelMenu();
+      deps.setStatus(t("chat.poolSwitchedAuto"), "ok");
+    });
+    group.appendChild(btn);
+  }
+
   function renderDoctorOfficialPanel(panel: HTMLElement): void {
     if (!officialSignedIn()) return;
     const quota = officialQuotaState(officialStatus);
     const quotaLoaded = Boolean(officialStatus?.official || officialStatus?.agent);
 
-    const onOfficial = !doctorPinnedAwayFromOfficial();
+    const onOfficial = !doctorPinnedAwayFromOfficial() && !askPoolOn();
     const session = deps.activeSession();
     const pinnedModel = session?.model?.trim() ?? "";
     const giftLeft = quota.free?.left ?? 0;
@@ -1007,27 +1046,22 @@ export function createModelPickerController(deps: ModelPickerDeps) {
       deps.getWiredProvider();
     const hasRow = Boolean(officialRow && officialRow.id === OFFICIAL_PROVIDER_ID);
 
-    if (hasRow && giftLeft > 0) {
+    const canUseOfficial =
+      hasRow && (giftLeft > 0 || paidLeft > 0 || !quotaLoaded);
+    if (canUseOfficial) {
+      const basicModel =
+        paidLeft > 0 || !quotaLoaded
+          ? officialRow!.model || "deepseek-flash"
+          : OFFICIAL_GIFT_MODEL;
       group.appendChild(
         officialOption(
-          t("chat.officialGiftOption"),
-          effectiveGift,
+          t("chat.modelModeBasic"),
+          effectiveGift || effectivePaid,
           officialRow!,
-          OFFICIAL_GIFT_MODEL,
+          basicModel,
         ),
       );
-    }
-    if (hasRow && (paidLeft > 0 || !quotaLoaded)) {
-      group.appendChild(
-        officialOption(
-          t("chat.modelOfficialAutoModel"),
-          effectivePaid,
-          officialRow!,
-          officialRow!.model || "deepseek-flash",
-        ),
-      );
-    }
-    if (!hasRow || (quotaLoaded && giftLeft <= 0 && paidLeft <= 0)) {
+    } else {
       const empty = document.createElement("div");
       empty.className = "chat-model-menu-hint";
       const reset = quota.free?.resetDate;
@@ -1037,6 +1071,7 @@ export function createModelPickerController(deps: ModelPickerDeps) {
       panel.appendChild(empty);
       group.appendChild(menuActionButton(t("chat.modelOfficialBuyCta"), openOfficialAccountPage));
     }
+    appendOfficialAdvancedGroup(group);
   }
 
   function officialOption(
@@ -1085,15 +1120,18 @@ export function createModelPickerController(deps: ModelPickerDeps) {
     for (const model of models) {
       const btn = document.createElement("button");
       btn.type = "button";
-      const active = chosen?.provider.id === provider.id && chosen.model === model;
+      const active = !askPoolOn() && chosen?.provider.id === provider.id && chosen.model === model;
       btn.className = `chat-model-option${active ? " is-active" : ""}`;
       btn.role = "option";
       btn.setAttribute("aria-selected", active ? "true" : "false");
-      btn.textContent = isOfficial ? t("chat.modelOfficialAutoModel") : modelOptionLabel(model);
+      btn.textContent = isOfficial ? t("chat.modelModeBasic") : modelOptionLabel(model);
       btn.addEventListener("click", () => {
         chooseProviderModel(provider, model);
       });
       group.appendChild(btn);
+    }
+    if (isOfficial) {
+      appendOfficialAdvancedGroup(group);
     }
     panel.appendChild(group);
   }
@@ -1184,11 +1222,12 @@ export function createModelPickerController(deps: ModelPickerDeps) {
     }
 
     const tabs: MenuTab[] = [];
+    const poolActive = askPoolOn();
     if (isDoctor && officialSignedIn()) {
       tabs.push({
         id: "official",
         title: t("chat.modelTabOfficial"),
-        hasActive: onDoctorOfficial,
+        hasActive: onDoctorOfficial || poolActive,
         render: (panel) => renderDoctorOfficialPanel(panel),
       });
     } else if (officialProvider) {
@@ -1197,7 +1236,7 @@ export function createModelPickerController(deps: ModelPickerDeps) {
       tabs.push({
         id: "official",
         title: t("chat.modelTabOfficial"),
-        hasActive: Boolean(chosen && chosen.provider.id === OFFICIAL_PROVIDER_ID),
+        hasActive: poolActive || Boolean(chosen && chosen.provider.id === OFFICIAL_PROVIDER_ID),
         render: (panel) =>
           renderProviderPanel(
             panel,
@@ -1213,15 +1252,17 @@ export function createModelPickerController(deps: ModelPickerDeps) {
       tabs.push({
         id: "subscription",
         title: t("chat.modelTabSubscription"),
-        hasActive: onAccount,
+        hasActive: !poolActive && onAccount,
         render: (panel) => renderAccountPanel(panel, catalog),
       });
     }
 
     if (customEntries.length > 0) {
-      const customActive = Boolean(
-        chosen && customEntries.some((entry) => entry.provider.id === chosen.provider.id),
-      );
+      const customActive =
+        !poolActive &&
+        Boolean(
+          chosen && customEntries.some((entry) => entry.provider.id === chosen.provider.id),
+        );
       tabs.push({
         id: "custom",
         title:
@@ -1331,6 +1372,7 @@ export function createModelPickerController(deps: ModelPickerDeps) {
   function openModelMenu(): void {
     if (deps.modelBtnEl.disabled || deps.isComposerLocked()) return;
     selectedTabId = "";
+    void refreshAskPool();
     void refreshOfficialStatus().then(() => {
       repaintAfterOfficialRefresh();
       if (deps.getModelMenuOpen()) positionModelMenu();
@@ -1490,6 +1532,7 @@ export function createModelPickerController(deps: ModelPickerDeps) {
 
   async function loadLocalModel(model: string): Promise<void> {
     if (deps.isComposerLocked() || loadingLocalModel) return;
+    setAskPoolOff();
     loadingLocalModel = true;
     closeModelMenu();
     deps.setStatus(t("chat.modelLocalLoading"), "muted");
@@ -1520,11 +1563,13 @@ export function createModelPickerController(deps: ModelPickerDeps) {
       closeModelMenu();
       return;
     }
+    const wasPool = setAskPoolOff();
     const session = deps.activeSession();
     const alreadyOnAccount = sessionUsesLoggedAccount(session, catalog);
     const currentModel = alreadyOnAccount ? alignAccountSession(catalog) : "";
     closeModelMenu();
     if (
+      !wasPool &&
       alreadyOnAccount &&
       session?.providerId === catalog.providerId &&
       currentModel.toLowerCase() === next.toLowerCase()
@@ -1560,12 +1605,14 @@ export function createModelPickerController(deps: ModelPickerDeps) {
       closeModelMenu();
       return;
     }
+    const wasPool = setAskPoolOff();
     const session = deps.activeSession();
     const catalog = loggedAccountCatalog();
     const onAccount = sessionUsesLoggedAccount(session, catalog);
     const current = onAccount ? null : chosenModel();
     closeModelMenu();
     if (
+      !wasPool &&
       !onAccount &&
       session?.providerId === provider.id &&
       current?.provider.id === provider.id &&
@@ -1578,13 +1625,10 @@ export function createModelPickerController(deps: ModelPickerDeps) {
     deps.updateContextMeter();
     const name =
       provider.id === OFFICIAL_PROVIDER_ID
-        ? t("chat.modelOfficialGroup")
+        ? t("chat.modelTabOfficial")
         : providerChipForUrl(provider.url, provider.name);
-    let modelText = next;
-    if (provider.id === OFFICIAL_PROVIDER_ID) {
-      modelText =
-        next === OFFICIAL_GIFT_MODEL ? t("chat.officialGiftOption") : t("chat.modelOfficialAutoModel");
-    }
+    const modelText =
+      provider.id === OFFICIAL_PROVIDER_ID ? t("chat.modelModeBasic") : next;
     deps.setStatus(t("chat.modelSwitched", { model: `${name} · ${modelText}` }), "ok");
     deps.modelBtnEl.disabled = deps.isComposerLocked();
   }
