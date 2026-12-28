@@ -40,6 +40,11 @@ import {
   accountLinkStatus,
   connectAccountComputer,
   type AccountLinkStatus,
+  type TeamupsComputer,
+  teamupsComputers,
+  teamupsChannelPref,
+  teamupsChannelSetEnabled,
+  teamupsChannelSetNodeEnabled,
   listLinkedHostStatus,
   linkedWorkspaceDoctor,
   linkedWorkspaceFix,
@@ -62,6 +67,12 @@ const workspaceRegisterEl = document.querySelector<HTMLButtonElement>("#workspac
 const remoteStatusEl = document.querySelector<HTMLElement>("#remote-status")!;
 const nearbyListEl = document.querySelector<HTMLUListElement>("#nearby-list")!;
 const nearbySelfNameEl = document.querySelector<HTMLElement>("#nearby-self-name")!;
+const remotePeersCountEl = document.querySelector<HTMLElement>("#remote-peers-count");
+const nodeShareEl = document.querySelector<HTMLLabelElement>("#node-share");
+const nodeShareInputEl = document.querySelector<HTMLInputElement>("#node-share-input");
+const nodeShareLabelEl = document.querySelector<HTMLElement>("#node-share-label");
+const nodeShareHintEl = document.querySelector<HTMLElement>("#node-share-hint");
+let nodeShareEpoch = 0;
 const nearbyShareEl = document.querySelector<HTMLLabelElement>("#nearby-share")!;
 const nearbyShareInputEl = document.querySelector<HTMLInputElement>("#nearby-share-input")!;
 const nearbyShareLabelEl = document.querySelector<HTMLElement>("#nearby-share-label")!;
@@ -415,7 +426,47 @@ type NearbyView = {
 
 const nearbyViews = new Map<string, NearbyView>();
 let lastNearbyPeers: Array<{ id: string; name: string; account: string }> = [];
+let lastAccountComputers: TeamupsComputer[] = [];
+let selfChannelClientId = "";
 let accountSignedIn: boolean | null = null;
+let lastCloudNodesRefreshAt = 0;
+
+function paintNodeShare(enabled: boolean): void {
+  if (!nodeShareEl || !nodeShareInputEl || !nodeShareLabelEl) return;
+  nodeShareInputEl.checked = enabled;
+  nodeShareInputEl.setAttribute("aria-checked", enabled ? "true" : "false");
+  nodeShareEl.classList.toggle("is-on", enabled);
+  nodeShareLabelEl.textContent = t(enabled ? "remote.nodeOn" : "remote.nodeOff");
+  if (nodeShareHintEl) {
+    paintQuietHint(nodeShareHintEl, accountSignedIn === false ? t("remote.shareHintOffSignedOut") : "");
+  }
+}
+
+async function refreshNodeShare(): Promise<void> {
+  const epoch = nodeShareEpoch;
+  try {
+    const pref = await teamupsChannelPref();
+    if (epoch !== nodeShareEpoch) return;
+    selfChannelClientId = (pref.client_id || "").trim();
+    paintNodeShare(Boolean(pref.enabled && pref.node_enabled));
+    renderUnifiedPeers();
+  } catch {
+    // Ignore when channel IPC is unavailable.
+  }
+}
+
+async function refreshCloudNodes(force = false): Promise<void> {
+  const now = Date.now();
+  if (!force && now - lastCloudNodesRefreshAt < 10_000) return;
+  lastCloudNodesRefreshAt = now;
+  try {
+    const list = await teamupsComputers();
+    lastAccountComputers = list;
+    renderUnifiedPeers();
+  } catch {
+    // Ignore transient network errors or signed-out state.
+  }
+}
 
 function nearbyClosedHint(): string {
   if (accountSignedIn === false) return t("remote.shareHintOffSignedOut");
@@ -433,33 +484,134 @@ function nearbyEmptyText(): string {
   return t("remote.nearbyEmpty");
 }
 
-function renderNearby(peers: Array<{ id: string; name: string; account: string }>): void {
-  lastNearbyPeers = peers;
-  const merged = new Map(peers.map((peer) => [peer.id, peer.name]));
+function peerMergeKey(id: string, name: string): string {
+  const normalizedName = displayComputerName(name).toLowerCase();
+  return normalizedName || id.trim().toLowerCase();
+}
+
+type UnifiedPeerRow = {
+  key: string;
+  name: string;
+  lanId?: string;
+  wanId?: string;
+  cloudId?: string;
+  isNode: boolean;
+  isLan: boolean;
+  isWan: boolean;
+};
+
+function renderUnifiedPeers(): void {
+  const byKey = new Map<string, UnifiedPeerRow>();
+  const upsert = (id: string, rawName: string): UnifiedPeerRow => {
+    const name = displayComputerName(rawName) || rawName || id;
+    const key = peerMergeKey(id, name);
+    let row = byKey.get(key);
+    if (!row) {
+      row = {
+        key,
+        name,
+        isNode: false,
+        isLan: false,
+        isWan: false,
+      };
+      byKey.set(key, row);
+    }
+    return row;
+  };
+
+  for (const peer of lastNearbyPeers) {
+    const row = upsert(peer.id, peer.name);
+    row.lanId = peer.id;
+    row.isLan = true;
+  }
   for (const [id, view] of nearbyViews) {
-    if ((view.phase === "ready" || view.phase === "waiting") && !merged.has(id)) {
-      merged.set(id, view.name);
+    if (view.phase === "ready" || view.phase === "waiting") {
+      const row = upsert(id, view.name);
+      row.lanId = row.lanId || id;
+      row.isLan = true;
     }
   }
-  const rows = [...merged.entries()].sort((a, b) => a[1].localeCompare(b[1], "zh"));
+  for (const computer of lastWanComputers) {
+    const row = upsert(computer.id, computer.name);
+    row.wanId = computer.id;
+    row.isWan = true;
+  }
+  for (const computer of lastAccountComputers) {
+    if (selfChannelClientId && computer.id === selfChannelClientId) continue;
+    // Only include cloud-only machines if they are active nodes or already present via LAN/WAN.
+    const key = peerMergeKey(computer.id, computer.name);
+    if (!computer.node && !byKey.has(key)) continue;
+    const row = upsert(computer.id, computer.name);
+    row.cloudId = computer.id;
+    if (computer.node) row.isNode = true;
+  }
+
+  const rows = [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, "zh"));
+  if (remotePeersCountEl) {
+    if (rows.length > 0) {
+      remotePeersCountEl.textContent = t("remote.peersOnlineCount", { count: String(rows.length) });
+      remotePeersCountEl.hidden = false;
+    } else {
+      remotePeersCountEl.hidden = true;
+    }
+  }
+
   if (rows.length === 0) {
     nearbyListEl.innerHTML = `<li class="remote-empty">${escapeHtml(nearbyEmptyText())}</li>`;
     return;
   }
+
   nearbyListEl.innerHTML = rows
-    .map(([id, name]) => {
-      const view = nearbyViews.get(id);
-      const note = view?.message
-        ? `<p class="remote-peer-note">${escapeHtml(view.message)}</p>`
-        : "";
-      const button =
-        !view || view.phase === "failed"
-          ? `<button type="button" class="btn-primary btn-compact remote-peer-action" data-nearby-use="${escapeHtml(id)}">${escapeHtml(t("remote.nearbyUse"))}</button>`
-          : "";
+    .map((row) => {
+      const lanView = row.lanId ? nearbyViews.get(row.lanId) : undefined;
+      const wanView = row.wanId ? wanViews.get(row.wanId) : undefined;
+      const activeView = lanView ?? wanView;
+
+      const badges: string[] = [];
+      badges.push(
+        `<span class="remote-peer-badge is-online">${escapeHtml(t("remote.badgeOnline"))}</span>`,
+      );
+      if (row.isLan) {
+        badges.push(
+          `<span class="remote-peer-badge is-lan">${escapeHtml(t("remote.badgeLan"))}</span>`,
+        );
+      }
+      if (row.isNode) {
+        badges.push(
+          `<span class="remote-peer-badge is-node">${escapeHtml(t("remote.badgeNode"))}</span>`,
+        );
+      }
+      if (row.isWan && !row.isLan) {
+        badges.push(
+          `<span class="remote-peer-badge">${escapeHtml(t("remote.badgeWan"))}</span>`,
+        );
+      }
+
+      let noteText = activeView?.message ?? "";
+      if (!noteText && row.isNode) {
+        noteText = t("remote.nodeReadyNote");
+      }
+      const note = noteText ? `<p class="remote-peer-note">${escapeHtml(noteText)}</p>` : "";
+
+      let button = "";
+      if (row.isLan && row.lanId) {
+        if (!lanView || lanView.phase === "failed") {
+          button = `<button type="button" class="btn-primary btn-compact remote-peer-action" data-nearby-use="${escapeHtml(row.lanId)}">${escapeHtml(t("remote.nearbyUse"))}</button>`;
+        }
+      } else if (row.isWan && row.wanId) {
+        const retry = wanView?.phase === "failed";
+        if (!wanView || retry) {
+          button = `<button type="button" class="btn-primary btn-compact remote-peer-action" data-wan-use="${escapeHtml(row.wanId)}">${escapeHtml(t(retry ? "remote.wanRetry" : "remote.wanUse"))}</button>`;
+        }
+      }
+
       return `
         <li class="remote-peer">
           <div class="remote-peer-body">
-            <strong>${escapeHtml(name)}</strong>
+            <div class="remote-peer-head">
+              <strong>${escapeHtml(row.name)}</strong>
+              <span class="remote-peer-badges">${badges.join("")}</span>
+            </div>
             ${note}
           </div>
           ${button}
@@ -467,6 +619,11 @@ function renderNearby(peers: Array<{ id: string; name: string; account: string }
       `;
     })
     .join("");
+}
+
+function renderNearby(peers: Array<{ id: string; name: string; account: string }>): void {
+  lastNearbyPeers = peers;
+  renderUnifiedPeers();
 }
 
 function renderNearbyAsk(ask: { id: string; name: string } | undefined): void {
@@ -512,32 +669,7 @@ function wanFailureMessage(kind: string): string {
 }
 
 function renderWan(): void {
-  if (lastWanComputers.length === 0) {
-    wanListEl.innerHTML = `<li class="remote-empty">${escapeHtml(t("remote.wanEmpty"))}</li>`;
-    return;
-  }
-  wanListEl.innerHTML = lastWanComputers
-    .map((computer) => {
-      const view = wanViews.get(computer.id);
-      const note = view?.message
-        ? `<p class="remote-peer-note">${escapeHtml(view.message)}</p>`
-        : "";
-      const retry = view?.phase === "failed";
-      const button =
-        !view || retry
-          ? `<button type="button" class="btn-primary btn-compact remote-peer-action" data-wan-use="${escapeHtml(computer.id)}">${escapeHtml(t(retry ? "remote.wanRetry" : "remote.wanUse"))}</button>`
-          : "";
-      return `
-        <li class="remote-peer">
-          <div class="remote-peer-body">
-            <strong>${escapeHtml(computer.name)}</strong>
-            ${note}
-          </div>
-          ${button}
-        </li>
-      `;
-    })
-    .join("");
+  renderUnifiedPeers();
 }
 
 function paintWanShare(status: AccountLinkStatus): void {
@@ -557,8 +689,11 @@ function paintWanShare(status: AccountLinkStatus): void {
     : t("remote.wanHelpOff");
   accountSignedIn = status.signedIn;
   paintNearbyShare(nearbyShareInputEl.checked);
+  if (nodeShareInputEl) paintNodeShare(nodeShareInputEl.checked);
   if (!status.signedIn) {
-    wanListEl.innerHTML = `<li class="remote-empty">${escapeHtml(t("remote.wanNeedSignIn"))}</li>`;
+    lastWanComputers = [];
+    lastAccountComputers = [];
+    renderUnifiedPeers();
     return;
   }
   lastWanComputers = status.computers;
@@ -1087,13 +1222,43 @@ export function initWorkspaceUi(d: WorkspaceUiDeps): WorkspaceUiApi {
       });
   });
 
+  nodeShareInputEl?.addEventListener("change", () => {
+    const next = nodeShareInputEl.checked;
+    const epoch = ++nodeShareEpoch;
+    paintNodeShare(next);
+    const apply = async () => {
+      if (next) {
+        await teamupsChannelSetEnabled(true);
+      }
+      await teamupsChannelSetNodeEnabled(next);
+    };
+    void apply()
+      .then(() => {
+        if (epoch !== nodeShareEpoch) return;
+        paintNodeShare(next);
+        void refreshCloudNodes(true);
+      })
+      .catch(() => {
+        if (epoch !== nodeShareEpoch) return;
+        paintNodeShare(!next);
+        if (nodeShareHintEl) paintQuietHint(nodeShareHintEl, t("remote.nodeFailed"));
+      });
+  });
+
   nearbyListEl.addEventListener("click", (event) => {
-    const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-nearby-use]");
-    if (!button?.dataset.nearbyUse) {
+    const nearbyBtn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-nearby-use]");
+    if (nearbyBtn?.dataset.nearbyUse) {
+      const name = nearbyBtn.closest("li")?.querySelector("strong")?.textContent?.trim() || "";
+      void useNearbyComputerUi(nearbyBtn.dataset.nearbyUse, name);
       return;
     }
-    const name = button.closest("li")?.querySelector("strong")?.textContent?.trim() || "";
-    void useNearbyComputerUi(button.dataset.nearbyUse, name);
+    const wanBtn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-wan-use]");
+    if (wanBtn?.dataset.wanUse) {
+      const id = wanBtn.dataset.wanUse;
+      wanFails.delete(id);
+      const name = wanBtn.closest("li")?.querySelector("strong")?.textContent?.trim() || "";
+      void connectWan(id, name);
+    }
   });
 
   nearbyAllowEl.addEventListener("click", () => {
@@ -1122,9 +1287,13 @@ export function initWorkspaceUi(d: WorkspaceUiDeps): WorkspaceUiApi {
 
   void refreshNearby();
   void refreshWan();
+  void refreshNodeShare();
+  void refreshCloudNodes(true);
   window.setInterval(() => {
     void refreshNearby();
     void refreshWan();
+    void refreshNodeShare();
+    void refreshCloudNodes();
   }, 3000);
 
   remoteHostListEl.addEventListener("click", (event) => {

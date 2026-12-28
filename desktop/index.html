@@ -556,18 +556,43 @@
 
           <section class="widget-section" id="remote-section">
             <div class="section-label remote-head">
-              <h2 data-i18n="remote.title">另一台电脑</h2>
-              <label id="nearby-share" class="remote-share-switch">
-                <input id="nearby-share-input" type="checkbox" role="switch" aria-checked="false" />
-                <i aria-hidden="true"></i>
-                <span id="nearby-share-label">旁边看不见</span>
-              </label>
+              <div class="remote-title-wrap">
+                <h2 data-i18n="remote.title">我的电脑</h2>
+                <p class="remote-self" id="nearby-self">
+                  <span data-i18n="remote.shareTitle">这台电脑</span>
+                  <span id="nearby-self-name" hidden></span>
+                </p>
+              </div>
             </div>
-            <p class="remote-self" id="nearby-self">
-              <span data-i18n="remote.shareTitle">这台电脑</span>
-              <span id="nearby-self-name" hidden></span>
-            </p>
-            <p id="nearby-share-hint" class="remote-quiet" hidden></p>
+
+            <div class="remote-setting-list">
+              <div class="remote-setting-row">
+                <div class="remote-setting-copy">
+                  <strong data-i18n="remote.nodeTitle">云端节点（不限网络）</strong>
+                  <p class="remote-quiet" data-i18n="remote.nodeDesc">打开后，不在同一 Wi-Fi 也能接「高级（ultra）」任务。</p>
+                </div>
+                <label id="node-share" class="remote-share-switch">
+                  <input id="node-share-input" type="checkbox" role="switch" aria-checked="false" />
+                  <i aria-hidden="true"></i>
+                  <span id="node-share-label" data-i18n="remote.nodeOff">未加入</span>
+                </label>
+              </div>
+              <p id="node-share-hint" class="remote-quiet" hidden></p>
+
+              <div class="remote-setting-row">
+                <div class="remote-setting-copy">
+                  <strong data-i18n="remote.lanTitle">同 Wi-Fi 共享项目</strong>
+                  <p class="remote-quiet" data-i18n="remote.lanDesc">打开后，同一 Wi-Fi 下的电脑可直接打开本机项目。</p>
+                </div>
+                <label id="nearby-share" class="remote-share-switch">
+                  <input id="nearby-share-input" type="checkbox" role="switch" aria-checked="false" />
+                  <i aria-hidden="true"></i>
+                  <span id="nearby-share-label" data-i18n="remote.shareClosed">未开启</span>
+                </label>
+              </div>
+              <p id="nearby-share-hint" class="remote-quiet" hidden></p>
+            </div>
+
             <p id="remote-status" class="section-footnote"></p>
             <div id="nearby-ask" class="remote-ask" hidden>
               <p id="nearby-ask-text" class="section-footnote"></p>
@@ -576,29 +601,39 @@
                 <button id="nearby-deny" type="button" class="btn-ghost btn-compact" data-i18n="remote.askDeny">先不用</button>
               </div>
             </div>
-            <ul id="nearby-list" class="ws-manage-list" aria-live="polite">
-              <li class="remote-empty" data-i18n="remote.nearbyEmpty">请在另一台打开 Agent Doctor，并登录同一个账号。</li>
-            </ul>
 
-            <div class="remote-wan" id="remote-wan">
-              <div class="section-label remote-head">
-                <h3 data-i18n="remote.wanTitle">不在旁边</h3>
-                <label id="wan-share" class="remote-share-switch">
-                  <input id="wan-share-input" type="checkbox" role="switch" aria-checked="false" />
-                  <i aria-hidden="true"></i>
-                  <span id="wan-share-label">外面连不到</span>
-                </label>
+            <div class="remote-peers-block">
+              <div class="remote-peers-head">
+                <h3 data-i18n="remote.peersTitle">其他电脑</h3>
+                <span id="remote-peers-count" class="remote-peers-count" hidden></span>
               </div>
-              <p id="wan-share-hint" class="remote-quiet" hidden></p>
-              <ul id="wan-list" class="ws-manage-list" aria-live="polite">
-                <li class="remote-empty" data-i18n="remote.wanEmpty">请在那台电脑打开「外面可连」。</li>
+              <ul id="nearby-list" class="ws-manage-list" aria-live="polite">
+                <li class="remote-empty" data-i18n="remote.nearbyEmpty">请在另一台打开 Agent Doctor，并登录同一个账号。</li>
               </ul>
-              <details class="remote-wan-help" id="wan-help">
-                <summary data-i18n="remote.wanHelp">连不上时看这里</summary>
-                <p id="wan-help-text" class="remote-quiet">先在那台电脑打开「外面可连」。</p>
-              </details>
             </div>
 
+            <details class="remote-wan remote-wan-advanced" id="remote-wan">
+              <summary data-i18n="remote.wanAdvancedTitle">不在局域网也要直连项目（高级网络设置）</summary>
+              <div class="remote-wan-body">
+                <div class="remote-setting-row">
+                  <div class="remote-setting-copy">
+                    <strong data-i18n="remote.wanTitle">跨网直连项目</strong>
+                    <p class="remote-quiet" data-i18n="remote.wanDesc">需要本机远程登录与网络可达；日常跨网直接用上方「云端节点」即可。</p>
+                  </div>
+                  <label id="wan-share" class="remote-share-switch">
+                    <input id="wan-share-input" type="checkbox" role="switch" aria-checked="false" />
+                    <i aria-hidden="true"></i>
+                    <span id="wan-share-label" data-i18n="remote.wanOff">未开启</span>
+                  </label>
+                </div>
+                <p id="wan-share-hint" class="remote-quiet" hidden></p>
+                <ul id="wan-list" class="ws-manage-list" aria-live="polite" hidden></ul>
+                <details class="remote-wan-help" id="wan-help">
+                  <summary data-i18n="remote.wanHelp">连不上时看这里</summary>
+                  <p id="wan-help-text" class="remote-quiet">先在那台电脑打开「外面可连」。</p>
+                </details>
+              </div>
+            </details>
           </section>
 
           <section class="widget-section" id="remote-server-section">
