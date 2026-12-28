@@ -17,4 +17,10 @@ ignore = [
     # and the fix (zip 9.0.0) is not reachable until tauri-plugin-updater
     # moves past zip 4.x.
     "RUSTSEC-2026-0429",
+    # zbus reaches the tree through tauri-plugin-opener and
+    # tauri-plugin-single-instance, which still require zbus ^5. The 5.x
+    # backport is 5.19.1 (Cargo.lock). RUSTSEC-2026-0724 currently lists
+    # only >=6.9.0 as patched, so cargo-audit still flags 5.19.1. Drop
+    # once the advisory lists 5.19.1, or once those plugins move to zbus 6.
+    "RUSTSEC-2026-0724",
 ]
