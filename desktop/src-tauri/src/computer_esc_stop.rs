@@ -970,7 +970,14 @@ pub fn note_computer_tool(tool: &str, args: &Value) -> Result<()> {
             && args.get("y").is_some();
         if !click_has_coords {
             if let Some((x, y)) = overlay_anchor() {
-                crate::computer_point_overlay::show_persistent(drop_state, x, y, &label);
+                if control().is_armed() {
+                    crate::computer_point_overlay::show_persistent(drop_state, x, y, &label);
+                } else {
+                    // No run in this app will end and clear the drop, so it
+                    // must go away by itself.
+                    let hold = if tool == "screen_click" { 3.0 } else { 15.0 };
+                    crate::computer_point_overlay::show_status(drop_state, x, y, &label, hold);
+                }
             }
         }
     }
@@ -1033,22 +1040,52 @@ pub fn after_computer_tool(tool: &str, ok: bool) {
         if let Some(step) = updated {
             let _ = app.emit("computer-step", &step);
         }
-        if still_armed && tool != "screen_click" {
-            let zh = is_zh_app(app);
-            if let Some((x, y)) = overlay_anchor() {
-                if !ok {
+        let zh = is_zh_app(app);
+        match drop_after_tool(still_armed, is_stopped(), tool, ok) {
+            DropAfter::Keep => {}
+            DropAfter::Hide => crate::computer_point_overlay::dismiss(),
+            DropAfter::Failed => {
+                if let Some((x, y)) = overlay_anchor() {
                     let msg = if zh {
                         "这一步没成功"
                     } else {
                         "Step didn't succeed"
                     };
                     crate::computer_point_overlay::show_status("error", x, y, msg, 1.5);
-                } else if is_input_tool(tool) {
+                }
+            }
+            DropAfter::Done => {
+                if let Some((x, y)) = overlay_anchor() {
                     let msg = if zh { "好了" } else { "Done" };
                     crate::computer_point_overlay::show_status("done", x, y, msg, 0.7);
                 }
             }
         }
+    }
+}
+
+/// What the companion drop does once a tool has finished.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DropAfter {
+    Keep,
+    Hide,
+    Failed,
+    Done,
+}
+
+/// `screen_click` draws its own timed badge. A look has nothing to report: during
+/// a run the drop stays, and without a run it goes away.
+fn drop_after_tool(armed: bool, stopped: bool, tool: &str, ok: bool) -> DropAfter {
+    if tool == "screen_click" || (stopped && !armed) {
+        DropAfter::Keep
+    } else if !ok {
+        DropAfter::Failed
+    } else if is_input_tool(tool) {
+        DropAfter::Done
+    } else if armed {
+        DropAfter::Keep
+    } else {
+        DropAfter::Hide
     }
 }
 
@@ -1329,6 +1366,18 @@ fn hid_input_counter() -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drop_goes_away_after_a_look_without_a_run() {
+        let after = drop_after_tool;
+        assert_eq!(after(false, false, "screen_look", true), DropAfter::Hide);
+        assert_eq!(after(true, false, "screen_look", true), DropAfter::Keep);
+        assert_eq!(after(false, false, "screen_open", true), DropAfter::Done);
+        assert_eq!(after(false, false, "screen_look", false), DropAfter::Failed);
+        assert_eq!(after(true, false, "screen_click", true), DropAfter::Keep);
+        // After Esc or a takeover, its own badge stays as it is.
+        assert_eq!(after(false, true, "screen_open", true), DropAfter::Keep);
+    }
 
     #[test]
     fn single_press_and_hold_do_not_trigger() {

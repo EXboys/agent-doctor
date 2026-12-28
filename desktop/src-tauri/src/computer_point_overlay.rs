@@ -39,6 +39,11 @@ const MAX_HINT_CHARS: usize = 28;
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 const CURSOR_NUDGE: f64 = 4.0;
 
+/// Largest scale any expanding halo grows to. The panel must hold that circle:
+/// a window cuts off whatever is drawn past its edge.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+const HALO_MAX_SCALE: f64 = 1.48;
+
 /// Local tip of the 40°-tilted teardrop (`rot_drop(0, 1)`), as a fraction of
 /// [`DROP_SIZE`]. Expanding rings ignore this; companion `move_to` uses it.
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
@@ -188,6 +193,36 @@ fn estimate_pill_width(text: &str, extra_pad: f64) -> f64 {
     approx.clamp(HINT_MIN_WIDTH, HINT_MAX_WIDTH)
 }
 
+/// Grow the panel until the widest halo fits inside it. Everything keeps its
+/// place on screen; only the empty margin changes.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+fn fit_halo(mut layout: OverlayLayout) -> OverlayLayout {
+    let Some(ring) = layout.ring.as_mut() else {
+        return layout;
+    };
+    let reach = ring.w / 2.0 * HALO_MAX_SCALE + 2.0;
+    let (cx, cy) = (ring.x + ring.w / 2.0, ring.y + ring.h / 2.0);
+    let left = (reach - cx).max(0.0);
+    let bottom = (reach - cy).max(0.0);
+    let right = (cx + reach - layout.panel.w).max(0.0);
+    let top = (cy + reach - layout.panel.h).max(0.0);
+    ring.x += left;
+    ring.y += bottom;
+    layout.drop.x += left;
+    layout.drop.y += bottom;
+    if let Some(hint) = layout.hint.as_mut() {
+        hint.x += left;
+        hint.y += bottom;
+    }
+    layout.anchor_x += left;
+    layout.anchor_y += bottom;
+    layout.panel.x -= left;
+    layout.panel.y -= bottom;
+    layout.panel.w += left + right;
+    layout.panel.h += bottom + top;
+    layout
+}
+
 /// Compute panel and subview frames from top-left Quartz global coordinates.
 #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
 pub fn compute_overlay_layout(
@@ -275,7 +310,7 @@ pub fn compute_overlay_layout(
         // Hotspot is tip minus the companion nudge (AppKit y grows up).
         let hot_x = tip_x - CURSOR_NUDGE;
         let hot_y = tip_y + CURSOR_NUDGE;
-        return OverlayLayout {
+        return fit_halo(OverlayLayout {
             panel: Rect {
                 x: global_x + CURSOR_NUDGE - tip_x,
                 y: appkit_y - CURSOR_NUDGE - tip_y,
@@ -299,7 +334,7 @@ pub fn compute_overlay_layout(
             anchor_x: tip_x,
             anchor_y: tip_y,
             hint_text,
-        };
+        });
     }
 
     let hint_w = estimate_pill_width(&hint_text, 34.0 + HINT_OVERLAP * 0.5);
@@ -321,7 +356,7 @@ pub fn compute_overlay_layout(
     let hot_x = tip_x - CURSOR_NUDGE;
     let hot_y = tip_y + CURSOR_NUDGE;
 
-    OverlayLayout {
+    fit_halo(OverlayLayout {
         panel: Rect {
             x: global_x + CURSOR_NUDGE - tip_x,
             y: appkit_y - CURSOR_NUDGE - tip_y,
@@ -350,7 +385,7 @@ pub fn compute_overlay_layout(
         anchor_x: tip_x,
         anchor_y: tip_y,
         hint_text,
-    }
+    })
 }
 
 fn companion_overlay_on() -> bool {
@@ -615,7 +650,8 @@ mod mac {
     use objc2_foundation::{NSPoint as CGPoint, NSRect as CGRect, NSSize as CGSize};
 
     use super::{
-        compute_overlay_layout, OverlayLayout, OverlayState, Rect, CURSOR_NUDGE, HINT_OVERLAP,
+        compute_overlay_layout, OverlayLayout, OverlayState, Rect, CURSOR_NUDGE, HALO_MAX_SCALE,
+        HINT_OVERLAP,
     };
 
     static PANEL_PTR: AtomicUsize = AtomicUsize::new(0);
@@ -838,12 +874,25 @@ mod mac {
         msg_send![str_cls, stringWithUTF8String: cstr.as_ptr()]
     }
 
-    unsafe fn center_layer_anchor(layer: *mut AnyObject, rect: &Rect) {
-        let _: () = msg_send![layer, setAnchorPoint: CGPoint::new(0.5, 0.5)];
-        let _: () = msg_send![
-            layer,
-            setPosition: CGPoint::new(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0)
-        ];
+    /// Layer to animate inside `view`. AppKit moves the anchor of a view's own
+    /// layer back to its corner, so scaling that one grows from the corner
+    /// instead of the middle. A plain layer inside it keeps its centre.
+    unsafe fn centered_layer(view: &NSView, rect: &Rect) -> *mut AnyObject {
+        let _: () = msg_send![view, setWantsLayer: true];
+        let host: *mut AnyObject = msg_send![view, layer];
+        let Some(cls) = AnyClass::get(c"CALayer") else {
+            return std::ptr::null_mut();
+        };
+        let layer: *mut AnyObject = msg_send![cls, layer];
+        if host.is_null() || layer.is_null() {
+            return std::ptr::null_mut();
+        }
+        let _: () = msg_send![host, setMasksToBounds: false];
+        let bounds = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(rect.w, rect.h));
+        let _: () = msg_send![layer, setFrame: bounds];
+        let _: () = msg_send![layer, setContentsScale: 2.0f64];
+        let _: () = msg_send![host, addSublayer: layer];
+        layer
     }
 
     unsafe fn ns_number_f64(val: f64) -> *mut AnyObject {
@@ -1027,10 +1076,8 @@ mod mac {
     ) {
         let halo: Retained<NSView> =
             msg_send![objc2::MainThreadOnly::alloc(mtm), initWithFrame: cg_rect(ring_rect)];
-        let _: () = msg_send![&*halo, setWantsLayer: true];
-        let layer: *mut AnyObject = msg_send![&*halo, layer];
+        let layer = centered_layer(&halo, ring_rect);
         if !layer.is_null() {
-            center_layer_anchor(layer, ring_rect);
             let _: () = msg_send![layer, setCornerRadius: ring_rect.w / 2.0];
             let _: () = msg_send![layer, setBorderWidth: 2.0f64];
             let border_cg = make_color_cg(color.0, color.1, color.2, 0.72);
@@ -1210,10 +1257,8 @@ mod mac {
                             objc2::MainThreadOnly::alloc(mtm),
                             initWithFrame: cg_rect(ring_rect)
                         ];
-                        let _: () = msg_send![&*ring, setWantsLayer: true];
-                        let layer: *mut AnyObject = msg_send![&*ring, layer];
+                        let layer = centered_layer(&ring, ring_rect);
                         if !layer.is_null() {
-                            center_layer_anchor(layer, ring_rect);
                             let _: () = msg_send![layer, setCornerRadius: ring_rect.w / 2.0];
                             let _: () = msg_send![layer, setBorderWidth: 3.0f64];
                             let bc = make_color_cg(pr, pg, pb, 0.92);
@@ -1258,7 +1303,7 @@ mod mac {
                             (pr, pg, pb),
                             1.35,
                             0.48,
-                            1.48,
+                            HALO_MAX_SCALE,
                             0.0,
                             "A",
                         );
@@ -1269,7 +1314,7 @@ mod mac {
                             (pr, pg, pb),
                             1.35,
                             0.48,
-                            1.48,
+                            HALO_MAX_SCALE,
                             0.67,
                             "B",
                         );
@@ -1380,10 +1425,8 @@ mod mac {
             msg_send![objc2::MainThreadOnly::alloc(mtm), initWithFrame: cg_rect(&layout.drop)]
         };
         unsafe {
-            let _: () = msg_send![&*drop_view, setWantsLayer: true];
-            let layer: *mut AnyObject = msg_send![&*drop_view, layer];
+            let layer = centered_layer(&drop_view, &layout.drop);
             if !layer.is_null() {
-                center_layer_anchor(layer, &layout.drop);
                 let _: () = msg_send![layer, setMasksToBounds: false];
                 let local_bounds = CGRect::new(
                     CGPoint::new(0.0, 0.0),
@@ -2805,6 +2848,27 @@ mod tests {
             let tip_y = layout.panel.y + layout.anchor_y;
             assert!((tip_x - (gx + CURSOR_NUDGE)).abs() < 0.01);
             assert!((tip_y - (appkit_y - CURSOR_NUDGE)).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn widest_halo_is_never_cut_by_the_panel() {
+        for gx in [400.0, 1400.0] {
+            for hint in ["", "后台操作 · 连按两次 Esc 停下"] {
+                let layout =
+                    compute_overlay_layout(OverlayState::Listening, gx, 300.0, 1440.0, 900.0, hint);
+                let ring = layout.ring.expect("halo ring");
+                let reach = ring.w / 2.0 * HALO_MAX_SCALE;
+                let (cx, cy) = (ring.x + ring.w / 2.0, ring.y + ring.h / 2.0);
+                assert!(
+                    cx - reach >= 0.0 && cx + reach <= layout.panel.w,
+                    "{hint:?}"
+                );
+                assert!(
+                    cy - reach >= 0.0 && cy + reach <= layout.panel.h,
+                    "{hint:?}"
+                );
+            }
         }
     }
 
