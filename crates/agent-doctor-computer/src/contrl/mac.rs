@@ -622,7 +622,10 @@ fn sl_event_post_to_pid() -> Option<unsafe extern "C" fn(i32, *mut c_void)> {
         if symbol.is_null() {
             None
         } else {
-            Some(std::mem::transmute(symbol))
+            Some(std::mem::transmute::<
+                *mut c_void,
+                unsafe extern "C" fn(i32, *mut c_void),
+            >(symbol))
         }
     })
 }

@@ -622,13 +622,11 @@ fn open_named_app(name: &str) -> Result<Value> {
         if !status.success() {
             bail!("没有打开「{name}」。");
         }
-        if background {
+        if background && !wait_for_named_window(name) {
+            let _ = crate::contrl::reveal_windows_in_background(name);
+            let _ = crate::contrl::apps_open_background(app.bundle_id.as_deref(), &app.path);
             if !wait_for_named_window(name) {
-                let _ = crate::contrl::reveal_windows_in_background(name);
-                let _ = crate::contrl::apps_open_background(app.bundle_id.as_deref(), &app.path);
-                if !wait_for_named_window(name) {
-                    bail!("打开了「{name}」，但还没有看到窗口。");
-                }
+                bail!("打开了「{name}」，但还没有看到窗口。");
             }
         }
         Ok(json!({ "opened": name, "path": app.path, "bundleId": app.bundle_id }))

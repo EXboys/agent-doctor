@@ -1351,9 +1351,12 @@ mod tests {
         let dir =
             PathBuf::from("/tmp/agent-doctor/target/debug/Agent Doctor Dev.app/Contents/MacOS");
         let found = dev_bundle_cli_candidates(&dir);
-        assert!(found
-            .iter()
-            .any(|path| path.ends_with("target/debug/agent-doctor")));
+        let beside_bundle = if cfg!(windows) {
+            "target/debug/agent-doctor.exe"
+        } else {
+            "target/debug/agent-doctor"
+        };
+        assert!(found.iter().any(|path| path.ends_with(beside_bundle)));
     }
 
     #[test]
