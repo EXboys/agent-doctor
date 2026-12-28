@@ -77,13 +77,15 @@ pub async fn teamups_dispatch_pool_command(
     client_run_id: String,
     text: String,
     computer_id: Option<String>,
-) -> Result<String, String> {
+    fallback_text: Option<String>,
+) -> Result<crate::pool_dispatch::PoolDispatchResult, String> {
     crate::pool_dispatch::dispatch_advanced_job(
         app,
         window.label().to_string(),
         client_run_id,
         &text,
         computer_id.as_deref().unwrap_or(""),
+        fallback_text.as_deref(),
     )
     .await
 }

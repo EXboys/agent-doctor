@@ -157,6 +157,8 @@ export interface ChatSession {
   runtimeThreadId?: string | null;
   /** Provider the native thread was made with. Another provider cannot resume it. */
   providerTag?: string | null;
+  /** Last node-pool computer that handled this chat, for sticky session reuse. */
+  poolNodeId?: string | null;
   /** Saved provider for this chat. Empty follows the checked provider. */
   providerId?: string | null;
   /** Model for this chat. Empty follows that provider's saved model. */

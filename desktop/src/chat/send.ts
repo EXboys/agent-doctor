@@ -61,7 +61,7 @@ import {
   undoUiCustomFromChat,
 } from "./ui-custom";
 import { sealBackgroundReply } from "./background-run";
-import { askPoolComputerId, askPoolOn } from "./node-pool";
+import { askPoolComputerId, askPoolNodes, askPoolOn } from "./node-pool";
 import { bindBackendSession, MAX_PARALLEL_RUNS } from "./live-runs";
 import { planPictures, type PictureInput, type PictureTurn } from "./picture-route";
 import {
@@ -74,6 +74,33 @@ import {
   takeFollowUps,
   type FollowDraft,
 } from "./follow-queue";
+
+function buildPoolHistoryPrompt(messages: ChatMessage[], currentUserText: string): string | undefined {
+  const recent = messages
+    .filter((m) => (m.role === "user" || m.role === "assistant") && m.content.trim().length > 0)
+    .slice(-10);
+  if (recent.length === 0) return undefined;
+
+  const zh = getLocale() === "zh";
+  const maxHistoryChars = 2200;
+  const lines: string[] = [];
+  let used = 0;
+  for (let i = recent.length - 1; i >= 0; i -= 1) {
+    const item = recent[i];
+    const roleLabel =
+      item.role === "user" ? (zh ? "用户" : "User") : zh ? "助手" : "Assistant";
+    const clipped = item.content.trim().slice(0, 600);
+    const line = `${roleLabel}：${clipped}`;
+    if (used + line.length > maxHistoryChars && lines.length > 0) break;
+    lines.unshift(line);
+    used += line.length + 1;
+  }
+  if (lines.length === 0) return undefined;
+
+  return zh
+    ? `以下是同一对话此前的上下文，请衔接这些内容直接回答最后的新消息：\n${lines.join("\n")}\n\n最新消息：\n${currentUserText}`
+    : `Prior context from this conversation (continue seamlessly and answer the latest message):\n${lines.join("\n")}\n\nLatest message:\n${currentUserText}`;
+}
 
 export type SendDeps = {
   promptEl: HTMLTextAreaElement;
@@ -574,6 +601,14 @@ export function createSendController(deps: SendDeps) {
         deps.setStatus(t("chat.poolNeedText"), "warn");
         return "empty";
       }
+      const priorMessages = sendSessionEarly.messages.slice();
+      const onlineNodes = askPoolNodes();
+      const manualTarget = askPoolComputerId().trim();
+      const stickyTarget = (sendSessionEarly.poolNodeId ?? "").trim();
+      const stickyOnline = Boolean(stickyTarget && onlineNodes.some((n) => n.id === stickyTarget));
+      const preferredNodeId = manualTarget || (stickyOnline ? stickyTarget : "");
+      const fallbackText = buildPoolHistoryPrompt(priorMessages, userText);
+
       await deps.ensureListener();
       if (foreground) {
         deps.allowQuickRepliesAgain();
@@ -599,7 +634,19 @@ export function createSendController(deps: SendDeps) {
         deps.saveStore();
       }
       try {
-        await teamupsDispatchPool(userText, chatSessionId, askPoolComputerId() || undefined);
+        const result = await teamupsDispatchPool(
+          userText,
+          chatSessionId,
+          preferredNodeId || undefined,
+          fallbackText,
+        );
+        const nextNodeId =
+          result.computerId?.trim() ||
+          (onlineNodes.length === 1 ? onlineNodes[0].id : null);
+        if (sendSessionEarly.poolNodeId !== nextNodeId) {
+          sendSessionEarly.poolNodeId = nextNodeId;
+          deps.saveStore();
+        }
         if (here()) deps.setStatus("");
         return "started";
       } catch (error) {

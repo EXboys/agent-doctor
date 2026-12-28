@@ -8,6 +8,7 @@ use std::time::Duration;
 use agent_doctor_core::teamups_pool_channel_auth;
 use agent_doctor_prompt::{PromptSessionEvent, PromptSessionStatus};
 use futures_util::{SinkExt, StreamExt};
+use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 use tokio::sync::oneshot;
@@ -59,7 +60,19 @@ fn emit(app: &AppHandle, target: &str, event: &PromptSessionEvent) {
     let _ = app.emit_to(target, "prompt-session-event", event);
 }
 
-fn fail_turn(app: &AppHandle, target: &str, session_id: &str, msg: &str) -> Result<String, String> {
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PoolDispatchResult {
+    pub job_id: String,
+    pub computer_id: Option<String>,
+}
+
+fn fail_turn(
+    app: &AppHandle,
+    target: &str,
+    session_id: &str,
+    msg: &str,
+) -> Result<PoolDispatchResult, String> {
     emit(
         app,
         target,
@@ -83,26 +96,69 @@ fn fail_turn(app: &AppHandle, target: &str, session_id: &str, msg: &str) -> Resu
     Err(msg.to_string())
 }
 
+fn stable_chat_slug(client_run_id: &str, fallback_session_id: &str) -> String {
+    let cleaned: String = client_run_id
+        .trim()
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
+        .take(48)
+        .collect();
+    if cleaned.is_empty() {
+        fallback_session_id.to_string()
+    } else {
+        format!("pool-{cleaned}")
+    }
+}
+
+fn build_say_frame(chat_slug: &str, text: &str, computer_id: &str) -> String {
+    let mut say = json!({
+        "type": "say",
+        "chat": chat_slug,
+        "text": text.chars().take(4000).collect::<String>(),
+        "mode": "advanced",
+    });
+    let pinned = computer_id.trim();
+    if !pinned.is_empty() {
+        say["computerId"] = json!(pinned);
+    }
+    say.to_string()
+}
+
+fn frame_computer_id(value: &Value) -> Option<String> {
+    for key in ["computerId", "computer_id", "nodeId", "node_id"] {
+        if let Some(id) = value
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(id.to_string());
+        }
+    }
+    None
+}
+
 pub async fn dispatch_advanced_job(
     app: AppHandle,
     window_label: String,
     client_run_id: String,
     text: &str,
     computer_id: &str,
-) -> Result<String, String> {
+    fallback_text: Option<&str>,
+) -> Result<PoolDispatchResult, String> {
     let prompt = text.trim();
     if prompt.is_empty() {
         return Err("先写要让节点做的事。".to_string());
     }
 
     let session_id = format!("pool-{}", uuid::Uuid::new_v4());
-    let chat_slug = session_id.clone();
-    let expected_chat = format!("phone:{chat_slug}");
     let run_key = if client_run_id.trim().is_empty() {
         session_id.clone()
     } else {
         client_run_id.trim().to_string()
     };
+    let chat_slug = stable_chat_slug(&run_key, &session_id);
+    let expected_chat = format!("phone:{chat_slug}");
 
     let (cancel_tx, mut cancel_rx) = oneshot::channel::<()>();
     {
@@ -186,21 +242,18 @@ pub async fn dispatch_advanced_job(
         return fail_turn(&app, &window_label, &session_id, &err);
     }
 
-    let mut say = json!({
-        "type": "say",
-        "chat": chat_slug,
-        "text": prompt.chars().take(4000).collect::<String>(),
-        "mode": "advanced",
-    });
-    let pinned = computer_id.trim();
-    if !pinned.is_empty() {
-        say["computerId"] = json!(pinned);
-    }
-    if write
-        .send(Message::Text(say.to_string().into()))
-        .await
-        .is_err()
-    {
+    let mut pinned_target = computer_id.trim().to_string();
+    let fallback_prompt = fallback_text
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(prompt);
+    let initial_text = if pinned_target.is_empty() {
+        fallback_prompt
+    } else {
+        prompt
+    };
+    let say_payload = build_say_frame(&chat_slug, initial_text, &pinned_target);
+    if write.send(Message::Text(say_payload.into())).await.is_err() {
         return fail_turn(
             &app,
             &window_label,
@@ -220,6 +273,8 @@ pub async fn dispatch_advanced_job(
     );
 
     let mut job_id = String::new();
+    let mut assigned_computer_id: Option<String> = None;
+    let mut retried_pool_fallback = false;
     let mut streamed = String::new();
     let mut beat = tokio::time::interval(PING_EVERY);
     beat.tick().await;
@@ -245,7 +300,10 @@ pub async fn dispatch_advanced_job(
                         timeout: None,
                     },
                 );
-                return Ok(job_id);
+                return Ok(PoolDispatchResult {
+                    job_id,
+                    computer_id: assigned_computer_id,
+                });
             }
             _ = beat.tick() => {
                 if write.send(Message::Ping(Vec::new().into())).await.is_err() {
@@ -281,6 +339,9 @@ pub async fn dispatch_advanced_job(
                             if let Some(id) = value.get("id").and_then(Value::as_str) {
                                 job_id = id.to_string();
                             }
+                            assigned_computer_id = frame_computer_id(&value).or_else(|| {
+                                (!pinned_target.is_empty()).then(|| pinned_target.clone())
+                            });
                             emit(
                                 &app,
                                 &window_label,
@@ -312,6 +373,34 @@ pub async fn dispatch_advanced_job(
                                         message: text.to_string(),
                                     },
                                 );
+                            } else if !pinned_target.is_empty() && !retried_pool_fallback {
+                                // Sticky node went offline or is unavailable:
+                                // automatically fall back to any free node with history context.
+                                retried_pool_fallback = true;
+                                pinned_target.clear();
+                                emit(
+                                    &app,
+                                    &window_label,
+                                    &PromptSessionEvent::Status {
+                                        session_id: session_id.clone(),
+                                        phase: "thinking".to_string(),
+                                        message: "原节点暂不可用，已自动切到其他空闲节点…".to_string(),
+                                    },
+                                );
+                                let retry_payload =
+                                    build_say_frame(&chat_slug, fallback_prompt, "");
+                                if write
+                                    .send(Message::Text(retry_payload.into()))
+                                    .await
+                                    .is_err()
+                                {
+                                    return fail_turn(
+                                        &app,
+                                        &window_label,
+                                        &session_id,
+                                        "任务没有发出去，请稍后重试。",
+                                    );
+                                }
                             } else {
                                 let msg = plain_pool_error(text);
                                 return fail_turn(&app, &window_label, &session_id, &msg);
@@ -484,7 +573,10 @@ pub async fn dispatch_advanced_job(
                                 timeout: None,
                             },
                         );
-                        return Ok(job_id);
+                        return Ok(PoolDispatchResult {
+                            job_id,
+                            computer_id: assigned_computer_id,
+                        });
                     }
                     _ => {}
                 }

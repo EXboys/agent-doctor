@@ -462,15 +462,22 @@ export function teamupsComputers(): Promise<TeamupsComputer[]> {
   return invoke("teamups_computers_command");
 }
 
+export interface PoolDispatchResult {
+  jobId: string;
+  computerId?: string | null;
+}
+
 export function teamupsDispatchPool(
   text: string,
   clientRunId: string,
   computerId?: string,
-): Promise<string> {
+  fallbackText?: string,
+): Promise<PoolDispatchResult> {
   return invoke("teamups_dispatch_pool_command", {
     clientRunId,
     text,
     computerId: computerId?.trim() || null,
+    fallbackText: fallbackText?.trim() || null,
   });
 }
 
