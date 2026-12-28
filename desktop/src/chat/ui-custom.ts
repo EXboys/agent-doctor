@@ -54,6 +54,8 @@ const SETTINGS_ITEM_I18N: Record<string, MessageKey> = {
   browser: "chat.settingsBrowser",
   phone_qr: "chat.settingsPhoneDownload",
   phone_channel: "chat.settingsChannel",
+  phone_node: "chat.settingsNode",
+  phone_node_relax: "chat.settingsNodeRelax",
   phone_transcript: "chat.settingsTranscript",
   language: "chat.settingsLanguageLabel",
   about_version: "chat.settingsVersion",

@@ -142,6 +142,8 @@ import {
   teamupsChannelPref,
   teamupsChannelReply,
   teamupsChannelSetEnabled,
+  teamupsChannelSetNodeEnabled,
+  teamupsChannelSetNodeRelax,
   teamupsChannelSetTranscriptEnabled,
   teamupsChannelSince,
 } from "./ipc";
@@ -768,7 +770,12 @@ function bootChatTail(): void {
   let channelEnabled = true;
   let channelSignedIn = false;
   let transcriptEnabled = false;
+  let nodeEnabled = false;
+  let nodeRelax = false;
   const channelSwitch = () => document.querySelector<HTMLInputElement>("#chat-settings-channel-switch");
+  const nodeSwitch = () => document.querySelector<HTMLInputElement>("#chat-settings-node-switch");
+  const nodeRelaxSwitch = () =>
+    document.querySelector<HTMLInputElement>("#chat-settings-node-relax-switch");
   const transcriptSwitch = () =>
     document.querySelector<HTMLInputElement>("#chat-settings-transcript-switch");
   const paintTranscript = () => {
@@ -789,6 +796,33 @@ function bootChatTail(): void {
       ? t("chat.settingsTranscriptOn")
       : t("chat.settingsTranscriptOff");
   };
+  const paintNode = () => {
+    const canMount = channelEnabled && channelSignedIn;
+    const input = nodeSwitch();
+    if (input) {
+      input.checked = nodeEnabled && canMount;
+      input.disabled = !canMount;
+      input.setAttribute("aria-checked", nodeEnabled && canMount ? "true" : "false");
+      input.setAttribute("aria-label", t("chat.settingsNodeSwitch"));
+    }
+    const el = document.querySelector<HTMLElement>("#chat-settings-node");
+    if (el) {
+      if (!channelSignedIn) el.textContent = t("chat.settingsChannelSignedOut");
+      else if (!channelEnabled) el.textContent = t("chat.settingsNodeNeedChannel");
+      else el.textContent = nodeEnabled ? t("chat.settingsNodeOn") : t("chat.settingsNodeOff");
+    }
+    const relax = nodeRelaxSwitch();
+    if (relax) {
+      relax.checked = nodeRelax;
+      relax.disabled = !nodeEnabled || !canMount;
+      relax.setAttribute("aria-checked", nodeRelax ? "true" : "false");
+      relax.setAttribute("aria-label", t("chat.settingsNodeRelaxSwitch"));
+    }
+    const relaxEl = document.querySelector<HTMLElement>("#chat-settings-node-relax");
+    if (relaxEl) {
+      relaxEl.textContent = nodeRelax ? t("chat.settingsNodeRelaxOn") : t("chat.settingsNodeRelaxOff");
+    }
+  };
   const paintChannel = () => {
     const el = document.querySelector<HTMLElement>("#chat-settings-channel");
     const input = channelSwitch();
@@ -805,6 +839,7 @@ function bootChatTail(): void {
     else if (!channelSignedIn) el.textContent = t("chat.settingsChannelSignedOut");
     else el.textContent = channelOn ? t("chat.settingsChannelOn") : t("chat.settingsChannelOff");
     paintTranscript();
+    paintNode();
   };
   let channelClientId = "";
   const loadChannelPref = () => {
@@ -814,6 +849,8 @@ function bootChatTail(): void {
         channelSignedIn = pref.signed_in;
         channelClientId = pref.client_id?.trim() ?? "";
         transcriptEnabled = pref.transcript_enabled === true;
+        nodeEnabled = pref.node_enabled === true;
+        nodeRelax = pref.node_relax === true;
         setDeskTranscriptEnabled(transcriptEnabled);
         paintChannel();
       })
@@ -828,6 +865,32 @@ function bootChatTail(): void {
     void teamupsChannelSetEnabled(on).catch(() => {
       channelEnabled = !on;
       paintChannel();
+    });
+    if (!on) nodeEnabled = false;
+    paintNode();
+  });
+  nodeSwitch()?.addEventListener("change", () => {
+    const input = nodeSwitch();
+    if (!input) return;
+    const on = input.checked;
+    nodeEnabled = on;
+    paintNode();
+    void teamupsChannelSetNodeEnabled(on)
+      .then(() => loadChannelPref())
+      .catch(() => {
+        nodeEnabled = !on;
+        paintNode();
+      });
+  });
+  nodeRelaxSwitch()?.addEventListener("change", () => {
+    const input = nodeRelaxSwitch();
+    if (!input) return;
+    const on = input.checked;
+    nodeRelax = on;
+    paintNode();
+    void teamupsChannelSetNodeRelax(on).catch(() => {
+      nodeRelax = !on;
+      paintNode();
     });
   });
   transcriptSwitch()?.addEventListener("change", () => {

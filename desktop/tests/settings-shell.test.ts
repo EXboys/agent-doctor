@@ -20,6 +20,7 @@ assert.equal(official.items.phrases?.visible, true);
 assert.equal(official.items.import_chat?.visible, true);
 assert.equal(official.items.archived?.visible, true);
 assert.ok((official.items.phone_transcript?.order ?? 0) > 0);
+assert.ok((official.items.phone_node?.order ?? 0) > 0);
 
 const sparse = resolveSettingsShell({
   nav: { phone: { visible: false, order: 40 } },

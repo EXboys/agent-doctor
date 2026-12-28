@@ -287,8 +287,18 @@ export function teamupsChannelPref(): Promise<{
   client_id: string;
   computer_name?: string;
   transcript_enabled?: boolean;
+  node_enabled?: boolean;
+  node_relax?: boolean;
 }> {
   return invoke("teamups_channel_pref_command");
+}
+
+export function teamupsChannelSetNodeEnabled(enabled: boolean): Promise<void> {
+  return invoke("teamups_channel_set_node_enabled_command", { enabled });
+}
+
+export function teamupsChannelSetNodeRelax(enabled: boolean): Promise<void> {
+  return invoke("teamups_channel_set_node_relax_command", { enabled });
 }
 
 /** 会话内容上传开关。关掉时电脑会顺带请求清空这个账号的 desk: 云端副本
