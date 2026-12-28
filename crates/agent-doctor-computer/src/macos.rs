@@ -516,6 +516,7 @@ fn named_window_ready(name: &str) -> bool {
     crate::contrl::window_state(name).is_ok() || window_id_for_app(name).is_some()
 }
 
+#[cfg(target_os = "macos")]
 fn wait_for_named_window(name: &str) -> bool {
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(4) {
