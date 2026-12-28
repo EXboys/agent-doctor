@@ -335,7 +335,10 @@ pub async fn dispatch_advanced_job(
                 match kind {
                     "accepted" => {
                         let chat = value.get("chat").and_then(Value::as_str).unwrap_or("");
-                        if chat == expected_chat {
+                        if job_id.is_empty()
+                            && chat == expected_chat
+                            && value.get("replay").and_then(Value::as_bool) != Some(true)
+                        {
                             if let Some(id) = value.get("id").and_then(Value::as_str) {
                                 job_id = id.to_string();
                             }
@@ -586,14 +589,24 @@ pub async fn dispatch_advanced_job(
 }
 
 fn matches_our_job(value: &Value, job_id: &str, expected_chat: &str) -> bool {
+    // Ignore replayed replies from prior turns before our own `say` is accepted.
+    if job_id.is_empty() {
+        return false;
+    }
+    if value.get("replay").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
+    if let Some(frame_id) = value
+        .get("id")
+        .or_else(|| value.get("jobId"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return frame_id == job_id;
+    }
     let chat = value.get("chat").and_then(Value::as_str).unwrap_or("");
-    if chat == expected_chat {
-        return true;
-    }
-    if !job_id.is_empty() && value.get("id").and_then(Value::as_str) == Some(job_id) {
-        return true;
-    }
-    false
+    chat == expected_chat
 }
 
 fn latest_trace_step(trace: Option<&Value>) -> Option<String> {
