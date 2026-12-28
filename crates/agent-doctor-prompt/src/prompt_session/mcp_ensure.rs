@@ -19,107 +19,25 @@ use agent_doctor_core::workspace::{load_workspaces, resolve_agent_doctor_binary}
 
 use super::PromptSessionOptions;
 
-/// True when this Ask turn should expose browser MCP tools.
+/// The switch is permission. When it is on, tools ride every turn and the
+/// model decides whether this sentence needs a web page.
+/// CLI turns that never set the switch still attach when `@mcp:browser` is selected.
 pub(crate) fn wants_browser_mcp(options: &PromptSessionOptions) -> bool {
-    if options.browser_tools_enabled == Some(false) {
-        return false;
+    match options.browser_tools_enabled {
+        Some(true) => true,
+        Some(false) => false,
+        None => options
+            .selected_mcps
+            .iter()
+            .any(|name| is_browser_mcp_name(name)),
     }
-    if options
-        .selected_mcps
-        .iter()
-        .any(|name| is_browser_mcp_name(name))
-    {
-        return true;
-    }
-    prompt_requests_browser_mcp(last_user_prompt_for_intent(&options.prompt))
-}
-
-/// Ask UI may prepend conversation history. Only the current user turn should
-/// decide whether this turn needs browser MCP (otherwise a later "你好" still
-/// injects BROWSER MCP REQUIRED and can hang on MCP startup).
-pub(crate) fn last_user_prompt_for_intent(prompt: &str) -> &str {
-    let prompt = prompt.trim();
-    let rest = if let Some(idx) = prompt.rfind("\nUser: ") {
-        prompt[idx + "\nUser: ".len()..].trim()
-    } else if let Some(stripped) = prompt.strip_prefix("User: ") {
-        stripped.trim()
-    } else {
-        prompt
-    };
-    rest.strip_suffix("\n\nAssistant:")
-        .or_else(|| rest.strip_suffix("\nAssistant:"))
-        .unwrap_or(rest)
-        .trim()
-}
-
-pub(crate) fn prompt_requests_browser_mcp(prompt: &str) -> bool {
-    let lower = prompt.to_ascii_lowercase();
-    if lower.contains("browser mcp")
-        || lower.contains("@mcp:browser")
-        || lower.contains("mcp server: browser")
-        || lower.contains("browser_navigate")
-        || lower.contains("mcp__browser")
-    {
-        return true;
-    }
-    // Natural-language browser automation (Chinese / English).
-    // Naming the browser is not enough: 「浏览器是什么」 is a question.
-    // An action plus the browser, a page, or a site is a request.
-    if lower.contains("open browser")
-        || lower.contains("launch browser")
-        || lower.contains("use the browser")
-        || lower.contains("with the browser")
-        || lower.contains("in the browser")
-        || lower.contains("navigate to")
-        || lower.contains("open the page")
-        || lower.contains("open webpage")
-        || lower.contains("open website")
-    {
-        return true;
-    }
-    // "open https://..." / "visit baidu.com" style intents.
-    if (lower.contains("open ") || lower.contains("visit ") || lower.contains("go to "))
-        && (lower.contains("http://")
-            || lower.contains("https://")
-            || lower.contains(".com")
-            || lower.contains(".cn")
-            || lower.contains("baidu")
-            || lower.contains("google"))
-    {
-        return true;
-    }
-    // Chinese open-a-site intents: 打开百度，搜索… / 访问 example.com. Needs a
-    // site hint so 打开文件 / 打开项目 stay non-browser.
-    let mentions_site = prompt.contains("百度")
-        || prompt.contains("谷歌")
-        || prompt.contains("必应")
-        || lower.contains("baidu")
-        || lower.contains("google")
-        || lower.contains("bing")
-        || lower.contains("http")
-        || lower.contains("www.")
-        || lower.contains(".com")
-        || lower.contains(".cn")
-        || lower.contains(".net")
-        || prompt.contains("网站")
-        || prompt.contains("网页")
-        || prompt.contains("网址")
-        || prompt.contains("浏览器");
-    let asks_to_open = lower.contains("open ")
-        || lower.contains("visit ")
-        || lower.contains("go to ")
-        || prompt.contains("打开")
-        || prompt.contains("访问");
-    if asks_to_open && mentions_site {
-        return true;
-    }
-    false
 }
 
 /// Extra prompt block so the model prefers MCP browser tools over `open`/`curl`.
 pub(crate) fn browser_mcp_tool_instructions() -> &'static str {
-    "BROWSER MCP REQUIRED for this turn:\n\
-     - Use the configured MCP server named `browser`.\n\
+    "BROWSER MCP is available this turn:\n\
+     - You have an MCP server named `browser`. Decide from this sentence whether a web page is needed.\n\
+     - Use these tools only when this sentence clearly needs a page: open it, look at it, click, or fill. A question, a file, code, or a picture already attached is not a reason to open the browser.\n\
      - Workflow: `browser_navigate` → `browser_snapshot` → act with `@eN` refs → \
 `browser_snapshot` again after navigation or DOM changes.\n\
      - Prefer `browser_click` / `browser_fill` with `ref` like `@e1` from snapshot \
@@ -200,6 +118,13 @@ fn computer_off_instructions() -> &'static str {
      - Do not use shell commands, screenshots, or scripts to operate the screen."
 }
 
+fn browser_off_instructions() -> &'static str {
+    "BROWSER USE IS OFF:\n\
+     - The person has not turned on Use web pages. Do not open or click pages.\n\
+     - If this sentence needs a web page, say in one sentence that they should turn on 操作网页 in Settings → Chat, then send again.\n\
+     - Do not use shell `open`, `xdg-open`, curl, or a personal browser to visit the page."
+}
+
 /// The app already showed the user one sentence about the missing tools.
 /// That sentence owns the fact. The model finishes the rest of the request.
 fn hand_missing_instructions(what: &str) -> String {
@@ -231,6 +156,7 @@ pub(crate) struct Hands {
     pub computer: bool,
     browser_missing: bool,
     computer_missing: bool,
+    browser_off: bool,
     computer_off: bool,
 }
 
@@ -240,6 +166,7 @@ impl Hands {
             || self.computer
             || self.browser_missing
             || self.computer_missing
+            || self.browser_off
             || self.computer_off
     }
 
@@ -250,6 +177,9 @@ impl Hands {
         }
         if self.browser_missing {
             blocks.push(hand_missing_instructions("BROWSER"));
+        }
+        if self.browser_off {
+            blocks.push(browser_off_instructions().to_string());
         }
         if self.computer {
             blocks.push(computer_use_tool_instructions());
@@ -301,6 +231,8 @@ pub(crate) fn wire_hands(
         let ready = report("browser", ensure_browser_mcp_for_ask(runtime, cwd, overlay));
         hands.browser = ready;
         hands.browser_missing = !ready;
+    } else if options.browser_tools_enabled == Some(false) {
+        hands.browser_off = true;
     }
     if wants_computer_use(options) {
         let ready = report(
@@ -629,26 +561,15 @@ mod tests {
         assert!(wants_browser_mcp(&opts));
         opts.selected_mcps.clear();
         assert!(!wants_browser_mcp(&opts));
-        opts.prompt = "请用浏览器 MCP 打开页面".into();
-        assert!(wants_browser_mcp(&opts));
         opts.prompt = "打开浏览器访问百度".into();
+        assert!(!wants_browser_mcp(&opts));
+        opts.browser_tools_enabled = Some(true);
+        opts.prompt = "你好".into();
         assert!(wants_browser_mcp(&opts));
-        opts.prompt = "open https://www.baidu.com".into();
-        assert!(wants_browser_mcp(&opts));
-        opts.prompt = "打开百度，搜索 agent doctor".into();
-        assert!(wants_browser_mcp(&opts));
-        opts.prompt = "帮我访问 github.com 上的仓库".into();
-        assert!(wants_browser_mcp(&opts));
-        // 打开 without a site hint stays non-browser.
         opts.prompt = "打开这个项目文件夹里的文件".into();
-        assert!(!wants_browser_mcp(&opts));
-        opts.prompt = "浏览器是什么".into();
-        assert!(!wants_browser_mcp(&opts));
-        opts.prompt = "帮我打开浏览器看看订单".into();
         assert!(wants_browser_mcp(&opts));
-        opts.prompt = "Conversation so far:\n\nUser: 打开浏览器访问百度\n\nAssistant: opened\n\nUser: 你好\n\nAssistant:".into();
-        assert!(!wants_browser_mcp(&opts));
-        assert_eq!(last_user_prompt_for_intent(&opts.prompt), "你好");
+        opts.prompt = "浏览器是什么".into();
+        assert!(wants_browser_mcp(&opts));
         opts.browser_tools_enabled = Some(false);
         opts.prompt = "打开浏览器访问百度".into();
         opts.selected_mcps = vec!["browser".into()];
@@ -710,6 +631,22 @@ mod tests {
         assert!(lined.contains("COMPUTER USE IS OFF"));
         assert!(lined.contains("操作这台电脑"));
         assert!(!lined.contains("server named `computer`"));
+        let browser_on = Hands {
+            browser: true,
+            ..Hands::default()
+        };
+        let lined = browser_on.prompt("你好");
+        assert!(lined.contains("BROWSER MCP is available"));
+        assert!(lined.contains("Decide from this sentence"));
+        assert!(!lined.contains("BROWSER MCP REQUIRED"));
+        let browser_off = Hands {
+            browser_off: true,
+            ..Hands::default()
+        };
+        let lined = browser_off.prompt("打开百度");
+        assert!(lined.contains("BROWSER USE IS OFF"));
+        assert!(lined.contains("操作网页"));
+        assert!(!lined.contains("server named `browser`"));
         assert_eq!(Hands::default().prompt("你好"), "你好");
         assert!(bytes_have_screen_open(
             b"\0tools/list\0screen_open\0screen_snapshot\0"

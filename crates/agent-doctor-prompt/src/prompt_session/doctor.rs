@@ -248,8 +248,8 @@ fn run_doctor(
     };
     let mut agent_options = OfficialAgentOptions::for_chat(user_prompt, locale, Some(cwd.clone()));
     agent_options.prelude_messages = prelude;
-    // Same switches as 设置 → 对话: browser tools ride unless the switch is
-    // off; computer use only when the person explicitly turned it on.
+    // Same switches as 设置 → 对话: each hand rides only when its switch is
+    // on. CLI turns that never set the browser switch keep the previous default.
     agent_options.browser_tools = options.browser_tools_enabled != Some(false);
     agent_options.computer_tools = super::mcp_ensure::wants_computer_use(options);
 

@@ -19,7 +19,6 @@ import {
   dedupeMcpsByName,
   mcpChipLabel,
   mergeMentionsForSend,
-  promptRequestsBrowserMcp,
 } from "../src/ask-resources";
 import {
   markFirstRunCompleted,
@@ -259,8 +258,6 @@ controller.enabledMcps = [
 ];
 controller.upsertMention({ kind: "skill", id: "demo", label: "Demo" });
 assert(controller.selectedMentions.length === 1, "mention selected");
-assert(promptRequestsBrowserMcp("open browser and screenshot"), "browser prompt detect");
-assert(promptRequestsBrowserMcp("navigate to https://example.com"), "navigate prompt detect");
 const duplicateBrowsers: McpInventoryItem[] = [
   {
     name: "browser",

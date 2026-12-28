@@ -35,8 +35,10 @@ const HEAD_SCAN_BYTES: u64 = 256 * 1024;
 /// person's own words. It must never become a title, a preview, or an
 /// imported visible message — sessions made of nothing else are the app's
 /// own Ask turns and are filtered out of the lists entirely.
-const INJECTED_MARKERS: [&str; 9] = [
+const INJECTED_MARKERS: [&str; 11] = [
     "BROWSER MCP REQUIRED",
+    "BROWSER MCP is available",
+    "BROWSER USE IS OFF",
     "COMPUTER MCP REQUIRED",
     "COMPUTER MCP is available",
     "COMPUTER USE IS OFF",

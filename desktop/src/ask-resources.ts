@@ -371,71 +371,17 @@ export async function loadKnowledgeMentions(projectPath: string | null): Promise
   return knowledgeMentionsFromPages(loaded);
 }
 
-export function promptRequestsBrowserMcp(text: string): boolean {
-  const lower = text.toLowerCase();
-  if (
-    lower.includes("browser mcp") ||
-    lower.includes("@mcp:browser") ||
-    lower.includes("browser_navigate") ||
-    lower.includes("open browser") ||
-    lower.includes("launch browser") ||
-    lower.includes("navigate to")
-  ) {
-    return true;
-  }
-  if (
-    (lower.includes("open ") || lower.includes("visit ") || lower.includes("go to ")) &&
-    (lower.includes("http://") ||
-      lower.includes("https://") ||
-      lower.includes(".com") ||
-      lower.includes(".cn") ||
-      lower.includes("baidu") ||
-      lower.includes("google"))
-  ) {
-    return true;
-  }
-  // Chinese open-a-site intents: 打开百度，搜索… / 访问 example.com. Needs a
-  // site hint so 打开文件 / 打开项目 stay non-browser.
-  const mentionsSite =
-    /baidu|google|bing|http|www\.|\.com|\.cn|\.net/.test(lower) ||
-    text.includes("百度") ||
-    text.includes("谷歌") ||
-    text.includes("必应") ||
-    text.includes("网站") ||
-    text.includes("网页") ||
-    text.includes("网址") ||
-    text.includes("浏览器");
-  const asksToOpen =
-    lower.includes("open ") ||
-    lower.includes("visit ") ||
-    lower.includes("go to ") ||
-    text.includes("打开") ||
-    text.includes("访问");
-  if (mentionsSite && asksToOpen) {
-    return true;
-  }
-  return false;
-}
-
 export function ensureBrowserMention(
   mentions: MentionRef[],
-  userText: string,
-  enabledMcps: McpInventoryItem[],
+  _userText: string,
+  _enabledMcps: McpInventoryItem[],
 ): MentionRef[] {
   if (!readBrowserToolsEnabled()) {
     return mentions.filter(
       (item) => !(item.kind === "mcp" && item.id.toLowerCase().includes("browser")),
     );
   }
-  if (!promptRequestsBrowserMcp(userText)) return mentions;
-  if (mentions.some((m) => m.kind === "mcp" && m.id.toLowerCase().includes("browser"))) {
-    return mentions;
-  }
-  const browser = enabledMcps.find(
-    (s) => s.is_browser || s.name.toLowerCase() === "browser" || s.name.toLowerCase().includes("browser"),
-  );
-  if (!browser) return mentions;
-  return [...mentions, { kind: "mcp", id: browser.name, label: browser.name }];
+  return mentions;
 }
 
 export type ResourcesTab = "all" | "skills" | "mcp";

@@ -1293,11 +1293,21 @@ fn system_prompt(
     if browser_enabled {
         if zh {
             prompt.push_str(
-                "\n- 你可以直接操作浏览器完成“打开某网站”“在网页上找按钮点一下”“截图”这类请求：browser_navigate 打开网页，browser_snapshot 获取可点击元素及其 @eN 引用（点击/填写前必须先调用），browser_click / browser_fill 点击和填写，browser_find 按文字或角色找元素，browser_screenshot 截图并告诉用户图片保存在哪，browser_get_text 读取页面文字。浏览器用独立的自动化配置，不共享日常浏览器的登录态。",
+                "\n- 你可以操作网页（用户已打开「操作网页」开关）。只有这句话要打开网页、查看页面、点击或填写时才用这些工具。问问题、看附件、改文件、写代码都不要打开浏览器。browser_navigate 打开网页，browser_snapshot 获取可点击元素及其 @eN 引用（点击/填写前必须先调用），browser_click / browser_fill 点击和填写，browser_find 按文字或角色找元素，browser_screenshot 截图并告诉用户图片保存在哪，browser_get_text 读取页面文字。浏览器用独立的自动化配置，不共享日常浏览器的登录态。",
             );
         } else {
             prompt.push_str(
-                "\n- You can drive the browser for requests like \"open this site\", \"find the login button and click it\", or \"take a screenshot\": browser_navigate opens a URL, browser_snapshot lists clickable elements with @eN refs (always call it before click/fill), browser_click / browser_fill act on elements, browser_find locates by text or role, browser_screenshot saves a PNG (tell the person where), browser_get_text reads page text. The browser runs an isolated automation profile; it does not share the everyday browser's logins.",
+                "\n- You can drive the browser (the person turned Use web pages on). Use these tools only when this request needs a page: open it, look at it, click, or fill. Do not open the browser for a question, an attached picture, a file, or code. browser_navigate opens a URL, browser_snapshot lists clickable elements with @eN refs (always call it before click/fill), browser_click / browser_fill act on elements, browser_find locates by text or role, browser_screenshot saves a PNG (tell the person where), browser_get_text reads page text. The browser runs an isolated automation profile; it does not share the everyday browser's logins.",
+            );
+        }
+    } else if !options.read_only {
+        if zh {
+            prompt.push_str(
+                "\n- 操作网页还关着。不要打开或点击网页。如果这句话要打开网页、查看页面或点击，用一句话说：要先在设置的对话里打开「操作网页」。",
+            );
+        } else {
+            prompt.push_str(
+                "\n- Use web pages is off. Do not open or click pages. If this request needs a web page, say in one sentence that they should turn on Use web pages in Settings → Chat.",
             );
         }
     }
@@ -1381,6 +1391,11 @@ mod tests {
         assert!(!with_browser.contains("screen_snapshot"));
         let without_browser = system_prompt(&options, true, false, false);
         assert!(!without_browser.contains("browser_navigate"));
+        assert!(without_browser.contains("操作网页还关着"));
+        let mut diagnose = options.clone();
+        diagnose.read_only = true;
+        let diagnose_prompt = system_prompt(&diagnose, true, false, false);
+        assert!(!diagnose_prompt.contains("操作网页还关着"));
         let english = system_prompt(&options, false, true, false);
         assert!(english.contains("isolated automation profile"));
     }
