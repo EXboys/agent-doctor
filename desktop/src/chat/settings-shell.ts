@@ -35,6 +35,8 @@ export const SETTINGS_ITEM_IDS = [
   "browser",
   "phone_qr",
   "phone_channel",
+  "phone_node",
+  "phone_node_relax",
   "phone_transcript",
   "language",
   "about_version",

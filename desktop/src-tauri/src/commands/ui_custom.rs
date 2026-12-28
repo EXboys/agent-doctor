@@ -49,7 +49,7 @@ fn customize_system_prompt(zh: bool) -> &'static str {
 3. 数值范围：radius_px 在 0~24，font_scale 在 0.85~1.25，side_width_px 在 180~360，content_width_px 在 760~1400；\n\
 4. density 只能是 \"compact\"、\"comfortable\" 或 \"spacious\"；\n\
 5. copy_zh / copy_en 只填用户明确要改的界面文案键，不要编造不存在的键；\n\
-6. settings.nav / settings.items 只使用已知 id。nav：appearance、conversation、control、phone、language、feedback、about。items：theme、island、island_idle、custom_shell、voice、read_image、auto_approve、knowledge_sync、computer、browser、phone_qr、phone_channel、phone_transcript、language、about_version、feedback。隐藏用 visible:false，调整顺序改 order（数字越小越靠前）。禁止把全部 nav 都藏掉；禁止隐藏 custom_shell（否则无法恢复定制）；\n\
+6. settings.nav / settings.items 只使用已知 id。nav：appearance、conversation、control、phone、language、feedback、about。items：theme、island、island_idle、custom_shell、voice、read_image、auto_approve、knowledge_sync、computer、browser、phone_qr、phone_channel、phone_node、phone_node_relax、phone_transcript、language、about_version、feedback。隐藏用 visible:false，调整顺序改 order（数字越小越靠前）。禁止把全部 nav 都藏掉；禁止隐藏 custom_shell（否则无法恢复定制）；\n\
 7. 只输出 JSON，不要加解释或额外文字。"
     } else {
         "You are a desktop UI customization assistant. The user will describe in plain language how they want to adjust the app's appearance, layout, settings menu/rows, or copy.\n\
@@ -61,7 +61,7 @@ Rules:\n\
 3. Numeric bounds: radius_px 0..24, font_scale 0.85..1.25, side_width_px 180..360, content_width_px 760..1400.\n\
 4. density must be \"compact\", \"comfortable\", or \"spacious\".\n\
 5. Only set copy_zh / copy_en entries the user explicitly asked to reword.\n\
-6. settings.nav / settings.items use only known ids. nav: appearance, conversation, control, phone, language, feedback, about. items: theme, island, island_idle, custom_shell, voice, read_image, auto_approve, knowledge_sync, computer, browser, phone_qr, phone_channel, phone_transcript, language, about_version, feedback. Hide with visible:false; reorder with order (lower first). Never hide every nav section; never hide custom_shell (recovery entry).\n\
+6. settings.nav / settings.items use only known ids. nav: appearance, conversation, control, phone, language, feedback, about. items: theme, island, island_idle, custom_shell, voice, read_image, auto_approve, knowledge_sync, computer, browser, phone_qr, phone_channel, phone_node, phone_node_relax, phone_transcript, language, about_version, feedback. Hide with visible:false; reorder with order (lower first). Never hide every nav section; never hide custom_shell (recovery entry).\n\
 7. Output ONLY JSON, with no commentary."
     }
 }

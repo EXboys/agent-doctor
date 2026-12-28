@@ -61,6 +61,8 @@ pub struct TeamupsChannelJob {
     /// per-step asks, `Some(false)` asks again even on a computer whose
     /// global default would let go, `None` keeps whatever this chat does.
     pub auto_allow: Option<bool>,
+    /// `advanced` means this job came from the account node pool.
+    pub mode: String,
 }
 
 pub fn teamups_channel_ws_url(http_base: &str) -> String {
@@ -80,6 +82,8 @@ pub fn teamups_channel_ws_url(http_base: &str) -> String {
 }
 
 const CHANNEL_ENABLED_KEY: &str = "teamups_channel_enabled";
+const CHANNEL_NODE_KEY: &str = "teamups_channel_node";
+const CHANNEL_NODE_RELAX_KEY: &str = "teamups_channel_node_relax";
 const CHANNEL_CLIENT_ID_KEY: &str = "teamups_channel_client_id";
 const CHANNEL_SINCE_KEY: &str = "teamups_channel_since";
 
@@ -92,7 +96,44 @@ pub fn teamups_channel_enabled() -> Result<bool> {
 
 pub fn set_teamups_channel_enabled(on: bool) -> Result<()> {
     let store = open_settings_store()?;
-    store.meta_set(CHANNEL_ENABLED_KEY, if on { "1" } else { "0" })
+    store.meta_set(CHANNEL_ENABLED_KEY, if on { "1" } else { "0" })?;
+    if !on {
+        store.meta_set(CHANNEL_NODE_KEY, "0")?;
+    }
+    Ok(())
+}
+
+/// Whether this computer is mounted as a node. Default is off.
+pub fn teamups_channel_node_enabled() -> Result<bool> {
+    if !teamups_channel_enabled()? || !teamups_channel_signed_in()? {
+        return Ok(false);
+    }
+    let store = open_settings_store()?;
+    Ok(store.meta_get(CHANNEL_NODE_KEY)?.as_deref() == Some("1"))
+}
+
+pub fn set_teamups_channel_node_enabled(on: bool) -> Result<()> {
+    if on {
+        if !teamups_channel_signed_in()? {
+            anyhow::bail!("还没登录，不能作为节点");
+        }
+        if !teamups_channel_enabled()? {
+            anyhow::bail!("先打开手机控制，才能作为节点");
+        }
+    }
+    let store = open_settings_store()?;
+    store.meta_set(CHANNEL_NODE_KEY, if on { "1" } else { "0" })
+}
+
+/// Dedicated node machines may skip the step-by-step asks. Default is off.
+pub fn teamups_channel_node_relax_enabled() -> Result<bool> {
+    let store = open_settings_store()?;
+    Ok(store.meta_get(CHANNEL_NODE_RELAX_KEY)?.as_deref() == Some("1"))
+}
+
+pub fn set_teamups_channel_node_relax_enabled(on: bool) -> Result<()> {
+    let store = open_settings_store()?;
+    store.meta_set(CHANNEL_NODE_RELAX_KEY, if on { "1" } else { "0" })
 }
 
 const TRANSCRIPT_ENABLED_KEY: &str = "teamups_transcript_sync_enabled";
@@ -194,6 +235,7 @@ pub fn teamups_channel_hello() -> String {
         &computer_lan_ip(),
         &since,
         current_hello_share(),
+        teamups_channel_node_enabled().unwrap_or(false),
     )
 }
 
@@ -211,6 +253,7 @@ pub fn teamups_channel_presence() -> String {
     if !share.ssh_pub.is_empty() {
         value["sshPub"] = json!(share.ssh_pub);
     }
+    value["node"] = json!(teamups_channel_node_enabled().unwrap_or(false));
     value.to_string()
 }
 
@@ -292,6 +335,7 @@ fn channel_hello_frame(
     ip: &str,
     since: &Value,
     share: HelloShare,
+    node: bool,
 ) -> String {
     let mut value = json!({
         "type": "hello",
@@ -302,6 +346,7 @@ fn channel_hello_frame(
         "resume": true,
         "since": since,
         "wan": share.wan,
+        "node": node,
     });
     if !share.ssh_user.is_empty() {
         value["sshUser"] = json!(clip_field(&share.ssh_user, 32));
@@ -694,6 +739,14 @@ pub fn parse_teamups_channel_job(frame: &str) -> Option<TeamupsChannelJob> {
         model: model.chars().take(120).collect(),
         provider: provider.chars().take(64).collect(),
         auto_allow: value.get("autoAllow").and_then(Value::as_bool),
+        mode: value
+            .get("mode")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(16)
+            .collect(),
     })
 }
 
@@ -905,6 +958,7 @@ mod tests {
                 ssh_user: String::new(),
                 ssh_pub: String::new(),
             },
+            false,
         );
         let value: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(value["type"], "hello");
@@ -915,6 +969,7 @@ mod tests {
         assert_eq!(value["resume"], true);
         assert_eq!(value["since"]["chat-1"], 1234);
         assert_eq!(value["wan"], false);
+        assert_eq!(value["node"], false);
         let empty: serde_json::Value = serde_json::from_str(&channel_hello_frame(
             "ad-1",
             "n",
@@ -926,12 +981,25 @@ mod tests {
                 ssh_user: "air".into(),
                 ssh_pub: "ssh-ed25519 AAAA".into(),
             },
+            true,
         ))
         .unwrap();
         assert_eq!(empty["since"], serde_json::json!({}));
         assert_eq!(empty["wan"], true);
         assert_eq!(empty["sshUser"], "air");
         assert_eq!(empty["sshPub"], "ssh-ed25519 AAAA");
+        assert_eq!(empty["node"], true);
+    }
+
+    #[test]
+    fn an_advanced_job_carries_its_mode() {
+        let job = parse_teamups_channel_job(
+            r#"{"type":"job","id":"n","text":"跑节点","mode":"advanced"}"#,
+        )
+        .unwrap();
+        assert_eq!(job.mode, "advanced");
+        let plain = parse_teamups_channel_job(r#"{"type":"job","id":"q","text":"照旧"}"#).unwrap();
+        assert_eq!(plain.mode, "");
     }
 
     #[test]

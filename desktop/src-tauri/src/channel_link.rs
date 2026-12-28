@@ -12,12 +12,15 @@ use base64::Engine as _;
 use agent_doctor_core::{
     clean_reply_images, parse_channel_auto_allow, parse_channel_choices, parse_channel_stop,
     parse_teamups_channel_job, parse_teamups_channel_sync, read_reply_image_in,
-    set_teamups_channel_enabled, set_teamups_channel_since, set_teamups_transcript_clear_pending,
-    set_teamups_transcript_sync_enabled, settings_db_path, teamups_channel_auth,
-    teamups_channel_client_id, teamups_channel_computer_name, teamups_channel_enabled,
-    teamups_channel_heard, teamups_channel_hello, teamups_channel_reply, teamups_channel_signed_in,
-    teamups_channel_transcript_clear_frame, teamups_channel_transcript_frame,
-    teamups_transcript_clear_pending, teamups_transcript_sync_enabled, TeamupsChannelFile,
+    set_teamups_channel_enabled, set_teamups_channel_node_enabled,
+    set_teamups_channel_node_relax_enabled, set_teamups_channel_since,
+    set_teamups_transcript_clear_pending, set_teamups_transcript_sync_enabled, settings_db_path,
+    teamups_channel_auth, teamups_channel_client_id, teamups_channel_computer_name,
+    teamups_channel_enabled, teamups_channel_heard, teamups_channel_hello,
+    teamups_channel_node_enabled, teamups_channel_node_relax_enabled, teamups_channel_reply,
+    teamups_channel_signed_in, teamups_channel_transcript_clear_frame,
+    teamups_channel_transcript_frame, teamups_transcript_clear_pending,
+    teamups_transcript_sync_enabled, TeamupsChannelFile,
 };
 use futures_util::{Sink, SinkExt, StreamExt};
 use serde::Serialize;
@@ -88,6 +91,8 @@ pub struct ChannelPref {
     computer_name: String,
     /// 会话内容上传（手机看电脑会话）的开关，默认关。
     transcript_enabled: bool,
+    node_enabled: bool,
+    node_relax: bool,
 }
 
 #[derive(Clone, Serialize)]
@@ -108,6 +113,7 @@ struct JobPayload {
     model: String,
     provider: String,
     auto_allow: Option<bool>,
+    mode: String,
     files: Vec<JobFilePayload>,
 }
 
@@ -288,20 +294,39 @@ async fn connect(app: &AppHandle, url: &str, license: &str) -> Result<(), String
                                 note("line write stalled, reconnecting");
                                 open = false;
                             }
-                            let _ = app.emit(
-                                "teamups-channel-job",
-                                JobPayload {
-                                    id: job.id,
-                                    text: job.text,
-                                    chat: job.chat,
-                                    project: job.project,
-                                    runtime: job.runtime,
-                                    model: job.model,
-                                    provider: job.provider,
-                                    auto_allow: job.auto_allow,
-                                    files,
-                                },
-                            );
+                            let advanced = job.mode == "advanced";
+                            if advanced && !teamups_channel_node_enabled().unwrap_or(false) {
+                                let reply = teamups_channel_reply(
+                                    &job.id,
+                                    "这台电脑还没有作为节点。",
+                                    false,
+                                    true,
+                                    &job.chat,
+                                );
+                                let _ = send_within(&mut write, Message::Text(reply.into())).await;
+                            } else {
+                                let relax = teamups_channel_node_relax_enabled().unwrap_or(false);
+                                let auto_allow = if advanced && !relax {
+                                    Some(false)
+                                } else {
+                                    job.auto_allow
+                                };
+                                let _ = app.emit(
+                                    "teamups-channel-job",
+                                    JobPayload {
+                                        id: job.id,
+                                        text: job.text,
+                                        chat: job.chat,
+                                        project: job.project,
+                                        runtime: job.runtime,
+                                        model: job.model,
+                                        provider: job.provider,
+                                        auto_allow,
+                                        mode: job.mode,
+                                        files,
+                                    },
+                                );
+                            }
                         } else if parse_channel_choices(&text) {
                             // The site wants to fill the phone's picker.
                             let _ = app.emit("teamups-channel-choices", ());
@@ -438,6 +463,8 @@ pub async fn teamups_channel_pref_command() -> Result<ChannelPref, String> {
             client_id: teamups_channel_client_id().unwrap_or_default(),
             computer_name: teamups_channel_computer_name(),
             transcript_enabled: teamups_transcript_sync_enabled().map_err(|err| err.to_string())?,
+            node_enabled: teamups_channel_node_enabled().map_err(|err| err.to_string())?,
+            node_relax: teamups_channel_node_relax_enabled().map_err(|err| err.to_string())?,
         })
     })
     .await
@@ -456,6 +483,29 @@ pub async fn teamups_channel_set_enabled_command(
     .map_err(|err| err.to_string())??;
     poke(&app);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn teamups_channel_set_node_enabled_command(
+    app: AppHandle,
+    enabled: bool,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_teamups_channel_node_enabled(enabled).map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())??;
+    refresh_share(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn teamups_channel_set_node_relax_command(enabled: bool) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_teamups_channel_node_relax_enabled(enabled).map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
 }
 
 /// The transcript sync switch. Turning it off also asks the site to wipe this

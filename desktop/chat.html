@@ -838,6 +838,45 @@
                     aria-label="手机控制"
                   />
                 </div>
+                <div class="chat-settings-row chat-settings-channel-row" data-settings-item="phone_node">
+                  <div class="chat-settings-channel-id">
+                    <svg class="chat-settings-feishu" viewBox="0 0 36 36" aria-hidden="true">
+                      <rect width="36" height="36" rx="10" fill="#5B6B7A"/>
+                      <g transform="translate(8 8)" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round">
+                        <rect x="2" y="3" width="16" height="12" rx="2"/>
+                        <path d="M6 18h8"/>
+                      </g>
+                    </svg>
+                    <div class="chat-settings-copy">
+                      <strong data-i18n="chat.settingsNode">作为节点</strong>
+                      <span data-i18n="chat.settingsNodeHint">打开后，这台电脑进入本账号的节点池，可以接收高级模式任务。关掉就退出节点池，仍可按正常模式给自己用。</span>
+                      <span id="chat-settings-node" class="chat-settings-status">未挂载</span>
+                    </div>
+                  </div>
+                  <input
+                    id="chat-settings-node-switch"
+                    class="chat-settings-switch"
+                    type="checkbox"
+                    role="switch"
+                    aria-label="作为节点"
+                  />
+                </div>
+                <div class="chat-settings-row chat-settings-channel-row" data-settings-item="phone_node_relax">
+                  <div class="chat-settings-channel-id">
+                    <div class="chat-settings-copy">
+                      <strong data-i18n="chat.settingsNodeRelax">节点任务放宽确认</strong>
+                      <span data-i18n="chat.settingsNodeRelaxHint">默认每一步都要确认。只有这台专用执行机才打开。</span>
+                      <span id="chat-settings-node-relax" class="chat-settings-status">逐步确认</span>
+                    </div>
+                  </div>
+                  <input
+                    id="chat-settings-node-relax-switch"
+                    class="chat-settings-switch"
+                    type="checkbox"
+                    role="switch"
+                    aria-label="节点任务放宽确认"
+                  />
+                </div>
                 <div class="chat-settings-row chat-settings-channel-row" data-settings-item="phone_transcript">
                   <div class="chat-settings-channel-id">
                     <svg class="chat-settings-feishu" viewBox="0 0 36 36" aria-hidden="true">
