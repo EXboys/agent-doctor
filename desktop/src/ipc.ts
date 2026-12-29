@@ -458,6 +458,75 @@ export function proactiveGateCheck(args: {
   });
 }
 
+export type DispatchTaskKind = "general" | "coding" | "research" | "computer" | "ops";
+export type DispatchPermission = "readonly" | "confirm_write" | "write_with_backup";
+
+export interface SpecialistSlot {
+  id: string;
+  label: string;
+  kinds: DispatchTaskKind[];
+  runtime: string;
+  model?: string | null;
+  fallbackRuntime?: string | null;
+  enabled: boolean;
+}
+
+export interface BrainConfig {
+  brainRuntime: string;
+  brainModel?: string | null;
+  defaultWorkerRuntime?: string | null;
+  specialists: SpecialistSlot[];
+  rememberOutcomes: boolean;
+}
+
+export interface DispatchRequest {
+  taskId: string;
+  title: string;
+  kind: DispatchTaskKind;
+  prompt: string;
+  projectPath?: string | null;
+  workspaceName?: string | null;
+  preferredRuntime?: string | null;
+  permission: DispatchPermission;
+  contextNotes: string[];
+  browserToolsEnabled: boolean;
+  computerUseEnabled: boolean;
+}
+
+export interface DispatchDecision {
+  runtime: string;
+  model?: string | null;
+  slotId?: string | null;
+  fellBack: boolean;
+  reason: string;
+}
+
+export interface DispatchOutcome {
+  taskId: string;
+  title: string;
+  decision: DispatchDecision;
+  succeeded: boolean;
+  summary: string;
+  error?: string | null;
+  memoryEntryWritten: boolean;
+}
+
+export function proactiveBrainConfigGet(): Promise<BrainConfig> {
+  return invoke("proactive_brain_config_get_command");
+}
+
+export function proactiveBrainConfigSave(config: BrainConfig): Promise<BrainConfig> {
+  return invoke("proactive_brain_config_save_command", { config });
+}
+
+export function proactiveDispatchPreview(request: DispatchRequest): Promise<DispatchDecision> {
+  return invoke("proactive_dispatch_preview_command", { request });
+}
+
+export function proactiveDispatchRun(request: DispatchRequest): Promise<DispatchOutcome> {
+  return invoke("proactive_dispatch_run_command", { request });
+}
+
 export function teamupsComputers(): Promise<TeamupsComputer[]> {
   return invoke("teamups_computers_command");
 }

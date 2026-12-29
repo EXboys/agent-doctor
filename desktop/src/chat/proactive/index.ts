@@ -5,4 +5,5 @@ export * from "./plan";
 export * from "./memory";
 export * from "./runner";
 export * from "./autonomy";
+export * from "./brain";
 export * from "./phone-route";

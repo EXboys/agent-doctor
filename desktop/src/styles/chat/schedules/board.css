@@ -49,29 +49,29 @@
 }
 
 .chat-schedule-view-toggle {
-  display: inline-grid;
-  grid-template-columns: 1fr 1fr;
+  display: inline-flex;
+  align-items: center;
   gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
-  background: rgba(0, 0, 0, 0.055);
-  border: 1px solid var(--line);
+  padding: 0;
+  border-radius: 7px;
+  background: transparent;
+  border: 0;
 }
 
 html[data-theme="dark"] .chat-schedule-view-toggle {
-  background: rgba(0, 0, 0, 0.34);
-  border-color: rgba(255, 255, 255, 0.08);
+  background: transparent;
+  border: 0;
 }
 
 .chat-schedule-view-btn {
-  height: 26px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 9px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 7px;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: 500;
   cursor: pointer;
   transition: background-color 0.14s ease, color 0.14s ease;
@@ -79,19 +79,20 @@ html[data-theme="dark"] .chat-schedule-view-toggle {
 
 .chat-schedule-view-btn:hover {
   color: var(--text);
+  background: color-mix(in srgb, var(--fill) 70%, transparent);
 }
 
 .chat-schedule-view-btn.is-on {
-  background: #ffffff;
-  color: #111111;
+  background: var(--fill);
+  color: var(--text);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  box-shadow: none;
 }
 
 html[data-theme="dark"] .chat-schedule-view-btn.is-on {
-  background: #303136;
+  background: rgba(255, 255, 255, 0.1);
   color: #f4f4f5;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.38);
+  box-shadow: none;
 }
 
 .chat-schedule-workspace {
@@ -373,11 +374,11 @@ html[data-theme="dark"] .chat-schedule-view-btn.is-on {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin-bottom: 14px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--panel-soft) 72%, transparent);
+  margin-bottom: 20px;
+  padding: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
   min-width: 0;
 }
 

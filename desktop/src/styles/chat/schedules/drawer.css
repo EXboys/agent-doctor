@@ -57,13 +57,13 @@
 .chat-proactive-plan-cat-badge {
   display: inline-flex;
   align-items: center;
-  padding: 2px 7px;
-  border-radius: 999px;
+  padding: 2px 6px;
+  border-radius: 5px;
   font-size: 0.68rem;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent);
+  background: var(--fill);
+  color: var(--muted);
 }
 
 .chat-proactive-plan-cat-badge.is-knowledge {
@@ -129,33 +129,36 @@
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: 0.8rem;
-  line-height: 1.4;
-  color: var(--text);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--muted);
 }
 
 .chat-proactive-plan-value strong,
 .chat-proactive-plan-risk-row strong {
   flex-shrink: 0;
-  min-width: 2em;
-  font-size: 0.74rem;
-  font-weight: 700;
+  min-width: 2.2em;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .chat-proactive-plan-value strong {
-  color: var(--accent);
+  color: var(--muted);
 }
 
 .chat-proactive-plan-risk-row.is-low strong {
-  color: var(--ok);
+  color: var(--muted);
 }
 
 .chat-proactive-plan-risk-row.is-medium strong {
   color: var(--warn);
+  font-weight: 600;
 }
 
 .chat-proactive-plan-risk-row.is-high strong {
   color: var(--danger);
+  font-weight: 600;
 }
 
 .chat-proactive-plan-value span,

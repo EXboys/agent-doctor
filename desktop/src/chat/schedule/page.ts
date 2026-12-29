@@ -6,7 +6,6 @@ import { t } from "../../i18n";
 import {
   closeKnowledgePage,
   closeResourcesMainPage,
-  closeSchedulePage,
   isSchedulePageOpen,
   leaveChatOverlayPages,
   syncWorkspaceModeTabs,
@@ -49,6 +48,7 @@ import { applyFormMode, closeForm, closeTimePicker, currentHhmm, ensureInstalled
 import { hasDailyPlanSchedule, normalizeScheduleHhmm } from "./format";
 import { ensureOwnClientInfo, handleGuardAction, loadSchedules, paintGuard, paintSchedules } from "./manage";
 import { bindAutonomyControls, paintAutonomyCard, paintPlans, saveScenesPref, startPlanWatch, syncScenesSection } from "./proactive-ui";
+import { applyAssistantTab, bindRolesControls, paintRolesSection } from "./roles-ui";
 
 export function paint(): void {
   const grid = gridEl();
@@ -117,12 +117,14 @@ export function openSchedule(): void {
   paintPlans();
   paintManageChrome();
   paintSchedules();
+  applyAssistantTab(scheduleState.assistantTab);
   void loadSchedules({ silent: scheduleState.schedulesLoaded });
 }
 
 
 export function syncScheduleLabels(): void {
   paintAutonomyCard();
+  paintRolesSection();
   paintPlans();
   if (isSchedulePageOpen()) {
     paint();
@@ -144,11 +146,6 @@ export function bindSchedule(next: Deps): void {
     leaveChatOverlayPages();
     syncWorkspaceModeTabs();
   });
-  document
-    .querySelector<HTMLButtonElement>("#chat-schedule-back-chat")
-    ?.addEventListener("click", () => {
-      closeSchedulePage();
-    });
   openEl()?.addEventListener("click", () => {
     if (!isSchedulePageOpen()) openSchedule();
   });
@@ -168,14 +165,13 @@ export function bindSchedule(next: Deps): void {
       closeScheduleDrawer();
     }
   });
-  viewToggleEl()?.addEventListener("click", (event) => {
-    const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-schedule-view]");
-    const next = btn?.dataset.scheduleView;
-    if (next === "board" || next === "list") {
-      applyScheduleView(next, true);
-    }
+  viewToggleEl()?.addEventListener("click", () => {
+    const next = scheduleState.scheduleView === "board" ? "list" : "board";
+    applyScheduleView(next, true);
   });
   applyScheduleView(scheduleState.scheduleView);
+  bindRolesControls();
+  applyAssistantTab(scheduleState.assistantTab);
   syncWorkspaceModeTabs();
   gridEl()?.addEventListener("click", (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-schedule-scene]");

@@ -55,11 +55,21 @@ export function applyScheduleView(next: "board" | "list", persist = false): void
   page?.classList.toggle("is-list-view", next === "list");
   const toggle = viewToggleEl();
   if (toggle) {
-    for (const btn of toggle.querySelectorAll<HTMLButtonElement>("[data-schedule-view]")) {
-      const on = btn.dataset.scheduleView === next;
-      btn.classList.toggle("is-on", on);
-      btn.setAttribute("aria-selected", on ? "true" : "false");
-    }
+    const boardIcon = toggle.querySelector<SVGElement>('[data-view-icon="board"]');
+    const listIcon = toggle.querySelector<SVGElement>('[data-view-icon="list"]');
+    if (boardIcon) boardIcon.style.display = next === "board" ? "" : "none";
+    if (listIcon) listIcon.style.display = next === "list" ? "" : "none";
+    const zh = getLocale() !== "en";
+    const label =
+      next === "board"
+        ? zh
+          ? "当前：看板视图（点击切换为列表）"
+          : "Board view (click to switch to list)"
+        : zh
+          ? "当前：列表视图（点击切换为看板）"
+          : "List view (click to switch to board)";
+    toggle.title = label;
+    toggle.setAttribute("aria-label", label);
   }
   paintFlowSections();
 }

@@ -25,6 +25,8 @@ import {
   teamupsRunSchedule,
   teamupsSchedules,
 } from "../../ipc";
+import { DEFAULT_BRAIN_RUNTIME } from "../proactive/brain";
+import { applyAssistantTab, ensureBrainConfig, paintRolesSection } from "./roles-ui";
 import { getLocale, t } from "../../i18n";
 import {
   closeSchedulePage,
@@ -363,7 +365,12 @@ export async function runLocalTodayPlan(): Promise<boolean> {
   const doc = scheduleState.deps.workspaceDoc();
   const projectName = sessionWorkspaceName(active, doc) || "";
   const projectPath = projectName && doc ? doc.workspaces[projectName]?.path?.trim() || null : null;
-  const runtime = scheduleState.deps.defaultModelPick?.().runtime || active.runtime || "doctor";
+  await ensureBrainConfig();
+  const runtime =
+    scheduleState.brainConfig?.brainRuntime?.trim() ||
+    scheduleState.deps.defaultModelPick?.().runtime ||
+    active.runtime ||
+    DEFAULT_BRAIN_RUNTIME;
 
   const spec: TaskSpec = {
     id: "local-daily-plan",
@@ -660,6 +667,7 @@ export function paintAutonomyCard(): void {
   if (noteEl && document.activeElement !== noteEl) {
     noteEl.value = cfg.customNote;
   }
+  paintRolesSection();
   fitAutonomyTextareas();
 }
 
@@ -686,7 +694,6 @@ export function noteAutonomyCheck(entry: AutonomyCheckEntry): void {
 export function bindAutonomyControls(): void {
   const toggle = document.querySelector<HTMLButtonElement>("#chat-autonomy-toggle");
   const configBtn = document.querySelector<HTMLButtonElement>("#chat-autonomy-config-btn");
-  const panel = document.querySelector<HTMLElement>("#chat-autonomy-panel");
   const saveBtn = document.querySelector<HTMLButtonElement>("#chat-autonomy-save");
   const resetBtn = document.querySelector<HTMLButtonElement>("#chat-autonomy-reset");
 
@@ -768,14 +775,8 @@ export function bindAutonomyControls(): void {
   });
 
   configBtn?.addEventListener("click", () => {
-    if (!panel) return;
-    const nextOpen = panel.hidden;
-    panel.hidden = !nextOpen;
-    configBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
-    if (nextOpen) {
-      paintAutonomyCard();
-      window.requestAnimationFrame(() => fitAutonomyTextareas());
-    }
+    applyAssistantTab(scheduleState.assistantTab === "roles" ? "tasks" : "roles");
+    window.requestAnimationFrame(() => fitAutonomyTextareas());
   });
 
   resetBtn?.addEventListener("click", () => {
@@ -821,8 +822,6 @@ export function bindAutonomyControls(): void {
     cfg.customNote = (noteEl?.value || "").trim();
     saveAutonomyConfig(cfg);
     paintAutonomyCard();
-    if (panel) panel.hidden = true;
-    configBtn?.setAttribute("aria-expanded", "false");
     scheduleState.deps.setStatus(t("chat.autonomySaved"), "ok");
     if (cfg.enabled) {
       void evaluateAutonomyTriggers();

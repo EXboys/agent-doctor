@@ -1,9 +1,11 @@
 //! Ask/prompt sessions on top of the agent runtimes discovered by
 //! [`agent_doctor_core`]: one-shot `ask`, streaming events, warm sessions,
-//! and the per-runtime `AskBackend` implementations.
+//! specialist dispatch, and the per-runtime `AskBackend` implementations.
 
+pub mod dispatch;
 pub mod prompt_session;
 
+pub use dispatch::{execute_dispatch, execute_dispatch_with_cancel, execute_dispatch_with_runner};
 pub use prompt_session::{
     ask_image_support, ask_image_support_for_session, ask_runtime_ids, enable_warm_sessions,
     enter_standby_chat, installed_ask_agents, prewarm_prompt_session, retire_app_provider_sessions,
