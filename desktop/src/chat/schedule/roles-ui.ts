@@ -900,7 +900,6 @@ export function applyAssistantTab(tab: "tasks" | "roles"): void {
   const refreshBtn = document.querySelector<HTMLElement>("#chat-schedules-refresh");
   const newScheduleBtn = document.querySelector<HTMLElement>("#chat-schedules-new");
   const headAddRoleBtn = document.querySelector<HTMLElement>("#chat-roles-head-add");
-  const configBtn = document.querySelector<HTMLElement>("#chat-autonomy-config-btn");
 
   if (tasksPane) tasksPane.hidden = isRoles;
   if (rolesPane) rolesPane.hidden = !isRoles;
@@ -909,7 +908,6 @@ export function applyAssistantTab(tab: "tasks" | "roles"): void {
   if (refreshBtn) refreshBtn.hidden = isRoles;
   if (newScheduleBtn && isRoles) newScheduleBtn.hidden = true;
   if (headAddRoleBtn) headAddRoleBtn.hidden = !isRoles;
-  if (configBtn) configBtn.hidden = isRoles;
 
   if (isRoles) {
     applyRolesSubTab(scheduleState.rolesSubTab);

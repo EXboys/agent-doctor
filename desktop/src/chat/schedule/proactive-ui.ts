@@ -15,6 +15,10 @@ import { buildProactivePrompt } from "../proactive/runner";
 import { sessionWorkspaceName } from "../session-workspace";
 import type { ChatSession } from "../types";
 import {
+  liveDuplexKeyStatus,
+  liveDuplexStart,
+  liveDuplexState,
+  liveDuplexStop,
   proactiveDispatchPreview,
   proactiveGateCheck,
   teamupsChannelPref,
@@ -25,7 +29,9 @@ import {
   teamupsProactivePlans,
   teamupsRunSchedule,
   teamupsSchedules,
+  type LiveSnapshot,
 } from "../../ipc";
+import { openChatSettings } from "../settings-page";
 import { DEFAULT_BRAIN_RUNTIME } from "../proactive/brain";
 import {
   buildDispatchRequest,
@@ -33,7 +39,7 @@ import {
   recordSessionDispatch,
   resolveSpecialistLabel,
 } from "../proactive/dispatch-ledger";
-import { applyAssistantTab, ensureBrainConfig, paintRolesSection } from "./roles-ui";
+import { ensureBrainConfig, paintRolesSection } from "./roles-ui";
 import { getLocale, t } from "../../i18n";
 import {
   closeSchedulePage,
@@ -809,7 +815,6 @@ export function noteAutonomyCheck(entry: AutonomyCheckEntry): void {
 
 export function bindAutonomyControls(): void {
   const toggle = document.querySelector<HTMLButtonElement>("#chat-autonomy-toggle");
-  const configBtn = document.querySelector<HTMLButtonElement>("#chat-autonomy-config-btn");
   const saveBtn = document.querySelector<HTMLButtonElement>("#chat-autonomy-save");
   const resetBtn = document.querySelector<HTMLButtonElement>("#chat-autonomy-reset");
 
@@ -904,10 +909,73 @@ export function bindAutonomyControls(): void {
     }
   });
 
-  configBtn?.addEventListener("click", () => {
-    applyAssistantTab(scheduleState.assistantTab === "roles" ? "tasks" : "roles");
-    window.requestAnimationFrame(() => fitAutonomyTextareas());
-  });
+  const voiceBtn = document.querySelector<HTMLButtonElement>("#chat-autonomy-voice-btn");
+  const voiceLabel = document.querySelector<HTMLElement>("#chat-autonomy-voice-label");
+  if (voiceBtn) {
+    let duplexActive = false;
+    let duplexConnecting = false;
+    let duplexBusy = false;
+
+    const paintVoiceBtn = (snap?: LiveSnapshot | null) => {
+      if (snap) {
+        duplexActive = Boolean(snap.active);
+        duplexConnecting = Boolean(snap.active && snap.phase === "connecting");
+      }
+      const on = duplexActive || duplexConnecting;
+      voiceBtn.classList.toggle("is-live", on);
+      voiceBtn.setAttribute("aria-pressed", on ? "true" : "false");
+      const label = duplexConnecting
+        ? t("chat.autonomyVoiceConnecting")
+        : duplexActive
+          ? t("chat.autonomyVoiceStop")
+          : t("chat.autonomyVoiceStart");
+      if (voiceLabel) voiceLabel.textContent = label;
+      voiceBtn.title = label;
+      voiceBtn.setAttribute("aria-label", label);
+    };
+
+    voiceBtn.addEventListener("click", () => {
+      if (duplexBusy) return;
+      duplexBusy = true;
+      void (async () => {
+        try {
+          if (duplexActive || duplexConnecting) {
+            const snap = await liveDuplexStop();
+            paintVoiceBtn(snap);
+            return;
+          }
+          const keys = await liveDuplexKeyStatus().catch(() => null);
+          const hasKey = Boolean(keys && (keys.doubao || keys.qwen || keys.gemini || keys.openai));
+          if (!hasKey) {
+            scheduleState.deps.setStatus(t("chat.autonomyVoiceNeedsKey"), "warn");
+            openChatSettings("voice", "live");
+            return;
+          }
+          duplexConnecting = true;
+          paintVoiceBtn();
+          const snap = await liveDuplexStart();
+          paintVoiceBtn(snap);
+        } catch (err) {
+          duplexActive = false;
+          duplexConnecting = false;
+          paintVoiceBtn();
+          scheduleState.deps.setStatus(
+            err instanceof Error ? err.message : t("chat.hostedFailed"),
+            "error",
+          );
+        } finally {
+          duplexBusy = false;
+        }
+      })();
+    });
+
+    void liveDuplexState()
+      .then((snap) => paintVoiceBtn(snap))
+      .catch(() => {});
+    void listen<LiveSnapshot>("live-duplex-state", (event) => {
+      paintVoiceBtn(event.payload);
+    }).catch(() => {});
+  }
 
   resetBtn?.addEventListener("click", () => {
     const locale = getLocale() === "en" ? "en" : "zh";

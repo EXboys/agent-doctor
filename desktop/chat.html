@@ -305,6 +305,10 @@
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 7.5h12M6 12h8M6 16.5H14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M5 4.75h14A1.75 1.75 0 0 1 20.75 6.5v8.2a1.75 1.75 0 0 1-1.75 1.75H9.2L5.5 19.5v-3.05H5A1.75 1.75 0 0 1 3.25 14.7V6.5A1.75 1.75 0 0 1 5 4.75Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
                 <span data-i18n="chat.settingsConversation">对话</span>
               </button>
+              <button type="button" class="chat-settings-nav-item" data-settings-nav="voice">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                <span data-i18n="chat.settingsVoice">语音</span>
+              </button>
               <button type="button" class="chat-settings-nav-item" data-settings-nav="phrases">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 7h14M5 12h10M5 17h12" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
                 <span data-i18n="chat.settingsPhrases">常用短语</span>
@@ -561,6 +565,8 @@
                   />
                 </div>
               </div>
+            </section>
+            <section class="chat-settings-panel" data-settings-panel="voice" hidden>
               <div class="chat-settings-card chat-settings-computer-card">
                 <div class="chat-settings-row" data-settings-item="voice">
                   <div class="chat-settings-copy">
@@ -1114,8 +1120,18 @@
                   </div>
                 </div>
                 <div class="chat-autonomy-actions">
-                  <button type="button" id="chat-autonomy-config-btn" class="chat-autonomy-config-btn">
-                    <span data-i18n="chat.rolesManageBtn">配置角色</span>
+                  <button
+                    type="button"
+                    id="chat-autonomy-voice-btn"
+                    class="chat-autonomy-voice-btn"
+                    aria-pressed="false"
+                    data-i18n-title="chat.autonomyVoiceStart"
+                    title="语音对话"
+                  >
+                    <svg class="chat-autonomy-voice-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                    <span id="chat-autonomy-voice-label" data-i18n="chat.autonomyVoiceStart">语音对话</span>
                   </button>
                   <button type="button" id="chat-autonomy-toggle" class="chat-autonomy-switch" role="switch" aria-checked="false" aria-label="开启主动助手">
                     <span class="chat-autonomy-switch-thumb" aria-hidden="true"></span>
@@ -1891,6 +1907,7 @@
                   aria-pressed="false"
                   aria-label="语音对话"
                   title="语音对话"
+                  hidden
                 >
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                     <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>

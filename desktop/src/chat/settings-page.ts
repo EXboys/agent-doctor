@@ -78,7 +78,7 @@ function markChoice(attr: "settingsTheme" | "settingsLocale", value: string): vo
   });
 }
 
-const SECTIONS = ["appearance", "conversation", "phrases", "control", "phone", "language", "archive", "feedback", "about"] as const;
+const SECTIONS = ["appearance", "conversation", "voice", "phrases", "control", "phone", "language", "archive", "feedback", "about"] as const;
 type SettingsSection = (typeof SECTIONS)[number];
 
 let activeSection: SettingsSection = "appearance";
@@ -101,7 +101,7 @@ export function closeChatSettings(): void {
 
 export function openChatSettings(
   section?: SettingsSection,
-  focus?: "knowledge" | "browser" | "computer",
+  focus?: "knowledge" | "browser" | "computer" | "live",
 ): void {
   if (section) {
     activeSection = section;
@@ -128,6 +128,10 @@ export function openChatSettings(
     document.querySelector<HTMLInputElement>(focusId)?.focus();
   } else if (section === "conversation" && focus === "knowledge") {
     document.querySelector<HTMLInputElement>("#chat-settings-knowledge-sync")?.focus();
+  } else if (section === "voice" && focus === "live") {
+    const liveRow = document.querySelector<HTMLElement>('[data-settings-item="computer_live_duplex"]');
+    liveRow?.scrollIntoView({ behavior: "smooth", block: "center" });
+    document.querySelector<HTMLInputElement>("#chat-settings-live-enabled")?.focus();
   } else searchEl()?.focus();
 }
 
@@ -135,6 +139,7 @@ function sectionTitle(section: SettingsSection): string {
   if (section === "language") return t("chat.settingsLanguage");
   if (section === "archive") return t("chat.settingsArchive");
   if (section === "conversation") return t("chat.settingsConversation");
+  if (section === "voice") return t("chat.settingsVoice");
   if (section === "phrases") return t("chat.settingsPhrases");
   if (section === "control") return t("chat.settingsControl");
   if (section === "phone") return t("chat.settingsChannel");

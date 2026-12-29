@@ -8,6 +8,8 @@ import {
   computerLiveState,
   computerSetMode,
   computerStopRuns,
+  liveDuplexKeyStatus,
+  liveDuplexSetMuted,
   liveDuplexStart,
   liveDuplexState,
   liveDuplexStop,
@@ -727,10 +729,63 @@ function renderLiveHeader(displayPhase: ComputerPhase | "listening"): HTMLElemen
   return header;
 }
 
+function createDuplexWaveIcon(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "14");
+  svg.setAttribute("height", "14");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.9");
+  path.setAttribute("stroke-linecap", "round");
+  svg.append(path);
+  return svg;
+}
+
+function createDuplexStartButton(): HTMLButtonElement {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "island-duplex-btn";
+  const label = t("island.liveDuplexStart");
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
+  btn.append(createDuplexWaveIcon());
+  btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    void liveDuplexKeyStatus()
+      .then((keys) => {
+        const hasKey = Boolean(keys.doubao || keys.qwen || keys.gemini || keys.openai);
+        if (!hasKey) {
+          modeNotice = t("island.liveDuplexNeedsSetup");
+          refreshIslandComputerBar();
+          return;
+        }
+        modeNotice = "";
+        liveRestarting = true;
+        return liveDuplexStart(liveDuplex.region).catch((err) => {
+          liveRestarting = false;
+          modeNotice = liveErrorText(err instanceof Error ? err.message : String(err));
+          refreshIslandComputerBar();
+        });
+      })
+      .catch(() => {
+        void liveDuplexStart(liveDuplex.region).catch((err) => {
+          modeNotice = liveErrorText(err instanceof Error ? err.message : String(err));
+          refreshIslandComputerBar();
+        });
+      });
+  });
+  return btn;
+}
+
 function renderIdleRow(showModeChip: boolean): HTMLElement {
   const row = document.createElement("div");
   row.className = "island-computer-idle";
-  row.append(renderVoiceStrip());
+  row.append(renderVoiceStrip(), createDuplexStartButton());
   if (showModeChip) row.append(createModeChip());
   row.append(createGearButton());
   return row;
@@ -767,6 +822,16 @@ function renderLiveDuplexStrip(): HTMLElement {
       : t("island.liveDuplexListening", { elapsed });
   }
 
+  const muteBtn = document.createElement("button");
+  muteBtn.type = "button";
+  muteBtn.className = `island-live-duplex-mute${liveDuplex.muted ? " is-muted" : ""}`;
+  muteBtn.textContent = liveDuplex.muted ? t("island.liveDuplexUnmute") : t("island.liveDuplexMute");
+  muteBtn.setAttribute("aria-pressed", liveDuplex.muted ? "true" : "false");
+  muteBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    void liveDuplexSetMuted(!liveDuplex.muted).catch(() => {});
+  });
+
   const stopBtn = document.createElement("button");
   stopBtn.type = "button";
   stopBtn.className = "island-live-duplex-stop";
@@ -776,7 +841,7 @@ function renderLiveDuplexStrip(): HTMLElement {
     void liveDuplexStop().catch(() => {});
   });
 
-  row.append(dot, label, stopBtn);
+  row.append(dot, label, muteBtn, stopBtn);
   return row;
 }
 
@@ -837,9 +902,9 @@ function renderBar(): void {
 
   const nodes: HTMLElement[] = [];
   if (chrome.showLiveHeader) nodes.push(renderLiveHeader(displayPhase));
-  if (chrome.showIdleRow) nodes.push(renderIdleRow(chrome.showModeChip));
+  if (chrome.showIdleRow && !liveDuplex.active) nodes.push(renderIdleRow(chrome.showModeChip));
   if (chrome.showModePicker) nodes.push(...renderModePicker());
-  else if (modeNotice && chrome.showIdleRow) {
+  else if (modeNotice && chrome.showIdleRow && !liveDuplex.active) {
     const notice = document.createElement("p");
     notice.className = "island-computer-notice";
     notice.textContent = modeNotice;

@@ -691,17 +691,40 @@ html[data-theme="dark"] .chat-assistant-tab.is-on {
   display: none;
 }
 
-#chat-autonomy-config-btn.chat-autonomy-config-btn {
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted);
-  font-weight: 500;
-}
-
-#chat-autonomy-config-btn.chat-autonomy-config-btn:hover {
-  border-color: var(--line);
+.chat-autonomy-voice-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
   background: var(--panel);
   color: var(--text);
+  font-size: 0.76rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.chat-autonomy-voice-btn:hover {
+  background: var(--fill);
+  border-color: var(--accent);
+}
+
+.chat-autonomy-voice-btn.is-live {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  color: var(--accent);
+}
+
+.chat-autonomy-voice-btn.is-live .chat-autonomy-voice-icon {
+  animation: autonomy-voice-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes autonomy-voice-pulse {
+  0%, 100% { opacity: 1; transform: scaleY(1); }
+  50% { opacity: 0.55; transform: scaleY(0.86); }
 }
 
 .chat-assistant-roles-pane {

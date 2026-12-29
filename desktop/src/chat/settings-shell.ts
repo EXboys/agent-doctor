@@ -4,6 +4,7 @@ import type { UiCustomization, UiSettingsShell } from "../ipc";
 export const SETTINGS_NAV_IDS = [
   "appearance",
   "conversation",
+  "voice",
   "phrases",
   "control",
   "phone",

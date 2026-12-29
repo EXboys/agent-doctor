@@ -83,6 +83,10 @@
   flex: 0 0 auto;
 }
 
+.chat-composer-send .chat-voice-mode[hidden] {
+  display: none !important;
+}
+
 .chat-composer-bar .btn-composer-icon:not(.is-listening),
 .chat-composer-bar .chat-model-btn,
 .chat-composer-bar .chat-context-ring-btn {

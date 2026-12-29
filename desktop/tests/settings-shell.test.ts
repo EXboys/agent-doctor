@@ -11,6 +11,7 @@ import type { UiCustomization } from "../src/ipc.ts";
 
 const official = officialSettingsShell();
 assert.equal(official.nav.appearance?.visible, true);
+assert.equal(official.nav.voice?.visible, true);
 assert.equal(official.nav.phrases?.visible, true);
 assert.equal(official.nav.archive?.visible, true);
 assert.equal(official.items.island?.visible, true);
@@ -35,6 +36,7 @@ const allHidden = resolveSettingsShell({
   nav: {
     appearance: { visible: false, order: 10 },
     conversation: { visible: false, order: 20 },
+    voice: { visible: false, order: 22 },
     phrases: { visible: false, order: 25 },
     control: { visible: false, order: 30 },
     phone: { visible: false, order: 40 },

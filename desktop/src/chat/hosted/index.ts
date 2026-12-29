@@ -2,7 +2,21 @@
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { formatPermissionDetail } from "../format";
 import { getLocale, t } from "../../i18n";
-import { voiceHostedReduce, voiceTurnEnd, voiceListenStart, voiceListenStop, voiceSpeak, voiceSpeakStop, resolvePermissionSession, speechCapability } from "../../ipc";
+import {
+  liveDuplexKeyStatus,
+  liveDuplexStart,
+  liveDuplexState,
+  liveDuplexStop,
+  voiceHostedReduce,
+  voiceTurnEnd,
+  voiceListenStart,
+  voiceListenStop,
+  voiceSpeak,
+  voiceSpeakStop,
+  resolvePermissionSession,
+  speechCapability,
+  type LiveSnapshot,
+} from "../../ipc";
 import { activeVoiceRoute, type VoiceRoute } from "../voice/route";
 
 type HostedState = {
@@ -156,6 +170,7 @@ export function createHostedController(deps: HostedDeps) {
   let asking = false;
   let islandError = "";
   let entering = false;
+  let duplexActive = false;
   let enterGuardUntil = 0;
   let confirmLine = "";
   let voicePermission: { sessionId: string; requestId: string } | null = null;
@@ -176,17 +191,19 @@ export function createHostedController(deps: HostedDeps) {
     if (choice) choice.hidden = !confirming;
     deps.islandEl.parentElement?.classList.toggle("is-confirming", confirming);
     deps.dialogModeEl.classList.toggle("is-on", !on);
-    deps.voiceModeEl.classList.toggle("is-on", on);
+    const voiceOn = on || duplexActive;
+    deps.voiceModeEl.classList.toggle("is-on", voiceOn);
     deps.dialogModeEl.setAttribute("aria-pressed", on ? "false" : "true");
-    deps.voiceModeEl.setAttribute("aria-pressed", on ? "true" : "false");
+    deps.voiceModeEl.setAttribute("aria-pressed", voiceOn ? "true" : "false");
     deps.islandEl.setAttribute("aria-pressed", on ? "true" : "false");
     const stage = deps.islandEl.closest<HTMLElement>(".chat-voice-stage");
     if (stage) stage.hidden = !on;
 
     let title = t("chat.hostedListening");
     let detail = "";
-    deps.voiceModeEl.title = t("chat.modeVoice");
-    deps.voiceModeEl.setAttribute("aria-label", t("chat.modeVoice"));
+    const voiceLabel = duplexActive ? t("chat.hostedStop") : t("chat.modeVoice");
+    deps.voiceModeEl.title = voiceLabel;
+    deps.voiceModeEl.setAttribute("aria-label", voiceLabel);
     deps.islandEl.classList.remove("is-listening", "is-thinking", "is-speaking");
     if (!on) {
       deps.syncDictation();
@@ -652,13 +669,35 @@ export function createHostedController(deps: HostedDeps) {
   }
 
   let lastVoicePress = 0;
+  async function toggleUnifiedVoice(): Promise<void> {
+    if (duplexActive) {
+      await liveDuplexStop().catch(() => {});
+      return;
+    }
+    const keys = await liveDuplexKeyStatus().catch(() => null);
+    const hasDuplexKey = Boolean(keys && (keys.doubao || keys.qwen || keys.gemini || keys.openai));
+    if (hasDuplexKey) {
+      await deps.stopDictation().catch(() => {});
+      try {
+        const snap = await liveDuplexStart();
+        duplexActive = Boolean(snap.active);
+        render();
+        return;
+      } catch (err) {
+        deps.setStatus(err instanceof Error ? err.message : t("chat.hostedFailed"), "error");
+        return;
+      }
+    }
+    await enterVoice();
+  }
+
   const pressVoice = (event: Event) => {
     event.stopPropagation();
     const now = Date.now();
     if (now - lastVoicePress < 400) return;
     lastVoicePress = now;
     enterGuardUntil = now + 800;
-    void enterVoice();
+    void toggleUnifiedVoice();
   };
   const pressDialog = (event: Event) => {
     if (Date.now() < enterGuardUntil) {
@@ -686,6 +725,19 @@ export function createHostedController(deps: HostedDeps) {
       void decidePermission(false);
     });
   void refreshCapability();
+  void liveDuplexState()
+    .then((snap) => {
+      duplexActive = Boolean(snap.active);
+      render();
+    })
+    .catch(() => {});
+  void listen<LiveSnapshot>("live-duplex-state", (event) => {
+    const next = Boolean(event.payload?.active);
+    if (next !== duplexActive) {
+      duplexActive = next;
+      render();
+    }
+  }).catch(() => {});
   render();
 
   return {
