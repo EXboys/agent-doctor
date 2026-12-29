@@ -37,6 +37,7 @@
   }
   .chat-main {
     min-height: 0;
+    margin: var(--chat-main-inset);
   }
 
   .chat-shell.is-settings .chat-settings {

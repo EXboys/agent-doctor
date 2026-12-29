@@ -5,6 +5,7 @@
   max-height: 100%;
   min-height: 0;
   overflow: hidden;
+  background: var(--side-bg);
   /* Avoid animating column widths — fights layout and feels like a hitch. */
 }
 
@@ -83,6 +84,9 @@
 /* No standing divider between sessions and chat: the side's tinted background
    separates the panels. The line only shows while hovering or dragging. */
 .chat-splitter-between-sessions-chat::after {
+  top: var(--chat-main-inset);
+  bottom: var(--chat-main-inset);
+  border-radius: 999px;
   background: transparent;
 }
 

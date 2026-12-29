@@ -6,9 +6,19 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
   min-width: 0;
   min-height: 0;
-  height: 100%;
+  height: auto;
+  align-self: stretch;
+  margin: var(--chat-main-inset) var(--chat-main-inset) var(--chat-main-inset)
+    max(0px, calc(var(--chat-main-inset) - var(--chat-splitter-w)));
+  border: 1px solid var(--chat-main-border);
+  border-radius: var(--chat-main-radius);
+  box-shadow: var(--chat-main-shadow);
   overflow: hidden;
   background: var(--main-bg);
+}
+
+.chat-shell.is-side-collapsed:not(.is-settings) > .chat-main {
+  margin-left: var(--chat-main-inset);
 }
 
 .chat-main > .chat-log {

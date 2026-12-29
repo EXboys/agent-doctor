@@ -20,8 +20,12 @@
   --danger: #dc2626;
   --shadow: none;
   --radius: 14px;
-  --top-bg: rgba(248, 248, 248, 0.88);
-  --main-bg: #f8f8f8;
+  --top-bg: rgba(255, 255, 255, 0.92);
+  --main-bg: #ffffff;
+  --chat-main-inset: 8px;
+  --chat-main-radius: 6px;
+  --chat-main-border: rgba(10, 10, 10, 0.08);
+  --chat-main-shadow: 0 1px 3px rgba(10, 10, 10, 0.04);
   --fill: rgba(10, 10, 10, 0.05);
   --chat-topbar-h: 44px;
   /* Column widths match layout-rules.ts; tests/layout-rules.test.ts checks them. */
@@ -62,6 +66,8 @@ html[data-theme="dark"] {
   --danger: #f07178;
   --top-bg: rgba(23, 23, 23, 0.96);
   --main-bg: #171717;
+  --chat-main-border: rgba(255, 255, 255, 0.08);
+  --chat-main-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
   --fill: rgba(255, 255, 255, 0.07);
   --md-heading: #e5e5e5;
   --md-strong: #e5e5e5;

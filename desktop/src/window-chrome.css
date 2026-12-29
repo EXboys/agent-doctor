@@ -176,7 +176,7 @@ html[data-os="windows"] .chat-files-head {
 }
 
 html[data-os="macos"]:not(.is-window-fullscreen) .chat-shell.is-side-collapsed:not(.is-settings) .chat-top {
-  padding-left: 84px;
+  padding-left: 76px;
 }
 
 html[data-os="macos"]:not(.is-window-fullscreen) .chat-shell.is-resources-open .chat-top {
