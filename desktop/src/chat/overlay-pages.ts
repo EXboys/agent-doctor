@@ -20,6 +20,14 @@ export function closeKnowledgePage(): void {
   const open = document.querySelector<HTMLButtonElement>("#chat-knowledge-open");
   open?.classList.remove("is-on");
   open?.setAttribute("aria-pressed", "false");
+  syncWorkspaceModeTabs();
+}
+
+export function closeFilesPanel(): void {
+  const panel = document.querySelector<HTMLElement>("#chat-files-panel");
+  if (panel && !panel.hidden) {
+    document.querySelector<HTMLButtonElement>("#chat-files-close")?.click();
+  }
 }
 
 export function isChatSettingsPageOpen(): boolean {
@@ -39,6 +47,7 @@ export function closeChatSettingsPage(): void {
   const open = document.querySelector<HTMLButtonElement>("#chat-settings-open");
   open?.classList.remove("is-on");
   open?.setAttribute("aria-pressed", "false");
+  syncWorkspaceModeTabs();
 }
 
 export function isResourcesMainPageOpen(): boolean {
@@ -58,6 +67,7 @@ export function closeResourcesMainPage(): void {
   const open = document.querySelector<HTMLButtonElement>("#chat-resources-toggle");
   open?.classList.remove("is-on");
   open?.setAttribute("aria-pressed", "false");
+  syncWorkspaceModeTabs();
 }
 
 export function isSchedulePageOpen(): boolean {

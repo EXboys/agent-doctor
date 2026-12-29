@@ -183,15 +183,15 @@
   background: var(--main-bg);
 }
 
-.chat-main.is-files-open:not(.is-settings):not(.is-resources-page) > .chat-files-panel {
+.chat-main.is-files-open:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > .chat-files-panel {
   display: grid;
 }
 
-.chat-main.is-files-open:not(.is-files-split):not(.is-settings):not(.is-resources-page) > :not(.chat-files-panel) {
+.chat-main.is-files-open:not(.is-files-split):not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > :not(.chat-files-panel) {
   display: none !important;
 }
 
-.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page) {
+.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) {
   /* Chat stays compact. The folder takes the remaining width. */
   grid-template-columns:
     minmax(min(var(--chat-split-chat-min), 100%), min(var(--chat-split-chat-w), 100%))
@@ -199,9 +199,9 @@
     minmax(min(280px, 40%), 1fr);
 }
 
-.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page) > .chat-top,
-.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page) > .chat-log,
-.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page) > .chat-composer {
+.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > .chat-top,
+.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > .chat-log,
+.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > .chat-composer {
   grid-column: 1;
 }
 
@@ -210,20 +210,20 @@
    anchors to the window edge on top of the files panel. Offset by the files
    column width instead: the pill's right edge lands 18px inside the chat
    column, exactly like the unsplit layout. */
-.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page) > .chat-plan-dock {
+.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > .chat-plan-dock {
   grid-column: 1;
   grid-row: 1 / -1;
   right: calc(100% - min(var(--chat-split-chat-w, 410px), 100%) + 18px);
   max-width: min(420px, calc(min(var(--chat-split-chat-w, 410px), 100%) - 40px));
 }
 
-.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page) > .chat-splitter-between-chat-files {
+.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > .chat-splitter-between-chat-files {
   display: block;
   grid-column: 2;
   grid-row: 1 / -1;
 }
 
-.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page) > .chat-files-panel {
+.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > .chat-files-panel {
   grid-column: 3;
   grid-row: 1 / -1;
   border-left: 0;

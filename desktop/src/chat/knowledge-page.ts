@@ -3,10 +3,13 @@ import { listAgentMemory } from "../ipc";
 import { migrateLegacyNotes, mountWiki, wikiPromptSection, type WikiScope } from "./knowledge-wiki";
 import { syncKnowledgeFolder, watchKnowledgeSync } from "./knowledge-sync";
 import {
+  closeChatSettingsPage,
+  closeFilesPanel,
   closeKnowledgePage,
   closeResourcesMainPage,
   closeSchedulePage,
   isKnowledgePageOpen,
+  syncWorkspaceModeTabs,
 } from "./overlay-pages";
 import { isAskRuntime, runtimeDisplayName } from "./runtime";
 
@@ -159,26 +162,6 @@ export function isKnowledgeOpen(): boolean {
 
 export function closeKnowledge(): void {
   closeKnowledgePage();
-}
-
-function closeSettings(): void {
-  shellEl()?.classList.remove("is-settings");
-  mainEl()?.classList.remove("is-settings");
-  const page = document.querySelector<HTMLElement>("#chat-settings");
-  if (page) {
-    page.hidden = true;
-    page.setAttribute("aria-hidden", "true");
-  }
-  const button = document.querySelector<HTMLButtonElement>("#chat-settings-open");
-  button?.classList.remove("is-on");
-  button?.setAttribute("aria-pressed", "false");
-}
-
-function closeFiles(): void {
-  const panel = document.querySelector<HTMLElement>("#chat-files-panel");
-  if (panel && !panel.hidden) {
-    document.querySelector<HTMLButtonElement>("#chat-files-close")?.click();
-  }
 }
 
 function el(tag: string, className: string, text?: string): HTMLElement {
@@ -420,8 +403,8 @@ function openKnowledge(): void {
   if (AGENTS.includes(current as (typeof AGENTS)[number])) agentPick = current;
   const project = deps.currentProject();
   if (project) projectPick = project;
-  closeSettings();
-  closeFiles();
+  closeChatSettingsPage();
+  closeFilesPanel();
   closeResourcesMainPage();
   closeSchedulePage();
   shellEl()?.classList.add("is-knowledge");
@@ -433,6 +416,7 @@ function openKnowledge(): void {
   }
   openEl()?.classList.add("is-on");
   openEl()?.setAttribute("aria-pressed", "true");
+  syncWorkspaceModeTabs();
   paint();
 }
 

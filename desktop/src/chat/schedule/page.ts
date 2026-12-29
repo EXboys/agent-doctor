@@ -4,6 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { closeChatSettings } from "../settings-page";
 import { t } from "../../i18n";
 import {
+  closeFilesPanel,
   closeKnowledgePage,
   closeResourcesMainPage,
   isSchedulePageOpen,
@@ -99,6 +100,7 @@ export function paint(): void {
 
 
 export function openSchedule(): void {
+  closeFilesPanel();
   closeKnowledgePage();
   closeResourcesMainPage();
   closeChatSettings();

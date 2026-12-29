@@ -26,7 +26,14 @@ import {
   type ProjectSubagent,
 } from "../ipc";
 import { isAskRuntime, runtimeDisplayName } from "./runtime";
-import { closeKnowledgePage, closeResourcesMainPage, closeSchedulePage } from "./overlay-pages";
+import {
+  closeChatSettingsPage,
+  closeFilesPanel,
+  closeKnowledgePage,
+  closeResourcesMainPage,
+  closeSchedulePage,
+  syncWorkspaceModeTabs,
+} from "./overlay-pages";
 import { SKILL_CATEGORY_ORDER } from "../skill-categories";
 import { saveSkillCategoryOverride } from "./skill-category-order";
 
@@ -600,6 +607,8 @@ function openResourcesPage(): void {
   if (AGENTS.includes(current as (typeof AGENTS)[number])) agentPick = current;
   const project = deps.currentProject();
   if (project) projectPick = project;
+  closeChatSettingsPage();
+  closeFilesPanel();
   closeKnowledgePage();
   closeSchedulePage();
   deps.closeSidePanel();
@@ -612,7 +621,9 @@ function openResourcesPage(): void {
   }
   openEl()?.classList.add("is-on");
   openEl()?.setAttribute("aria-pressed", "true");
-  void deps.reload().then(() => paint());
+  syncWorkspaceModeTabs();
+  paint();
+  void deps.reload().then(() => paint()).catch(() => {});
 }
 
 export function bindResourcesPage(next: Deps): void {
