@@ -141,6 +141,14 @@ export function createThinkingController(deps: ThinkingDeps) {
     }
     deps.beforeBlock();
     el = renderThinkingBlock(text, { id: messageId ?? undefined, live: true });
+    el.addEventListener("toggle", () => {
+      if (!el?.open || !text) return;
+      const body = el.querySelector<HTMLElement>(".chat-thinking-body");
+      if (body && body.textContent !== liveTail(text)) {
+        body.textContent = liveTail(text);
+        body.scrollTop = body.scrollHeight;
+      }
+    });
     if (deps.placeBlock) deps.placeBlock(el);
     else placeProcessBlock(deps.logEl, el);
     return el;
@@ -178,13 +186,18 @@ export function createThinkingController(deps: ThinkingDeps) {
     deps.updateMessage(messageId, text);
     const block = liveBlock();
     if (!block) return;
-    const body = block.querySelector<HTMLElement>(".chat-thinking-body")!;
-    // The peek keeps showing the newest lines unless the reader scrolled up inside it.
-    const follow = block.dataset.follow === "1" || body.scrollHeight - body.scrollTop - body.clientHeight < 12;
-    delete block.dataset.follow;
-    body.textContent = liveTail(text);
     syncLiveThinkingHeader(block, text);
-    if (block.open && follow) body.scrollTop = body.scrollHeight;
+    // Collapsed live blocks only show the 1-line summary snippet: skip reading
+    // scrollHeight/clientHeight or rewriting the hidden body every frame.
+    if (block.open) {
+      const body = block.querySelector<HTMLElement>(".chat-thinking-body")!;
+      const follow =
+        block.dataset.follow === "1" ||
+        body.scrollHeight - body.scrollTop - body.clientHeight < 12;
+      delete block.dataset.follow;
+      body.textContent = liveTail(text);
+      if (follow) body.scrollTop = body.scrollHeight;
+    }
     followChatLog(deps.logEl);
   }
 
@@ -201,6 +214,8 @@ export function createThinkingController(deps: ThinkingDeps) {
     deps.updateMessage(messageId, text, elapsedMs || undefined);
     const block = findBlock();
     if (block) {
+      const body = block.querySelector<HTMLElement>(".chat-thinking-body");
+      if (body) body.textContent = text;
       block.classList.remove("is-live");
       delete block.dataset.userToggled;
       block.open = false;

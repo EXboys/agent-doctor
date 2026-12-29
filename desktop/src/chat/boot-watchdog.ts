@@ -1,17 +1,26 @@
 // Boot watchdog for the Ask window. Kept as its own module so the page can
 // ship a strict `script-src 'self'`: it must survive chat.ts failing to boot,
 // so it never imports from the chat graph.
-window.addEventListener("error", function () {
+const isZh = (navigator.language || "").toLowerCase().startsWith("zh");
+
+function showBootNotice(zhText: string, enText: string): void {
   const log = document.getElementById("chat-log");
-  if (!log || log.querySelector(".chat-session, .chat-bubble.assistant, .chat-bubble.user")) return;
-  if (document.getElementById("chat-boot-error")) return;
+  if (!log || document.getElementById("chat-boot-error")) return;
   const box = document.createElement("div");
   box.id = "chat-boot-error";
   box.className = "chat-bubble meta";
   box.style.margin = "12px";
-  box.textContent =
-    "对话页脚本出错。请关掉 Ask，从主页重新点进问答；或完全退出 Agent Doctor 再开。";
+  box.textContent = isZh ? zhText : enText;
   log.appendChild(box);
+}
+
+window.addEventListener("error", function () {
+  const log = document.getElementById("chat-log");
+  if (!log || log.querySelector(".chat-session, .chat-bubble.assistant, .chat-bubble.user")) return;
+  showBootNotice(
+    "对话页面加载出错。请关闭当前窗口重新打开，或完全退出 Agent Doctor 后再试。",
+    "The chat page hit a startup error. Close this window and reopen it, or restart Agent Doctor.",
+  );
 });
 
 // Stuck Ask webviews keep the shell but never boot chat.ts — force a reload once.
@@ -23,16 +32,10 @@ window.setTimeout(function () {
   const placeholder = document.getElementById("chat-boot-placeholder");
   if (!emptyList && !placeholder) return;
   if (sessionStorage.getItem("ad-ask-reload") === "1") {
-    const log = document.getElementById("chat-log");
-    if (log && !document.getElementById("chat-boot-error")) {
-      const box = document.createElement("div");
-      box.id = "chat-boot-error";
-      box.className = "chat-bubble meta";
-      box.style.margin = "12px";
-      box.textContent =
-        "会话列表加载失败。请完全退出 Agent Doctor，确认开发服务还在跑，再重新打开。";
-      log.appendChild(box);
-    }
+    showBootNotice(
+      "对话列表没能加载出来。请完全退出 Agent Doctor 再重新打开；如果还是不行，可以点顶部诊断检查一下。",
+      "Could not load your chats. Please quit and reopen Agent Doctor; if it keeps happening, run Diagnose.",
+    );
     return;
   }
   sessionStorage.setItem("ad-ask-reload", "1");

@@ -3,10 +3,15 @@ import type { PendingPermission } from "./types";
 /** How many chats may be working at the same time (matches node pool cap 5). */
 export const MAX_PARALLEL_RUNS = 5;
 
+/** Idle window with zero stream events before a non-waiting run is considered wedged. */
+export const STALE_RUN_IDLE_MS = 12 * 60_000;
+
 export type LiveRun = {
   chatSessionId: string;
   backendSessionId: string | null;
   busyGen: number;
+  startedAtMs: number;
+  lastEventAtMs: number;
   assistantMessageId: string | null;
   assistantRaw: string;
   pendingText: string;
@@ -50,13 +55,18 @@ export function backgroundChoiceCount(id: string): number {
   return runs.get(id)?.pendingPermissions.length ?? 0;
 }
 
-export function beginLiveRun(id: string): LiveRun {
+export function beginLiveRun(id: string, nowMs = Date.now()): LiveRun {
   const existing = runs.get(id);
-  if (existing) return existing;
+  if (existing) {
+    existing.lastEventAtMs = nowMs;
+    return existing;
+  }
   const run: LiveRun = {
     chatSessionId: id,
     backendSessionId: null,
     busyGen: 0,
+    startedAtMs: nowMs,
+    lastEventAtMs: nowMs,
     assistantMessageId: null,
     assistantRaw: "",
     pendingText: "",
@@ -70,6 +80,31 @@ export function beginLiveRun(id: string): LiveRun {
   };
   runs.set(id, run);
   return run;
+}
+
+/** Refresh heartbeat timestamp whenever a stream event arrives for this chat. */
+export function touchLiveRun(id: string | null | undefined, nowMs = Date.now()): void {
+  if (!id) return;
+  const run = runs.get(id);
+  if (run) run.lastEventAtMs = nowMs;
+}
+
+/**
+ * Return active runs that have received zero events for at least `idleThresholdMs`.
+ * Runs waiting on a user permission card are never treated as stale.
+ */
+export function findStaleRuns(
+  nowMs = Date.now(),
+  idleThresholdMs = STALE_RUN_IDLE_MS,
+): LiveRun[] {
+  const stale: LiveRun[] = [];
+  for (const run of runs.values()) {
+    if (run.pendingPermissions.length > 0) continue;
+    if (nowMs - run.lastEventAtMs >= idleThresholdMs) {
+      stale.push(run);
+    }
+  }
+  return stale;
 }
 
 export function endLiveRun(id: string): void {

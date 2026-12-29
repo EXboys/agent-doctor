@@ -499,17 +499,21 @@ function bootChatTail(): void {
     () => fileLinkRoot(),
   );
   void setupFileDrop();
-  void (async () => {
-    await loadAskResources();
-    syncKnowledgeFolder(null);
-    const projectName = sessionWorkspaceName(activeSession(), chatState.workspaceDoc);
-    void syncSubagentNames(projectName ?? "");
-    const projectPath = projectName ? chatState.workspaceDoc?.workspaces[projectName]?.path?.trim() : "";
-    if (projectPath) syncKnowledgeFolder(projectPath);
-    syncSessionWorkspaceUi();
-    renderSessionList();
-    applyVerifyDraftIfAny();
-  })();
+  // Defer non-critical background resource & knowledge scans until after first paint
+  // so the composer and session list become interactive immediately.
+  window.setTimeout(() => {
+    void (async () => {
+      await loadAskResources();
+      syncKnowledgeFolder(null);
+      const projectName = sessionWorkspaceName(activeSession(), chatState.workspaceDoc);
+      void syncSubagentNames(projectName ?? "");
+      const projectPath = projectName ? chatState.workspaceDoc?.workspaces[projectName]?.path?.trim() : "";
+      if (projectPath) syncKnowledgeFolder(projectPath);
+      syncSessionWorkspaceUi();
+      renderSessionList();
+      applyVerifyDraftIfAny();
+    })();
+  }, 0);
 
   // Focus precedes every click, so a synchronous rebuild here delays the
   // switch the user asked for. The debounced render repaints the same rows

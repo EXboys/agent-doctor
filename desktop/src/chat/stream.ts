@@ -15,7 +15,9 @@ import {
   turnNoticeShown,
 } from "./turn-errors";
 import { rememberFailurePrompt } from "./failure-retry";
+import { touchLiveRun } from "./live-runs";
 import { maybeNotifyChatDone } from "./done-notice";
+import { installRunWatchdog } from "./run-watchdog";
 import type { PromptSessionEvent, SessionStore, ToolStep } from "./types";
 
 export type StreamDeps = {
@@ -106,7 +108,11 @@ export type StreamDeps = {
 
 export type StreamApi = ReturnType<typeof createStreamController>;
 
-type ListenerHolder = { __adPromptSessionUnlisten?: UnlistenFn; __adComputerEscStopUnlisten?: UnlistenFn };
+type ListenerHolder = {
+  __adPromptSessionUnlisten?: UnlistenFn;
+  __adComputerEscStopUnlisten?: UnlistenFn;
+  __adRunWatchdogCleanup?: () => void;
+};
 
 export function createStreamController(deps: StreamDeps) {
   let listening: Promise<void> | null = null;
@@ -127,6 +133,8 @@ export function createStreamController(deps: StreamDeps) {
     holder.__adPromptSessionUnlisten = undefined;
     holder.__adComputerEscStopUnlisten?.();
     holder.__adComputerEscStopUnlisten = undefined;
+    holder.__adRunWatchdogCleanup?.();
+    holder.__adRunWatchdogCleanup = undefined;
     const escUnlisten = await getCurrentWebviewWindow().listen<{
       client_run_id?: string;
       reason?: "esc" | "takeover";
@@ -143,6 +151,7 @@ export function createStreamController(deps: StreamDeps) {
       const payload = event.payload;
       const chatId = deps.resolveEventChatId(payload);
       if (!chatId) return;
+      touchLiveRun(chatId);
       if (!deps.isForegroundChat(chatId)) {
         deps.applyBackgroundEvent(chatId, payload);
         deps.onChatEvent?.(chatId, payload);
@@ -397,6 +406,27 @@ export function createStreamController(deps: StreamDeps) {
       deps.onChatEvent?.(chatId, payload);
     });
     holder.__adPromptSessionUnlisten = unlisten;
+    holder.__adRunWatchdogCleanup = installRunWatchdog({
+      isForegroundChat: deps.isForegroundChat,
+      releaseForegroundChat: (chatId, notice) => {
+        deps.flushPendingTextSync();
+        deps.sealAssistantBubble();
+        deps.clearEphemeralActivity(true);
+        deps.expireLivePermissionCards();
+        deps.hideDecisionDock();
+        deps.appendBubble("meta", notice, { persist: true });
+        deps.setStatus(notice, "warn");
+        deps.setBusy(false, chatId);
+        deps.settleRunRouting(chatId);
+        deps.flushStorePersist();
+        deps.renderSessionList();
+      },
+      releaseBackgroundChat: (chatId) => {
+        deps.setBusy(false, chatId);
+        deps.settleRunRouting(chatId);
+        deps.renderSessionList();
+      },
+    });
   }
 
   return { ensureListener };

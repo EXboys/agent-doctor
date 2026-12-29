@@ -1600,6 +1600,136 @@ mod tests {
         );
     }
 
+    fn ts_object_field_names(ipc_ts: &str, type_name: &str) -> Vec<String> {
+        let needles = [
+            format!("export interface {type_name} {{"),
+            format!("export type {type_name} = {{"),
+        ];
+        let start = needles
+            .iter()
+            .find_map(|needle| ipc_ts.find(needle).map(|pos| pos + needle.len()))
+            .unwrap_or_else(|| {
+                panic!("missing TS declaration for {type_name} in desktop/src/ipc.ts")
+            });
+        let rest = &ipc_ts[start..];
+        let end = rest
+            .find("\n}")
+            .unwrap_or_else(|| panic!("unterminated TS block for {type_name}"));
+        let mut fields = Vec::new();
+        for line in rest[..end].lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with('*') {
+                continue;
+            }
+            if let Some(colon) = trimmed.find(':') {
+                let raw_key = trimmed[..colon].trim().trim_end_matches('?').trim();
+                if !raw_key.is_empty()
+                    && raw_key
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
+                    fields.push(raw_key.to_string());
+                }
+            }
+        }
+        fields.sort();
+        fields
+    }
+
+    fn json_object_keys(value: &serde_json::Value) -> Vec<String> {
+        let mut keys: Vec<String> = value
+            .as_object()
+            .expect("expected serialized JSON object")
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    #[test]
+    fn ipc_serde_payload_contracts_match_typescript() {
+        use agent_doctor_core::proactive::{
+            BrainConfig, ChangeSignal, DispatchDecision, DispatchOutcome, DispatchPermission,
+            DispatchRequest, SpecialistSlot, TaskKind,
+        };
+
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let ipc = fs::read_to_string(manifest.join("../src/ipc.ts")).expect("ipc.ts");
+
+        let slot = SpecialistSlot {
+            id: "coding-slot".into(),
+            label: "写代码".into(),
+            kinds: vec![TaskKind::Coding],
+            runtime: "claude-code".into(),
+            model: Some("sonnet".into()),
+            fallback_runtime: Some("doctor".into()),
+            enabled: true,
+        };
+        let brain = BrainConfig {
+            brain_runtime: "doctor".into(),
+            brain_model: Some("gpt-5".into()),
+            default_worker_runtime: Some("claude-code".into()),
+            specialists: vec![slot.clone()],
+            remember_outcomes: true,
+        };
+        let req = DispatchRequest {
+            task_id: "t-1".into(),
+            title: "check".into(),
+            kind: TaskKind::Coding,
+            prompt: "run tests".into(),
+            project_path: Some("/tmp/demo".into()),
+            workspace_name: Some("demo".into()),
+            preferred_runtime: Some("claude-code".into()),
+            permission: DispatchPermission::ConfirmWrite,
+            context_notes: vec!["note".into()],
+            browser_tools_enabled: false,
+            computer_use_enabled: false,
+        };
+        let decision = DispatchDecision {
+            runtime: "claude-code".into(),
+            model: Some("sonnet".into()),
+            slot_id: Some("coding-slot".into()),
+            fell_back: false,
+            reason: "specialist".into(),
+        };
+        let outcome = DispatchOutcome {
+            task_id: "t-1".into(),
+            title: "check".into(),
+            decision: decision.clone(),
+            succeeded: true,
+            summary: "ok".into(),
+            error: Some("none".into()),
+            memory_entry_written: true,
+        };
+        let signal = ChangeSignal {
+            changed: true,
+            fingerprint: "abc".into(),
+            reason: "mtime".into(),
+            delta_summary: "1 file".into(),
+        };
+
+        let pairs: [(&str, serde_json::Value); 6] = [
+            (
+                "ProactiveGateSignal",
+                serde_json::to_value(&signal).unwrap(),
+            ),
+            ("SpecialistSlot", serde_json::to_value(&slot).unwrap()),
+            ("BrainConfig", serde_json::to_value(&brain).unwrap()),
+            ("DispatchRequest", serde_json::to_value(&req).unwrap()),
+            ("DispatchDecision", serde_json::to_value(&decision).unwrap()),
+            ("DispatchOutcome", serde_json::to_value(&outcome).unwrap()),
+        ];
+
+        for (ts_name, json_val) in pairs {
+            assert_eq!(
+                json_object_keys(&json_val),
+                ts_object_field_names(&ipc, ts_name),
+                "Rust serde JSON keys for {ts_name} drifted from desktop/src/ipc.ts"
+            );
+        }
+    }
+
     fn visit_ts(dir: &Path, stray: &mut Vec<String>) {
         let entries = fs::read_dir(dir).expect("read frontend");
         for entry in entries.flatten() {
