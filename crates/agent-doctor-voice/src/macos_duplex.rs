@@ -393,6 +393,8 @@ fn schedule_pcm16(handle: &EngineHandle, pcm16: &[u8], sample_rate: u32) {
                 }
             }));
             let _: () = msg_send![buf, release];
+        } else {
+            eprintln!("[duplex] playback buffer rejected");
         }
     });
 }

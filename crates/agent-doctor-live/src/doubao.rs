@@ -77,7 +77,7 @@ impl DoubaoConfig {
 }
 
 fn default_instructions() -> &'static str {
-    "你是 Agent Doctor 的实时语音助手。回复简短自然，像日常聊天一样说人话，不要念路径或英文报错。用户打断你时立刻顺着新话继续。"
+    "你是 Agent Doctor 的实时语音助手。接通后先用一句话打招呼，然后等对方说话。回复简短自然，像日常聊天一样说人话，不要念路径或英文报错。用户打断你时立刻顺着新话继续。"
 }
 
 pub struct DoubaoRealtimeAdapter {

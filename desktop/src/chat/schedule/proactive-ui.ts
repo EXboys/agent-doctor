@@ -16,6 +16,7 @@ import { sessionWorkspaceName } from "../session-workspace";
 import type { ChatSession } from "../types";
 import {
   liveDuplexKeyStatus,
+  liveDuplexSetMuted,
   liveDuplexStart,
   liveDuplexState,
   liveDuplexStop,
@@ -41,6 +42,7 @@ import {
 } from "../proactive/dispatch-ledger";
 import { ensureBrainConfig, paintRolesSection } from "./roles-ui";
 import { getLocale, t } from "../../i18n";
+import { liveCost, liveElapsed } from "../../live-copy";
 import {
   closeSchedulePage,
   isSchedulePageOpen,
@@ -911,13 +913,20 @@ export function bindAutonomyControls(): void {
 
   const voiceBtn = document.querySelector<HTMLButtonElement>("#chat-autonomy-voice-btn");
   const voiceLabel = document.querySelector<HTMLElement>("#chat-autonomy-voice-label");
+  const voiceStatus = document.querySelector<HTMLElement>("#chat-autonomy-voice-status");
+  const voicePhase = document.querySelector<HTMLElement>("#chat-autonomy-voice-phase");
+  const voiceMeta = document.querySelector<HTMLElement>("#chat-autonomy-voice-meta");
+  const voiceCaption = document.querySelector<HTMLElement>("#chat-autonomy-voice-caption");
+  const voiceMute = document.querySelector<HTMLButtonElement>("#chat-autonomy-voice-mute");
   if (voiceBtn) {
     let duplexActive = false;
     let duplexConnecting = false;
     let duplexBusy = false;
+    let lastSnap: LiveSnapshot | null = null;
 
     const paintVoiceBtn = (snap?: LiveSnapshot | null) => {
       if (snap) {
+        lastSnap = snap;
         duplexActive = Boolean(snap.active);
         duplexConnecting = Boolean(snap.active && snap.phase === "connecting");
       }
@@ -932,7 +941,78 @@ export function bindAutonomyControls(): void {
       if (voiceLabel) voiceLabel.textContent = label;
       voiceBtn.title = label;
       voiceBtn.setAttribute("aria-label", label);
+      if (!voiceStatus) return;
+      if (!on) {
+        voiceStatus.hidden = true;
+        return;
+      }
+      voiceStatus.hidden = false;
+      const phase = duplexConnecting || !lastSnap ? "connecting" : lastSnap.phase;
+      const muted = Boolean(lastSnap?.muted);
+      voiceStatus.dataset.phase = phase;
+      voiceStatus.dataset.muted = muted ? "true" : "false";
+      const level = Math.min(1, Math.max(0.15, (lastSnap?.micRms ?? 0) * 14));
+      voiceStatus.style.setProperty("--voice-level", level.toFixed(2));
+
+      if (voiceMeta) {
+        const metaParts = lastSnap && phase !== "connecting"
+          ? [liveElapsed(lastSnap.elapsedSecs), liveCost(lastSnap)].filter(Boolean)
+          : [];
+        voiceMeta.textContent = metaParts.join(" · ");
+      }
+      if (voiceMute) {
+        voiceMute.hidden = phase === "connecting";
+        voiceMute.classList.toggle("is-muted", muted);
+        voiceMute.setAttribute("aria-pressed", muted ? "true" : "false");
+        voiceMute.textContent = muted ? t("island.liveDuplexUnmute") : t("island.liveDuplexMute");
+      }
+
+      let phaseText = t("chat.autonomyVoicePhaseListening");
+      let captionText = t("chat.autonomyVoiceListening");
+      let isPlaceholder = true;
+
+      if (phase === "connecting") {
+        phaseText = t("chat.autonomyVoiceConnecting");
+        captionText = t("chat.liveDuplexStatusConnecting");
+      } else if (phase === "reconnecting") {
+        phaseText = t("live.reconnecting");
+        captionText = t("live.reconnecting");
+      } else if (muted) {
+        phaseText = t("island.liveDuplexUnmute");
+        captionText = t("chat.autonomyVoiceMutedHint");
+      } else if (phase === "speaking") {
+        phaseText = t("chat.autonomyVoicePhaseSpeaking");
+        const reply = lastSnap?.assistantTranscript.trim() || "";
+        if (reply) {
+          captionText = reply;
+          isPlaceholder = false;
+        } else {
+          captionText = t("chat.autonomyVoiceSpeaking");
+        }
+      } else if (phase === "interrupted") {
+        phaseText = t("island.liveDuplexInterrupted");
+        captionText = t("chat.liveDuplexStatusInterrupted");
+      } else {
+        const heard = lastSnap?.userTranscript.trim() || "";
+        if (heard) {
+          captionText = t("chat.autonomyVoiceHeard", { text: heard });
+          isPlaceholder = false;
+        }
+      }
+
+      if (voicePhase) voicePhase.textContent = phaseText;
+      if (voiceCaption) {
+        voiceCaption.textContent = captionText;
+        voiceCaption.classList.toggle("is-placeholder", isPlaceholder);
+      }
     };
+
+    voiceMute?.addEventListener("click", () => {
+      if (!lastSnap?.active) return;
+      void liveDuplexSetMuted(!lastSnap.muted)
+        .then((snap) => paintVoiceBtn(snap))
+        .catch(() => {});
+    });
 
     voiceBtn.addEventListener("click", () => {
       if (duplexBusy) return;
