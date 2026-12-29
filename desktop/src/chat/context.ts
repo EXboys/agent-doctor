@@ -251,18 +251,24 @@ export function contextLimitForModel(model: string | null | undefined): number {
   const m = (model ?? "").toLowerCase();
   if (!m) return 128_000;
   // Long-context families first.
-  if (m.includes("gemini")) return 1_000_000;
-  if (m.includes("haiku") || m.includes("claude")) return 200_000;
+  if (m.includes("gemini") || m.includes("[1m]") || m.includes("-1m") || m.includes("gpt-4.1")) {
+    return 1_000_000;
+  }
+  if (m.includes("haiku") || m.includes("sonnet") || m.includes("opus") || m.includes("claude")) {
+    return 200_000;
+  }
   if (
-    m.includes("gpt-5.6") ||
-    m.includes("gpt-5.4") ||
-    m.includes("gpt-4.1") ||
+    m.includes("glm-5") ||
+    m.includes("glm-4.5") ||
+    m.includes("glm-4.6") ||
+    m.includes("glm-4.7") ||
+    m.includes("gpt-5") ||
     m.includes("o3") ||
     m.includes("o4-mini")
   ) {
-    return 128_000;
+    return 200_000;
   }
-  // DeepSeek / Qwen / domestic OpenAI-compatible chat models are typically ~128K.
+  // DeepSeek / Qwen / other OpenAI-compatible chat models are typically ~128K.
   if (
     m.includes("deepseek") ||
     m.includes("qwen") ||
@@ -347,11 +353,44 @@ export function estimateSessionTokens(session: ChatSession, draft = ""): number 
   return Math.max(1, tokens);
 }
 
+export type ContextBreakdown = {
+  messages: number;
+  tools: number;
+  system: number;
+  attachments: number;
+};
+
 export type ContextUsageSnapshot = {
   pct: number;
+  exactPct: number;
   estimated: boolean;
   tokens: number;
+  limit: number;
+  breakdown: ContextBreakdown;
 };
+
+function estimateSessionBreakdown(session: ChatSession, draft = ""): ContextBreakdown {
+  let messages = 0;
+  let tools = 0;
+  let system = 0;
+  let attachments = 0;
+  for (const message of session.messages) {
+    if (message.log) continue;
+    if (message.role === "user" || message.role === "assistant") {
+      messages += tokensForMessage(message);
+      if (message.attachments?.length) {
+        attachments += countTokensIn(message.attachments.map((a) => a.name).join("\n"));
+      }
+    } else if (message.role === "tool") {
+      tools += tokensForMessage(message);
+    } else if (message.role === "meta") {
+      system += tokensForMessage(message);
+    }
+  }
+  const trimmedDraft = draft.trim();
+  if (trimmedDraft) attachments += countTokensIn(trimmedDraft);
+  return { messages, tools, system, attachments };
+}
 
 export function measuredContextTokens(usage: {
   input?: number;
@@ -372,6 +411,11 @@ export function contextUsageSnapshot(
   const sameModel = !measuredModel || !currentModel || measuredModel === currentModel;
   const measured = last?.measured && sameModel ? last.tokens : 0;
   const draftText = draft.trim();
+  const limit = contextLimitForModel(model);
+  const breakdown = estimateSessionBreakdown(session, draft);
+  const localSum =
+    breakdown.messages + breakdown.tools + breakdown.system + breakdown.attachments;
+
   let tokens = 0;
   let estimated = true;
   if (measured > 0 && contextWindowKnown(model)) {
@@ -381,13 +425,26 @@ export function contextUsageSnapshot(
       tokens += countTokensIn(draftText);
       estimated = true;
     }
+    if (tokens > localSum) {
+      breakdown.system += tokens - localSum;
+    }
   } else {
-    tokens = estimateSessionTokens(session, draft);
+    tokens = localSum;
   }
-  if (tokens <= 0) return { pct: 0, estimated, tokens: 0 };
-  const limit = contextLimitForModel(model);
-  const pct = Math.min(100, Math.round((tokens / Math.max(limit, 1)) * 100));
-  return { pct: Math.max(1, pct), estimated, tokens };
+  if (tokens <= 0) {
+    return {
+      pct: 0,
+      exactPct: 0,
+      estimated,
+      tokens: 0,
+      limit,
+      breakdown: { messages: 0, tools: 0, system: 0, attachments: 0 },
+    };
+  }
+  const rawPct = Math.min(100, (tokens / Math.max(limit, 1)) * 100);
+  const exactPct = Math.round(rawPct * 10) / 10;
+  const pct = Math.min(100, Math.round(rawPct));
+  return { pct: Math.max(1, pct), exactPct, estimated, tokens, limit, breakdown };
 }
 
 export function contextUsagePercent(

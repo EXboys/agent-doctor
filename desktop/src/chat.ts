@@ -384,12 +384,21 @@ export function buildPromptWithHistory(
   return buildPromptWithHistoryBase(userText, picked, session, pictures);
 }
 
+function resolvedContextModel(session: ChatSession): string | undefined {
+  return (
+    session.model ||
+    session.lastContextUsage?.model ||
+    chatState.wiredProvider?.model ||
+    undefined
+  );
+}
+
 export function contextUsagePercent(session: ChatSession, draft = ""): number {
-  return contextUsagePercentBase(session, draft, session.model || chatState.wiredProvider?.model);
+  return contextUsagePercentBase(session, draft, resolvedContextModel(session));
 }
 
 export function contextUsageSnapshot(session: ChatSession, draft = "") {
-  return contextUsageSnapshotBase(session, draft, session.model || chatState.wiredProvider?.model);
+  return contextUsageSnapshotBase(session, draft, resolvedContextModel(session));
 }
 
 export function expireLivePermissionCards(): void {

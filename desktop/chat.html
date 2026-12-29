@@ -1925,20 +1925,50 @@
       role="dialog"
       aria-labelledby="chat-context-popover-title"
     >
-      <strong id="chat-context-popover-title" class="chat-context-popover-title">对话占用</strong>
-      <p id="chat-context-popover-body" class="chat-context-popover-body">
-        当前大约用了 0%。快满时建议精简，继续聊会更稳。
-      </p>
-      <button
-        id="chat-context-compact"
-        type="button"
-        class="chat-context-compact"
-        data-i18n="chat.contextCompact"
-        data-i18n-title="chat.contextCompactHint"
-        title="丢掉较早细节，保留最近几轮"
-      >
-        精简对话
-      </button>
+      <div class="chat-context-head">
+        <strong id="chat-context-popover-title" class="chat-context-popover-title" data-i18n="chat.contextPopoverTitle">上下文容量</strong>
+        <span id="chat-context-summary" class="chat-context-summary">0/12.8万 (0%)</span>
+      </div>
+      <div class="chat-context-bar" aria-hidden="true">
+        <span id="chat-context-bar-fill" class="chat-context-bar-fill"></span>
+      </div>
+      <ul id="chat-context-breakdown" class="chat-context-breakdown" aria-label="占用明细">
+        <li class="chat-context-row" data-context-item="messages">
+          <span class="chat-context-dot is-messages" aria-hidden="true"></span>
+          <span class="chat-context-row-label" data-i18n="chat.contextItemMessages">消息</span>
+          <span class="chat-context-row-val">0%</span>
+        </li>
+        <li class="chat-context-row" data-context-item="tools">
+          <span class="chat-context-dot is-tools" aria-hidden="true"></span>
+          <span class="chat-context-row-label" data-i18n="chat.contextItemTools">工具记录</span>
+          <span class="chat-context-row-val">0%</span>
+        </li>
+        <li class="chat-context-row" data-context-item="system">
+          <span class="chat-context-dot is-system" aria-hidden="true"></span>
+          <span class="chat-context-row-label" data-i18n="chat.contextItemSystem">系统与提示</span>
+          <span class="chat-context-row-val">0%</span>
+        </li>
+        <li class="chat-context-row" data-context-item="attachments">
+          <span class="chat-context-dot is-attachments" aria-hidden="true"></span>
+          <span class="chat-context-row-label" data-i18n="chat.contextItemAttachments">附件与草稿</span>
+          <span class="chat-context-row-val">0%</span>
+        </li>
+      </ul>
+      <div class="chat-context-foot">
+        <p id="chat-context-popover-body" class="chat-context-popover-body">
+          还没有聊天内容，发一句后会显示占用明细。
+        </p>
+        <button
+          id="chat-context-compact"
+          type="button"
+          class="chat-context-compact"
+          data-i18n="chat.contextCompact"
+          data-i18n-title="chat.contextCompactHint"
+          title="保留最近几轮，丢掉较早细节"
+        >
+          精简对话
+        </button>
+      </div>
     </div>
     <div id="chat-search" class="chat-search" hidden>
       <div class="chat-search-card" role="dialog" aria-modal="true" aria-labelledby="chat-search-label">

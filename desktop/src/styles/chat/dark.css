@@ -34,8 +34,32 @@ html[data-theme="dark"] .chat-context-ring-bg {
 
 html[data-theme="dark"] .chat-context-popover {
   background: #1f1f1f;
-  border-color: rgba(255, 255, 255, 0.18);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.55);
+}
+
+html[data-theme="dark"] .chat-context-bar {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+html[data-theme="dark"] .chat-context-bar-fill {
+  background: #4f8ff7;
+}
+
+html[data-theme="dark"] .chat-context-dot.is-messages {
+  background: #4f8ff7;
+}
+
+html[data-theme="dark"] .chat-context-dot.is-tools {
+  background: #73a6f9;
+}
+
+html[data-theme="dark"] .chat-context-dot.is-system {
+  background: #98bffb;
+}
+
+html[data-theme="dark"] .chat-context-dot.is-attachments {
+  background: #bdd7fd;
 }
 
 html[data-theme="dark"] .chat-context-compact {

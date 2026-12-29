@@ -1,10 +1,34 @@
 import { perfMark } from "./perf-probe";
-import { t } from "../i18n";
+import { getLocale, t } from "../i18n";
+import type { ContextBreakdown } from "./context";
 import {
   COMPACT_KEEP_TURNS,
   CONTEXT_RING_LENGTH,
   type ChatSession,
 } from "./types";
+
+function trimOneDecimal(n: number): string {
+  const fixed = n.toFixed(1);
+  return fixed.endsWith(".0") ? fixed.slice(0, -2) : fixed;
+}
+
+function formatTokenCount(tokens: number): string {
+  if (!Number.isFinite(tokens) || tokens <= 0) return "0";
+  if (getLocale() === "zh") {
+    if (tokens >= 10_000) return `${trimOneDecimal(tokens / 10_000)}万`;
+    if (tokens >= 1_000) return `${trimOneDecimal(tokens / 1_000)}千`;
+    return String(Math.round(tokens));
+  }
+  if (tokens >= 1_000_000) return `${trimOneDecimal(tokens / 1_000_000)}M`;
+  if (tokens >= 1_000) return `${trimOneDecimal(tokens / 1_000)}K`;
+  return String(Math.round(tokens));
+}
+
+function formatPct(pct: number): string {
+  if (!Number.isFinite(pct) || pct <= 0) return "0%";
+  if (pct < 0.1) return "<0.1%";
+  return `${trimOneDecimal(pct)}%`;
+}
 
 export type ContextMeterEls = {
   contextMeterEl: HTMLButtonElement | null;
@@ -25,7 +49,14 @@ export type ContextMeterDeps = ContextMeterEls & {
   contextUsageSnapshot?: (
     session: ChatSession,
     draft?: string,
-  ) => { pct: number; estimated: boolean };
+  ) => {
+    pct: number;
+    exactPct?: number;
+    estimated: boolean;
+    tokens?: number;
+    limit?: number;
+    breakdown?: ContextBreakdown;
+  };
   isComposerLocked: () => boolean;
   closeModelMenu: () => void;
 };
@@ -53,7 +84,7 @@ export function createContextMeterController(deps: ContextMeterDeps) {
     if (!deps.contextPopoverEl || !deps.contextMeterEl || deps.contextPopoverEl.hidden) return;
     const rect = deps.contextMeterEl.getBoundingClientRect();
     const gap = 8;
-    const width = Math.min(260, window.innerWidth - 24);
+    const width = Math.min(308, window.innerWidth - 24);
     const popH = Math.max(deps.contextPopoverEl.offsetHeight, 120);
     let left = rect.right - width;
     if (left < 12) left = 12;
@@ -87,6 +118,7 @@ export function createContextMeterController(deps: ContextMeterDeps) {
     deps.contextMeterEl.closest(".chat-context-wrap")?.classList.add("is-open");
     deps.composerBoxEl.classList.add("is-context-open");
     deps.composerEl.classList.add("is-context-open");
+    updateContextMeter();
     // Measure after paint so height is correct for flip-above/below.
     positionContextPopover();
     window.requestAnimationFrame(() => positionContextPopover());
@@ -115,10 +147,23 @@ export function createContextMeterController(deps: ContextMeterDeps) {
     const snapshot = hasContent
       ? (deps.contextUsageSnapshot?.(session, deps.promptEl.value) ?? {
           pct: deps.contextUsagePercent(session, deps.promptEl.value),
+          exactPct: deps.contextUsagePercent(session, deps.promptEl.value),
           estimated: true,
+          tokens: 0,
+          limit: 128_000,
         })
-      : { pct: 0, estimated: true };
+      : {
+          pct: 0,
+          exactPct: 0,
+          estimated: true,
+          tokens: 0,
+          limit: deps.contextUsageSnapshot?.(session, "")?.limit ?? 128_000,
+          breakdown: { messages: 0, tools: 0, system: 0, attachments: 0 },
+        };
     const pct = snapshot.pct;
+    const exactPct = snapshot.exactPct ?? pct;
+    const tokens = snapshot.tokens ?? 0;
+    const limit = snapshot.limit ?? 128_000;
     const offset = String(CONTEXT_RING_LENGTH * (1 - pct / 100));
     const ring = String(CONTEXT_RING_LENGTH);
     if (deps.contextRingFillEl.style.strokeDasharray !== ring) {
@@ -138,6 +183,39 @@ export function createContextMeterController(deps: ContextMeterDeps) {
       : t("chat.contextPopoverTitleEmpty");
     if (deps.contextPopoverTitleEl && deps.contextPopoverTitleEl.textContent !== popoverTitle) {
       deps.contextPopoverTitleEl.textContent = popoverTitle;
+    }
+    const summaryEl = deps.contextPopoverEl?.querySelector<HTMLElement>("#chat-context-summary");
+    if (summaryEl) {
+      const summaryText = `${formatTokenCount(tokens)}/${formatTokenCount(limit)} (${formatPct(exactPct)})`;
+      if (summaryEl.textContent !== summaryText) summaryEl.textContent = summaryText;
+    }
+    const barFillEl = deps.contextPopoverEl?.querySelector<HTMLElement>("#chat-context-bar-fill");
+    if (barFillEl) {
+      const barWidth = hasContent ? `${Math.min(100, Math.max(2, exactPct))}%` : "0%";
+      if (barFillEl.style.width !== barWidth) barFillEl.style.width = barWidth;
+      barFillEl.classList.toggle("is-warn", pct >= 70 && pct < 90);
+      barFillEl.classList.toggle("is-full", pct >= 90);
+    }
+    const breakdown = snapshot.breakdown;
+    if (deps.contextPopoverEl) {
+      const sum = breakdown
+        ? breakdown.messages + breakdown.tools + breakdown.system + breakdown.attachments
+        : 0;
+      const items: Array<[keyof ContextBreakdown, number]> = [
+        ["messages", breakdown?.messages ?? 0],
+        ["tools", breakdown?.tools ?? 0],
+        ["system", breakdown?.system ?? 0],
+        ["attachments", breakdown?.attachments ?? 0],
+      ];
+      for (const [key, val] of items) {
+        const valEl = deps.contextPopoverEl.querySelector<HTMLElement>(
+          `[data-context-item="${key}"] .chat-context-row-val`,
+        );
+        if (!valEl) continue;
+        const share = sum > 0 && val > 0 ? (val / sum) * 100 : 0;
+        const nextText = formatPct(share);
+        if (valEl.textContent !== nextText) valEl.textContent = nextText;
+      }
     }
     const popoverBody = !hasContent
       ? t("chat.contextPopoverBodyEmpty")
