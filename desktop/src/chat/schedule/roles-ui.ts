@@ -1,13 +1,18 @@
-/** Assistant Roles tab: resident brain picker + customizable specialist role cards. */
+/** Assistant Roles tab: resident brain picker + unified scoped role roster (global routing + project helpers). */
 
 import {
+  deleteProjectSubagent,
+  listProjectSubagents,
   proactiveBrainConfigGet,
   proactiveBrainConfigSave,
+  saveProjectSubagent,
   type BrainConfig,
   type DispatchTaskKind,
+  type ProjectSubagent,
   type SpecialistSlot,
 } from "../../ipc";
 import { getLocale, t } from "../../i18n";
+import { rememberSubagentNames } from "../format";
 import {
   DEFAULT_BRAIN_RUNTIME,
   defaultBrainConfig,
@@ -15,6 +20,7 @@ import {
   taskKindLabel,
   upsertSpecialistSlot,
 } from "../proactive/brain";
+import { sessionWorkspaceName } from "../session-workspace";
 import { ensureInstalledAgents, makeAgentBadge } from "./form";
 import { runtimeDisplayLabel } from "./format";
 import { scheduleState } from "./state";
@@ -30,22 +36,68 @@ const ALL_TASK_KINDS: DispatchTaskKind[] = [
 let brainPickerGlobalBound = false;
 
 interface RoleDraft {
+  scope: "global" | "project";
   id: string;
   label: string;
   kinds: DispatchTaskKind[];
   runtime: string;
   fallbackRuntime: string;
   enabled: boolean;
+  projectName: string;
+  duty: string;
 }
 
 let roleDraft: RoleDraft = {
+  scope: "global",
   id: "",
   label: "",
   kinds: ["coding"],
   runtime: DEFAULT_BRAIN_RUNTIME,
   fallbackRuntime: "",
   enabled: true,
+  projectName: "",
+  duty: "",
 };
+
+function availableProjectNames(): string[] {
+  const names = new Set<string>();
+  try {
+    const doc = scheduleState.deps.workspaceDoc();
+    if (doc?.workspaces) {
+      for (const name of Object.keys(doc.workspaces)) {
+        const clean = name.trim();
+        if (clean) names.add(clean);
+      }
+    }
+    const active = scheduleState.deps.activeSession();
+    const cur = sessionWorkspaceName(active, doc) || "";
+    if (cur.trim()) names.add(cur.trim());
+  } catch {
+    /* ignore */
+  }
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
+function activeProjectName(): string {
+  const all = availableProjectNames();
+  if (scheduleState.selectedRoleProject && all.includes(scheduleState.selectedRoleProject)) {
+    return scheduleState.selectedRoleProject;
+  }
+  try {
+    const active = scheduleState.deps.activeSession();
+    const doc = scheduleState.deps.workspaceDoc();
+    const cur = sessionWorkspaceName(active, doc) || "";
+    if (cur && all.includes(cur)) {
+      scheduleState.selectedRoleProject = cur;
+      return cur;
+    }
+  } catch {
+    /* ignore */
+  }
+  const first = all[0] || "";
+  if (first) scheduleState.selectedRoleProject = first;
+  return first;
+}
 
 function closeAllBrainPickers(except?: HTMLElement | null): void {
   document.querySelectorAll<HTMLElement>(".chat-autonomy-picker-anchor").forEach((anchor) => {
@@ -115,6 +167,29 @@ export async function ensureBrainConfig(): Promise<BrainConfig> {
   }
   scheduleState.brainConfigLoaded = true;
   return scheduleState.brainConfig;
+}
+
+export async function ensureProjectSubagents(force = false): Promise<ProjectSubagent[]> {
+  const project = activeProjectName();
+  if (!project) {
+    scheduleState.projectSubagents = [];
+    scheduleState.projectSubagentsFor = "";
+    return [];
+  }
+  if (!force && scheduleState.projectSubagentsFor === project) {
+    return scheduleState.projectSubagents;
+  }
+  try {
+    const list = await listProjectSubagents({ projectName: project });
+    scheduleState.projectSubagents = list;
+    scheduleState.projectSubagentsFor = project;
+    rememberSubagentNames(list);
+    return list;
+  } catch {
+    scheduleState.projectSubagents = [];
+    scheduleState.projectSubagentsFor = project;
+    return [];
+  }
 }
 
 function availableBrainChoices(cfg: BrainConfig): Array<{ id: string; label: string }> {
@@ -260,6 +335,99 @@ function mountAgentPicker(opts: {
   opts.anchor.append(trigger, menu);
 }
 
+function makeFolderSvg(): SVGSVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("width", "13");
+  svg.setAttribute("height", "13");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.3 1.5h5.1A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.25");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.append(path);
+  return svg;
+}
+
+function mountProjectPicker(opts: {
+  anchor: HTMLElement;
+  ariaLabel: string;
+  projects: string[];
+  selected: string;
+  fullWidth?: boolean;
+  disabled?: boolean;
+  onPick: (projectName: string) => void;
+}): void {
+  ensureBrainPickerGlobalClose();
+  opts.anchor.replaceChildren();
+
+  const trigger = document.createElement("button");
+  trigger.type = "button";
+  const classes = ["chat-autonomy-picker-trigger"];
+  if (opts.fullWidth) {
+    classes.push("is-full");
+  } else {
+    classes.push("is-compact");
+  }
+  if (!opts.selected) classes.push("is-muted");
+  trigger.className = classes.join(" ");
+  trigger.disabled = Boolean(opts.disabled) || opts.projects.length === 0;
+  trigger.setAttribute("aria-haspopup", "listbox");
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.setAttribute("aria-label", opts.ariaLabel);
+
+  const valWrap = document.createElement("span");
+  valWrap.className = "chat-autonomy-picker-value";
+  valWrap.append(makeFolderSvg());
+  const labelSpan = document.createElement("span");
+  labelSpan.textContent = opts.selected || t("chat.rolesGroupProjectNone");
+  valWrap.append(labelSpan);
+  trigger.append(valWrap, makeChevronSvg());
+
+  const menu = document.createElement("div");
+  menu.className = "chat-autonomy-picker-menu";
+  menu.setAttribute("role", "listbox");
+  menu.hidden = true;
+
+  for (const name of opts.projects) {
+    const item = document.createElement("button");
+    item.type = "button";
+    const selected = name === opts.selected;
+    item.className = `chat-autonomy-picker-item${selected ? " is-selected" : ""}`;
+    item.setAttribute("role", "option");
+    item.setAttribute("aria-selected", selected ? "true" : "false");
+
+    const left = document.createElement("span");
+    left.className = "chat-autonomy-picker-item-left";
+    left.append(makeFolderSvg());
+    const text = document.createElement("span");
+    text.textContent = name;
+    left.append(text);
+    item.append(left);
+    if (selected) item.append(makeCheckSvg());
+
+    item.addEventListener("click", (event) => {
+      event.stopPropagation();
+      closeAllBrainPickers();
+      if (name !== opts.selected) opts.onPick(name);
+    });
+    menu.append(item);
+  }
+
+  trigger.addEventListener("click", (event) => {
+    if (trigger.disabled) return;
+    event.stopPropagation();
+    const willOpen = menu.hidden;
+    closeAllBrainPickers(opts.anchor);
+    menu.hidden = !willOpen;
+    trigger.setAttribute("aria-expanded", willOpen ? "true" : "false");
+  });
+
+  opts.anchor.append(trigger, menu);
+}
+
 function makeStarterRoles(cfg: BrainConfig, zh: boolean): SpecialistSlot[] {
   const installed = new Set(scheduleState.installedAgentsCache.map((a) => a.id));
   const pickPreferred = (...candidates: string[]) =>
@@ -301,33 +469,61 @@ function makeStarterRoles(cfg: BrainConfig, zh: boolean): SpecialistSlot[] {
   ];
 }
 
-export function openRoleEditor(slot?: SpecialistSlot | null): void {
+export function openRoleEditor(slot?: SpecialistSlot | null, defaultScope: "global" | "project" = "global"): void {
   const cfg = scheduleState.brainConfig ?? defaultBrainConfig();
+  const project = activeProjectName();
   if (slot) {
     scheduleState.editingRoleId = slot.id;
+    scheduleState.editingRoleScope = "global";
     roleDraft = {
+      scope: "global",
       id: slot.id,
       label: slot.label,
       kinds: slot.kinds.length > 0 ? [...slot.kinds] : ["general"],
       runtime: slot.runtime || cfg.brainRuntime || DEFAULT_BRAIN_RUNTIME,
       fallbackRuntime: slot.fallbackRuntime || "",
       enabled: slot.enabled,
+      projectName: project,
+      duty: "",
     };
   } else {
     scheduleState.editingRoleId = null;
+    scheduleState.editingRoleScope = defaultScope;
     roleDraft = {
-      id: `role-${Date.now().toString(36)}`,
+      scope: defaultScope,
+      id: defaultScope === "global" ? `role-${Date.now().toString(36)}` : "",
       label: "",
       kinds: ["coding"],
       runtime: cfg.brainRuntime || DEFAULT_BRAIN_RUNTIME,
       fallbackRuntime: "",
       enabled: true,
+      projectName: project,
+      duty: "",
     };
   }
   scheduleState.roleEditorOpen = true;
   paintRolesSection();
-  const input = document.querySelector<HTMLInputElement>("#chat-roles-name-input");
-  input?.focus();
+  document.querySelector<HTMLInputElement>("#chat-roles-name-input")?.focus();
+}
+
+export function openProjectRoleEditor(subagent: ProjectSubagent): void {
+  const cfg = scheduleState.brainConfig ?? defaultBrainConfig();
+  scheduleState.editingRoleId = subagent.id;
+  scheduleState.editingRoleScope = "project";
+  roleDraft = {
+    scope: "project",
+    id: subagent.id,
+    label: subagent.name,
+    kinds: ["general"],
+    runtime: cfg.brainRuntime || DEFAULT_BRAIN_RUNTIME,
+    fallbackRuntime: "",
+    enabled: true,
+    projectName: activeProjectName(),
+    duty: subagent.responsibility,
+  };
+  scheduleState.roleEditorOpen = true;
+  paintRolesSection();
+  document.querySelector<HTMLInputElement>("#chat-roles-name-input")?.focus();
 }
 
 export function closeRoleEditor(): void {
@@ -342,16 +538,62 @@ function paintRoleEditor(cfg: BrainConfig, choices: Array<{ id: string; label: s
   editor.hidden = !scheduleState.roleEditorOpen;
   if (!scheduleState.roleEditorOpen) return;
 
+  const projects = availableProjectNames();
+  const project = activeProjectName();
+  const isEditing = Boolean(scheduleState.editingRoleId);
   const titleEl = document.querySelector<HTMLElement>("#chat-roles-editor-title");
   if (titleEl) {
-    titleEl.textContent = scheduleState.editingRoleId
-      ? t("chat.rolesFormEditTitle")
-      : t("chat.rolesFormNewTitle");
+    titleEl.textContent = isEditing ? t("chat.rolesFormEditTitle") : t("chat.rolesFormNewTitle");
   }
+
+  const projectScopeTitle = document.querySelector<HTMLElement>("#chat-roles-scope-project-title");
+  if (projectScopeTitle) {
+    projectScopeTitle.textContent = t("chat.rolesScopeProject");
+  }
+
+  document.querySelectorAll<HTMLButtonElement>("[data-role-scope]").forEach((btn) => {
+    const scope = btn.dataset.roleScope as "global" | "project";
+    const on = roleDraft.scope === scope;
+    btn.classList.toggle("is-on", on);
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+    btn.disabled = isEditing || (scope === "project" && projects.length === 0);
+  });
 
   const nameInput = document.querySelector<HTMLInputElement>("#chat-roles-name-input");
   if (nameInput && document.activeElement !== nameInput) {
     nameInput.value = roleDraft.label;
+  }
+
+  const globalFields = document.querySelector<HTMLElement>("#chat-roles-global-fields");
+  const projectFields = document.querySelector<HTMLElement>("#chat-roles-project-fields");
+  if (globalFields) globalFields.hidden = roleDraft.scope !== "global";
+  if (projectFields) projectFields.hidden = roleDraft.scope !== "project";
+
+  if (roleDraft.scope === "project") {
+    const editorProjectAnchor = document.querySelector<HTMLElement>("#chat-roles-editor-project-picker");
+    if (editorProjectAnchor) {
+      const selectedProj = roleDraft.projectName && projects.includes(roleDraft.projectName)
+        ? roleDraft.projectName
+        : project;
+      roleDraft.projectName = selectedProj;
+      mountProjectPicker({
+        anchor: editorProjectAnchor,
+        ariaLabel: t("chat.rolesFormProjectLabel"),
+        projects,
+        selected: selectedProj,
+        fullWidth: true,
+        disabled: isEditing,
+        onPick: (picked) => {
+          roleDraft.projectName = picked;
+          paintRoleEditor(cfg, choices, zh);
+        },
+      });
+    }
+    const dutyInput = document.querySelector<HTMLTextAreaElement>("#chat-roles-duty-input");
+    if (dutyInput && document.activeElement !== dutyInput) {
+      dutyInput.value = roleDraft.duty;
+    }
+    return;
   }
 
   const kindsHost = document.querySelector<HTMLElement>("#chat-roles-kinds-chips");
@@ -414,6 +656,9 @@ export function paintRolesSection(): void {
   const brainPickerHost = document.querySelector<HTMLElement>("#chat-autonomy-brain-picker");
   const listHost = document.querySelector<HTMLElement>("#chat-roles-list");
   const emptyEl = document.querySelector<HTMLElement>("#chat-roles-empty");
+  const projectListHost = document.querySelector<HTMLElement>("#chat-project-roles-list");
+  const projectEmptyEl = document.querySelector<HTMLElement>("#chat-project-roles-empty");
+  const projectEmptyText = document.querySelector<HTMLElement>("#chat-project-roles-empty-text");
   const countBadge = document.querySelector<HTMLElement>("#chat-roles-count-badge");
   const seedBtn = document.querySelector<HTMLButtonElement>("#chat-roles-seed-btn");
   if (!brainPickerHost && !listHost) return;
@@ -422,6 +667,10 @@ export function paintRolesSection(): void {
   const cfg = scheduleState.brainConfig ?? defaultBrainConfig();
   const activeBrain = cfg.brainRuntime.trim() || DEFAULT_BRAIN_RUNTIME;
   const choices = availableBrainChoices(cfg);
+  const project = activeProjectName();
+  const projectItems = project && scheduleState.projectSubagentsFor === project
+    ? scheduleState.projectSubagents
+    : [];
 
   if (brainPickerHost) {
     mountAgentPicker({
@@ -438,24 +687,26 @@ export function paintRolesSection(): void {
 
   paintRoleEditor(cfg, choices, zh);
 
-  const count = cfg.specialists.length;
+  const globalCount = cfg.specialists.length;
+  const totalCount = globalCount + projectItems.length;
   if (countBadge) {
-    countBadge.hidden = count === 0;
-    countBadge.textContent = t("chat.rolesCountBadge", { count: String(count) });
+    countBadge.hidden = totalCount === 0;
+    countBadge.textContent = t("chat.rolesCountBadge", { count: String(totalCount) });
   }
   const subtabCount = document.querySelector<HTMLElement>("#chat-roles-subtab-count");
   if (subtabCount) {
-    subtabCount.hidden = count === 0;
-    subtabCount.textContent = String(count);
+    subtabCount.hidden = totalCount === 0;
+    subtabCount.textContent = String(totalCount);
   }
   if (seedBtn) {
-    seedBtn.hidden = count > 0;
+    seedBtn.hidden = globalCount > 0;
   }
 
+  // Group 1: Global routing roles
   if (listHost) {
     listHost.replaceChildren();
-    listHost.hidden = count === 0;
-    if (emptyEl) emptyEl.hidden = count > 0;
+    listHost.hidden = globalCount === 0;
+    if (emptyEl) emptyEl.hidden = globalCount > 0;
 
     for (const slot of cfg.specialists) {
       const card = document.createElement("article");
@@ -521,7 +772,7 @@ export function paintRolesSection(): void {
       delBtn.className = "chat-role-action-btn is-danger";
       delBtn.textContent = t("chat.rolesDelete");
       delBtn.addEventListener("click", () => {
-        if (scheduleState.editingRoleId === slot.id) {
+        if (scheduleState.editingRoleScope === "global" && scheduleState.editingRoleId === slot.id) {
           scheduleState.roleEditorOpen = false;
           scheduleState.editingRoleId = null;
         }
@@ -532,6 +783,89 @@ export function paintRolesSection(): void {
       foot.append(editBtn, delBtn);
       card.append(head, kindsRow, agentRow, foot);
       listHost.append(card);
+    }
+  }
+
+  // Group 2: Current project subagent helpers
+  const projectPickerHost = document.querySelector<HTMLElement>("#chat-roles-project-picker");
+  if (projectPickerHost) {
+    mountProjectPicker({
+      anchor: projectPickerHost,
+      ariaLabel: t("chat.rolesPickProject"),
+      projects: availableProjectNames(),
+      selected: project,
+      onPick: (picked) => {
+        scheduleState.selectedRoleProject = picked;
+        void ensureProjectSubagents(true).then(() => paintRolesSection());
+      },
+    });
+  }
+  if (projectListHost) {
+    projectListHost.replaceChildren();
+    projectListHost.hidden = projectItems.length === 0;
+    if (projectEmptyEl) {
+      projectEmptyEl.hidden = projectItems.length > 0;
+    }
+    if (projectEmptyText) {
+      projectEmptyText.textContent = project
+        ? t("chat.rolesProjectEmpty")
+        : t("chat.rolesProjectNeedPick");
+    }
+
+    for (const sub of projectItems) {
+      const card = document.createElement("article");
+      card.className = "chat-role-card";
+
+      const head = document.createElement("div");
+      head.className = "chat-role-card-head";
+
+      const title = document.createElement("strong");
+      title.className = "chat-role-card-title";
+      title.textContent = sub.name;
+
+      const tag = document.createElement("span");
+      tag.className = "chat-role-kind-pill";
+      tag.textContent = t("chat.rolesProjectBadgeOnly");
+
+      head.append(title, tag);
+
+      const duty = document.createElement("p");
+      duty.className = "chat-role-card-duty";
+      duty.textContent = sub.responsibility;
+
+      const foot = document.createElement("div");
+      foot.className = "chat-role-card-foot";
+
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "chat-role-action-btn";
+      editBtn.textContent = t("chat.rolesEdit");
+      editBtn.addEventListener("click", () => openProjectRoleEditor(sub));
+
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "chat-role-action-btn is-danger";
+      delBtn.textContent = t("chat.rolesDelete");
+      delBtn.addEventListener("click", () => {
+        if (!project) return;
+        void deleteProjectSubagent({ projectName: project, id: sub.id })
+          .then(async () => {
+            if (scheduleState.editingRoleScope === "project" && scheduleState.editingRoleId === sub.id) {
+              scheduleState.roleEditorOpen = false;
+              scheduleState.editingRoleId = null;
+            }
+            await ensureProjectSubagents(true);
+            paintRolesSection();
+            scheduleState.deps.setStatus(t("chat.rolesDeleted"), "ok");
+          })
+          .catch(() => {
+            scheduleState.deps.setStatus(t("chat.subagentWriteFailed"), "warn");
+          });
+      });
+
+      foot.append(editBtn, delBtn);
+      card.append(head, duty, foot);
+      projectListHost.append(card);
     }
   }
 }
@@ -580,7 +914,7 @@ export function applyAssistantTab(tab: "tasks" | "roles"): void {
   if (isRoles) {
     applyRolesSubTab(scheduleState.rolesSubTab);
     paintRolesSection();
-    void ensureBrainConfig().then(() => paintRolesSection());
+    void Promise.all([ensureBrainConfig(), ensureProjectSubagents()]).then(() => paintRolesSection());
   }
 }
 
@@ -601,6 +935,15 @@ export function bindRolesControls(): void {
     }
   });
 
+  document.querySelector<HTMLElement>("#chat-roles-scope-toggle")?.addEventListener("click", (event) => {
+    const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-role-scope]");
+    if (!btn || btn.disabled) return;
+    const scope = btn.dataset.roleScope;
+    if (scope !== "global" && scope !== "project") return;
+    roleDraft.scope = scope;
+    paintRolesSection();
+  });
+
   const handleOpenNew = () => {
     if (scheduleState.assistantTab !== "roles") {
       applyAssistantTab("roles");
@@ -608,7 +951,7 @@ export function bindRolesControls(): void {
     if (scheduleState.rolesSubTab !== "specialists") {
       applyRolesSubTab("specialists");
     }
-    openRoleEditor(null);
+    openRoleEditor(null, "global");
   };
   document.querySelector<HTMLButtonElement>("#chat-roles-add-btn")?.addEventListener("click", handleOpenNew);
   document.querySelector<HTMLButtonElement>("#chat-roles-head-add")?.addEventListener("click", handleOpenNew);
@@ -629,6 +972,11 @@ export function bindRolesControls(): void {
     roleDraft.label = nameInput.value;
   });
 
+  const dutyInput = document.querySelector<HTMLTextAreaElement>("#chat-roles-duty-input");
+  dutyInput?.addEventListener("input", () => {
+    roleDraft.duty = dutyInput.value;
+  });
+
   const submitRole = () => {
     const cleanName = (nameInput?.value ?? roleDraft.label).trim();
     if (!cleanName) {
@@ -636,6 +984,41 @@ export function bindRolesControls(): void {
       nameInput?.focus();
       return;
     }
+
+    if (roleDraft.scope === "project") {
+      const project = roleDraft.projectName.trim() || activeProjectName();
+      if (!project) {
+        scheduleState.deps.setStatus(t("chat.subagentNeedProject"), "warn");
+        return;
+      }
+      const cleanDuty = (dutyInput?.value ?? roleDraft.duty).trim();
+      if (!cleanDuty) {
+        scheduleState.deps.setStatus(t("chat.rolesFormDutyRequired"), "warn");
+        dutyInput?.focus();
+        return;
+      }
+      void saveProjectSubagent({
+        projectName: project,
+        id: scheduleState.editingRoleScope === "project" && scheduleState.editingRoleId
+          ? scheduleState.editingRoleId
+          : undefined,
+        name: cleanName,
+        responsibility: cleanDuty,
+      })
+        .then(async () => {
+          scheduleState.selectedRoleProject = project;
+          scheduleState.roleEditorOpen = false;
+          scheduleState.editingRoleId = null;
+          await ensureProjectSubagents(true);
+          paintRolesSection();
+          scheduleState.deps.setStatus(t("chat.subagentSaved"), "ok");
+        })
+        .catch(() => {
+          scheduleState.deps.setStatus(t("chat.subagentWriteFailed"), "warn");
+        });
+      return;
+    }
+
     const cfg = scheduleState.brainConfig ?? defaultBrainConfig();
     const slot: SpecialistSlot = {
       id: roleDraft.id || `role-${Date.now().toString(36)}`,

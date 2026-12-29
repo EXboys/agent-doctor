@@ -1,5 +1,5 @@
 import type { WorkspaceDoc } from "../../ask-resources";
-import type { BrainConfig, TeamupsComputer, TeamupsSchedule } from "../../ipc";
+import type { BrainConfig, ProjectSubagent, TeamupsComputer, TeamupsSchedule } from "../../ipc";
 import type { DailyPlan, TaskPermission, TaskProposal } from "../proactive/types";
 import type { ChatSession } from "../types";
 
@@ -108,8 +108,12 @@ export const scheduleState = {
   cloudPlanSyncInFlight: false,
   brainConfig: null as BrainConfig | null,
   brainConfigLoaded: false,
+  projectSubagents: [] as ProjectSubagent[],
+  projectSubagentsFor: "",
+  selectedRoleProject: "",
   assistantTab: "tasks" as "tasks" | "roles",
   rolesSubTab: "brain" as "brain" | "specialists",
   roleEditorOpen: false,
   editingRoleId: null as string | null,
+  editingRoleScope: "global" as "global" | "project",
 };

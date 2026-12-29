@@ -658,8 +658,8 @@ export function bindResourcesPage(next: Deps): void {
   kindTabs?.addEventListener("keydown", (event) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
-    const order = ["skills", "mcp", "subagents"] as const;
-    const index = order.indexOf(resourceKind);
+    const order = ["skills", "mcp"] as const;
+    const index = resourceKind === "mcp" ? 1 : 0;
     const step = event.key === "ArrowRight" ? 1 : -1;
     resourceKind = order[(index + step + order.length) % order.length] ?? "skills";
     paint();

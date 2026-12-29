@@ -5,10 +5,16 @@ import { sessionWorkspaceName } from "../session-workspace";
 import {
   listInstalledAskAgents,
   polishSchedulePrompt,
+  proactiveDispatchPreview,
   teamupsCreateSchedule,
   teamupsUpdateSchedule,
   type TeamupsSchedule,
 } from "../../ipc";
+import {
+  buildDispatchRequest,
+  recordSessionDispatch,
+  resolveSpecialistLabel,
+} from "../proactive/dispatch-ledger";
 import { getLocale, t } from "../../i18n";
 import {
   alignOnceHhmmToServer,
@@ -634,16 +640,38 @@ export async function submitForm(event: Event): Promise<void> {
   if (!scheduleState.editingSchedule && scheduleState.formMode === "oneshot") {
     const boundProject = (projectSelectEl()?.value || "").trim();
     const boundRuntime = (runtimeInputEl()?.value || "").trim();
+    const doc = scheduleState.deps.workspaceDoc();
+    const workspacePath =
+      boundProject && doc ? doc.workspaces[boundProject]?.path?.trim() || null : null;
     scheduleState.formSaving = true;
     syncFormHeaderAndSave();
     try {
+      const decision = await proactiveDispatchPreview(
+        buildDispatchRequest({
+          taskId: `oneshot-${Date.now()}`,
+          title: prompt.slice(0, 60),
+          kind: "general",
+          prompt,
+          projectPath: workspacePath,
+          workspaceName: boundProject || null,
+          preferredRuntime: boundRuntime || null,
+        }),
+      ).catch(() => null);
+      const effectiveRuntime = decision?.runtime || boundRuntime;
       const sessionId = await scheduleState.deps.dispatchOneShotTask?.({
         prompt,
         projectName: boundProject,
-        runtime: boundRuntime,
+        runtime: effectiveRuntime,
       });
       closeForm();
       if (sessionId) {
+        if (decision) {
+          const roleLabel = resolveSpecialistLabel(
+            decision.slotId,
+            scheduleState.brainConfig?.specialists,
+          );
+          recordSessionDispatch(sessionId, "general", decision, roleLabel);
+        }
         scheduleState.deps.setStatus(t("chat.scheduleOneShotStarted"), "ok");
         selectSessionCard(sessionId);
       }

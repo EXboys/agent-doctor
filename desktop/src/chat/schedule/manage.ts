@@ -26,6 +26,7 @@ import {
   sortSchedulesForFlow,
   summarizeSchedulePrompt,
 } from "./flow";
+import { getSessionDispatch } from "../proactive/dispatch-ledger";
 import {
   deleteScheduleBinding,
   getScheduleBinding,
@@ -241,8 +242,14 @@ export function paintSchedules(): void {
       foot.className = "chat-schedules-card-foot";
       const owner = document.createElement("span");
       owner.className = "chat-schedules-card-owner";
+      const dispatchRole = getSessionDispatch(session.id)?.roleLabel;
       if (session.runtime) {
-        owner.append(makeAgentBadge(session.runtime, runtimeDisplayLabel(session.runtime)));
+        const rtLabel = runtimeDisplayLabel(session.runtime);
+        owner.append(
+          makeAgentBadge(session.runtime, dispatchRole ? `${dispatchRole} · ${rtLabel}` : rtLabel),
+        );
+      } else if (dispatchRole) {
+        owner.textContent = dispatchRole;
       }
       const elapsed = document.createElement("span");
       elapsed.className = "chat-schedules-card-when";

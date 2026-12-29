@@ -287,6 +287,58 @@
   color: #d97706;
 }
 
+.chat-schedule-drawer-dispatch {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-soft);
+}
+
+.chat-schedule-drawer-dispatch.is-fallback {
+  border-color: color-mix(in srgb, #d97706 32%, var(--line));
+}
+
+.chat-schedule-drawer-dispatch-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.chat-schedule-drawer-dispatch-title {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.chat-schedule-drawer-dispatch-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+
+.chat-schedule-drawer-dispatch-pill.is-fallback {
+  border-color: color-mix(in srgb, #d97706 36%, var(--line));
+  color: #b45309;
+}
+
+.chat-schedule-drawer-dispatch-desc {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  color: var(--text);
+}
+
 .chat-schedule-drawer-followup {
   display: flex;
   align-items: center;

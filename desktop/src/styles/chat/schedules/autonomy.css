@@ -533,12 +533,13 @@
 
 .chat-autonomy-picker-menu {
   position: absolute;
-  right: 0;
+  left: 0;
   top: calc(100% + 5px);
   z-index: 60;
-  min-width: 210px;
+  min-width: 200px;
   max-height: 260px;
   overflow-y: auto;
+  box-sizing: border-box;
   padding: 5px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -547,6 +548,19 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.chat-autonomy-picker-trigger.is-brain + .chat-autonomy-picker-menu {
+  left: auto;
+  right: 0;
+  min-width: 216px;
+}
+
+.chat-autonomy-picker-trigger.is-full + .chat-autonomy-picker-menu {
+  left: 0;
+  right: 0;
+  width: 100%;
+  min-width: 0;
 }
 
 .chat-autonomy-picker-menu[hidden] {
@@ -1046,6 +1060,134 @@ html[data-theme="dark"] .chat-assistant-tab.is-on {
 
 .chat-autonomy-switch.is-sm[aria-checked="true"] .chat-autonomy-switch-thumb {
   transform: translateX(13px);
+}
+
+/* Unified Roster Scope Groups & Scope Switcher */
+.chat-roles-scope-toggle {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  .chat-roles-scope-toggle {
+    grid-template-columns: 1fr;
+  }
+}
+
+.chat-roles-scope-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.chat-roles-scope-btn strong {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.chat-roles-scope-btn span {
+  font-size: 0.71rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.chat-roles-scope-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+
+.chat-roles-scope-btn.is-on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.chat-roles-scope-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.chat-roles-field-span2 {
+  grid-column: 1 / -1;
+}
+
+.chat-roles-project-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chat-roles-project-fields[hidden],
+.chat-roles-editor-grid[hidden] {
+  display: none;
+}
+
+.chat-roles-sync-hint {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.chat-roles-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chat-roles-group.is-project {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.chat-roles-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.chat-roles-group-title {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.chat-roles-scope-pill {
+  font-size: 0.69rem;
+  line-height: 1.2;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--fill);
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.chat-roles-scope-pill.is-project {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.chat-role-card-duty {
+  margin: 0;
+  font-size: 0.76rem;
+  line-height: 1.5;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .chat-autonomy-advanced {

@@ -10,6 +10,8 @@ import {
   summarizeSchedulePrompt,
 } from "./flow";
 import { getScheduleBinding } from "../proactive/schedule-bindings";
+import { describeDispatchDecision, taskKindLabel } from "../proactive/brain";
+import { getSessionDispatch } from "../proactive/dispatch-ledger";
 import {
   applyPlanDecision,
   approvedProposalsToTasks,
@@ -197,8 +199,14 @@ export function paintFlowSections(): void {
       cardFoot.className = "chat-schedules-card-foot";
       const owner = document.createElement("span");
       owner.className = "chat-schedules-card-owner";
+      const dispatchRole = getSessionDispatch(session.id)?.roleLabel;
       if (session.runtime) {
-        owner.append(makeAgentBadge(session.runtime, runtimeDisplayLabel(session.runtime)));
+        const rtLabel = runtimeDisplayLabel(session.runtime);
+        owner.append(
+          makeAgentBadge(session.runtime, dispatchRole ? `${dispatchRole} · ${rtLabel}` : rtLabel),
+        );
+      } else if (dispatchRole) {
+        owner.textContent = dispatchRole;
       }
       const time = document.createElement("span");
       time.className = "chat-schedules-card-when";
@@ -943,6 +951,55 @@ export function paintScheduleDrawer(): void {
       chips.append(wsChip);
     }
     body.append(heading, chips);
+
+    const dispatchRec = getSessionDispatch(session.id);
+    if (dispatchRec) {
+      const dispatchBox = document.createElement("div");
+      dispatchBox.className = `chat-schedule-drawer-dispatch${dispatchRec.fellBack ? " is-fallback" : ""}`;
+
+      const dispatchHead = document.createElement("div");
+      dispatchHead.className = "chat-schedule-drawer-dispatch-head";
+      const dispatchTitle = document.createElement("span");
+      dispatchTitle.className = "chat-schedule-drawer-dispatch-title";
+      dispatchTitle.textContent = t("chat.scheduleDrawerDispatchTitle");
+      dispatchHead.append(dispatchTitle);
+
+      if (dispatchRec.roleLabel) {
+        const roleTag = document.createElement("span");
+        roleTag.className = "chat-schedule-drawer-dispatch-pill";
+        roleTag.textContent = dispatchRec.roleLabel;
+        dispatchHead.append(roleTag);
+      }
+
+      const kindTag = document.createElement("span");
+      kindTag.className = "chat-schedule-drawer-dispatch-pill";
+      kindTag.textContent = taskKindLabel(dispatchRec.taskKind, zh);
+      dispatchHead.append(kindTag);
+
+      if (dispatchRec.fellBack) {
+        const fbTag = document.createElement("span");
+        fbTag.className = "chat-schedule-drawer-dispatch-pill is-fallback";
+        fbTag.textContent = t("chat.scheduleDrawerDispatchFallback");
+        dispatchHead.append(fbTag);
+      }
+
+      const dispatchDesc = document.createElement("p");
+      dispatchDesc.className = "chat-schedule-drawer-dispatch-desc";
+      dispatchDesc.textContent = describeDispatchDecision(
+        {
+          runtime: dispatchRec.runtime,
+          model: null,
+          slotId: dispatchRec.slotId ?? null,
+          fellBack: dispatchRec.fellBack,
+          reason: dispatchRec.reason,
+        },
+        runtimeDisplayLabel(dispatchRec.runtime),
+        zh,
+      );
+
+      dispatchBox.append(dispatchHead, dispatchDesc);
+      body.append(dispatchBox);
+    }
 
     const firstUser = session.messages.find((m) => m.role === "user" && m.content.trim());
     if (firstUser) {

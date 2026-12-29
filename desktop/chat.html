@@ -994,15 +994,6 @@
                 aria-controls="chat-resources-mcp-section"
                 data-i18n="chat.resourcesTabMcp"
               >工具</button>
-              <button
-                type="button"
-                class="chat-resources-kind-tab"
-                role="tab"
-                data-resource-kind="subagents"
-                aria-selected="false"
-                aria-controls="chat-resources-subagents-section"
-                data-i18n="chat.resourcesTabSubagents"
-              >子助手</button>
             </div>
             <div id="chat-resources-content" class="chat-knowledge-content">
               <section id="chat-resources-skills-section" class="chat-knowledge-block" data-resource-section="skills" role="tabpanel">
@@ -1268,12 +1259,25 @@
                   <div class="chat-roles-editor-head">
                     <strong id="chat-roles-editor-title" class="chat-roles-editor-title" data-i18n="chat.rolesFormNewTitle">添加角色</strong>
                   </div>
-                  <div class="chat-roles-editor-grid">
-                    <label class="chat-roles-field">
-                      <span class="chat-roles-field-label" data-i18n="chat.rolesFormNameLabel">角色名称</span>
-                      <input type="text" id="chat-roles-name-input" class="chat-autonomy-input" data-i18n-placeholder="chat.rolesFormNamePlaceholder" placeholder="例如：代码审查员、周报整理、写代码" />
-                    </label>
-                    <div class="chat-roles-field">
+                  <div id="chat-roles-scope-wrap" class="chat-roles-field">
+                    <span class="chat-roles-field-label" data-i18n="chat.rolesScopeLabel">适用范围</span>
+                    <div id="chat-roles-scope-toggle" class="chat-roles-scope-toggle" role="radiogroup" aria-label="适用范围">
+                      <button type="button" class="chat-roles-scope-btn is-on" data-role-scope="global" role="radio" aria-checked="true">
+                        <strong data-i18n="chat.rolesScopeGlobal">所有项目通用</strong>
+                        <span data-i18n="chat.rolesScopeGlobalDesc">按任务类型自动派给对应的 AI 工具</span>
+                      </button>
+                      <button type="button" class="chat-roles-scope-btn" data-role-scope="project" role="radio" aria-checked="false">
+                        <strong id="chat-roles-scope-project-title" data-i18n="chat.rolesScopeProject">仅当前项目</strong>
+                        <span data-i18n="chat.rolesScopeProjectDesc">写清岗位要求，在这个项目聊天时随时叫它帮忙</span>
+                      </button>
+                    </div>
+                  </div>
+                  <label class="chat-roles-field">
+                    <span class="chat-roles-field-label" data-i18n="chat.rolesFormNameLabel">角色名称</span>
+                    <input type="text" id="chat-roles-name-input" class="chat-autonomy-input" maxlength="80" autocomplete="off" data-i18n-placeholder="chat.rolesFormNamePlaceholder" placeholder="例如：代码审查员、周报整理、写代码" />
+                  </label>
+                  <div id="chat-roles-global-fields" class="chat-roles-editor-grid">
+                    <div class="chat-roles-field chat-roles-field-span2">
                       <span class="chat-roles-field-label" data-i18n="chat.rolesFormKindsLabel">负责哪类任务</span>
                       <div id="chat-roles-kinds-chips" class="chat-roles-kinds-chips"></div>
                     </div>
@@ -1286,15 +1290,43 @@
                       <div id="chat-roles-fallback-picker" class="chat-autonomy-picker-anchor"></div>
                     </div>
                   </div>
+                  <div id="chat-roles-project-fields" class="chat-roles-project-fields" hidden>
+                    <div class="chat-roles-field">
+                      <span class="chat-roles-field-label" data-i18n="chat.rolesFormProjectLabel">所属项目</span>
+                      <div id="chat-roles-editor-project-picker" class="chat-autonomy-picker-anchor"></div>
+                    </div>
+                    <label class="chat-roles-field">
+                      <span class="chat-roles-field-label" data-i18n="chat.rolesFormDutyLabel">它负责什么</span>
+                      <textarea id="chat-roles-duty-input" class="chat-autonomy-textarea" rows="4" maxlength="8000" data-i18n-placeholder="chat.rolesFormDutyPlaceholder" placeholder="例如：只看本项目的 TypeScript 类型和边界问题，给出简洁的修改建议。"></textarea>
+                    </label>
+                    <p class="chat-roles-sync-hint" data-i18n="chat.rolesProjectSyncHint">保存后会自动同步给这个项目里的助手，聊天时随时可以请它帮忙。</p>
+                  </div>
                   <div class="chat-roles-editor-foot">
                     <button type="button" id="chat-roles-cancel-btn" class="chat-schedules-mini" data-i18n="chat.rolesFormCancel">取消</button>
                     <button type="button" id="chat-roles-save-btn" class="chat-schedules-primary" data-i18n="chat.rolesFormSave">保存角色</button>
                   </div>
                 </div>
 
-                <div id="chat-roles-list" class="chat-roles-list"></div>
-                <div id="chat-roles-empty" class="chat-roles-empty" hidden>
-                  <p data-i18n="chat.rolesEmpty">还没有定义其他角色。点击右上角添加一个，或一键填入常用角色。</p>
+                <div class="chat-roles-group" id="chat-roles-global-group">
+                  <div class="chat-roles-group-head">
+                    <span class="chat-roles-group-title" data-i18n="chat.rolesGroupGlobalTitle">全局分工</span>
+                    <span class="chat-roles-scope-pill" data-i18n="chat.rolesGroupGlobalBadge">所有项目通用</span>
+                  </div>
+                  <div id="chat-roles-list" class="chat-roles-list"></div>
+                  <div id="chat-roles-empty" class="chat-roles-empty" hidden>
+                    <p data-i18n="chat.rolesEmpty">还没有定义其他角色。点击右上角添加一个，或一键填入常用角色。</p>
+                  </div>
+                </div>
+
+                <div class="chat-roles-group is-project" id="chat-roles-project-group">
+                  <div class="chat-roles-group-head">
+                    <span class="chat-roles-group-title" data-i18n="chat.rolesGroupProjectTitle">项目专属角色</span>
+                    <div id="chat-roles-project-picker" class="chat-autonomy-picker-anchor"></div>
+                  </div>
+                  <div id="chat-project-roles-list" class="chat-roles-list"></div>
+                  <div id="chat-project-roles-empty" class="chat-roles-empty" hidden>
+                    <p id="chat-project-roles-empty-text" data-i18n="chat.rolesProjectEmpty">这个项目还没有专属角色。点击「＋ 添加角色」并选择「仅当前项目」即可创建。</p>
+                  </div>
                 </div>
               </section>
             </div>

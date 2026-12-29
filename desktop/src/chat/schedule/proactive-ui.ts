@@ -15,6 +15,7 @@ import { buildProactivePrompt } from "../proactive/runner";
 import { sessionWorkspaceName } from "../session-workspace";
 import type { ChatSession } from "../types";
 import {
+  proactiveDispatchPreview,
   proactiveGateCheck,
   teamupsChannelPref,
   teamupsChannelReply,
@@ -26,6 +27,12 @@ import {
   teamupsSchedules,
 } from "../../ipc";
 import { DEFAULT_BRAIN_RUNTIME } from "../proactive/brain";
+import {
+  buildDispatchRequest,
+  proposalCategoryToTaskKind,
+  recordSessionDispatch,
+  resolveSpecialistLabel,
+} from "../proactive/dispatch-ledger";
 import { applyAssistantTab, ensureBrainConfig, paintRolesSection } from "./roles-ui";
 import { getLocale, t } from "../../i18n";
 import {
@@ -81,7 +88,7 @@ import {
   gridEl,
 } from "./dom";
 import { scheduleState, RECOVER_KEY, SCENES_OPEN_KEY } from "./state";
-import { paintFlowSections, selectProposalCard } from "./board";
+import { paintFlowSections, selectProposalCard, selectSessionCard } from "./board";
 import { useScene } from "./form";
 import { friendlyScheduleError, hasDailyPlanSchedule, isDailyPlanSchedule, isScheduleWaiting, latestSessionInSelectedProject } from "./format";
 import { ensureOwnClientInfo, findScheduleSession, openScheduleSession, paintSchedules } from "./manage";
@@ -158,14 +165,52 @@ export function planCardDeps(): PlanCardDeps {
       }
 
       if (agentTasks.length === 0) return;
+      const combined = agentTasks
+        .map((task, idx) => `${idx + 1}. ${task.title}：${task.prompt}`)
+        .join("\n");
+      const firstProposal = approvedById.get(agentTasks[0].id);
+      const taskKind = proposalCategoryToTaskKind(firstProposal?.category);
+
+      if (scheduleState.deps.dispatchOneShotTask) {
+        const dispatchPrompt = `请按顺序完成我确认的今日计划，并在结束后简要汇报结果：\n${combined}`;
+        void proactiveDispatchPreview(
+          buildDispatchRequest({
+            taskId: `plan-${plan.planId}`,
+            title: agentTasks.length === 1 ? agentTasks[0].title : t("chat.schedulePlan"),
+            kind: taskKind,
+            prompt: dispatchPrompt,
+            projectPath,
+            workspaceName: plan.projectName || null,
+            preferredRuntime: null,
+          }),
+        )
+          .catch(() => null)
+          .then(async (decision) => {
+            const sessionId = await scheduleState.deps.dispatchOneShotTask?.({
+              prompt: dispatchPrompt,
+              projectName: plan.projectName || "",
+              runtime: decision?.runtime || "",
+            });
+            if (sessionId) {
+              if (decision) {
+                const roleLabel = resolveSpecialistLabel(
+                  decision.slotId,
+                  scheduleState.brainConfig?.specialists,
+                );
+                recordSessionDispatch(sessionId, taskKind, decision, roleLabel);
+              }
+              selectSessionCard(sessionId);
+              paintPlans();
+            }
+          });
+        return;
+      }
+
       const target = latestSessionInSelectedProject(
         scheduleState.deps.activeSession(),
         scheduleState.deps.sessions(),
         scheduleState.deps.workspaceDoc(),
       );
-      const combined = agentTasks
-        .map((task, idx) => `${idx + 1}. ${task.title}：${task.prompt}`)
-        .join("\n");
       closeSchedulePage();
       scheduleState.deps.switchSession(target.id);
       scheduleState.deps.fillPrompt(`请按顺序完成我确认的今日计划，并在结束后简要汇报结果：\n${combined}`);
@@ -999,13 +1044,32 @@ export async function syncCloudProactivePlans(): Promise<void> {
           const runPrompt = proposal.draftContent
             ? `请直接按我确认采纳的以下草稿落地执行，不需要重新调研；完成后用一句话说明结果：\n\n${proposal.draftContent}`
             : proposal.prompt;
-          void scheduleState.deps
-            .dispatchOneShotTask({
+          const taskKind = proposalCategoryToTaskKind(localProposal?.category);
+          void proactiveDispatchPreview(
+            buildDispatchRequest({
+              taskId: `cloud-${plan.id}-${proposal.proposalId}`,
+              title: proposal.title,
+              kind: taskKind,
               prompt: runPrompt,
-              projectName: plan.projectName || "",
-              runtime: plan.runtime || "",
-            })
-            .then(() => {
+              projectPath,
+              workspaceName: plan.projectName || null,
+              preferredRuntime: plan.runtime?.trim() || null,
+            }),
+          )
+            .catch(() => null)
+            .then(async (decision) => {
+              const sessionId = await scheduleState.deps.dispatchOneShotTask?.({
+                prompt: runPrompt,
+                projectName: plan.projectName || "",
+                runtime: decision?.runtime || plan.runtime || "",
+              });
+              if (sessionId && decision) {
+                const roleLabel = resolveSpecialistLabel(
+                  decision.slotId,
+                  scheduleState.brainConfig?.specialists,
+                );
+                recordSessionDispatch(sessionId, taskKind, decision, roleLabel);
+              }
               scheduleState.deps.setStatus(
                 getLocale() === "zh"
                   ? `已按手机/网页确认开始执行：${proposal.title}`
