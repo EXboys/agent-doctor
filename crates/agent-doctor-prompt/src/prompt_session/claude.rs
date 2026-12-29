@@ -941,16 +941,27 @@ where
     let mut subagent_text: HashMap<String, String> = HashMap::new();
     let mut tools = ToolWatch::default();
     let mut thinking = ThinkingLine::default();
+    let mut resume = ResumeHandshake::default();
     let mut drain = |on_event: &mut dyn FnMut(PromptSessionEvent),
                      tools: &mut ToolWatch,
                      pipes: &LivePipes,
-                     background: &mut BackgroundTasks|
+                     background: &mut BackgroundTasks,
+                     resume: &mut ResumeHandshake|
      -> bool {
         let drained = pipes.drain();
         let saw = !drained.is_empty();
         for (is_stdout, line) in drained {
             if is_stdout {
                 let value = serde_json::from_str::<serde_json::Value>(&line).ok();
+                // A resumed process can close the turn it was already in
+                // before it reads the prompt just written. That close is not
+                // this turn's reply.
+                if value
+                    .as_ref()
+                    .is_some_and(|value| resume.ignore_line(value))
+                {
+                    continue;
+                }
                 // A subagent's own text and tools share this stdout. They are not
                 // the reply. Keep them on one collapsed row for that helper.
                 if let Some(value) = value.as_ref().filter(|value| from_subagent(value)) {
@@ -1020,6 +1031,7 @@ where
             &mut tools,
             pipes,
             &mut background,
+            &mut resume,
         );
         if saw_output || control.is_some_and(PromptSessionControl::has_pending) {
             clock.touch();
@@ -1102,6 +1114,7 @@ where
         &mut tools,
         pipes,
         &mut background,
+        &mut resume,
     );
     if turn_failed && status == PromptSessionStatus::Succeeded {
         status = PromptSessionStatus::Failed;
@@ -1988,6 +2001,75 @@ pub(crate) fn parse_claude_stream_line(
     }
 }
 
+/// A parked Claude process can still be finishing the turn it woke up for
+/// (a monitor notice, a stopped tool). Writing the next prompt interrupts
+/// that turn. Claude then emits a synthetic assistant message whose model is
+/// `<synthetic>`, and a `result` that closes the interrupted turn. The first
+/// `result` still ends a turn — but only after that handshake result has
+/// been set aside. A real model reply clears the wait, so its own `result`
+/// is not swallowed.
+#[derive(Default)]
+struct ResumeHandshake {
+    awaiting_result: bool,
+}
+
+impl ResumeHandshake {
+    fn ignore_line(&mut self, value: &serde_json::Value) -> bool {
+        if claude_resume_handshake(value) {
+            self.awaiting_result = true;
+            return true;
+        }
+        if self.awaiting_result && claude_turn_has_real_output(value) {
+            self.awaiting_result = false;
+            return false;
+        }
+        if self.awaiting_result && value.get("type").and_then(|v| v.as_str()) == Some("result") {
+            self.awaiting_result = false;
+            return true;
+        }
+        false
+    }
+}
+
+fn claude_resume_handshake(value: &serde_json::Value) -> bool {
+    if value.get("type").and_then(|v| v.as_str()) != Some("assistant") {
+        return false;
+    }
+    if value
+        .get("isApiErrorMessage")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        return false;
+    }
+    value.pointer("/message/model").and_then(|v| v.as_str()) == Some("<synthetic>")
+}
+
+fn claude_turn_has_real_output(value: &serde_json::Value) -> bool {
+    let event_type = value.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    if event_type == "stream_event" {
+        let kind = value
+            .pointer("/event/delta/type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        return kind == "text_delta" || kind == "thinking_delta";
+    }
+    if event_type != "assistant" || claude_resume_handshake(value) {
+        return false;
+    }
+    value
+        .pointer("/message/content")
+        .and_then(|v| v.as_array())
+        .is_some_and(|blocks| {
+            blocks.iter().any(|block| {
+                matches!(
+                    block.get("type").and_then(|v| v.as_str()),
+                    Some("text" | "tool_use" | "thinking")
+                )
+            })
+        })
+}
+
 /// Claude Code reports a refused request as a synthetic assistant message.
 /// The flag is the protocol mark; the sentence itself is not matched.
 fn claude_api_error_text(value: &serde_json::Value) -> Option<String> {
@@ -2130,7 +2212,7 @@ pub(crate) fn extract_claude_result_text(stdout: &str) -> Option<String> {
         if value.get("type").and_then(|v| v.as_str()) != Some("assistant") {
             continue;
         }
-        if claude_api_error_text(&value).is_some() {
+        if claude_api_error_text(&value).is_some() || claude_resume_handshake(&value) {
             continue;
         }
         let Some(content) = value.pointer("/message/content").and_then(|v| v.as_array()) else {
@@ -2312,6 +2394,55 @@ mod tests {
             )),
             None
         );
+    }
+
+    #[test]
+    fn a_resume_handshake_result_does_not_end_the_prompt_just_sent() {
+        let mut gate = ResumeHandshake::default();
+        let handshake = serde_json::json!({
+            "type": "assistant",
+            "isApiErrorMessage": false,
+            "message": {
+                "model": "<synthetic>",
+                "content": [{"type": "text", "text": "No response requested."}]
+            }
+        });
+        let closed = serde_json::json!({"type": "result", "is_error": false, "result": ""});
+        let reply = serde_json::json!({
+            "type": "assistant",
+            "message": {
+                "model": "deepseek-flash",
+                "content": [{"type": "text", "text": "今天没有要你拍板的事。"}]
+            }
+        });
+        let done = serde_json::json!({"type": "result", "is_error": false, "result": "今天没有要你拍板的事。"});
+        assert!(gate.ignore_line(&handshake));
+        assert!(
+            gate.ignore_line(&closed),
+            "the interrupted turn's result is not this reply"
+        );
+        assert!(!gate.ignore_line(&reply));
+        assert!(
+            !gate.ignore_line(&done),
+            "the reply's own result still ends the turn"
+        );
+    }
+
+    #[test]
+    fn a_real_reply_after_the_handshake_is_not_held_for_a_missing_result() {
+        let mut gate = ResumeHandshake::default();
+        let handshake = serde_json::json!({
+            "type": "assistant",
+            "message": {"model": "<synthetic>", "content": [{"type": "text", "text": "No response requested."}]}
+        });
+        let tool = serde_json::json!({
+            "type": "assistant",
+            "message": {"model": "deepseek-flash", "content": [{"type": "tool_use", "name": "Bash"}]}
+        });
+        let done = serde_json::json!({"type": "result", "is_error": false, "result": "看完了"});
+        assert!(gate.ignore_line(&handshake));
+        assert!(!gate.ignore_line(&tool));
+        assert!(!gate.ignore_line(&done));
     }
 
     #[test]

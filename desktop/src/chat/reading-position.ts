@@ -66,6 +66,22 @@ export function captureReadingAnchor(log: HTMLElement): ReadingAnchor | null {
   return { messageId: "", offset: log.scrollTop, pin: false };
 }
 
+/**
+ * Opening a chat restores the place saved when it was left.
+ * Redrawing the chat already on screen keeps the place the reader has now:
+ * a saved place from an earlier visit would yank a finished reply away.
+ */
+export function anchorForRepaint(opts: {
+  keepPlace: boolean;
+  pinned: boolean;
+  live: ReadingAnchor | null;
+  saved: ReadingAnchor | null;
+}): ReadingAnchor | null {
+  if (!opts.keepPlace) return opts.saved;
+  if (opts.pinned) return { messageId: "", offset: 0, pin: true };
+  return opts.live;
+}
+
 export function applyReadingAnchor(log: HTMLElement, anchor: ReadingAnchor): boolean {
   if (anchor.pin || !anchor.messageId) return false;
   const row = log.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(anchor.messageId)}"]`);

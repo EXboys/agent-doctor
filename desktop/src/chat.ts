@@ -1130,8 +1130,8 @@ export function appendBubble(
   return chatState.bubbles.appendBubble(kind, text, opts);
 }
 
-export function renderActiveMessages(): void {
-  chatState.bubbles.renderActiveMessages();
+export function renderActiveMessages(opts?: { keepPlace?: boolean }): void {
+  chatState.bubbles.renderActiveMessages(opts);
 }
 
 export function queueAssistantText(text: string): void {

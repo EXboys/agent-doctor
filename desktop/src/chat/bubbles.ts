@@ -27,7 +27,7 @@ import { followChatLog, noteTurnUserAt, pinChatLog, renderToolHistoryGroup, with
 import { markThinkingLive, renderThinkingBlock } from "./thinking";
 import { linkFileMentions } from "./file-links";
 import { paintChatImages } from "./chat-images";
-import { applyReadingAnchor, loadReadingAnchor } from "./reading-position";
+import { anchorForRepaint, applyReadingAnchor, captureReadingAnchor, loadReadingAnchor } from "./reading-position";
 import { appendRunLogMessage, hasTurnToolStep, omitBareToolStarts, storeToolStep } from "./tool-records";
 import { buildStageFlowNodes, wrapProcessRows } from "./work-trail";
 import { scheduleQuestionRail, syncQuestionRail } from "./question-rail";
@@ -1385,7 +1385,10 @@ export function createBubblesController(deps: BubblesDeps) {
       i = turnEnd;
     }
   }
-  function renderActiveMessages(): void {
+  function renderActiveMessages(opts?: { keepPlace?: boolean }): void {
+    const keepPlace = opts?.keepPlace === true;
+    const pinnedNow = deps.logEl.dataset.pin !== "0";
+    const livePlace = keepPlace && !pinnedNow ? captureReadingAnchor(deps.logEl) : null;
     cancelHistoryPaint();
     if (streamPaintTimer) {
       window.clearTimeout(streamPaintTimer);
@@ -1436,7 +1439,12 @@ export function createBubblesController(deps: BubblesDeps) {
       void paintChatImages(deps.logEl);
       holdChatImages(deps.logEl);
       const sessionId = session.id;
-      const saved = loadReadingAnchor(sessionId);
+      const saved = anchorForRepaint({
+        keepPlace,
+        pinned: pinnedNow,
+        live: livePlace,
+        saved: loadReadingAnchor(sessionId),
+      });
       pendingRestore = saved && !saved.pin ? { sessionId, anchor: saved } : null;
       if (!(saved && applyReadingAnchor(deps.logEl, saved))) {
         pinChatLog(deps.logEl);

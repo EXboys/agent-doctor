@@ -789,7 +789,7 @@ export function wireChatControllers(): void {
     pushActivity: (phase, message) => pushActivity(phase, message),
     pushToolStep: (step) => pushToolStep(step),
     sealProcessStream: () => chatState.activity.sealProcessStream(),
-    repaintLog: () => renderActiveMessages(),
+    repaintLog: () => renderActiveMessages({ keepPlace: true }),
     markTurnCompleting: (sessionId, completing) => markTurnCompleting(sessionId, completing),
     flushSessionListRender: () => flushSessionListRender(),
     noteVerifyBrowserSignal: (text, source) => noteVerifyBrowserSignal(text, source),
