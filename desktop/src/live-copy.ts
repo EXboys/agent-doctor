@@ -20,12 +20,14 @@ const ERROR_COPY = {
   gemini_unavailable: "chat.liveDuplexErrService",
   gemini_ended: "chat.liveDuplexErrEnded",
   mic_lost: "live.errMicLost",
+  mic_denied: "chat.liveDuplexStartFailedMic",
+  mic_start_failed: "live.errMicStart",
 } as const;
 
 /** Why the call stopped, in one plain sentence. */
 export function liveErrorText(error: string): string {
   const known = ERROR_COPY[error as keyof typeof ERROR_COPY];
-  return t(known ?? "chat.liveDuplexStartFailedMic");
+  return t(known ?? "live.errMicStart");
 }
 
 export function liveElapsed(secs: number): string {

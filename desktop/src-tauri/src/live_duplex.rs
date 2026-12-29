@@ -18,7 +18,8 @@ use agent_doctor_live::{
     VENDOR_GEMINI,
 };
 use agent_doctor_voice::{
-    start_duplex_audio, synth_test_tone_pcm16, DuplexConfig, DUPLEX_FRAME_BYTES, DUPLEX_FRAME_MS,
+    start_duplex_audio, synth_test_tone_pcm16, DuplexConfig, SpeechErrorCode, DUPLEX_FRAME_BYTES,
+    DUPLEX_FRAME_MS,
 };
 use tauri::{AppHandle, Emitter};
 
@@ -39,6 +40,8 @@ const MIC_GAP: Duration = Duration::from_millis(200);
 /// there is no microphone to restart on.
 const MIC_GONE: Duration = Duration::from_secs(15);
 const ERR_MIC_LOST: &str = "mic_lost";
+const ERR_MIC_DENIED: &str = "mic_denied";
+const ERR_MIC_START: &str = "mic_start_failed";
 
 static CONTROL: OnceLock<Mutex<Option<Sender<ControlCmd>>>> = OnceLock::new();
 /// Bumped by every start and stop, so a slow connect notices it was cancelled.
@@ -177,7 +180,13 @@ fn open(
         aec_enabled: prefs.aec_enabled,
         ..Default::default()
     })
-    .map_err(|err| err.detail)?;
+    .map_err(|err| {
+        eprintln!("[live-duplex] microphone start failed: {}", err.detail);
+        match err.code {
+            SpeechErrorCode::PermissionDenied => ERR_MIC_DENIED.to_string(),
+            _ => ERR_MIC_START.to_string(),
+        }
+    })?;
 
     let aec_active = audio.aec_active();
     let mut adapter: Box<dyn LiveAdapter> = match region {

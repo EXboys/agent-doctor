@@ -258,7 +258,16 @@ fn classify(status: u16, detail: &str) -> &'static str {
     let has = |needles: &[&str]| needles.iter().any(|needle| detail.contains(needle));
     if has(&["location is not supported"]) {
         ERR_REGION
-    } else if status == 429 || has(&["resource_exhausted", "quota"]) {
+    } else if status == 429
+        || status == 402
+        || has(&[
+            "resource_exhausted",
+            "quota",
+            "payment_required",
+            "credits are depleted",
+            "prepayment",
+        ])
+    {
         ERR_QUOTA
     } else if matches!(status, 401 | 403)
         || has(&[
@@ -280,6 +289,19 @@ fn log_failure(code: &'static str, detail: impl std::fmt::Display) -> anyhow::Er
 }
 
 fn create_interaction(config: &GeminiConfig) -> Result<String> {
+    // Tauri runs the start command on its async runtime. A blocking HTTP client
+    // builds a second runtime and panics if that runtime is dropped there, so
+    // the request has to leave on a plain thread.
+    let config = config.clone();
+    thread::Builder::new()
+        .name("live-gemini-create".into())
+        .spawn(move || create_interaction_blocking(&config))
+        .map_err(|err| log_failure(ERR_SERVICE, err))?
+        .join()
+        .unwrap_or_else(|_| Err(log_failure(ERR_SERVICE, "create thread panicked")))
+}
+
+fn create_interaction_blocking(config: &GeminiConfig) -> Result<String> {
     let mut builder = reqwest::blocking::Client::builder().timeout(CREATE_TIMEOUT);
     builder = match https_proxy() {
         Some(proxy) => builder
@@ -739,6 +761,13 @@ mod tests {
             ERR_REGION
         );
         assert_eq!(classify(429, ""), ERR_QUOTA);
+        assert_eq!(
+            classify(
+                402,
+                r#"{"error":{"code":"payment_required","message":"Your prepayment credits are depleted."}}"#
+            ),
+            ERR_QUOTA
+        );
         assert_eq!(classify(503, "overloaded"), ERR_SERVICE);
     }
 

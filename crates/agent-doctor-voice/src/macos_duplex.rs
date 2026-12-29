@@ -126,6 +126,34 @@ fn start_engine(
     frame_tx: mpsc::SyncSender<DuplexFrame>,
     beats: Arc<AtomicU64>,
 ) -> Result<EngineHandle, SpeechError> {
+    match start_engine_once(config, frame_tx.clone(), beats.clone()) {
+        Ok(handle) => Ok(handle),
+        Err(err) if config.aec_enabled => {
+            // Voice processing can turn on, then fail to start because the
+            // microphone and speaker formats do not match. The call should
+            // still open; echo cancel is optional.
+            eprintln!(
+                "[duplex] echo cancel start failed, retrying without: {}",
+                err.detail
+            );
+            start_engine_once(
+                DuplexConfig {
+                    aec_enabled: false,
+                    ..config
+                },
+                frame_tx,
+                beats,
+            )
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn start_engine_once(
+    config: DuplexConfig,
+    frame_tx: mpsc::SyncSender<DuplexFrame>,
+    beats: Arc<AtomicU64>,
+) -> Result<EngineHandle, SpeechError> {
     on_main(move || unsafe {
         let engine_class = require_class(c"AVAudioEngine")?;
         let engine: *mut AnyObject = msg_send![engine_class, new];
@@ -183,14 +211,24 @@ fn start_engine(
         }
         let _: () = msg_send![engine, attachNode: player];
 
-        let mut out_format: *mut AnyObject = msg_send![output, inputFormatForBus: 0usize];
+        // Voice processing only starts when every node uses the microphone
+        // format. Prefer that format whenever echo cancel is on.
+        let mut out_format: *mut AnyObject = if aec_active {
+            msg_send![input, outputFormatForBus: 0usize]
+        } else {
+            msg_send![output, inputFormatForBus: 0usize]
+        };
         let mut out_rate: f64 = if out_format.is_null() {
             0.0
         } else {
             msg_send![out_format, sampleRate]
         };
         if out_format.is_null() || out_rate < 1.0 {
-            out_format = msg_send![input, outputFormatForBus: 0usize];
+            out_format = if aec_active {
+                msg_send![output, inputFormatForBus: 0usize]
+            } else {
+                msg_send![input, outputFormatForBus: 0usize]
+            };
             out_rate = if out_format.is_null() {
                 0.0
             } else {
@@ -294,14 +332,22 @@ fn start_engine(
         let started: bool = msg_send![engine, startAndReturnError: &mut start_err];
         if !started {
             let detail = error_text(start_err);
+            eprintln!("[duplex] audio start failed: {detail}");
             ignore_audio_exception(AssertUnwindSafe(|| {
                 let _: () = msg_send![input, removeTapOnBus: 0usize];
             }));
             let _: () = msg_send![out_format, release];
             let _: () = msg_send![player, release];
             let _: () = msg_send![engine, release];
+            let denied = detail.to_ascii_lowercase().contains("permission")
+                || detail.contains("授权")
+                || detail.contains("权限");
             return Err(SpeechError::new(
-                SpeechErrorCode::PermissionDenied,
+                if denied {
+                    SpeechErrorCode::PermissionDenied
+                } else {
+                    SpeechErrorCode::Failed
+                },
                 format!("duplex audio start failed: {detail}"),
             ));
         }

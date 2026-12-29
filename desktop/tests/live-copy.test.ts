@@ -30,6 +30,10 @@ assert.equal(liveLastCall({ ...ended, active: true } as never), "");
 
 const raw = "AVAudioEngine unavailable";
 assert.ok(!liveErrorText(raw).includes(raw), "raw errors never reach the page");
+assert.equal(liveErrorText("mic_denied"), "没能开始。请检查麦克风权限，再点一次。");
+assert.equal(liveErrorText("mic_start_failed"), "没能打开麦克风。请再点一次开始。");
+assert.equal(liveErrorText(raw), "没能打开麦克风。请再点一次开始。");
+assert.equal(liveErrorText("gemini_quota"), "这把 Gemini 钥匙的额度用完了。到 Google AI Studio 充值后再开始。");
 assert.notEqual(liveErrorText("doubao_network"), liveErrorText("gemini_network"));
 
 console.log("live-copy ok");
