@@ -89,6 +89,9 @@ for (const cmd of [
   "proactive_brain_config_save_command",
   "proactive_dispatch_preview_command",
   "proactive_dispatch_run_command",
+  "proactive_local_state_get_command",
+  "proactive_dispatch_ledger_save_command",
+  "proactive_schedule_bindings_save_command",
 ]) {
   assert.deepEqual(
     extractIpcInvokeKeys(ipcTs, cmd),

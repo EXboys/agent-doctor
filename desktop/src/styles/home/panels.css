@@ -450,9 +450,20 @@ body.is-diagnose-open .diagnose-detail {
 
 .remote-title-wrap {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 10px;
   min-width: 0;
+}
+
+.remote-self-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--text-muted);
 }
 
 .remote-setting-list {

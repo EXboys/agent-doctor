@@ -13,7 +13,7 @@ import { syncMoreLabels } from "./chat/more-menu";
 import { openKnowledgePage, syncKnowledgeLabels } from "./chat/knowledge-page";
 import { KNOWLEDGE_RUN_PREFIX } from "./chat/knowledge-wiki";
 import { openSkillsManagePage, syncResourcesPageLabels, syncSubagentNames } from "./chat/resources-page";
-import { syncScheduleLabels } from "./chat/schedule";
+import { syncScheduleLabelsLazy as syncScheduleLabels } from "./chat/schedule-lazy";
 import type { PromptSessionEvent, ToolStep } from "./chat/types";
 import {
   beginLiveRun,

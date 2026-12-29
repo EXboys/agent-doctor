@@ -100,6 +100,7 @@ import {
   resolveSendWorkspace,
   askResources,
   mentionMenu,
+  prewarmOpenChat,
 } from "./chat";
 
 import { emit, listen } from "@tauri-apps/api/event";
@@ -212,7 +213,7 @@ import { bindLayoutResize } from "./chat/layout-resize";
 import { bindMoreMenu, closeMoreMenu } from "./chat/more-menu";
 import { bindKnowledge } from "./chat/knowledge-page";
 import { bindResourcesPage, syncSubagentNames } from "./chat/resources-page";
-import { bindSchedule, refreshProactiveSurfaces } from "./chat/schedule";
+import { bindScheduleLazy, refreshProactiveSurfacesLazy } from "./chat/schedule-lazy";
 import { bindAskPool } from "./chat/node-pool";
 import { orderedProjectNames } from "./chat/project-order";
 import { syncKnowledgeFolder } from "./chat/knowledge-sync";
@@ -278,7 +279,7 @@ export function bootChat(): void {
         },
       });
     });
-  bindChatSettings(() => applyI18n());
+  bindChatSettings(() => applyI18n(), () => prewarmOpenChat());
   bindAskPool();
   applyReadComfort();
   bindPhraseMenu();
@@ -306,7 +307,7 @@ export function bootChat(): void {
         return text ? [{ ...text, projectName: session.workspaceName?.trim() || null }] : [];
       }),
   });
-  bindSchedule({
+  bindScheduleLazy({
     activeSession,
     sessions: () => chatState.store?.sessions ?? [],
     workspaceDoc: () => chatState.workspaceDoc,
@@ -1471,13 +1472,13 @@ function bootChatTail(): void {
       if (finalized.decision.action === "queue_quiet") {
         teamupsChannelNote(job.id, "proactive delivery queued for morning");
         finishChannel(job.id, "", true, job.chat);
-        refreshProactiveSurfaces();
+        refreshProactiveSurfacesLazy();
         return;
       }
       if (finalized.channelText) {
         final = finalized.channelText;
       }
-      refreshProactiveSurfaces();
+      refreshProactiveSurfacesLazy();
     }
     const trace = channelTurnTrace(session?.messages ?? [], started, turnPrompt);
     const shown = trace.files.filter((file) => file.addedLines.length + file.deletedLines.length > 0);

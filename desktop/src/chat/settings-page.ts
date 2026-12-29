@@ -419,9 +419,11 @@ export function applyBrowserTools(on: boolean): void {
     });
 }
 
+let onPrewarmChat: (() => void) | null = null;
+
 export function applyComputerUse(on: boolean): void {
   writeComputerUseEnabled(on);
-  void import("../chat").then(({ prewarmOpenChat }) => prewarmOpenChat());
+  onPrewarmChat?.();
   if (!on) {
     offeredScreenGrant = false;
     void syncComputerSwitch();
@@ -524,7 +526,8 @@ export function refreshChatSettingsAfterCustom(): void {
   showSection(activeSection);
 }
 
-export function bindChatSettings(applyI18n: () => void): void {
+export function bindChatSettings(applyI18n: () => void, onPrewarm?: () => void): void {
+  onPrewarmChat = onPrewarm ?? null;
   setOnUiCustomizationApplied(refreshChatSettingsAfterCustom);
   const open = openEl();
   if (open?.dataset.settingsBound === "1") {

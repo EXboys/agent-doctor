@@ -1,20 +1,21 @@
 /**
  * Local per-schedule binding to a specific project (workspace) and agent (runtime).
- * Hub schedules are shared across devices, while workspace paths and installed
- * agents live on each computer — so bindings are stored locally and applied
- * automatically whenever a scheduled turn (`sched-<id>`) starts on this machine.
+ * Authoritative storage lives in Rust SQLite (`settings.db`); an in-memory cache
+ * keeps synchronous reads zero-latency, and legacy `localStorage` bindings migrate
+ * smoothly on first hydration.
  */
 
-export type ScheduleBinding = {
-  /** Workspace/project name from workspaces.json, or "" to follow default project. */
-  projectName: string;
-  /** Runtime/agent id (e.g. "claude-code", "codex", "doctor"), or "" to follow default. */
-  runtime: string;
-};
+import { proactiveScheduleBindingsSave, type ScheduleBindingRecord } from "../../ipc";
+
+export type ScheduleBinding = ScheduleBindingRecord;
 
 export const SCHEDULE_BINDINGS_KEY = "agent-doctor.schedule.bindings.v1";
 
 type BindingMap = Record<string, ScheduleBinding>;
+
+let memoryMap: BindingMap | null = null;
+let saveToDb: (bindings: BindingMap) => Promise<unknown> = (bindings) =>
+  proactiveScheduleBindingsSave(bindings);
 
 function safeStorage(): Storage | null {
   try {
@@ -31,29 +32,33 @@ function normalizeScheduleId(raw: string): string {
     .replace(/^sched-/, "");
 }
 
-function readMap(): BindingMap {
+function normalizeMap(rawMap: Record<string, Partial<ScheduleBinding>>): BindingMap {
+  const out: BindingMap = {};
+  for (const [key, val] of Object.entries(rawMap)) {
+    const cleanKey = key.trim();
+    if (!cleanKey || !val || typeof val !== "object") continue;
+    const projectName = typeof val.projectName === "string" ? val.projectName.trim() : "";
+    const runtime = typeof val.runtime === "string" ? val.runtime.trim() : "";
+    if (projectName || runtime) {
+      out[cleanKey] = { projectName, runtime };
+    }
+  }
+  return out;
+}
+
+function readLegacyLocalStorage(): BindingMap {
   const store = safeStorage();
   if (!store) return {};
   try {
     const raw = store.getItem(SCHEDULE_BINDINGS_KEY);
     if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, Partial<ScheduleBinding>>;
-    const out: BindingMap = {};
-    for (const [key, val] of Object.entries(parsed)) {
-      if (!val || typeof val !== "object") continue;
-      const projectName = typeof val.projectName === "string" ? val.projectName.trim() : "";
-      const runtime = typeof val.runtime === "string" ? val.runtime.trim() : "";
-      if (projectName || runtime) {
-        out[key] = { projectName, runtime };
-      }
-    }
-    return out;
+    return normalizeMap(JSON.parse(raw) as Record<string, Partial<ScheduleBinding>>);
   } catch {
     return {};
   }
 }
 
-function writeMap(map: BindingMap): void {
+function mirrorToLocalStorage(map: BindingMap): void {
   const store = safeStorage();
   if (!store) return;
   try {
@@ -61,6 +66,56 @@ function writeMap(map: BindingMap): void {
   } catch {
     /* ignore quota errors */
   }
+}
+
+function readMap(): BindingMap {
+  if (memoryMap) return memoryMap;
+  memoryMap = readLegacyLocalStorage();
+  return memoryMap;
+}
+
+function writeMap(map: BindingMap, syncDb = true): void {
+  const normalized = normalizeMap(map);
+  memoryMap = normalized;
+  mirrorToLocalStorage(normalized);
+  if (syncDb) {
+    void saveToDb(normalized).catch(() => {});
+  }
+}
+
+/**
+ * Hydrate in-memory bindings from Rust SQLite (`settings.db`).
+ * If SQLite is empty while legacy `localStorage` has bindings, migrates them
+ * once to SQLite automatically.
+ */
+export function hydrateScheduleBindingsFromDb(
+  dbBindings: BindingMap,
+): { migrated: boolean; count: number } {
+  const normalizedDb = normalizeMap(dbBindings);
+  const localMap = readMap();
+  const dbCount = Object.keys(normalizedDb).length;
+  const localCount = Object.keys(localMap).length;
+
+  if (dbCount === 0 && localCount > 0) {
+    memoryMap = localMap;
+    void saveToDb(localMap).catch(() => {});
+    return { migrated: true, count: localCount };
+  }
+  // SQLite is authoritative; preserve any local keys missing from DB.
+  let mergedDirty = false;
+  const merged: BindingMap = { ...normalizedDb };
+  for (const [k, v] of Object.entries(localMap)) {
+    if (!merged[k]) {
+      merged[k] = v;
+      mergedDirty = true;
+    }
+  }
+  memoryMap = merged;
+  mirrorToLocalStorage(merged);
+  if (mergedDirty) {
+    void saveToDb(merged).catch(() => {});
+  }
+  return { migrated: false, count: Object.keys(merged).length };
 }
 
 export function getScheduleBinding(scheduleId: string, chat?: string): ScheduleBinding | null {
@@ -84,7 +139,7 @@ export function saveScheduleBinding(
   binding: ScheduleBinding,
   chat?: string,
 ): void {
-  const map = readMap();
+  const map = { ...readMap() };
   const projectName = binding.projectName.trim();
   const runtime = binding.runtime.trim();
   const keys = Array.from(
@@ -101,10 +156,27 @@ export function saveScheduleBinding(
 }
 
 export function deleteScheduleBinding(scheduleId: string, chat?: string): void {
-  const map = readMap();
+  const map = { ...readMap() };
   const idKey = normalizeScheduleId(scheduleId);
   const chatKey = chat ? normalizeScheduleId(chat) : "";
   if (idKey) delete map[idKey];
   if (chatKey) delete map[chatKey];
   writeMap(map);
+}
+
+export function setScheduleBindingsDbSaverForTest(
+  saver?: (bindings: BindingMap) => Promise<unknown>,
+): void {
+  saveToDb = saver ?? ((bindings) => proactiveScheduleBindingsSave(bindings));
+}
+
+export function resetScheduleBindingsForTest(): void {
+  memoryMap = null;
+  saveToDb = (bindings) => proactiveScheduleBindingsSave(bindings);
+  const store = safeStorage();
+  try {
+    store?.removeItem(SCHEDULE_BINDINGS_KEY);
+  } catch {
+    /* ignore */
+  }
 }

@@ -42,6 +42,7 @@ import {
   viewToggleEl,
   drawerBackdropEl,
 } from "./dom";
+import { hydrateProactiveLocalState } from "../proactive/local-state-sync";
 import { scheduleState, type Deps } from "./state";
 import { applyScheduleView, closeScheduleDrawer, paintFilterBar } from "./board";
 import { applyFormMode, closeForm, closeTimePicker, currentHhmm, ensureInstalledAgents, openForm, paintClientSelect, paintDays, paintManageChrome, resizePromptTextarea, runPolishDraft, setScheduleTime, submitForm, syncOnceTimeHint, toggleTimePicker, undoPolishDraft, useScene } from "./form";
@@ -136,6 +137,9 @@ export function syncScheduleLabels(): void {
 
 export function bindSchedule(next: Deps): void {
   scheduleState.deps = next;
+  void hydrateProactiveLocalState(() => {
+    if (isSchedulePageOpen()) paintSchedules();
+  });
   void ensureOwnClientInfo().then(() => {
     paintClientSelect();
   });

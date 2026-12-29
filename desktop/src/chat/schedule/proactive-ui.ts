@@ -237,6 +237,61 @@ export function paintHint(hint: HTMLElement | null, kind: ScheduleHintKind, text
 
 
 
+const TOAST_SEEN_KEY = "agent-doctor.proactive.toast-seen.v1";
+const TOAST_AUTO_HIDE_MS = 8_000;
+let proactiveToastTimer: number | null = null;
+
+function readSeenToastPlanKey(): string {
+  if (scheduleState.dismissedToastPlanKey) return scheduleState.dismissedToastPlanKey;
+  try {
+    if (typeof localStorage !== "undefined") {
+      return localStorage.getItem(TOAST_SEEN_KEY) || "";
+    }
+  } catch {
+    /* ignore */
+  }
+  return "";
+}
+
+function markToastPlanSeen(planKey: string): void {
+  if (!planKey) return;
+  scheduleState.dismissedToastPlanKey = planKey;
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(TOAST_SEEN_KEY, planKey);
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+function clearProactiveToastTimer(): void {
+  if (proactiveToastTimer !== null) {
+    window.clearTimeout(proactiveToastTimer);
+    proactiveToastTimer = null;
+  }
+}
+
+function hideProactiveToast(markSeen = true): void {
+  clearProactiveToastTimer();
+  const toast = document.querySelector<HTMLElement>("#chat-proactive-toast");
+  if (!toast) return;
+  if (markSeen && toast.dataset.planKey) {
+    markToastPlanSeen(toast.dataset.planKey);
+  }
+  toast.hidden = true;
+}
+
+function scheduleProactiveToastAutoHide(planKey: string): void {
+  clearProactiveToastTimer();
+  proactiveToastTimer = window.setTimeout(() => {
+    proactiveToastTimer = null;
+    markToastPlanSeen(planKey);
+    const toast = document.querySelector<HTMLElement>("#chat-proactive-toast");
+    if (toast) toast.hidden = true;
+  }, TOAST_AUTO_HIDE_MS);
+}
+
 export function paintProactiveToast(pending: DailyPlan[], count: number): void {
   const toast = document.querySelector<HTMLElement>("#chat-proactive-toast");
   const textEl = document.querySelector<HTMLElement>("#chat-proactive-toast-text");
@@ -266,12 +321,28 @@ export function paintProactiveToast(pending: DailyPlan[], count: number): void {
   }
 
   if (!toast || !textEl) return;
+  const activeId = scheduleState.deps.activeSession?.()?.id;
+  const chatBusy = Boolean(activeId && isChatRunning(activeId));
+  const seenKey = readSeenToastPlanKey();
   const shouldShow =
-    count > 0 && !isSchedulePageOpen() && Boolean(planKey) && planKey !== scheduleState.dismissedToastPlanKey;
-  toast.hidden = !shouldShow;
-  if (shouldShow) {
-    toast.dataset.planKey = planKey;
-    textEl.textContent = t("chat.proactiveToastReady", { count: String(count) });
+    count > 0 &&
+    !isSchedulePageOpen() &&
+    !chatBusy &&
+    Boolean(planKey) &&
+    planKey !== seenKey;
+
+  if (!shouldShow) {
+    clearProactiveToastTimer();
+    toast.hidden = true;
+    return;
+  }
+
+  const alreadyShowingSame = !toast.hidden && toast.dataset.planKey === planKey;
+  toast.dataset.planKey = planKey;
+  textEl.textContent = t("chat.proactiveToastReady", { count: String(count) });
+  toast.hidden = false;
+  if (!alreadyShowingSame) {
+    scheduleProactiveToastAutoHide(planKey);
   }
 }
 
@@ -792,16 +863,30 @@ export function bindAutonomyControls(): void {
     });
   });
 
+  const toastEl = document.querySelector<HTMLElement>("#chat-proactive-toast");
+  toastEl?.addEventListener("mouseenter", () => {
+    clearProactiveToastTimer();
+  });
+  toastEl?.addEventListener("mouseleave", () => {
+    if (!toastEl.hidden && toastEl.dataset.planKey) {
+      scheduleProactiveToastAutoHide(toastEl.dataset.planKey);
+    }
+  });
+
   document.querySelector<HTMLButtonElement>("#chat-proactive-toast-open")?.addEventListener("click", () => {
-    const toast = document.querySelector<HTMLElement>("#chat-proactive-toast");
-    if (toast) toast.hidden = true;
+    hideProactiveToast(true);
     openSchedule();
   });
 
   document.querySelector<HTMLButtonElement>("#chat-proactive-toast-dismiss")?.addEventListener("click", () => {
+    hideProactiveToast(true);
+  });
+
+  document.querySelector<HTMLTextAreaElement>("#chat-prompt")?.addEventListener("input", () => {
     const toast = document.querySelector<HTMLElement>("#chat-proactive-toast");
-    if (toast?.dataset.planKey) scheduleState.dismissedToastPlanKey = toast.dataset.planKey;
-    if (toast) toast.hidden = true;
+    if (toast && !toast.hidden) {
+      hideProactiveToast(true);
+    }
   });
 
   toggle?.addEventListener("click", () => {

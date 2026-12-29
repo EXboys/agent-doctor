@@ -511,6 +511,27 @@ export interface DispatchOutcome {
   memoryEntryWritten: boolean;
 }
 
+export interface DispatchLedgerEntry {
+  sessionId: string;
+  taskKind: DispatchTaskKind;
+  runtime: string;
+  slotId?: string | null;
+  roleLabel?: string | null;
+  reason: string;
+  fellBack: boolean;
+  decidedAtMs: number;
+}
+
+export interface ScheduleBindingRecord {
+  projectName: string;
+  runtime: string;
+}
+
+export interface ProactiveLocalState {
+  dispatchLedger: DispatchLedgerEntry[];
+  scheduleBindings: Record<string, ScheduleBindingRecord>;
+}
+
 export function proactiveBrainConfigGet(): Promise<BrainConfig> {
   return invoke("proactive_brain_config_get_command");
 }
@@ -525,6 +546,22 @@ export function proactiveDispatchPreview(request: DispatchRequest): Promise<Disp
 
 export function proactiveDispatchRun(request: DispatchRequest): Promise<DispatchOutcome> {
   return invoke("proactive_dispatch_run_command", { request });
+}
+
+export function proactiveLocalStateGet(): Promise<ProactiveLocalState> {
+  return invoke("proactive_local_state_get_command");
+}
+
+export function proactiveDispatchLedgerSave(
+  entries: DispatchLedgerEntry[],
+): Promise<DispatchLedgerEntry[]> {
+  return invoke("proactive_dispatch_ledger_save_command", { entries });
+}
+
+export function proactiveScheduleBindingsSave(
+  bindings: Record<string, ScheduleBindingRecord>,
+): Promise<Record<string, ScheduleBindingRecord>> {
+  return invoke("proactive_schedule_bindings_save_command", { bindings });
 }
 
 export function teamupsComputers(): Promise<TeamupsComputer[]> {

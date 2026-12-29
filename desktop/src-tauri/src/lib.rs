@@ -1106,6 +1106,9 @@ pub fn run() {
             proactive_brain_config_save_command,
             proactive_dispatch_preview_command,
             proactive_dispatch_run_command,
+            proactive_local_state_get_command,
+            proactive_dispatch_ledger_save_command,
+            proactive_schedule_bindings_save_command,
             teamups_computers_command,
             teamups_dispatch_pool_command,
             teamups_channel_client_id_command,
@@ -1650,9 +1653,11 @@ mod tests {
     #[test]
     fn ipc_serde_payload_contracts_match_typescript() {
         use agent_doctor_core::proactive::{
-            BrainConfig, ChangeSignal, DispatchDecision, DispatchOutcome, DispatchPermission,
-            DispatchRequest, SpecialistSlot, TaskKind,
+            BrainConfig, ChangeSignal, DispatchDecision, DispatchLedgerEntry, DispatchOutcome,
+            DispatchPermission, DispatchRequest, ProactiveLocalState, ScheduleBindingRecord,
+            SpecialistSlot, TaskKind,
         };
+        use std::collections::BTreeMap;
 
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let ipc = fs::read_to_string(manifest.join("../src/ipc.ts")).expect("ipc.ts");
@@ -1709,7 +1714,28 @@ mod tests {
             delta_summary: "1 file".into(),
         };
 
-        let pairs: [(&str, serde_json::Value); 6] = [
+        let ledger_entry = DispatchLedgerEntry {
+            session_id: "sess-1".into(),
+            task_kind: TaskKind::Coding,
+            runtime: "claude-code".into(),
+            slot_id: Some("coding-slot".into()),
+            role_label: Some("写代码".into()),
+            reason: "specialist".into(),
+            fell_back: false,
+            decided_at_ms: 1_700_000_000_000,
+        };
+        let binding_record = ScheduleBindingRecord {
+            project_name: "demo".into(),
+            runtime: "claude-code".into(),
+        };
+        let mut bindings_map = BTreeMap::new();
+        bindings_map.insert("job-1".into(), binding_record.clone());
+        let local_state = ProactiveLocalState {
+            dispatch_ledger: vec![ledger_entry.clone()],
+            schedule_bindings: bindings_map,
+        };
+
+        let pairs: [(&str, serde_json::Value); 9] = [
             (
                 "ProactiveGateSignal",
                 serde_json::to_value(&signal).unwrap(),
@@ -1719,6 +1745,18 @@ mod tests {
             ("DispatchRequest", serde_json::to_value(&req).unwrap()),
             ("DispatchDecision", serde_json::to_value(&decision).unwrap()),
             ("DispatchOutcome", serde_json::to_value(&outcome).unwrap()),
+            (
+                "DispatchLedgerEntry",
+                serde_json::to_value(&ledger_entry).unwrap(),
+            ),
+            (
+                "ScheduleBindingRecord",
+                serde_json::to_value(&binding_record).unwrap(),
+            ),
+            (
+                "ProactiveLocalState",
+                serde_json::to_value(&local_state).unwrap(),
+            ),
         ];
 
         for (ts_name, json_val) in pairs {
