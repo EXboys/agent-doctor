@@ -84,8 +84,12 @@
 /* No standing divider between sessions and chat: the side's tinted background
    separates the panels. The line only shows while hovering or dragging. */
 .chat-splitter-between-sessions-chat::after {
-  top: var(--chat-main-inset);
-  bottom: var(--chat-main-inset);
+  left: auto;
+  right: -1px;
+  top: calc(var(--chat-main-inset) + var(--chat-main-radius));
+  bottom: calc(var(--chat-main-inset) + var(--chat-main-radius));
+  width: 2px;
+  transform: none;
   border-radius: 999px;
   background: transparent;
 }

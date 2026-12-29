@@ -48,7 +48,7 @@
   z-index: 4;
   display: flex;
   align-items: center;
-  width: 20px;
+  width: 28px;
   pointer-events: none;
 }
 
@@ -74,7 +74,7 @@
 .chat-question-tick {
   position: relative;
   flex: 0 0 auto;
-  width: 16px;
+  width: 26px;
   height: 10px;
   margin: 0;
   padding: 0;
@@ -90,14 +90,33 @@
   top: 50%;
   width: 12px;
   height: 2px;
-  border-radius: 1px;
+  border-radius: 999px;
   background: color-mix(in srgb, var(--faint) 42%, transparent);
   transform: translateY(-50%);
+  transition: width 160ms cubic-bezier(0.22, 1, 0.36, 1), height 160ms ease, background-color 160ms ease;
 }
 
-.chat-question-tick.is-current::before,
+.chat-question-tick.is-current::before {
+  background: var(--text);
+}
+
+/* Neighbor falloff only while hovering or focusing a tick; at rest all ticks stay equal length. */
+.chat-question-tick:where(:has(+ .chat-question-tick + .chat-question-tick:is(:hover, :focus-visible)))::before,
+:where(.chat-question-tick:is(:hover, :focus-visible) + .chat-question-tick) + .chat-question-tick::before {
+  width: 15px;
+  background: color-mix(in srgb, var(--text) 32%, transparent);
+}
+
+.chat-question-tick:where(:has(+ .chat-question-tick:is(:hover, :focus-visible)))::before,
+:where(.chat-question-tick:is(:hover, :focus-visible)) + .chat-question-tick::before {
+  width: 19px;
+  background: color-mix(in srgb, var(--text) 52%, transparent);
+}
+
 .chat-question-tick:hover::before,
 .chat-question-tick:focus-visible::before {
+  width: 24px;
+  height: 2.5px;
   background: var(--text);
 }
 
@@ -107,7 +126,7 @@
 
 .chat-question-rail-card {
   position: absolute;
-  left: 28px;
+  left: 34px;
   width: 360px;
   padding: 14px 16px;
   border: 1px solid var(--line-strong);

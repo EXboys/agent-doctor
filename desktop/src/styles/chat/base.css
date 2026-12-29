@@ -22,7 +22,7 @@
   --radius: 14px;
   --top-bg: rgba(255, 255, 255, 0.92);
   --main-bg: #ffffff;
-  --chat-main-inset: 8px;
+  --chat-main-inset: 5px;
   --chat-main-radius: 6px;
   --chat-main-border: rgba(10, 10, 10, 0.08);
   --chat-main-shadow: 0 1px 3px rgba(10, 10, 10, 0.04);

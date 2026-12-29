@@ -3,21 +3,20 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 9px;
+  border: 0;
+  border-radius: 7px;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
-  transition: color 140ms ease, border-color 140ms ease, background 140ms ease;
+  transition: color 140ms ease, background 140ms ease;
 }
 
 .chat-files-toggle:hover,
 .chat-files-toggle.is-on {
   color: var(--text);
-  border-color: var(--line-strong);
   background: var(--fill);
 }
 
