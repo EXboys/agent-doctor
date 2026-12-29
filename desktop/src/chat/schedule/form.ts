@@ -54,7 +54,7 @@ import {
   runtimeChipsEl,
 } from "./dom";
 import { scheduleState, SELF_PLACEHOLDER, TIME_PRESETS } from "./state";
-import { selectSessionCard } from "./board";
+import { closeScheduleDrawer, selectSessionCard } from "./board";
 import { buildScheduleClientOptions, friendlyScheduleError, normalizeScheduleHhmm, runtimeDisplayLabel, weekdayLabel } from "./format";
 import { effectiveSelectedClientId, ensureOwnClientInfo, findScheduleSession, loadSchedules, paintGuard, paintSchedules } from "./manage";
 
@@ -597,10 +597,11 @@ export function openForm(schedule?: TeamupsSchedule, preset?: ScheduleScenePrese
     });
   }
 
+  closeScheduleDrawer();
+  document.querySelector<HTMLElement>("#chat-assistant-tasks-pane")?.classList.add("is-form-open");
   formEl()?.removeAttribute("hidden");
   paintSchedules();
   resizePromptTextarea();
-  formEl()?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   prompt?.focus();
 
   if (!scheduleState.ownClientId || !scheduleState.ownComputerName) {
@@ -618,6 +619,7 @@ export function closeForm(): void {
   scheduleState.prePolishDraft = null;
   closeTimePicker();
   formEl()?.setAttribute("hidden", "true");
+  document.querySelector<HTMLElement>("#chat-assistant-tasks-pane")?.classList.remove("is-form-open");
   const prompt = promptEl();
   if (prompt) {
     prompt.value = "";

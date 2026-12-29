@@ -373,6 +373,16 @@
   color: var(--accent);
 }
 
+.chat-assistant-tasks-pane.is-form-open > :not(#chat-schedules-form) {
+  display: none !important;
+}
+
+.chat-assistant-tasks-pane.is-form-open > #chat-schedules-form {
+  width: 100%;
+  max-width: 760px;
+  margin: 4px auto 0;
+}
+
 .chat-schedules-form {
   display: flex;
   flex-direction: column;

@@ -165,7 +165,12 @@ export function bindSchedule(next: Deps): void {
     ?.addEventListener("click", () => openForm());
   drawerBackdropEl()?.addEventListener("click", () => closeScheduleDrawer());
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && scheduleState.drawerSelection !== null && isSchedulePageOpen()) {
+    if (event.key !== "Escape" || !isSchedulePageOpen()) return;
+    if (formEl() && !formEl()!.hidden) {
+      closeForm();
+      return;
+    }
+    if (scheduleState.drawerSelection !== null) {
       closeScheduleDrawer();
     }
   });
