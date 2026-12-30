@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use agent_doctor_core::mask::SecretVault;
-use agent_doctor_core::repair_types::{LlmConfig, RepairToolKind};
+use agent_doctor_core::repair_types::{LlmConfig, RepairToolKind, RepairToolResult};
 use agent_doctor_core::send_image::{
     align_screen_shot_for_send, click_scale_for_send, encode_image, encode_screen_image,
     EncodedImage,
@@ -49,8 +49,8 @@ use super::llm::{
     read_only_tool_definitions, repair_tool_definitions,
 };
 use super::tools::{
-    allowed_paths_for_official_agent, parse_tool_call, path_is_allowed, RepairToolExecutor,
-    OFFICIAL_AGENT_RUNTIME_ID,
+    allowed_paths_for_official_agent, parse_tool_call, path_is_allowed, RepairToolCall,
+    RepairToolExecutor, OFFICIAL_AGENT_RUNTIME_ID,
 };
 
 /// One browser session for the whole app process. Chrome starts on the first
@@ -853,7 +853,8 @@ pub fn run_official_agent_turn(
                     latest_screen_image = Some(shot);
                 }
             }
-            let mut content = process_tool_result(&call.name, &serde_json::to_string(&result)?);
+            let mut content =
+                process_tool_result(&call.name, &serialize_tool_receipt(&parsed, &result)?);
             if let Some(note) = &recovered_note {
                 content = format!("⚠️ {note}\n\n{content}");
             }
@@ -1666,6 +1667,17 @@ fn system_prompt(
             );
         }
     }
+    if !options.read_only && (browser_enabled || computer_enabled) {
+        if zh {
+            prompt.push_str(
+                "\n- 跨执行面协同原则（所有已开启的工具都由你自由组合）：读、算、改本地文档/表格/代码/文件夹优先用文件与命令工具直接完成，不要打开软件一页一页手点；网页读取与填表优先用浏览器工具，只在没有接口或需要桌面端交互时才用电脑手；多步复合任务先用文件/浏览器产出结果（结合工具回执里的 surface、verified、artifact），再切电脑手完成桌面端最后一步。如果工具回执出现 stuck: true 或 needs_help: true，立刻停止继续盲点，换一种方式或先询问用户。",
+            );
+        } else {
+            prompt.push_str(
+                "\n- Hybrid execution principles (freely combine all enabled tools): prefer file and shell tools for reading, computing, or editing local docs, spreadsheets, or code instead of clicking through a GUI; prefer browser tools for web pages and forms, reserving computer tools for desktop apps without APIs or final UI delivery; chain steps using the unified receipt (surface, verified, artifact). If any tool returns stuck: true or needs_help: true, stop blind retries immediately and switch strategy or ask the person.",
+            );
+        }
+    }
     if let Some(extra) = &options.system_extra {
         prompt.push_str("\n\n");
         prompt.push_str(extra);
@@ -1673,8 +1685,137 @@ fn system_prompt(
     prompt
 }
 
+fn tool_surface_name(kind: RepairToolKind) -> &'static str {
+    match kind {
+        RepairToolKind::Read
+        | RepairToolKind::ListDir
+        | RepairToolKind::GrepFiles
+        | RepairToolKind::WriteFile
+        | RepairToolKind::SearchReplace
+        | RepairToolKind::PatchConfig => "file",
+        RepairToolKind::Bash => "shell",
+        RepairToolKind::BrowserNavigate
+        | RepairToolKind::BrowserSnapshot
+        | RepairToolKind::BrowserClick
+        | RepairToolKind::BrowserFill
+        | RepairToolKind::BrowserFind
+        | RepairToolKind::BrowserScreenshot
+        | RepairToolKind::BrowserGetText => "browser",
+        RepairToolKind::Screen => "computer",
+    }
+}
+
+fn extract_tool_artifact(parsed: &RepairToolCall, inner: Option<&Value>) -> Option<String> {
+    if let Some(path) = parsed
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(path.to_string());
+    }
+    if let Some(browser) = parsed.browser.as_ref() {
+        if let Some(path) = browser
+            .path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(path.to_string());
+        }
+        if let Some(url) = browser
+            .url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(url.to_string());
+        }
+    }
+    if let Some(computer) = parsed.computer.as_ref() {
+        if let Some(app) = computer
+            .arguments
+            .get("app")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(app.to_string());
+        }
+    }
+    if let Some(obj) = inner.and_then(Value::as_object) {
+        for key in ["path", "url", "app"] {
+            if let Some(v) = obj
+                .get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Serialize a `RepairToolResult` with unified cross-surface receipt fields
+/// (`surface`, `verified`, optional `artifact`, and lifted `stuck`/`needs_help`)
+/// so the model can seamlessly chain file, shell, browser, and computer steps.
+fn serialize_tool_receipt(parsed: &RepairToolCall, result: &RepairToolResult) -> Result<String> {
+    let mut envelope = serde_json::to_value(result)?;
+    let inner = serde_json::from_str::<Value>(&result.masked_output).ok();
+    let surface = tool_surface_name(result.kind);
+    let verified = match result.kind {
+        RepairToolKind::Screen => inner
+            .as_ref()
+            .and_then(|v| {
+                v.get("verified").and_then(Value::as_bool).or_else(|| {
+                    v.get("done")
+                        .and_then(|d| d.get("verified"))
+                        .and_then(Value::as_bool)
+                })
+            })
+            .unwrap_or(result.success),
+        RepairToolKind::WriteFile | RepairToolKind::SearchReplace | RepairToolKind::PatchConfig => {
+            result.success && result.applied
+        }
+        _ => result.success,
+    };
+    let artifact = extract_tool_artifact(parsed, inner.as_ref());
+    let needs_help = inner.as_ref().is_some_and(|v| {
+        v.get("needs_help").and_then(Value::as_bool) == Some(true)
+            || v.get("done")
+                .and_then(|d| d.get("needs_help"))
+                .and_then(Value::as_bool)
+                == Some(true)
+    });
+    let stuck = inner.as_ref().is_some_and(|v| {
+        v.get("stuck").and_then(Value::as_bool) == Some(true)
+            || v.get("done")
+                .and_then(|d| d.get("stuck"))
+                .and_then(Value::as_bool)
+                == Some(true)
+    });
+
+    if let Some(obj) = envelope.as_object_mut() {
+        obj.insert("surface".into(), json!(surface));
+        obj.insert("verified".into(), json!(verified));
+        if let Some(art) = artifact {
+            obj.insert("artifact".into(), json!(art));
+        }
+        if stuck {
+            obj.insert("stuck".into(), json!(true));
+        }
+        if needs_help {
+            obj.insert("needs_help".into(), json!(true));
+        }
+    }
+    Ok(serde_json::to_string(&envelope)?)
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::tools::ComputerToolArgs;
     use super::*;
 
     /// Streams the given replies one request after another, then hands back
@@ -1856,6 +1997,83 @@ mod tests {
         diagnose.read_only = true;
         let diagnose_prompt = system_prompt(&diagnose, true, false, false);
         assert!(!diagnose_prompt.contains("操作这台电脑还关着"));
+    }
+
+    #[test]
+    fn system_prompt_includes_hybrid_execution_principles_when_surface_enabled() {
+        let options = OfficialAgentOptions::for_chat("hi".into(), None, None);
+        let zh_prompt = system_prompt(&options, true, true, true);
+        assert!(zh_prompt.contains("跨执行面协同原则"));
+        assert!(zh_prompt.contains("needs_help: true"));
+        let en_prompt = system_prompt(&options, false, false, true);
+        assert!(en_prompt.contains("Hybrid execution principles"));
+        assert!(en_prompt.contains("needs_help: true"));
+        let mut read_only = options.clone();
+        read_only.read_only = true;
+        assert!(!system_prompt(&read_only, true, true, true).contains("跨执行面协同原则"));
+    }
+
+    #[test]
+    fn serialize_tool_receipt_unifies_surface_verified_artifact_and_stuck() {
+        let file_call = RepairToolCall {
+            kind: RepairToolKind::WriteFile,
+            path: Some("/tmp/report.md".into()),
+            content: None,
+            old_string: None,
+            new_string: None,
+            key_path: None,
+            value: None,
+            pattern: None,
+            command: None,
+            browser: None,
+            computer: None,
+        };
+        let file_res = RepairToolResult {
+            kind: RepairToolKind::WriteFile,
+            success: true,
+            masked_output: "written".into(),
+            applied: true,
+            preview_diff: None,
+            error: None,
+        };
+        let file_json: Value =
+            serde_json::from_str(&serialize_tool_receipt(&file_call, &file_res).unwrap()).unwrap();
+        assert_eq!(file_json["surface"], "file");
+        assert_eq!(file_json["verified"], true);
+        assert_eq!(file_json["artifact"], "/tmp/report.md");
+
+        let screen_call = RepairToolCall {
+            kind: RepairToolKind::Screen,
+            path: None,
+            content: None,
+            old_string: None,
+            new_string: None,
+            key_path: None,
+            value: None,
+            pattern: None,
+            command: None,
+            browser: None,
+            computer: Some(ComputerToolArgs {
+                tool: "screen_click".into(),
+                arguments: json!({ "app": "WeChat", "label": "确定" }),
+            }),
+        };
+        let screen_res = RepairToolResult {
+            kind: RepairToolKind::Screen,
+            success: true,
+            masked_output: r#"{"done":{"verified":false,"stuck":true,"needs_help":true}}"#.into(),
+            applied: false,
+            preview_diff: None,
+            error: None,
+        };
+        let screen_json: Value =
+            serde_json::from_str(&serialize_tool_receipt(&screen_call, &screen_res).unwrap())
+                .unwrap();
+        assert_eq!(screen_json["surface"], "computer");
+        assert_eq!(screen_json["verified"], false);
+        assert_eq!(screen_json["artifact"], "WeChat");
+        assert_eq!(screen_json["stuck"], true);
+        assert_eq!(screen_json["needs_help"], true);
     }
 
     #[test]
