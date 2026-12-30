@@ -420,7 +420,7 @@ pub fn screen_look_option() -> Value {
 /// Clients prefix MCP tools, as in `mcp__computer__screen_click`.
 fn returns_screen_image(name: &str) -> bool {
     let bare = name.rsplit("__").next().unwrap_or(name);
-    bare == "screen_snapshot" || is_screen_action_tool(bare)
+    bare == "screen_snapshot" || bare == "screen_zoom" || is_screen_action_tool(bare)
 }
 
 /// Replace older `screen_snapshot` `image` blocks in an Anthropic Messages

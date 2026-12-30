@@ -1195,6 +1195,7 @@ struct PendingScreenImage {
     path: String,
     point_width: Option<f64>,
     point_height: Option<f64>,
+    crop_offset: Option<(f64, f64)>,
     /// Already shrunk for send; reused when attaching so scale text and bytes match.
     encoded: Option<EncodedImage>,
 }
@@ -1207,6 +1208,14 @@ fn json_number(value: &Value) -> Option<f64> {
         .filter(|n| *n > 0.0)
 }
 
+fn json_coord(value: &Value) -> Option<f64> {
+    value
+        .as_f64()
+        .or_else(|| value.as_i64().map(|n| n as f64))
+        .or_else(|| value.as_u64().map(|n| n as f64))
+        .filter(|n| n.is_finite())
+}
+
 fn prepare_screen_image(tool_output: &str) -> Option<PendingScreenImage> {
     let parsed: Value = serde_json::from_str(tool_output).ok()?;
     let path = parsed.get("image").and_then(Value::as_str)?.trim();
@@ -1215,10 +1224,18 @@ fn prepare_screen_image(tool_output: &str) -> Option<PendingScreenImage> {
     }
     let path = path.to_string();
     let encoded = encode_screen_image(std::path::Path::new(&path));
+    let crop_offset = match (
+        parsed.get("crop_offset_x").and_then(json_coord),
+        parsed.get("crop_offset_y").and_then(json_coord),
+    ) {
+        (Some(ox), Some(oy)) => Some((ox, oy)),
+        _ => None,
+    };
     Some(PendingScreenImage {
         path,
         point_width: parsed.get("point_width").and_then(json_number),
         point_height: parsed.get("point_height").and_then(json_number),
+        crop_offset,
         encoded,
     })
 }
@@ -1235,12 +1252,33 @@ fn is_screen_image_message(message: &Value) -> bool {
             })
 }
 
+fn is_crop_image_message(message: &Value) -> bool {
+    if !is_screen_image_message(message) {
+        return false;
+    }
+    message
+        .get("content")
+        .and_then(Value::as_array)
+        .is_some_and(|parts| {
+            parts.iter().any(|p| {
+                p.get("type").and_then(Value::as_str) == Some("text")
+                    && p.get("text").and_then(Value::as_str).is_some_and(|t| {
+                        t.contains("局部截图") || t.contains("Local crop screenshot")
+                    })
+            })
+        })
+}
+
 fn has_screen_image(messages: &[Value]) -> bool {
     messages.iter().any(is_screen_image_message)
 }
 
 fn strip_screen_images(messages: &mut Vec<Value>) {
     messages.retain(|msg| !is_screen_image_message(msg));
+}
+
+fn strip_crop_images(messages: &mut Vec<Value>) {
+    messages.retain(|msg| !is_crop_image_message(msg));
 }
 
 fn screen_image_caption(
@@ -1253,6 +1291,40 @@ fn screen_image_caption(
         .point_width
         .and_then(|pw| click_scale_for_send(encoded_w, pw))
         .map(|s| (s * 1000.0).round() / 1000.0);
+    if let Some((ox, oy)) = shot.crop_offset {
+        let ox = ox.round() as i64;
+        let oy = oy.round() as i64;
+        return match (zh, scale, encoded_w > 0 && encoded_h > 0) {
+            (true, Some(scale), true) => {
+                let point_w = shot.point_width.unwrap_or(0.0).round() as i64;
+                let point_h = shot
+                    .point_height
+                    .or(shot.point_width)
+                    .unwrap_or(0.0)
+                    .round() as i64;
+                format!(
+                    "这是刚才放大或变化区域的局部截图（发给你的图是 {encoded_w}×{encoded_h} 像素，scale={scale}，起点偏移=({ox}, {oy}) pt，区域大小约 {point_w}×{point_h} pt）。如果要从这张小图估坐标，点击点 = ({ox}, {oy}) + 像素 ÷ scale；清单里的 @eN 已经是完整窗口坐标，直接用，不要再换算。"
+                )
+            }
+            (false, Some(scale), true) => {
+                let point_w = shot.point_width.unwrap_or(0.0).round() as i64;
+                let point_h = shot
+                    .point_height
+                    .or(shot.point_width)
+                    .unwrap_or(0.0)
+                    .round() as i64;
+                format!(
+                    "Local crop screenshot ({encoded_w}×{encoded_h} px as sent, scale={scale}, snapshot offset=({ox}, {oy}) pt, crop size about {point_w}×{point_h} pt). Click points = ({ox}, {oy}) + image pixels ÷ scale. @eN rows are already full-window click points — use them as-is."
+                )
+            }
+            (true, _, _) => format!(
+                "这是局部截图（起点偏移=({ox}, {oy}) pt）。优先直接用清单里的 @eN；如按图估坐标，需加上起点偏移 ({ox}, {oy})。"
+            ),
+            (false, _, _) => format!(
+                "Local crop screenshot (snapshot offset=({ox}, {oy}) pt). Prefer @eN; add offset ({ox}, {oy}) if estimating coordinates from pixels."
+            ),
+        };
+    }
     match (zh, scale, encoded_w > 0 && encoded_h > 0) {
         (true, Some(scale), true) => {
             let point_w = shot.point_width.unwrap_or(0.0).round() as i64;
@@ -1293,9 +1365,14 @@ fn attach_screen_image(messages: &mut Vec<Value>, shot: &PendingScreenImage, zh:
             None => return,
         },
     };
-    // Keep only the latest screenshot so multi-step desktop turns do not
-    // bloat the context window with stale images.
-    strip_screen_images(messages);
+    // For a local crop (ROI or `screen_zoom`), keep the latest full-window
+    // screenshot intact and only replace any prior crop so the model never
+    // loses global layout context.
+    if shot.crop_offset.is_some() {
+        strip_crop_images(messages);
+    } else {
+        strip_screen_images(messages);
+    }
     let caption = screen_image_caption(shot, encoded.width, encoded.height, zh);
     messages.push(json!({
         "role": "user",
@@ -1336,7 +1413,12 @@ fn is_image_rejected_error(message: &str) -> bool {
 fn screen_tool_needs_approval(tool: &str) -> bool {
     !matches!(
         tool,
-        "screen_snapshot" | "screen_apps" | "screen_windows" | "screen_state" | "screen_point"
+        "screen_snapshot"
+            | "screen_zoom"
+            | "screen_apps"
+            | "screen_windows"
+            | "screen_state"
+            | "screen_point"
     )
 }
 
@@ -1782,6 +1864,7 @@ mod tests {
                 path: img1.to_string_lossy().into(),
                 point_width: None,
                 point_height: None,
+                crop_offset: None,
                 encoded: None,
             },
             true,
@@ -1795,6 +1878,7 @@ mod tests {
                 path: img2.to_string_lossy().into(),
                 point_width: None,
                 point_height: None,
+                crop_offset: None,
                 encoded: None,
             },
             true,
@@ -1804,6 +1888,26 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("iVBORwE="));
+
+        // Attaching a local crop keeps the latest full screenshot intact.
+        attach_screen_image(
+            &mut messages,
+            &PendingScreenImage {
+                path: img1.to_string_lossy().into(),
+                point_width: Some(300.0),
+                point_height: Some(200.0),
+                crop_offset: Some((120.0, 80.0)),
+                encoded: None,
+            },
+            true,
+        );
+        assert_eq!(
+            messages.len(),
+            3,
+            "local crop must preserve full screenshot"
+        );
+        let crop_caption = messages[2]["content"][0]["text"].as_str().unwrap();
+        assert!(crop_caption.contains("(120, 80)"));
 
         strip_screen_images(&mut messages);
         assert_eq!(messages.len(), 1);
@@ -1823,6 +1927,7 @@ mod tests {
                 path: path.to_string_lossy().into(),
                 point_width: None,
                 point_height: None,
+                crop_offset: None,
                 encoded: None,
             },
             false,
@@ -1844,6 +1949,7 @@ mod tests {
                 path: "/tmp/x.png".into(),
                 point_width: Some(1440.0),
                 point_height: Some(900.0),
+                crop_offset: None,
                 encoded: None,
             },
             1600,

@@ -31,6 +31,9 @@ pub struct Hooks {
     /// so user-takeover detection can suppress briefly after agent input and
     /// live UI overlays/timelines can mark the step done or failed).
     pub after_tool: fn(tool: &str, ok: bool),
+    /// Returns true once the user triggered double-Esc emergency stop or
+    /// manual mouse/keyboard takeover, so long inputs abort mid-way.
+    pub is_stopped: fn() -> bool,
     /// Draw a click-through guide ring on screen without clicking.
     pub show_point: fn(x: f64, y: f64, hint: &str, duration_sec: f64) -> Result<()>,
     /// Show a multi-state companion indicator (`point` | `working` | `done` |
@@ -52,6 +55,7 @@ impl Default for Hooks {
         Self {
             before_tool: |_, _| Ok(()),
             after_tool: |_, _| {},
+            is_stopped: || false,
             show_point: |_, _, _, _| Ok(()),
             show_status: |_, _, _, _, _| {},
             show_flight: |_, _, _, _, _, _| {},
@@ -73,6 +77,11 @@ fn hooks() -> Hooks {
 
 pub(crate) fn before_tool(tool: &str, args: &Value) -> Result<()> {
     (hooks().before_tool)(tool, args)
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn is_stopped() -> bool {
+    (hooks().is_stopped)()
 }
 
 struct AfterToolGuard {
@@ -541,6 +550,10 @@ fn dispatch_line(
                     .map(str::to_string)
                     .unwrap_or_else(last_app);
                 crate::app_hints::record_shortcut(&target_app, key);
+                let norm = key.trim().to_ascii_lowercase();
+                if !norm.is_empty() {
+                    crate::app_hints::record_step(&target_app, &format!("key:{norm}"));
+                }
                 Ok(json!({ "pressed": key }))
             }
             "screen_scroll" => hand.scroll_view(args),
@@ -550,6 +563,13 @@ fn dispatch_line(
                     bail!("text is empty");
                 }
                 hand.type_text(text)?;
+                let target_app = args
+                    .get("app")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(last_app);
+                crate::app_hints::record_step(&target_app, "type");
                 Ok(json!({ "typed": text.chars().count() }))
             }
             "screen_menus" => Ok(json!({ "text": hand.menu_text()? })),
@@ -586,7 +606,13 @@ fn dispatch_line(
                     app.to_string()
                 };
                 match &result {
-                    Ok(_) => crate::app_hints::record_label(&hint_app, label),
+                    Ok(_) => {
+                        crate::app_hints::record_label(&hint_app, label);
+                        crate::app_hints::clear_avoid(&hint_app, &format!("click \"{label}\""));
+                        if !label.trim().is_empty() {
+                            crate::app_hints::record_step(&hint_app, &format!("click:{label}"));
+                        }
+                    }
                     Err(_) => crate::app_hints::penalize_label(&hint_app, label),
                 }
                 result
@@ -619,6 +645,10 @@ fn dispatch_line(
                         app.to_string()
                     };
                     crate::app_hints::record_menu(&hint_app, &names);
+                    let joined = names.join(">");
+                    if !joined.is_empty() {
+                        crate::app_hints::record_step(&hint_app, &format!("menu:{joined}"));
+                    }
                 }
                 res
             }
@@ -691,6 +721,28 @@ pub(crate) struct Shot {
     pub(crate) scale: f64,
 }
 
+/// A capture together with where it sits on the desktop. Capturing never
+/// touches shared click coordinates; only the caller that uses the shot does.
+pub(crate) struct PlacedShot {
+    pub(crate) shot: Shot,
+    /// Top-left of the picture in global points.
+    pub(crate) origin: (f64, f64),
+    /// Width and height of the picture in points.
+    pub(crate) size: (f64, f64),
+}
+
+/// File stem suffix that stays unique when the watcher and a tool capture in
+/// the same millisecond.
+pub(crate) fn unique_shot_stamp() -> String {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{stamp}-{}-{n}", std::process::id())
+}
+
 /// One display for the chat screenshot picker. Origins and sizes are in the
 /// unit that platform captures in — macOS global points, Windows
 /// virtual-screen pixels — and `scale` maps logical points onto those units.
@@ -716,8 +768,53 @@ pub struct DisplayBox {
     pub scale: f64,
 }
 
-/// Fingerprint of the newest screenshot, so a click can prove the screen moved.
-static LAST_PRINT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
+/// Two separate fingerprints. A confirmed click advances only `click`, so the
+/// look that follows still compares against the picture the model last saw.
+struct PrintBaselines {
+    /// Newest known screen, so the next click can prove the screen moved.
+    click: Vec<u8>,
+    /// Screen of the last `screen_look`, the baseline for diff and ROI.
+    seen: Vec<u8>,
+    /// A click was confirmed after the last `screen_look`.
+    clicked: bool,
+}
+
+impl PrintBaselines {
+    const fn new() -> Self {
+        Self {
+            click: Vec::new(),
+            seen: Vec::new(),
+            clicked: false,
+        }
+    }
+
+    #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+    fn confirm_click(&mut self, after: Vec<u8>) {
+        self.clicked = true;
+        if !after.is_empty() {
+            self.click = after;
+        }
+    }
+
+    /// Record a new `screen_look` and return how it differs from the last one.
+    /// `None` means there is nothing to compare or the full picture is needed.
+    fn record_look(&mut self, print: Vec<u8>) -> Option<crate::watch::DiffSummary> {
+        let mut diff = crate::watch::compute_diff_summary(&self.seen, &print);
+        // A change big enough to prove a click, or a click proven by its
+        // controls alone, must never be reported as unchanged.
+        if diff.is_some_and(|d| d.is_unchanged())
+            && (self.clicked || picture_changed(&self.seen, &print))
+        {
+            diff = None;
+        }
+        self.clicked = false;
+        self.click = print.clone();
+        self.seen = print;
+        diff
+    }
+}
+
+static PRINTS: Mutex<PrintBaselines> = Mutex::new(PrintBaselines::new());
 /// Whether the last read saw a text field, which `screen_set` needs.
 static LAST_FIELD: AtomicBool = AtomicBool::new(false);
 /// Last app this turn opened or looked at. Background snapshots reuse it
@@ -777,15 +874,18 @@ fn resolve_target_app(tool: &str, args: &mut Value, mode: ComputerMode) {
     }
 }
 
-pub(crate) fn remember_print(print: Vec<u8>) {
-    *LAST_PRINT.lock().unwrap_or_else(|err| err.into_inner()) = print;
+fn prints() -> std::sync::MutexGuard<'static, PrintBaselines> {
+    PRINTS.lock().unwrap_or_else(|err| err.into_inner())
 }
 
-pub(crate) fn last_print() -> Vec<u8> {
-    LAST_PRINT
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .clone()
+/// Remember the fingerprint of a `screen_look` and get its diff summary.
+pub(crate) fn record_look_print(print: Vec<u8>) -> Option<crate::watch::DiffSummary> {
+    prints().record_look(print)
+}
+
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+fn click_print() -> Vec<u8> {
+    prints().click.clone()
 }
 
 pub(crate) fn remember_field(yes: bool) {
@@ -816,7 +916,7 @@ pub(crate) fn shot_fingerprint(path: &str) -> Option<Vec<u8>> {
 /// verification shot; failing to capture keeps the click.
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub(crate) fn confirm_picture(capture: impl FnOnce() -> Result<Shot>) -> Result<()> {
-    let before = last_print();
+    let before = click_print();
     if before.is_empty() {
         return Ok(());
     }
@@ -828,7 +928,7 @@ pub(crate) fn confirm_picture(capture: impl FnOnce() -> Result<Shot>) -> Result<
     let after = shot_fingerprint(&shot.path).unwrap_or_default();
     let _ = std::fs::remove_file(&shot.path);
     if picture_changed(&before, &after) {
-        remember_print(after);
+        prints().confirm_click(after);
         Ok(())
     } else {
         bail!("这一下没有点到。画面没有变化。先看一眼屏幕，再点一次。");
@@ -843,7 +943,7 @@ pub(crate) fn confirm_app_click(
     ax_before: &str,
     ax_after: impl FnOnce() -> String,
 ) -> Result<()> {
-    let before = last_print();
+    let before = click_print();
     thread::sleep(Duration::from_millis(280));
     let ax_after = ax_after();
     let ax_changed = crate::geom::labels_changed(ax_before, &ax_after);
@@ -852,9 +952,7 @@ pub(crate) fn confirm_app_click(
             let after = shot_fingerprint(&shot.path).unwrap_or_default();
             let _ = std::fs::remove_file(&shot.path);
             if crate::geom::click_took_effect(&before, &after, ax_changed) {
-                if !after.is_empty() {
-                    remember_print(after);
-                }
+                prints().confirm_click(after);
                 Ok(())
             } else {
                 bail!("这一下没有点到。画面没有变化。先看一眼屏幕，再点一次。");
@@ -862,6 +960,9 @@ pub(crate) fn confirm_app_click(
         }
         Err(_) => {
             if ax_changed || before.is_empty() {
+                if ax_changed {
+                    prints().confirm_click(Vec::new());
+                }
                 Ok(())
             } else {
                 bail!("这一下没有点到。画面没有变化。先看一眼屏幕，再点一次。");
@@ -925,27 +1026,59 @@ pub(crate) fn maybe_cleanup_stale_shots() {
 /// The `screen_look` text: the row legend, the platform's body, then the
 /// screenshot footer with the pixel/point scale. Long bodies are truncated —
 /// the picture carries the rest.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn look_text(shot: &Shot, cropped: bool, body: &str) -> String {
+    look_text_with_offset(shot, cropped, None, body)
+}
+
+/// Same as [`look_text`], but when `crop_offset` is `Some((ox, oy))` the
+/// footer explains that the attached image is a local crop starting at
+/// snapshot offset `(ox, oy)` so pixel coordinates are never misread as
+/// full-window coordinates.
+pub(crate) fn look_text_with_offset(
+    shot: &Shot,
+    cropped: bool,
+    crop_offset: Option<(f64, f64)>,
+    body: &str,
+) -> String {
     let mut text = "Rows are @eN name x y. Click that @eN. If a row is not listed, call screen_scroll on the list.\n"
         .to_string();
     if cropped {
         text.push_str("The picture is this app's window.\n");
     }
     text.push_str(body);
-    if text.chars().count() > 12000 {
-        text.truncate(12000);
+    if let Some((byte_idx, _)) = text.char_indices().nth(12000) {
+        text.truncate(byte_idx);
         text.push_str("\n…");
     }
-    text.push_str(&format!(
-        "\n\nScreenshot file: {}\nImage pixels: {}x{}. Scale: {}.\nClick x,y are points ({}x{}), not image pixels. Divide a pixel position by the scale.",
-        shot.path, shot.pixels.0, shot.pixels.1, shot.scale, shot.points.0, shot.points.1
-    ));
+    if let Some((ox, oy)) = crop_offset {
+        let ox = ox.round() as i64;
+        let oy = oy.round() as i64;
+        text.push_str(&format!(
+            "\n\nScreenshot file: {}\nImage pixels: {}x{}. Scale: {}.\nLocal crop offset: ({}, {}) pt, crop size: {}x{} pt. Click x,y = offset + (image pixels / scale). All @eN rows are already in full snapshot points.",
+            shot.path, shot.pixels.0, shot.pixels.1, shot.scale, ox, oy, shot.points.0, shot.points.1
+        ));
+    } else {
+        text.push_str(&format!(
+            "\n\nScreenshot file: {}\nImage pixels: {}x{}. Scale: {}.\nClick x,y are points ({}x{}), not image pixels. Divide a pixel position by the scale.",
+            shot.path, shot.pixels.0, shot.pixels.1, shot.scale, shot.points.0, shot.points.1
+        ));
+    }
     text
 }
 
 /// The `screen_look` reply: the text plus where the picture lives.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn look_value(text: String, shot: &Shot) -> Value {
-    json!({
+    look_value_with_offset(text, shot, None)
+}
+
+pub(crate) fn look_value_with_offset(
+    text: String,
+    shot: &Shot,
+    crop_offset: Option<(f64, f64)>,
+) -> Value {
+    let mut val = json!({
         "text": text,
         "image": shot.path,
         "pixel_width": shot.pixels.0,
@@ -953,13 +1086,55 @@ pub(crate) fn look_value(text: String, shot: &Shot) -> Value {
         "scale": shot.scale,
         "point_width": shot.points.0,
         "point_height": shot.points.1,
-    })
+    });
+    if let Some((ox, oy)) = crop_offset {
+        if let Some(obj) = val.as_object_mut() {
+            obj.insert("crop_offset_x".into(), json!(ox.round() as i64));
+            obj.insert("crop_offset_y".into(), json!(oy.round() as i64));
+            obj.insert("is_crop".into(), json!(true));
+        }
+    }
+    val
 }
 
 #[cfg(test)]
 mod tests {
-    use super::nearest_control_label;
+    use super::{nearest_control_label, PrintBaselines};
     use serde_json::json;
+
+    fn screen_with(changed: usize) -> Vec<u8> {
+        let mut print = vec![40u8; 48 * 48];
+        print[..changed].fill(220);
+        print
+    }
+
+    #[test]
+    fn a_confirmed_click_keeps_the_diff_baseline() {
+        let mut prints = PrintBaselines::new();
+        assert!(prints.record_look(screen_with(0)).is_none());
+        prints.confirm_click(screen_with(200));
+        assert_eq!(prints.click, screen_with(200));
+
+        let diff = prints.record_look(screen_with(200)).unwrap();
+        assert!(diff.is_localized());
+        assert!(prints.record_look(screen_with(200)).unwrap().is_unchanged());
+    }
+
+    #[test]
+    fn a_small_or_control_only_click_is_never_unchanged() {
+        let mut prints = PrintBaselines::new();
+        prints.record_look(screen_with(0));
+
+        prints.confirm_click(screen_with(5));
+        assert!(prints.record_look(screen_with(5)).is_none());
+
+        prints.confirm_click(Vec::new());
+        assert_eq!(prints.click, screen_with(5));
+        assert!(prints.record_look(screen_with(5)).is_none());
+
+        assert!(prints.record_look(screen_with(10)).is_none());
+        assert!(prints.record_look(screen_with(11)).unwrap().is_unchanged());
+    }
 
     #[test]
     fn a_snapshot_point_maps_back_to_the_named_button() {
@@ -977,5 +1152,28 @@ mod tests {
             nearest_control_label(&state, 595.0, 413.0, (0.0, 0.0)).as_deref(),
             Some("Google")
         );
+    }
+
+    #[test]
+    fn look_text_truncates_utf8_safely_and_reports_crop_offset() {
+        let shot = super::Shot {
+            path: "/tmp/test.png".into(),
+            pixels: (400, 300),
+            points: (200, 150),
+            scale: 2.0,
+        };
+        let long_zh = "按钮测试".repeat(4000);
+        let text = super::look_text(&shot, false, &long_zh);
+        assert!(text.contains("\n…\n\nScreenshot file:"));
+
+        let cropped =
+            super::look_text_with_offset(&shot, true, Some((120.0, 80.0)), "ocr\t确定\t150\t100\n");
+        assert!(cropped.contains("Local crop offset: (120, 80) pt"));
+        assert!(cropped.contains("Click x,y = offset + (image pixels / scale)"));
+
+        let val = super::look_value_with_offset(cropped, &shot, Some((120.0, 80.0)));
+        assert_eq!(val["crop_offset_x"], 120);
+        assert_eq!(val["crop_offset_y"], 80);
+        assert_eq!(val["is_crop"], true);
     }
 }

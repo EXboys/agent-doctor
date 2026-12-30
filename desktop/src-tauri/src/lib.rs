@@ -997,6 +997,7 @@ pub fn run() {
             agent_doctor_computer::spawn(agent_doctor_computer::Hooks {
                 before_tool: computer_esc_stop::note_computer_tool,
                 after_tool: computer_esc_stop::after_computer_tool,
+                is_stopped: computer_esc_stop::is_stopped,
                 show_point: computer_point_overlay::show_point,
                 show_status: computer_point_overlay::show_status,
                 show_flight: computer_point_overlay::show_flight,

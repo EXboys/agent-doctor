@@ -249,13 +249,52 @@ pub fn scroll_cursor(lines: i32) -> Result<(), String> {
     Ok(())
 }
 
+/// Lightweight zero-dependency PRNG for natural human input jitter.
+fn next_rand_u64() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEED: AtomicU64 = AtomicU64::new(0);
+    let mut s = SEED.load(Ordering::Relaxed);
+    if s == 0 {
+        s = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9_7F4A_7C15)
+            | 1;
+    }
+    s ^= s << 13;
+    s ^= s >> 7;
+    s ^= s << 17;
+    SEED.store(s, Ordering::Relaxed);
+    s
+}
+
+fn jitter_ms(min_ms: u64, max_ms: u64) -> Duration {
+    if max_ms <= min_ms {
+        return Duration::from_millis(min_ms);
+    }
+    let span = max_ms - min_ms + 1;
+    Duration::from_millis(min_ms + (next_rand_u64() % span))
+}
+
+fn jitter_offset(max_abs: f64) -> f64 {
+    // Map uniform u64 to [-1.0, 1.0], then average two samples for a bell-shaped center bias.
+    let a = ((next_rand_u64() & 0xFFFF) as f64 / 32767.5) - 1.0;
+    let b = ((next_rand_u64() & 0xFFFF) as f64 / 32767.5) - 1.0;
+    ((a + b) * 0.5) * max_abs
+}
+
 pub fn click_point(x: f64, y: f64) -> Result<(), String> {
+    let gentle = crate::app_hints::is_human_pace(&crate::common::last_app());
+    // Subtle ±2.5pt bell-curved landing offset so clicks never hit the exact
+    // same mathematical pixel center repeatedly.
+    let lx = x + jitter_offset(2.5);
+    let ly = y + jitter_offset(2.5);
     unsafe {
         let source = CGEventSourceCreate(1);
         if !source.is_null() {
             CGEventSourceSetLocalEventsSuppressionInterval(source, 0.0);
         }
-        let target = CGPoint { x, y };
+        let target = CGPoint { x: lx, y: ly };
         let start = {
             let probe = CGEventCreate(std::ptr::null());
             if probe.is_null() {
@@ -310,12 +349,22 @@ pub fn click_point(x: f64, y: f64) -> Result<(), String> {
             }
         }
         if !glided {
-            crate::common::show_status("working", x, y, "正在点击", 0.9);
+            crate::common::show_status("working", lx, ly, "正在点击", 0.9);
             post_mouse(5, target, source);
         }
-        std::thread::sleep(Duration::from_millis(18));
+        let hover = if gentle {
+            jitter_ms(35, 85)
+        } else {
+            jitter_ms(18, 45)
+        };
+        let hold = if gentle {
+            jitter_ms(55, 115)
+        } else {
+            jitter_ms(38, 88)
+        };
+        std::thread::sleep(hover);
         post_mouse(1, target, source);
-        std::thread::sleep(Duration::from_millis(75));
+        std::thread::sleep(hold);
         post_mouse(2, target, source);
         if !source.is_null() {
             CFRelease(source as *const c_void);
@@ -326,6 +375,7 @@ pub fn click_point(x: f64, y: f64) -> Result<(), String> {
 
 /// Click at the current pointer location without moving the mouse.
 pub fn click_cursor() -> Result<(), String> {
+    let gentle = crate::app_hints::is_human_pace(&crate::common::last_app());
     unsafe {
         let probe = CGEventCreate(std::ptr::null());
         if probe.is_null() {
@@ -338,7 +388,12 @@ pub fn click_cursor() -> Result<(), String> {
             CGEventSourceSetLocalEventsSuppressionInterval(source, 0.0);
         }
         post_mouse(1, point, source);
-        std::thread::sleep(Duration::from_millis(60));
+        let hold = if gentle {
+            jitter_ms(55, 110)
+        } else {
+            jitter_ms(40, 85)
+        };
+        std::thread::sleep(hold);
         post_mouse(2, point, source);
         if !source.is_null() {
             CFRelease(source as *const c_void);
@@ -365,9 +420,49 @@ fn click_control_with(app: &str, label: &str, ax_only: bool) -> Result<(), Strin
 }
 
 pub fn type_text(text: &str) -> Result<(), String> {
-    for unit in text.encode_utf16() {
-        unsafe { post_unicode(unit) };
-        std::thread::sleep(Duration::from_millis(8));
+    let gentle = crate::app_hints::is_human_pace(&crate::common::last_app());
+    let char_count = text.chars().count();
+    // Keep total typing duration comfortably within channel timeouts even for
+    // long paragraphs, while aborting immediately on double-Esc or takeover.
+    let (min_ms, max_ms, pause_punct) = if char_count > 80 {
+        (4, 10, false)
+    } else if gentle {
+        (18, 36, true)
+    } else {
+        (10, 22, false)
+    };
+    for ch in text.chars() {
+        if crate::common::is_stopped() {
+            return Err("已暂停输入，停止继续打字。".into());
+        }
+        let mut buf = [0u16; 2];
+        for unit in ch.encode_utf16(&mut buf) {
+            unsafe { post_unicode(*unit) };
+        }
+        std::thread::sleep(jitter_ms(min_ms, max_ms));
+        if pause_punct
+            && matches!(
+                ch,
+                ' ' | '\n'
+                    | ','
+                    | '.'
+                    | '!'
+                    | '?'
+                    | ';'
+                    | ':'
+                    | '，'
+                    | '。'
+                    | '！'
+                    | '？'
+                    | '；'
+                    | '：'
+            )
+        {
+            if crate::common::is_stopped() {
+                return Err("已暂停输入，停止继续打字。".into());
+            }
+            std::thread::sleep(jitter_ms(12, 28));
+        }
     }
     Ok(())
 }

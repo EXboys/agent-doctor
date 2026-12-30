@@ -279,12 +279,30 @@ pub fn computer_tool_definitions() -> Value {
             "type": "function",
             "function": {
                 "name": "screen_snapshot",
-                "description": "See one app's window: returns the screenshot image plus controls numbered @e1, @e2 … (buttons, fields, rows, text) with screen points. Call it again after anything changes — old refs go stale. `app` empty uses the front app.",
+                "description": "See one app's window: returns the screenshot image plus controls numbered @e1, @e2 … (buttons, fields, rows, text, plus local OCR for self-drawn apps) with screen points. Call it again after anything changes — old refs go stale. `app` empty uses the front app. Pass wait_change_ms (up to 8000) to wait for a loading page or dialog to change before returning. For small text or dense toolbars, call screen_zoom.",
                 "parameters": {
                     "type": "object",
                     "properties": {
-                        "app": { "type": "string", "description": "App name. Empty uses the front app." }
+                        "app": { "type": "string", "description": "App name. Empty uses the front app." },
+                        "wait_change_ms": { "type": "number", "description": "Optional max milliseconds (up to 8000) to wait for the screen to change before returning." }
                     }
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "screen_zoom",
+                "description": "Magnify a small region around (x, y) from the current screen_snapshot at full resolution and run local OCR on it. Returns the zoomed crop plus new @eN targets mapped back to the original snapshot coordinates so you can screen_click them directly.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "x": { "type": "number", "description": "Center x in current screen_snapshot points." },
+                        "y": { "type": "number", "description": "Center y in current screen_snapshot points." },
+                        "width": { "type": "number", "description": "Crop width in points (120-900, default 360)." },
+                        "height": { "type": "number", "description": "Crop height in points (90-700, default 240)." }
+                    },
+                    "required": ["x", "y"]
                 }
             }
         },
@@ -819,6 +837,7 @@ mod tests {
             [
                 "screen_apps",
                 "screen_snapshot",
+                "screen_zoom",
                 "screen_click",
                 "screen_point",
                 "screen_type",

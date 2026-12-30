@@ -588,7 +588,7 @@ fn ask_hand_unix(line: &str) -> Result<String> {
     let stream = UnixStream::connect(&path).context(
         "the app is not ready to click. Keep Agent Doctor open, and allow it to control this computer.",
     )?;
-    stream.set_read_timeout(Some(std::time::Duration::from_secs(8)))?;
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(25)))?;
     stream.set_write_timeout(Some(std::time::Duration::from_secs(8)))?;
     let mut writer = stream.try_clone()?;
     writeln!(writer, "{line}")?;

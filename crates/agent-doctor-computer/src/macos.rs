@@ -330,19 +330,18 @@ fn capture_watch_frame(app: &str) -> Option<crate::watch::RawWatchCapture> {
             }
         }
     }
-    // Never overwrite LAST_ORIGIN from the background watcher thread; read the
-    // origin associated with the captured shot without disturbing active refs.
-    let saved_origin = last_origin();
-    let shot = capture_png(want).ok()?;
-    let origin = last_origin();
-    remember_origin(saved_origin.0, saved_origin.1);
+    // The watcher runs beside active tools, so it only reads its own
+    // capture's placement and never writes the shared click coordinates.
+    let placed = capture_png(want).ok()?;
     if privacy.has_any_exclusion() {
-        mask_excluded_windows(&shot, &privacy);
+        mask_excluded_windows(&placed.shot, placed.origin, &privacy);
     }
-    let fingerprint = proto::shot_fingerprint(&shot.path)?;
+    let Some(fingerprint) = proto::shot_fingerprint(&placed.shot.path) else {
+        let _ = fs::remove_file(&placed.shot.path);
+        return None;
+    };
     Some(crate::watch::RawWatchCapture {
-        shot,
-        origin,
+        placed,
         fingerprint,
     })
 }
@@ -373,7 +372,6 @@ fn screen_look_with_options(app: &str, after_action: bool, wait_change_ms: u64) 
 
     crate::watch::touch(want);
     proto::maybe_cleanup_stale_shots();
-    let prev_print = proto::last_print();
     let cached = if wait_change_ms > 0 {
         let since = crate::watch::current_seq();
         crate::watch::wait_for_change(
@@ -390,18 +388,17 @@ fn screen_look_with_options(app: &str, after_action: bool, wait_change_ms: u64) 
         crate::watch::fresh_frame(want, Duration::from_millis(450))
     };
 
-    let shot = if let Some(frame) = cached {
-        #[cfg(target_os = "macos")]
-        remember_origin(frame.origin.0, frame.origin.1);
-        frame.to_shot()
+    let placed = if let Some(frame) = cached {
+        frame
     } else {
-        let shot = capture_png(want)?;
+        let placed = capture_png(want)?;
         #[cfg(target_os = "macos")]
         if privacy.has_any_exclusion() {
-            mask_excluded_windows(&shot, &privacy);
+            mask_excluded_windows(&placed.shot, placed.origin, &privacy);
         }
-        shot
+        placed
     };
+    let shot = adopt_shot(placed);
 
     let effective_app = if !want.is_empty() {
         want.to_string()
@@ -435,13 +432,7 @@ fn screen_look_with_options(app: &str, after_action: bool, wait_change_ms: u64) 
     let look = look?;
     proto::remember_field(window_has_field(&look.text));
     let (shot, cropped) = fit_window(shot, &look);
-    let curr_print = proto::shot_fingerprint(&shot.path);
-    let diff = curr_print
-        .as_deref()
-        .and_then(|curr| crate::watch::compute_diff_summary(&prev_print, curr));
-    if let Some(print) = curr_print {
-        proto::remember_print(print);
-    }
+    let diff = proto::shot_fingerprint(&shot.path).and_then(proto::record_look_print);
 
     let existing_ax = parse_existing_controls(&look.text);
     crate::app_hints::record_ax_density(&effective_app, existing_ax.len(), OCR_SPARSE_AX_THRESHOLD);
@@ -456,6 +447,7 @@ fn screen_look_with_options(app: &str, after_action: bool, wait_change_ms: u64) 
     }
     let mut omit_image = false;
     let mut send_shot = shot;
+    let mut crop_offset: Option<(f64, f64)> = None;
 
     if let Some(diff) = diff {
         if diff.is_unchanged() {
@@ -477,6 +469,7 @@ fn screen_look_with_options(app: &str, after_action: bool, wait_change_ms: u64) 
                             "\nImage is cropped to the changed region offset=({}, {}) size={}x{} pt to save tokens; all @eN coordinates remain in full window space.",
                             rect.0, rect.1, rect.2, rect.3
                         ));
+                        crop_offset = Some((rect.0 as f64, rect.1 as f64));
                         send_shot = roi_shot;
                     }
                 }
@@ -490,8 +483,8 @@ fn screen_look_with_options(app: &str, after_action: bool, wait_change_ms: u64) 
         }
     }
 
-    let text = proto::look_text(&send_shot, cropped, &body);
-    let mut value = proto::look_value(text, &send_shot);
+    let text = proto::look_text_with_offset(&send_shot, cropped, crop_offset, &body);
+    let mut value = proto::look_value_with_offset(text, &send_shot, crop_offset);
     if omit_image {
         if let Some(obj) = value.as_object_mut() {
             obj.remove("image");
@@ -645,11 +638,26 @@ fn screen_zoom(args: &Value) -> Result<Value> {
         let (ox, oy) = last_origin();
         let gx = ox + x;
         let gy = oy + y;
-        let left = (gx - crop_w * 0.5).max(0.0);
-        let top = (gy - crop_h * 0.5).max(0.0);
+        // Clamp to the display containing `(gx, gy)` instead of `0.0` so
+        // secondary displays to the left of or above the main display work.
+        let (left, top, actual_w, actual_h) =
+            if let Some(disp) = active_displays().into_iter().find(|d| d.contains(gx, gy)) {
+                let w = crop_w.min(disp.width.max(1.0));
+                let h = crop_h.min(disp.height.max(1.0));
+                let max_left = (disp.origin_x + disp.width - w).max(disp.origin_x);
+                let max_top = (disp.origin_y + disp.height - h).max(disp.origin_y);
+                (
+                    (gx - w * 0.5).clamp(disp.origin_x, max_left),
+                    (gy - h * 0.5).clamp(disp.origin_y, max_top),
+                    w,
+                    h,
+                )
+            } else {
+                (gx - crop_w * 0.5, gy - crop_h * 0.5, crop_w, crop_h)
+            };
 
         // Full Retina resolution (`nominal = false`) so tiny toolbar labels & icons are crisp.
-        let zoom_shot = capture_rect(left, top, crop_w, crop_h, None, false)?;
+        let zoom_shot = capture_rect(left, top, actual_w, actual_h, None, false)?;
         let boxes = agent_doctor_ocr::recognize_boxes(std::path::Path::new(&zoom_shot.path));
         let offset = (left - ox, top - oy);
         let ocr_rows = format_ocr_rows(
@@ -659,15 +667,21 @@ fn screen_zoom(args: &Value) -> Result<Value> {
             (zoom_shot.points.0 as f64, zoom_shot.points.1 as f64),
         );
         let mut body = format!(
-            "Zoomed crop around ({}, {}) size {}x{} pt. Coordinates below are in the original snapshot space so you can click their @eN directly.\n",
+            "Zoomed crop around ({}, {}) offset=({}, {}) size {}x{} pt. Coordinates below are in the original snapshot space so you can click their @eN directly.\n",
             x.round() as i64,
             y.round() as i64,
+            offset.0.round() as i64,
+            offset.1.round() as i64,
             zoom_shot.points.0,
             zoom_shot.points.1
         );
         body.push_str(&ocr_rows);
-        let text = proto::look_text(&zoom_shot, true, &body);
-        Ok(proto::look_value(text, &zoom_shot))
+        let text = proto::look_text_with_offset(&zoom_shot, true, Some(offset), &body);
+        Ok(proto::look_value_with_offset(
+            text,
+            &zoom_shot,
+            Some(offset),
+        ))
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1170,7 +1184,15 @@ fn running_app_paths() -> Vec<String> {
     paths
 }
 
-fn capture_png(app: &str) -> Result<proto::Shot> {
+/// Make this capture the coordinate space later clicks refer to.
+fn adopt_shot(placed: proto::PlacedShot) -> proto::Shot {
+    #[cfg(target_os = "macos")]
+    remember_origin(placed.origin.0, placed.origin.1);
+    remember_size(placed.size.0, placed.size.1);
+    placed.shot
+}
+
+fn capture_png(app: &str) -> Result<proto::PlacedShot> {
     #[cfg(target_os = "macos")]
     {
         if !unsafe { CGPreflightScreenCaptureAccess() } {
@@ -1202,9 +1224,11 @@ fn capture_png(app: &str) -> Result<proto::Shot> {
             Some(display.id),
             true,
         )?;
-        remember_origin(display.origin_x, display.origin_y);
-        remember_size(display.width, display.height);
-        Ok(shot)
+        Ok(proto::PlacedShot {
+            shot,
+            origin: (display.origin_x, display.origin_y),
+            size: (display.width, display.height),
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1321,12 +1345,9 @@ fn owner_matches(owner: &str, want: &str) -> bool {
 /// Capture one app window without bringing it forward. Covered windows still
 /// have their own picture, so the person's current window stays in front.
 #[cfg(target_os = "macos")]
-fn capture_app_window(app: &str) -> Option<proto::Shot> {
+fn capture_app_window(app: &str) -> Option<proto::PlacedShot> {
     let (window_id, x, y, width, height) = window_id_for_app(app)?;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+    let stamp = proto::unique_shot_stamp();
     let path = format!("/tmp/agent-doctor-screen-{stamp}.png");
     if !capture_window_image(window_id, &path) && !screencapture_window(window_id, &path) {
         let _ = fs::remove_file(&path);
@@ -1340,13 +1361,15 @@ fn capture_app_window(app: &str) -> Option<proto::Shot> {
     } else {
         1.0
     };
-    remember_origin(x, y);
-    remember_size(width, height);
-    Some(proto::Shot {
-        path,
-        pixels: (px_w, px_h),
-        points: (pt_w as i64, pt_h as i64),
-        scale,
+    Some(proto::PlacedShot {
+        shot: proto::Shot {
+            path,
+            pixels: (px_w, px_h),
+            points: (pt_w as i64, pt_h as i64),
+            scale,
+        },
+        origin: (x, y),
+        size: (width, height),
     })
 }
 
@@ -1562,10 +1585,7 @@ fn capture_rect(
     display_id: Option<u32>,
     nominal: bool,
 ) -> Result<proto::Shot> {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+    let stamp = proto::unique_shot_stamp();
     let path = format!("/tmp/agent-doctor-screen-{stamp}.png");
     let pt_w = width.round().max(1.0);
     let pt_h = height.round().max(1.0);
@@ -1644,6 +1664,7 @@ fn front_app_title() -> Option<String> {
 #[cfg(target_os = "macos")]
 fn mask_excluded_windows(
     shot: &proto::Shot,
+    (origin_x, origin_y): (f64, f64),
     privacy: &agent_doctor_core::computer_prefs::ComputerPrivacy,
 ) {
     let rects = excluded_window_rects(privacy);
@@ -1654,7 +1675,6 @@ fn mask_excluded_windows(
         return;
     };
     let mut rgba = img.to_rgba8();
-    let (origin_x, origin_y) = last_origin();
     let pic = crate::geom::Picture {
         origin_x,
         origin_y,
@@ -1964,6 +1984,7 @@ fn confirm_click_for(app: &str) -> Result<()> {
             return proto::confirm_app_click(
                 || {
                     capture_app_window(&target)
+                        .map(adopt_shot)
                         .ok_or_else(|| anyhow::anyhow!("没有看到「{target}」的窗口。"))
                 },
                 &before,

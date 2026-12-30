@@ -19,6 +19,11 @@ const MAX_APPS: usize = 64;
 const MAX_SHORTCUTS: usize = 6;
 const MAX_MENUS: usize = 5;
 const MAX_LABELS: usize = 6;
+const MAX_AVOID: usize = 5;
+const MAX_WORKFLOWS: usize = 4;
+const AVOID_MIN_FAILS: u32 = 2;
+const WORKFLOW_MIN_HITS: u32 = 2;
+const WORKFLOW_WINDOW_SECS: u64 = 25;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct ScoredHint {
@@ -38,6 +43,12 @@ struct AppHintEntry {
     menus: Vec<ScoredHint>,
     #[serde(default)]
     labels: Vec<ScoredHint>,
+    /// Repeated failures (e.g. control clicks that failed >= 2x) to avoid retrying.
+    #[serde(default)]
+    avoid: Vec<ScoredHint>,
+    /// Multi-step action sequences that repeatedly succeeded on this app.
+    #[serde(default)]
+    workflows: Vec<ScoredHint>,
     #[serde(default)]
     updated_at: u64,
 }
@@ -50,6 +61,8 @@ struct AppHintsStore {
 
 struct BuiltinPlaybook {
     sparse_ax: bool,
+    /// Use gentler human-like typing and click cadence for apps with strict anti-bot checks.
+    human_pace: bool,
     tip: &'static str,
 }
 
@@ -58,37 +71,51 @@ fn builtin_playbook(app: &str) -> Option<BuiltinPlaybook> {
     match key.as_str() {
         "wechat" | "微信" => Some(BuiltinPlaybook {
             sparse_ax: true,
+            human_pace: true,
             tip: "Self-drawn UI (OCR enabled); Cmd+F searches contacts/chats, Enter opens chat.",
+        }),
+        "xiaohongshu" | "小红书" | "douyin" | "抖音" | "taobao" | "淘宝" | "alipay" | "支付宝"
+        | "pinduoduo" | "拼多多" | "jd" | "京东" => Some(BuiltinPlaybook {
+            sparse_ax: true,
+            human_pace: true,
+            tip: "Anti-bot sensitive app (gentle human cadence enabled); prefer natural GUI clicks and typing.",
         }),
         "safari" | "google chrome" | "chrome" | "arc" | "microsoft edge" | "edge" | "firefox" => {
             Some(BuiltinPlaybook {
                 sparse_ax: false,
+                human_pace: false,
                 tip:
                     "Cmd+L focuses address bar, Cmd+T new tab, Cmd+W close tab, Cmd+F find on page.",
             })
         }
         "finder" | "访达" => Some(BuiltinPlaybook {
             sparse_ax: false,
+            human_pace: false,
             tip: "Cmd+Shift+G goes to folder path, Cmd+F searches, Cmd+N opens new window.",
         }),
         "feishu" | "lark" | "飞书" | "dingtalk" | "钉钉" => Some(BuiltinPlaybook {
             sparse_ax: true,
+            human_pace: true,
             tip: "Self-drawn Electron UI (OCR enabled); Cmd+K jumps to chats/docs, Cmd+F searches.",
         }),
         "notes" | "备忘录" => Some(BuiltinPlaybook {
             sparse_ax: false,
+            human_pace: false,
             tip: "Cmd+N creates a new note, Cmd+F searches notes.",
         }),
         "wps office" | "wps" | "microsoft excel" | "excel" | "numbers" => Some(BuiltinPlaybook {
             sparse_ax: false,
+            human_pace: false,
             tip: "Prefer screen_menu for Export/Save As; Cmd+S saves, Cmd+F finds.",
         }),
         "jianyingpro" | "capcut" | "剪映" | "剪映专业版" => Some(BuiltinPlaybook {
             sparse_ax: true,
+            human_pace: false,
             tip: "Canvas/timeline UI (OCR enabled); use screen_zoom for small toolbar icons.",
         }),
         "visual studio code" | "code" | "cursor" => Some(BuiltinPlaybook {
             sparse_ax: true,
+            human_pace: false,
             tip: "Cmd+P opens file, Cmd+Shift+P opens command palette, Cmd+F finds.",
         }),
         _ => None,
@@ -188,6 +215,18 @@ fn drop_hint(list: &mut Vec<ScoredHint>, text: &str) -> bool {
     list.len() != before
 }
 
+/// True when this app has strict anti-bot / risk-control checks and should use
+/// a gentler human-like click and typing cadence.
+pub(crate) fn is_human_pace(app: &str) -> bool {
+    let key = normalize_app_key(app);
+    if key.is_empty() {
+        return false;
+    }
+    builtin_playbook(&key)
+        .map(|b| b.human_pace)
+        .unwrap_or(false)
+}
+
 /// True when this app is known (by built-in playbook or prior observation) to
 /// have a sparse accessibility tree, so Vision OCR can run in parallel with AX.
 pub(crate) fn is_sparse_ax(app: &str) -> bool {
@@ -283,8 +322,32 @@ pub(crate) fn record_label(app: &str, label: &str) {
     });
 }
 
-/// Evict a label that failed to match on `app` so stale hints self-heal.
+/// Evict a label that failed to match on `app` so stale hints self-heal, and
+/// record it in the failure-avoidance list so repeated dead ends are surfaced.
 pub(crate) fn penalize_label(app: &str, label: &str) {
+    let app_key = normalize_app_key(app);
+    if app_key.is_empty() {
+        return;
+    }
+    let clean = label.trim();
+    with_store(|store| {
+        let entry = store.apps.entry(app_key).or_default();
+        let dropped = drop_hint(&mut entry.labels, clean);
+        let avoided = if !clean.is_empty() {
+            bump_hint(&mut entry.avoid, &format!("click \"{clean}\""), MAX_AVOID)
+        } else {
+            false
+        };
+        let changed = dropped || avoided;
+        if changed {
+            entry.updated_at = now_secs();
+        }
+        ((), changed)
+    });
+}
+
+/// Clear a failure-avoidance entry once that action succeeds again.
+pub(crate) fn clear_avoid(app: &str, note: &str) {
     let app_key = normalize_app_key(app);
     if app_key.is_empty() {
         return;
@@ -293,12 +356,116 @@ pub(crate) fn penalize_label(app: &str, label: &str) {
         let Some(entry) = store.apps.get_mut(&app_key) else {
             return ((), false);
         };
-        let changed = drop_hint(&mut entry.labels, label);
+        let changed = drop_hint(&mut entry.avoid, note);
         if changed {
             entry.updated_at = now_secs();
         }
         ((), changed)
     });
+}
+
+struct RecentTrail {
+    app_key: String,
+    steps: Vec<(u64, String)>,
+}
+
+static TRAIL: OnceLock<Mutex<RecentTrail>> = OnceLock::new();
+
+/// Track a successful step in the rolling per-app trail. When a multi-step
+/// sequence (2–3 steps ending in an action like `enter` or `menu`) repeats,
+/// promote it into `entry.workflows` so future runs and Skill drafts reuse it.
+pub(crate) fn record_step(app: &str, step_tag: &str) {
+    let app_key = normalize_app_key(app);
+    let tag = step_tag.trim();
+    if app_key.is_empty() || tag.is_empty() {
+        return;
+    }
+    let now = now_secs();
+    let trail = TRAIL.get_or_init(|| {
+        Mutex::new(RecentTrail {
+            app_key: String::new(),
+            steps: Vec::new(),
+        })
+    });
+    let sequence = {
+        let mut guard = trail.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.app_key != app_key {
+            guard.app_key = app_key.clone();
+            guard.steps.clear();
+        }
+        guard
+            .steps
+            .retain(|(ts, _)| now.saturating_sub(*ts) <= WORKFLOW_WINDOW_SECS);
+        if guard.steps.last().map(|(_, t)| t.as_str()) != Some(tag) {
+            guard.steps.push((now, tag.to_string()));
+            if guard.steps.len() > 4 {
+                let drop_n = guard.steps.len() - 4;
+                guard.steps.drain(0..drop_n);
+            }
+        }
+        let finishes_flow = tag == "key:enter" || tag == "key:return" || tag.starts_with("menu:");
+        if finishes_flow && guard.steps.len() >= 2 {
+            let take_n = guard.steps.len().min(3);
+            let start = guard.steps.len() - take_n;
+            let seq = guard.steps[start..]
+                .iter()
+                .map(|(_, s)| s.as_str())
+                .collect::<Vec<_>>()
+                .join(" -> ");
+            guard.steps.clear();
+            Some(seq)
+        } else {
+            None
+        }
+    };
+    if let Some(seq) = sequence {
+        with_store(|store| {
+            let entry = store.apps.entry(app_key).or_default();
+            let changed = bump_hint(&mut entry.workflows, &seq, MAX_WORKFLOWS);
+            if changed {
+                entry.updated_at = now;
+            }
+            ((), changed)
+        });
+    }
+}
+
+/// Build a reusable Markdown Skill draft for `app` when repeated multi-step
+/// workflows have been observed, ready to feed into the existing Skill system.
+pub(crate) fn suggested_skill_draft(app: &str) -> Option<String> {
+    let key = normalize_app_key(app);
+    if key.is_empty() {
+        return None;
+    }
+    let learned = with_store(|store| (store.apps.get(&key).cloned(), false))?;
+    build_skill_draft(app.trim(), &learned)
+}
+
+fn build_skill_draft(name: &str, learned: &AppHintEntry) -> Option<String> {
+    let flows: Vec<&str> = learned
+        .workflows
+        .iter()
+        .filter(|h| h.hits >= WORKFLOW_MIN_HITS)
+        .map(|h| h.text.as_str())
+        .collect();
+    if flows.is_empty() {
+        return None;
+    }
+    let mut md = format!("# {name} 常用操作技能\n\n## 已验证的高频步骤\n");
+    for flow in flows {
+        md.push_str(&format!("- `{flow}`\n"));
+    }
+    if !learned.shortcuts.is_empty() {
+        let keys = learned
+            .shortcuts
+            .iter()
+            .take(4)
+            .map(|h| h.text.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        md.push_str(&format!("\n## 常用快捷键\n- {keys}\n"));
+    }
+    Some(md)
 }
 
 /// Format a compact 1–2 line hint for `app` to attach to `screen_look` /
@@ -355,6 +522,29 @@ fn format_hint_parts(
                 .join(", ");
             parts.push(format!("known controls: {list}"));
         }
+        let proven_flows: Vec<&str> = entry
+            .workflows
+            .iter()
+            .filter(|h| h.hits >= WORKFLOW_MIN_HITS)
+            .take(2)
+            .map(|h| h.text.as_str())
+            .collect();
+        if !proven_flows.is_empty() {
+            parts.push(format!("proven flows: {}", proven_flows.join("; ")));
+        }
+        let pitfalls: Vec<&str> = entry
+            .avoid
+            .iter()
+            .filter(|h| h.hits >= AVOID_MIN_FAILS)
+            .take(2)
+            .map(|h| h.text.as_str())
+            .collect();
+        if !pitfalls.is_empty() {
+            parts.push(format!(
+                "avoid repeating (failed before, try shortcut or screen_zoom): {}",
+                pitfalls.join(", ")
+            ));
+        }
     }
     if parts.is_empty() {
         return None;
@@ -370,10 +560,16 @@ mod tests {
     fn builtin_playbooks_cover_common_chinese_and_english_apps() {
         let wechat = builtin_playbook("微信").unwrap();
         assert!(wechat.sparse_ax);
+        assert!(wechat.human_pace);
         assert!(wechat.tip.contains("Cmd+F"));
+        assert!(is_human_pace("WeChat"));
+        assert!(is_human_pace("小红书"));
+        assert!(!is_human_pace("Finder"));
+        assert!(!is_human_pace("Xcode"));
 
         let safari = builtin_playbook("Safari").unwrap();
         assert!(!safari.sparse_ax);
+        assert!(!safari.human_pace);
         assert!(safari.tip.contains("Cmd+L"));
 
         let jianying = builtin_playbook("剪映").unwrap();
@@ -407,6 +603,20 @@ mod tests {
                 text: "发送".into(),
                 hits: 5,
             }],
+            avoid: vec![
+                ScoredHint {
+                    text: "click \"隐藏按钮\" failed".into(),
+                    hits: 1,
+                },
+                ScoredHint {
+                    text: "click \"不存在\" failed".into(),
+                    hits: 2,
+                },
+            ],
+            workflows: vec![ScoredHint {
+                text: "key:cmd+f -> type -> key:return".into(),
+                hits: 2,
+            }],
             updated_at: 1,
         };
         let line = format_hint_parts("微信", builtin.as_ref(), Some(&learned)).unwrap();
@@ -414,5 +624,15 @@ mod tests {
         assert!(line.contains("Cmd+F"));
         assert!(line.contains("verified shortcuts: cmd+f"));
         assert!(line.contains("known controls: 发送"));
+        assert!(line.contains("proven flows: key:cmd+f -> type -> key:return"));
+        assert!(line.contains(
+            "avoid repeating (failed before, try shortcut or screen_zoom): click \"不存在\" failed"
+        ));
+        assert!(!line.contains("隐藏按钮"));
+
+        let draft = build_skill_draft("微信", &learned).unwrap();
+        assert!(draft.contains("# 微信 常用操作技能"));
+        assert!(draft.contains("`key:cmd+f -> type -> key:return`"));
+        assert!(draft.contains("cmd+f"));
     }
 }

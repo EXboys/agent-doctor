@@ -330,6 +330,10 @@ impl proto::Hand for WinHand {
         look_with_options(app, after_action, wait_change_ms)
     }
 
+    fn zoom(&self, args: &Value) -> Result<Value> {
+        screen_zoom(args)
+    }
+
     fn picture_origin(&self) -> (f64, f64) {
         picture_origin()
     }
@@ -438,8 +442,11 @@ fn capture_watch_frame(app: &str) -> Option<crate::watch::RawWatchCapture> {
         .or_else(|| capture_png(&desk).ok())?;
     let fingerprint = proto::shot_fingerprint(&shot.path)?;
     Some(crate::watch::RawWatchCapture {
-        shot,
-        origin: (desk.origin_x as f64, desk.origin_y as f64),
+        placed: proto::PlacedShot {
+            shot,
+            origin: (desk.origin_x as f64, desk.origin_y as f64),
+            size: (desk.width as f64, desk.height as f64),
+        },
         fingerprint,
     })
 }
@@ -517,21 +524,19 @@ fn look_with_options(app: &str, after_action: bool, wait_change_ms: u64) -> Resu
     let want = app.trim();
     crate::watch::touch(want);
     proto::maybe_cleanup_stale_shots();
-    let prev_print = proto::last_print();
     if wait_change_ms > 0 {
         let since = crate::watch::current_seq();
-        let _ = crate::watch::wait_for_change(
+        let _ = crate::watch::await_change(
             want,
             since,
             std::time::Duration::from_millis(wait_change_ms.min(8_000)),
         );
     } else if after_action {
         let since = crate::watch::current_seq();
-        let _ = crate::watch::wait_for_change(want, since, std::time::Duration::from_millis(450));
+        let _ = crate::watch::await_change(want, since, std::time::Duration::from_millis(450));
     }
-    let mut value = screen_look(want)?;
-    let curr_print = proto::last_print();
-    if let Some(diff) = crate::watch::compute_diff_summary(&prev_print, &curr_print) {
+    let (mut value, diff) = screen_look(want)?;
+    if let Some(diff) = diff {
         if diff.is_unchanged() && after_action {
             if let Some(obj) = value.as_object_mut() {
                 obj.remove("image");
@@ -550,7 +555,10 @@ fn look_with_options(app: &str, after_action: bool, wait_change_ms: u64) -> Resu
     Ok(value)
 }
 
-fn screen_look(app: &str) -> Result<Value> {
+/// A `screen_look` reply and how its picture differs from the previous look.
+type LookResult = (Value, Option<crate::watch::DiffSummary>);
+
+fn screen_look(app: &str) -> Result<LookResult> {
     let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
     let want = app.trim();
     if !want.is_empty() && privacy.is_app_excluded(want) {
@@ -599,9 +607,7 @@ fn screen_look(app: &str) -> Result<Value> {
         body = CONTROLS_MISSING.to_string();
     }
     proto::remember_field(window_has_field(&body));
-    if let Some(print) = proto::shot_fingerprint(&shot.path) {
-        proto::remember_print(print);
-    }
+    let diff = proto::shot_fingerprint(&shot.path).and_then(proto::record_look_print);
     *LAST_SCREEN.lock().unwrap_or_else(|err| err.into_inner()) = Some(desk);
     let mut body = format!("{}{}", window_header(hwnd), body);
     body = merge_win_ocr_controls(&body, &shot);
@@ -617,11 +623,11 @@ fn screen_look(app: &str) -> Result<Value> {
         body.push_str(&hint);
     }
     let text = proto::look_text(&shot, cropped, &body);
-    Ok(proto::look_value(text, &shot))
+    Ok((proto::look_value(text, &shot), diff))
 }
 
 /// Background look stays on that app's own window, even when another window covers it.
-fn look_app_window(want: &str, hwnd: Option<HWND>) -> Result<Value> {
+fn look_app_window(want: &str, hwnd: Option<HWND>) -> Result<LookResult> {
     let hwnd = match hwnd {
         Some(hwnd) => hwnd,
         None if !want.is_empty() => bail!("没有看到「{want}」的窗口。"),
@@ -640,9 +646,7 @@ fn look_app_window(want: &str, hwnd: Option<HWND>) -> Result<Value> {
         body = CONTROLS_MISSING.to_string();
     }
     proto::remember_field(window_has_field(&body));
-    if let Some(print) = proto::shot_fingerprint(&shot.path) {
-        proto::remember_print(print);
-    }
+    let diff = proto::shot_fingerprint(&shot.path).and_then(proto::record_look_print);
     *LAST_SCREEN.lock().unwrap_or_else(|err| err.into_inner()) = Some(desk);
     let mut body = format!("{}{}", window_header(Some(hwnd)), body);
     let hint_app = if !want.is_empty() {
@@ -657,7 +661,90 @@ fn look_app_window(want: &str, hwnd: Option<HWND>) -> Result<Value> {
         body.push_str(&hint);
     }
     let text = proto::look_text(&shot, true, &body);
-    Ok(proto::look_value(text, &shot))
+    Ok((proto::look_value(text, &shot), diff))
+}
+
+fn screen_zoom(args: &Value) -> Result<Value> {
+    let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
+    if let Some(hwnd) = front_window() {
+        if let Some(proc_name) = process_name(hwnd) {
+            if privacy.is_app_excluded(&proc_name) {
+                bail!("当前前台是「{proc_name}」（隐私保护名单内），不会读取或截图。");
+            }
+        }
+    }
+    let x = args
+        .get("x")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| anyhow::anyhow!("请提供放大中心的 x 坐标。"))?;
+    let y = args
+        .get("y")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| anyhow::anyhow!("请提供放大中心的 y 坐标。"))?;
+    let crop_w = args
+        .get("width")
+        .and_then(Value::as_f64)
+        .unwrap_or(360.0)
+        .clamp(120.0, 900.0);
+    let crop_h = args
+        .get("height")
+        .and_then(Value::as_f64)
+        .unwrap_or(240.0)
+        .clamp(90.0, 700.0);
+
+    let base = saved_screen()?;
+    let scale = if base.scale > 0.0 { base.scale } else { 1.0 };
+    let base_pt_w = (base.width as f64 / scale).max(1.0);
+    let base_pt_h = (base.height as f64 / scale).max(1.0);
+    let w = crop_w.min(base_pt_w);
+    let h = crop_h.min(base_pt_h);
+    let offset_x = (x - w * 0.5).clamp(0.0, (base_pt_w - w).max(0.0));
+    let offset_y = (y - h * 0.5).clamp(0.0, (base_pt_h - h).max(0.0));
+    let zoom_desk = Desktop {
+        origin_x: base.origin_x + (offset_x * scale).round() as i32,
+        origin_y: base.origin_y + (offset_y * scale).round() as i32,
+        width: (w * scale).round().max(1.0) as i32,
+        height: (h * scale).round().max(1.0) as i32,
+        scale,
+    };
+    let zoom_shot = capture_png_with_scale(&zoom_desk, false)?;
+    let boxes = agent_doctor_ocr::recognize_boxes(std::path::Path::new(&zoom_shot.path));
+    let mut body = format!(
+        "Zoomed crop around ({}, {}) offset=({}, {}) size {}x{} pt. Coordinates below are in the original snapshot space so you can click their @eN directly.\n",
+        x.round() as i64,
+        y.round() as i64,
+        offset_x.round() as i64,
+        offset_y.round() as i64,
+        zoom_shot.points.0,
+        zoom_shot.points.1
+    );
+    let zw = zoom_shot.points.0.max(1) as f64;
+    let zh = zoom_shot.points.1.max(1) as f64;
+    let mut added = 0usize;
+    for item in boxes {
+        if added >= 80 || item.confidence < 0.30 {
+            continue;
+        }
+        let label = item.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if label.is_empty() {
+            continue;
+        }
+        let cx = offset_x + (item.x + item.width * 0.5) * zw;
+        let cy = offset_y + (item.y + item.height * 0.5) * zh;
+        body.push_str(&format!(
+            "ocr\t{label}\t{}\t{}\n",
+            cx.round() as i64,
+            cy.round() as i64
+        ));
+        added += 1;
+    }
+    let offset = (offset_x, offset_y);
+    let text = proto::look_text_with_offset(&zoom_shot, true, Some(offset), &body);
+    Ok(proto::look_value_with_offset(
+        text,
+        &zoom_shot,
+        Some(offset),
+    ))
 }
 
 fn capture_png(desk: &Desktop) -> Result<proto::Shot> {
@@ -725,10 +812,7 @@ fn shot_from_bgra(desk: &Desktop, mut bgra: Vec<u8>, nominal_1x: bool) -> Result
     for px in bgra.chunks_exact_mut(4) {
         px.swap(0, 2);
     }
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+    let stamp = proto::unique_shot_stamp();
     let path = std::env::temp_dir().join(format!("agent-doctor-screen-{stamp}.png"));
     let point_w = point_of(desk.origin_x + desk.width, desk.origin_x, desk.scale).max(1);
     let point_h = point_of(desk.origin_y + desk.height, desk.origin_y, desk.scale).max(1);

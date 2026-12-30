@@ -12,7 +12,7 @@ use std::sync::{Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::common::Shot;
+use crate::common::{PlacedShot, Shot};
 
 const RING_CAPACITY: usize = 4;
 const POLL_INTERVAL: Duration = Duration::from_millis(300);
@@ -175,10 +175,7 @@ pub(crate) fn crop_shot_to_roi(shot: &Shot, rect: (i64, i64, i64, i64)) -> Optio
         return None;
     }
     let cropped = img.crop_imm(px, py, cw, ch);
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
+    let stamp = crate::common::unique_shot_stamp();
     let path = format!("/tmp/agent-doctor-roi-{stamp}.png");
     cropped.save(&path).ok()?;
     Some(Shot {
@@ -198,35 +195,65 @@ pub(crate) fn crop_shot_to_roi(_shot: &Shot, _rect: (i64, i64, i64, i64)) -> Opt
     None
 }
 
-/// One captured frame held inside the background ring buffer.
-#[derive(Clone)]
-pub(crate) struct WatchFrame {
-    pub(crate) seq: u64,
-    pub(crate) app_key: String,
-    pub(crate) path: String,
-    pub(crate) pixels: (i64, i64),
-    pub(crate) points: (i64, i64),
-    pub(crate) scale: f64,
-    pub(crate) origin: (f64, f64),
-    pub(crate) fingerprint: Vec<u8>,
-    pub(crate) captured_at: Instant,
+/// One captured frame held inside the background ring buffer. The ring owns
+/// this file; callers only ever receive a private copy.
+struct WatchFrame {
+    seq: u64,
+    app_key: String,
+    path: String,
+    pixels: (i64, i64),
+    points: (i64, i64),
+    scale: f64,
+    origin: (f64, f64),
+    size: (f64, f64),
+    fingerprint: Vec<u8>,
+    captured_at: Instant,
 }
 
 impl WatchFrame {
-    pub(crate) fn to_shot(&self) -> Shot {
-        Shot {
-            path: self.path.clone(),
-            pixels: self.pixels,
-            points: self.points,
-            scale: self.scale,
+    fn same_place(&self, other: &PlacedShot) -> bool {
+        self.origin == other.origin && self.size == other.size && self.pixels == other.shot.pixels
+    }
+
+    /// Copy the frame to a file the caller owns, so cropping it in place or
+    /// evicting this frame later cannot affect the other side. Call while
+    /// holding the hub lock so eviction cannot remove the source midway.
+    fn copy_out(&self) -> Option<PlacedShot> {
+        let dir = Path::new(&self.path).parent()?;
+        let dest = dir.join(format!(
+            "agent-doctor-screen-{}.png",
+            crate::common::unique_shot_stamp()
+        ));
+        let mut source = std::fs::File::open(&self.path).ok()?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
+        let mut target = options.open(&dest).ok()?;
+        if std::io::copy(&mut source, &mut target).is_err() {
+            drop(target);
+            let _ = std::fs::remove_file(&dest);
+            return None;
+        }
+        Some(PlacedShot {
+            shot: Shot {
+                path: dest.to_string_lossy().into_owned(),
+                pixels: self.pixels,
+                points: self.points,
+                scale: self.scale,
+            },
+            origin: self.origin,
+            size: self.size,
+        })
     }
 }
 
 /// Result produced by the platform's fast in-process capture callback.
 pub(crate) struct RawWatchCapture {
-    pub(crate) shot: Shot,
-    pub(crate) origin: (f64, f64),
+    pub(crate) placed: PlacedShot,
     pub(crate) fingerprint: Vec<u8>,
 }
 
@@ -297,27 +324,36 @@ pub(crate) fn current_seq() -> u64 {
     guard.seq
 }
 
-/// Return the newest buffered frame for `app` if it is no older than `max_age`
-/// and its PNG still exists on disk.
-pub(crate) fn fresh_frame(app: &str, max_age: Duration) -> Option<WatchFrame> {
+/// Return a private copy of the newest buffered frame for `app` if it is no
+/// older than `max_age` and its PNG still exists on disk.
+pub(crate) fn fresh_frame(app: &str, max_age: Duration) -> Option<PlacedShot> {
     let want = norm_app(app);
     let guard = hub().state.lock().unwrap_or_else(|e| e.into_inner());
     let latest = guard.frames.back()?;
-    if latest.app_key != want {
+    if latest.app_key != want || latest.captured_at.elapsed() > max_age {
         return None;
     }
-    if latest.captured_at.elapsed() > max_age {
-        return None;
-    }
-    if !Path::new(&latest.path).is_file() {
-        return None;
-    }
-    Some(latest.clone())
+    latest.copy_out()
 }
 
 /// Wait until a changed frame with `seq > since_seq` arrives for `app`, or
-/// until `max_wait` elapses. Returns the changed frame if one arrived.
-pub(crate) fn wait_for_change(app: &str, since_seq: u64, max_wait: Duration) -> Option<WatchFrame> {
+/// until `max_wait` elapses. Returns a private copy of that frame.
+pub(crate) fn wait_for_change(app: &str, since_seq: u64, max_wait: Duration) -> Option<PlacedShot> {
+    on_change(app, since_seq, max_wait, WatchFrame::copy_out).flatten()
+}
+
+/// Same wait as [`wait_for_change`] for callers that capture on their own.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn await_change(app: &str, since_seq: u64, max_wait: Duration) -> bool {
+    on_change(app, since_seq, max_wait, |_| ()).is_some()
+}
+
+fn on_change<T>(
+    app: &str,
+    since_seq: u64,
+    max_wait: Duration,
+    take: impl FnOnce(&WatchFrame) -> T,
+) -> Option<T> {
     touch(app);
     let want = norm_app(app);
     let deadline = Instant::now() + max_wait;
@@ -327,7 +363,7 @@ pub(crate) fn wait_for_change(app: &str, since_seq: u64, max_wait: Duration) -> 
         if let Some(latest) = guard.frames.back() {
             if latest.seq > since_seq && latest.app_key == want && Path::new(&latest.path).is_file()
             {
-                return Some(latest.clone());
+                return Some(take(latest));
             }
         }
         let now = Instant::now();
@@ -341,6 +377,48 @@ pub(crate) fn wait_for_change(app: &str, since_seq: u64, max_wait: Duration) -> 
             .unwrap_or_else(|e| e.into_inner());
         guard = next;
     }
+}
+
+/// Add a capture to the ring. True when it counts as a new frame.
+fn store_frame(state: &mut WatchState, app_key: String, raw: RawWatchCapture) -> bool {
+    let RawWatchCapture {
+        placed,
+        fingerprint,
+    } = raw;
+    // A window that only moved keeps its pixels but needs the new origin.
+    let unchanged = state
+        .frames
+        .back()
+        .filter(|last| last.app_key == app_key && last.same_place(&placed))
+        .filter(|last| Path::new(&last.path).is_file())
+        .and_then(|last| compute_diff_summary(&last.fingerprint, &fingerprint))
+        .is_some_and(|summary| summary.is_unchanged());
+    if unchanged {
+        if let Some(last) = state.frames.back_mut() {
+            last.captured_at = Instant::now();
+        }
+        let _ = std::fs::remove_file(&placed.shot.path);
+        return false;
+    }
+    state.seq = state.seq.saturating_add(1);
+    state.frames.push_back(WatchFrame {
+        seq: state.seq,
+        app_key,
+        path: placed.shot.path,
+        pixels: placed.shot.pixels,
+        points: placed.shot.points,
+        scale: placed.shot.scale,
+        origin: placed.origin,
+        size: placed.size,
+        fingerprint,
+        captured_at: Instant::now(),
+    });
+    while state.frames.len() > RING_CAPACITY {
+        if let Some(evicted) = state.frames.pop_front() {
+            let _ = std::fs::remove_file(&evicted.path);
+        }
+    }
+    true
 }
 
 fn worker_loop() {
@@ -363,40 +441,8 @@ fn worker_loop() {
         };
 
         if let Some(raw) = capture_fn(&target_app) {
-            let app_key = norm_app(&target_app);
             let mut guard = h.state.lock().unwrap_or_else(|e| e.into_inner());
-            let unchanged = guard
-                .frames
-                .back()
-                .filter(|last| last.app_key == app_key)
-                .and_then(|last| compute_diff_summary(&last.fingerprint, &raw.fingerprint))
-                .map(|summary| summary.is_unchanged())
-                .unwrap_or(false);
-
-            if unchanged {
-                if let Some(last) = guard.frames.back_mut() {
-                    last.captured_at = Instant::now();
-                }
-                let _ = std::fs::remove_file(&raw.shot.path);
-            } else {
-                guard.seq = guard.seq.saturating_add(1);
-                let frame = WatchFrame {
-                    seq: guard.seq,
-                    app_key,
-                    path: raw.shot.path,
-                    pixels: raw.shot.pixels,
-                    points: raw.shot.points,
-                    scale: raw.shot.scale,
-                    origin: raw.origin,
-                    fingerprint: raw.fingerprint,
-                    captured_at: Instant::now(),
-                };
-                guard.frames.push_back(frame);
-                while guard.frames.len() > RING_CAPACITY {
-                    if let Some(evicted) = guard.frames.pop_front() {
-                        let _ = std::fs::remove_file(&evicted.path);
-                    }
-                }
+            if store_frame(&mut guard, norm_app(&target_app), raw) {
                 h.changed.notify_all();
             }
         }
@@ -433,6 +479,98 @@ mod tests {
 
         let rect = diff_rect_points(bbox, (1000, 800), 40.0);
         assert_eq!(rect, (460, 160, 205, 147));
+    }
+
+    fn empty_state() -> WatchState {
+        WatchState {
+            target_app: String::new(),
+            active_until: None,
+            seq: 0,
+            frames: VecDeque::new(),
+            started: false,
+            capture_fn: None,
+        }
+    }
+
+    fn capture(shade: u8, origin: (f64, f64)) -> RawWatchCapture {
+        let path = std::env::temp_dir().join(format!(
+            "agent-doctor-screen-{}.png",
+            crate::common::unique_shot_stamp()
+        ));
+        std::fs::write(&path, [shade; 8]).unwrap();
+        RawWatchCapture {
+            placed: PlacedShot {
+                shot: Shot {
+                    path: path.to_string_lossy().into_owned(),
+                    pixels: (800, 600),
+                    points: (800, 600),
+                    scale: 1.0,
+                },
+                origin,
+                size: (800.0, 600.0),
+            },
+            fingerprint: vec![shade; FINGERPRINT_GRID * FINGERPRINT_GRID],
+        }
+    }
+
+    fn clear(state: WatchState) {
+        for frame in state.frames {
+            let _ = std::fs::remove_file(frame.path);
+        }
+    }
+
+    #[test]
+    fn a_handed_out_frame_is_independent_of_the_ring() {
+        let mut state = empty_state();
+        assert!(store_frame(
+            &mut state,
+            "app".into(),
+            capture(10, (5.0, 6.0))
+        ));
+        let cached = state.frames.back().unwrap();
+        let cached_path = cached.path.clone();
+        let mine = cached.copy_out().unwrap();
+        assert_ne!(mine.shot.path, cached_path);
+        assert_eq!(mine.origin, (5.0, 6.0));
+        assert_eq!(mine.size, (800.0, 600.0));
+
+        std::fs::write(&mine.shot.path, b"cropped").unwrap();
+        assert_eq!(std::fs::read(&cached_path).unwrap(), vec![10u8; 8]);
+
+        for i in 0..RING_CAPACITY {
+            let shade = if i % 2 == 0 { 200 } else { 20 };
+            assert!(store_frame(
+                &mut state,
+                "app".into(),
+                capture(shade, (5.0, 6.0))
+            ));
+        }
+        assert!(!Path::new(&cached_path).exists());
+        assert_eq!(std::fs::read(&mine.shot.path).unwrap(), b"cropped");
+        let _ = std::fs::remove_file(&mine.shot.path);
+        clear(state);
+    }
+
+    #[test]
+    fn a_moved_window_replaces_the_cached_frame() {
+        let mut state = empty_state();
+        assert!(store_frame(
+            &mut state,
+            "app".into(),
+            capture(10, (0.0, 0.0))
+        ));
+        assert!(!store_frame(
+            &mut state,
+            "app".into(),
+            capture(10, (0.0, 0.0))
+        ));
+        assert!(store_frame(
+            &mut state,
+            "app".into(),
+            capture(10, (50.0, 0.0))
+        ));
+        assert_eq!(state.frames.back().unwrap().origin, (50.0, 0.0));
+        clear(state);
     }
 
     #[test]
