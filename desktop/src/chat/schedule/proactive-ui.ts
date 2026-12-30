@@ -526,7 +526,19 @@ export async function runLocalTodayPlan(): Promise<boolean> {
     projectName || null,
   );
   const knowledgeIndex = await knowledgePromptBlock(projectName || null).catch(() => "");
-  const contextSection = [recentChatsSection, knowledgeIndex].filter(Boolean).join("\n\n");
+  const learnedWorkflows = await import("../../ipc")
+    .then((m) => m.computerListSkillDrafts())
+    .then((items) =>
+      items.length > 0
+        ? `本机已观察到的高频桌面操作轨迹（可提议沉淀为跨模型复用的 skill）：\n${items
+            .map((it) => `- ${it.app}：${it.preview}`)
+            .join("\n")}`
+        : "",
+    )
+    .catch(() => "");
+  const contextSection = [recentChatsSection, knowledgeIndex, learnedWorkflows]
+    .filter(Boolean)
+    .join("\n\n");
   const prompt = buildProactivePrompt({
     spec,
     memorySection,

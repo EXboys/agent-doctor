@@ -5,6 +5,11 @@
  */
 
 import { getLocale, t } from "../../i18n";
+import {
+  computerListSkillDrafts,
+  computerSaveSkillDraft,
+  type ComputerSkillDraftItem,
+} from "../../ipc";
 import { commitApprovedProposals, commitRejectedProposals } from "./memory-store";
 import {
   applyPlanDecision,
@@ -348,6 +353,106 @@ function renderEmptyPlan(deps: PlanCardDeps): HTMLElement {
   return card;
 }
 
+const SKILL_DRAFT_SEEN_KEY = "agent-doctor.proactive.skill-drafts-seen.v1";
+
+function skillDraftKey(item: ComputerSkillDraftItem): string {
+  return `${item.slug}::${item.preview}`;
+}
+
+function readSeenSkillDrafts(): Set<string> {
+  try {
+    const raw = localStorage.getItem(SKILL_DRAFT_SEEN_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? new Set(parsed.filter((x): x is string => typeof x === "string"))
+      : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function markSeenSkillDraft(key: string): void {
+  try {
+    const seen = readSeenSkillDrafts();
+    seen.add(key);
+    localStorage.setItem(SKILL_DRAFT_SEEN_KEY, JSON.stringify([...seen].slice(-60)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function renderSkillEvolutionCard(
+  item: ComputerSkillDraftItem,
+  deps: PlanCardDeps,
+  onDone: () => void,
+): HTMLElement {
+  const card = document.createElement("article");
+  card.className = "chat-proactive-plan-card";
+  card.dataset.skillEvolutionSlug = item.slug;
+
+  const head = document.createElement("div");
+  head.className = "chat-proactive-plan-head";
+  const titleWrap = document.createElement("div");
+  titleWrap.className = "chat-proactive-plan-title-wrap";
+  const title = document.createElement("strong");
+  title.className = "chat-proactive-plan-title";
+  title.textContent = t("chat.proactiveSkillTitle", { app: item.app });
+  const badge = document.createElement("span");
+  badge.className = "chat-proactive-plan-badge";
+  badge.textContent = t("chat.proactiveSkillBadge");
+  titleWrap.append(title, badge);
+  head.append(titleWrap);
+
+  const body = document.createElement("p");
+  body.className = "chat-proactive-plan-summary";
+  body.textContent = t("chat.proactiveSkillBody", { steps: item.preview });
+
+  const foot = document.createElement("div");
+  foot.className = "chat-proactive-plan-foot";
+  const safety = document.createElement("span");
+  safety.className = "chat-proactive-plan-safety";
+  safety.textContent = t("chat.proactiveSkillSafety");
+
+  const actions = document.createElement("div");
+  actions.className = "chat-proactive-plan-actions";
+  const skipBtn = document.createElement("button");
+  skipBtn.type = "button";
+  skipBtn.className = "chat-schedules-ghost";
+  skipBtn.textContent = t("chat.proactiveSkillSkip");
+  skipBtn.addEventListener("click", () => {
+    markSeenSkillDraft(skillDraftKey(item));
+    card.remove();
+    onDone();
+  });
+
+  const saveBtn = document.createElement("button");
+  saveBtn.type = "button";
+  saveBtn.className = "chat-schedules-primary";
+  saveBtn.textContent = t("chat.proactiveSkillSave");
+  saveBtn.addEventListener("click", () => {
+    saveBtn.disabled = true;
+    void computerSaveSkillDraft(item.app)
+      .then(() => {
+        markSeenSkillDraft(skillDraftKey(item));
+        deps.setStatus(t("chat.computerHintsSavedSkill", { app: item.app }), "ok");
+        card.remove();
+        onDone();
+      })
+      .catch(() => {
+        saveBtn.disabled = false;
+        deps.setStatus(t("chat.computerHintsSaveSkillFailed"), "error");
+      });
+  });
+
+  actions.append(skipBtn, saveBtn);
+  foot.append(safety, actions);
+  card.append(head, body, foot);
+  return card;
+}
+
+let skillDraftPaintSeq = 0;
+
 /** Paint pending DailyPlans, or the empty 今日计划 block, on the schedule page. */
 export function paintPendingPlans(deps: PlanCardDeps): void {
   const host = document.querySelector<HTMLElement>("#chat-proactive-plans");
@@ -358,9 +463,23 @@ export function paintPendingPlans(deps: PlanCardDeps): void {
   const repaint = () => paintPendingPlans(deps);
   if (plans.length === 0) {
     host.append(renderEmptyPlan(deps));
-    return;
+  } else {
+    for (const plan of plans) {
+      host.append(renderOnePlan(plan, deps, repaint));
+    }
   }
-  for (const plan of plans) {
-    host.append(renderOnePlan(plan, deps, repaint));
-  }
+
+  // Self-evolution nudge: surface learned multi-step desktop workflows right
+  // inside Proactive Assistant so beginners can save them as cross-model Skills.
+  const mySeq = ++skillDraftPaintSeq;
+  void computerListSkillDrafts()
+    .then((drafts) => {
+      if (mySeq !== skillDraftPaintSeq || !host.isConnected) return;
+      const seen = readSeenSkillDrafts();
+      const fresh = drafts.filter((item) => !seen.has(skillDraftKey(item)));
+      for (const item of fresh) {
+        host.prepend(renderSkillEvolutionCard(item, deps, () => {}));
+      }
+    })
+    .catch(() => {});
 }
