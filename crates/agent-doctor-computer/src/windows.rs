@@ -588,16 +588,7 @@ fn look_with_options(app: &str, after_action: bool, wait_change_ms: u64) -> Resu
     } else {
         crate::watch::fresh_frame_meta(want, std::time::Duration::from_millis(450))
     };
-    let watch_meta = handed.as_ref().map(|frame| {
-        (
-            frame.seq,
-            frame
-                .captured_at
-                .elapsed()
-                .as_millis()
-                .min(u64::MAX as u128) as u64,
-        )
-    });
+    let watch_meta = handed.as_ref().map(|frame| (frame.seq, frame.age_ms));
     let (mut value, diff) = screen_look(want, handed, after_action)?;
     if let Some((seq, age_ms)) = watch_meta {
         if let Some(obj) = value.as_object_mut() {
