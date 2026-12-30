@@ -392,6 +392,48 @@ html[data-theme="dark"] .chat-schedule-hint {
   color: var(--text);
 }
 
+.chat-learned-skill-surfaces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.chat-learned-skill-surface-chip {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 500;
+}
+
+.chat-learned-skill-params {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.chat-learned-skill-param-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.chat-learned-skill-param-field input {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 0.74rem;
+  min-width: 120px;
+}
+
 .chat-proactive-plan-meta {
   font-size: 0.76rem;
   color: var(--muted);

@@ -49,6 +49,14 @@ struct AppHintEntry {
     /// Multi-step action sequences that repeatedly succeeded on this app.
     #[serde(default)]
     workflows: Vec<ScoredHint>,
+    /// Surfaces involved when this app participates in cross-surface workflows
+    /// (e.g. `file`, `browser`, `shell`, `computer`).
+    #[serde(default)]
+    hybrid_surfaces: Vec<String>,
+    /// Natural-language parameter names extracted from parameterized workflows
+    /// (e.g. `文件`, `联系人`, `表格`).
+    #[serde(default)]
+    hybrid_params: Vec<String>,
     #[serde(default)]
     updated_at: u64,
 }
@@ -469,6 +477,53 @@ pub(crate) fn record_step(app: &str, step_tag: &str) {
     }
 }
 
+/// Record a verified cross-surface parameterized workflow (e.g. file/browser +
+/// desktop computer hand) so repeated executions automatically graduate into a
+/// reusable parameterized `SKILL.md` with `{param}` placeholders.
+pub(crate) fn record_hybrid_workflow(
+    app: &str,
+    surfaces: &[&str],
+    steps: &[String],
+    params: &[String],
+) {
+    let app_key = normalize_app_key(app);
+    if app_key.is_empty() || steps.is_empty() {
+        return;
+    }
+    let seq = steps
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" -> ");
+    if seq.is_empty() {
+        return;
+    }
+    let now = now_secs();
+    with_store(|store| {
+        let entry = store.apps.entry(app_key).or_default();
+        let mut changed = bump_hint(&mut entry.workflows, &seq, MAX_WORKFLOWS);
+        for surface in surfaces {
+            let s = surface.trim().to_ascii_lowercase();
+            if !s.is_empty() && !entry.hybrid_surfaces.contains(&s) {
+                entry.hybrid_surfaces.push(s);
+                changed = true;
+            }
+        }
+        for param in params {
+            let p = param.trim().trim_matches(|c| c == '{' || c == '}');
+            if !p.is_empty() && !entry.hybrid_params.iter().any(|x| x == p) {
+                entry.hybrid_params.push(p.to_string());
+                changed = true;
+            }
+        }
+        if changed {
+            entry.updated_at = now;
+        }
+        ((), changed)
+    });
+}
+
 /// Clear all learned per-app hints from memory and disk (`app-hints.json`).
 pub(crate) fn clear_all() {
     with_store(|store| {
@@ -514,6 +569,57 @@ pub(crate) fn list_suggested_skill_drafts() -> Vec<(String, String)> {
     out
 }
 
+fn extract_template_params(flows: &[&str], explicit: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in explicit {
+        let cleaned = p.trim().trim_matches(|c| c == '{' || c == '}');
+        if !cleaned.is_empty() && !out.iter().any(|x| x == cleaned) {
+            out.push(cleaned.to_string());
+        }
+    }
+    for flow in flows {
+        let mut rest = *flow;
+        while let Some(open) = rest.find('{') {
+            rest = &rest[open + 1..];
+            let Some(close) = rest.find('}') else {
+                break;
+            };
+            let name = rest[..close].trim();
+            if !name.is_empty()
+                && name.len() <= 24
+                && !name.contains('{')
+                && !out.iter().any(|x| x == name)
+            {
+                out.push(name.to_string());
+            }
+            rest = &rest[close + 1..];
+        }
+    }
+    out
+}
+
+fn collect_surfaces(flows: &[&str], explicit: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in explicit {
+        let norm = s.trim().to_ascii_lowercase();
+        if !norm.is_empty() && !out.contains(&norm) {
+            out.push(norm);
+        }
+    }
+    for flow in flows {
+        for tag in ["file", "shell", "browser", "computer"] {
+            let marker = format!("[{tag}]");
+            if flow.contains(&marker) && !out.iter().any(|x| x == tag) {
+                out.push(tag.to_string());
+            }
+        }
+    }
+    if out.is_empty() {
+        out.push("computer".to_string());
+    }
+    out
+}
+
 fn build_skill_draft(name: &str, learned: &AppHintEntry) -> Option<String> {
     let flows: Vec<&str> = learned
         .workflows
@@ -536,9 +642,32 @@ fn build_skill_draft(name: &str, learned: &AppHintEntry) -> Option<String> {
     } else {
         format!("computer-{slug}")
     };
+    let surfaces = collect_surfaces(&flows, &learned.hybrid_surfaces);
+    let params = extract_template_params(&flows, &learned.hybrid_params);
+    let surfaces_line = surfaces.join(", ");
+    let params_line = params.join(", ");
     let mut md = format!(
-        "---\nname: {skill_name}\nsource: computer-self-evolution\ndescription: {name} 的高频桌面操作流程（由本机已验证轨迹自动整理，可跨模型复用）。\n---\n\n# {name} 常用操作技能\n\n## 已验证的高频步骤\n"
+        "---\nname: {skill_name}\nsource: computer-self-evolution\nsurfaces: {surfaces_line}\n"
     );
+    if !params.is_empty() {
+        md.push_str(&format!("params: {params_line}\n"));
+    }
+    md.push_str(&format!(
+        "description: {name} 的高频桌面操作流程（由本机已验证轨迹自动整理，可跨模型复用）。\n---\n\n# {name} 常用操作技能\n"
+    ));
+    if !surfaces.is_empty() {
+        md.push_str("\n## 涉及执行面\n");
+        for s in &surfaces {
+            md.push_str(&format!("- {s}\n"));
+        }
+    }
+    if !params.is_empty() {
+        md.push_str("\n## 可替换参数\n");
+        for p in &params {
+            md.push_str(&format!("- {{{p}}}\n"));
+        }
+    }
+    md.push_str("\n## 已验证的高频步骤\n");
     for flow in flows {
         md.push_str(&format!("- `{flow}`\n"));
     }
@@ -711,6 +840,8 @@ mod tests {
                 text: "key:cmd+f -> type -> key:return".into(),
                 hits: 2,
             }],
+            hybrid_surfaces: vec!["file".into(), "computer".into()],
+            hybrid_params: vec!["文件".into(), "联系人".into()],
             updated_at: 1,
         };
         let line = format_hint_parts("微信", builtin.as_ref(), Some(&learned)).unwrap();
@@ -726,6 +857,10 @@ mod tests {
 
         let draft = build_skill_draft("微信", &learned).unwrap();
         assert!(draft.contains("# 微信 常用操作技能"));
+        assert!(draft.contains("surfaces: file, computer"));
+        assert!(draft.contains("params: 文件, 联系人"));
+        assert!(draft.contains("## 可替换参数"));
+        assert!(draft.contains("- {文件}"));
         assert!(draft.contains("`key:cmd+f -> type -> key:return`"));
         assert!(draft.contains("cmd+f"));
     }

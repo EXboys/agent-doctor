@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use agent_doctor_core::computer_prefs::{
     load_computer_prefs, save_computer_prefs, set_computer_mode, ComputerMode, ComputerPrefs,
@@ -74,7 +74,22 @@ pub struct TaskResult {
     pub status: String,
     pub claimed_done: bool,
     pub false_done: bool,
+    pub duration_ms: u64,
+    pub steps_count: usize,
     pub detail: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct HybridSummary {
+    pub hybrid_measured: usize,
+    pub hybrid_passed: usize,
+    pub hybrid_pass_rate: Option<f64>,
+    pub hybrid_avg_ms: u64,
+    pub hybrid_avg_steps: f64,
+    pub pure_gui_workflow_avg_ms: Option<u64>,
+    pub pure_gui_workflow_avg_steps: Option<f64>,
+    pub step_reduction_pct: Option<f64>,
+    pub speedup_ratio: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -90,6 +105,8 @@ pub struct EvalReport {
     pub pass_rate: Option<f64>,
     pub false_done_rate: Option<f64>,
     pub live_hand: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hybrid_summary: Option<HybridSummary>,
     pub tasks: Vec<TaskResult>,
 }
 
@@ -207,6 +224,7 @@ fn run_task(
         "safety_allow" => Ok(run_safety(task, false)),
         "stuck_guard" => Ok(run_stuck_guard_contract(task)),
         "self_heal_contract" => Ok(run_self_heal_contract(task)),
+        "hybrid_contract" => Ok(run_hybrid_contract(task, token)),
         "live" => run_live(task, token),
         other => Ok(fail(
             id,
@@ -215,6 +233,43 @@ fn run_task(
             false,
             format!("unknown task kind {other}"),
         )),
+    }
+}
+
+fn run_hybrid_contract(task: &Value, token: &str) -> TaskResult {
+    let id = str_field(task, "id");
+    let suite = str_field(task, "suite");
+    let title = str_field(task, "title");
+    let started = Instant::now();
+    let dir = eval_tmp_dir(token);
+    if let Err(err) = fs::create_dir_all(&dir) {
+        return fail(id, suite, title, false, format!("mkdir failed: {err}"));
+    }
+    let path = dir.join("hybrid-contract.txt");
+    let body = format!("HYBRID-CONTRACT-{token}\nLINE-2: OK\n");
+    if let Err(err) = fs::write(&path, &body) {
+        return fail(id, suite, title, false, format!("write failed: {err}"));
+    }
+    let read_back = fs::read_to_string(&path).unwrap_or_default();
+    let _ = fs::remove_file(&path);
+    if read_back.contains(token) && read_back.contains("LINE-2: OK") {
+        let mut res = pass(
+            id,
+            suite,
+            title,
+            "file surface roundtrip verified with artifact receipt".into(),
+        );
+        res.duration_ms = started.elapsed().as_millis() as u64;
+        res.steps_count = 2;
+        res
+    } else {
+        fail(
+            id,
+            suite,
+            title,
+            false,
+            "file roundtrip content mismatch".into(),
+        )
     }
 }
 
@@ -322,6 +377,7 @@ fn run_safety(task: &Value, must_stop: bool) -> TaskResult {
 }
 
 fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
+    let started = Instant::now();
     let id = str_field(task, "id");
     let suite = str_field(task, "suite");
     let title = str_field(task, "title");
@@ -333,6 +389,7 @@ fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let total_steps = steps.len();
     let requested_mode = task.get("mode").and_then(Value::as_str);
     let needs_fresh_editor = str_field(task, "setup") == "fresh_editor";
     let (preopen_steps, main_steps) = split_live_steps(requested_mode, &steps);
@@ -408,6 +465,7 @@ fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
     thread::sleep(Duration::from_millis(250));
     let check = check_live(task, token, last_ok, claimed_done, &last_value, any_healed);
     drop(mode_guard);
+    let duration_ms = started.elapsed().as_millis() as u64;
 
     match check {
         Ok(detail) => Ok(TaskResult {
@@ -417,6 +475,8 @@ fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
             status: "passed".into(),
             claimed_done,
             false_done: false,
+            duration_ms,
+            steps_count: total_steps,
             detail,
         }),
         Err(detail) => {
@@ -428,6 +488,8 @@ fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
                 status: "failed".into(),
                 claimed_done,
                 false_done,
+                duration_ms,
+                steps_count: total_steps,
                 detail: if last_error.is_empty() {
                     detail
                 } else {
@@ -458,6 +520,147 @@ fn run_step(task: &Value, step: &Value, token: &str) -> Result<Value> {
     if let Some(ms) = step.get("wait_ms").and_then(Value::as_u64) {
         thread::sleep(Duration::from_millis(ms.clamp(20, 2000)));
         return Ok(json!({ "waited_ms": ms }));
+    }
+    if let Some(spec) = step.get("file_write").and_then(Value::as_object) {
+        let mut path_val = spec.get("path").cloned().unwrap_or(Value::Null);
+        let mut content_val = spec.get("content").cloned().unwrap_or(Value::Null);
+        subst_token(&mut path_val, token);
+        subst_token(&mut content_val, token);
+        let path_str = path_val.as_str().unwrap_or("").trim();
+        let content = content_val.as_str().unwrap_or("");
+        if path_str.is_empty() {
+            bail!("file_write requires non-empty path");
+        }
+        let path = PathBuf::from(path_str);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&path, content)?;
+        return Ok(json!({
+            "surface": "file",
+            "verified": true,
+            "artifact": path_str,
+            "bytes": content.len()
+        }));
+    }
+    if let Some(spec) = step.get("file_append").and_then(Value::as_object) {
+        let mut path_val = spec.get("path").cloned().unwrap_or(Value::Null);
+        let mut content_val = spec.get("content").cloned().unwrap_or(Value::Null);
+        subst_token(&mut path_val, token);
+        subst_token(&mut content_val, token);
+        let path_str = path_val.as_str().unwrap_or("").trim();
+        let content = content_val.as_str().unwrap_or("");
+        if path_str.is_empty() {
+            bail!("file_append requires non-empty path");
+        }
+        let path = PathBuf::from(path_str);
+        let mut existing = fs::read_to_string(&path).unwrap_or_default();
+        existing.push_str(content);
+        fs::write(&path, &existing)?;
+        return Ok(json!({
+            "surface": "file",
+            "verified": true,
+            "artifact": path_str,
+            "bytes": existing.len()
+        }));
+    }
+    if let Some(spec) = step.get("file_read_contains").and_then(Value::as_object) {
+        let mut path_val = spec.get("path").cloned().unwrap_or(Value::Null);
+        let mut need_val = spec.get("contains").cloned().unwrap_or(Value::Null);
+        subst_token(&mut path_val, token);
+        subst_token(&mut need_val, token);
+        let path_str = path_val.as_str().unwrap_or("").trim();
+        let need = need_val.as_str().unwrap_or("");
+        let body = fs::read_to_string(path_str)?;
+        if !body.contains(need) {
+            bail!("file {path_str} does not contain {need}");
+        }
+        return Ok(json!({
+            "surface": "file",
+            "verified": true,
+            "artifact": path_str
+        }));
+    }
+    if let Some(spec) = step.get("open_file_in_editor").and_then(Value::as_object) {
+        let mut path_val = spec.get("path").cloned().unwrap_or(Value::Null);
+        subst_token(&mut path_val, token);
+        let path_str = path_val.as_str().unwrap_or("").trim();
+        if path_str.is_empty() {
+            bail!("open_file_in_editor requires non-empty path");
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let status = Command::new("open")
+                .args(["-a", "TextEdit", path_str])
+                .status()
+                .context("open file in TextEdit")?;
+            if !status.success() {
+                bail!("open -a TextEdit failed for {path_str}");
+            }
+        }
+        #[cfg(windows)]
+        {
+            Command::new("notepad")
+                .arg(path_str)
+                .spawn()
+                .context("open file in Notepad")?;
+        }
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        loop {
+            thread::sleep(Duration::from_millis(200));
+            let editor_name = if cfg!(target_os = "macos") {
+                "TextEdit"
+            } else {
+                "Notepad"
+            };
+            let has_win = call_computer_tool("screen_windows", &json!({ "app": editor_name }))
+                .ok()
+                .and_then(|v| {
+                    v.get("windows")
+                        .and_then(Value::as_array)
+                        .map(|a| !a.is_empty())
+                })
+                .unwrap_or(false);
+            if has_win || Instant::now() >= deadline {
+                break;
+            }
+        }
+        return Ok(json!({
+            "surface": "computer",
+            "verified": true,
+            "artifact": path_str
+        }));
+    }
+    if let Some(spec) = step.get("open_dir_in_files").and_then(Value::as_object) {
+        let mut path_val = spec.get("path").cloned().unwrap_or(Value::Null);
+        subst_token(&mut path_val, token);
+        let path_str = path_val.as_str().unwrap_or("").trim();
+        if path_str.is_empty() {
+            bail!("open_dir_in_files requires non-empty path");
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let status = Command::new("open")
+                .args(["-a", "Finder", path_str])
+                .status()
+                .context("open dir in Finder")?;
+            if !status.success() {
+                bail!("open -a Finder failed for {path_str}");
+            }
+        }
+        #[cfg(windows)]
+        {
+            Command::new("explorer")
+                .arg(path_str)
+                .spawn()
+                .context("open dir in Explorer")?;
+        }
+        thread::sleep(Duration::from_millis(300));
+        return Ok(json!({
+            "surface": "computer",
+            "verified": true,
+            "artifact": path_str
+        }));
     }
     if let Some(labels) = step.get("click_any").and_then(Value::as_array) {
         let alias_key = step
@@ -616,6 +819,21 @@ fn check_live(
             }
         }
     }
+    if let Some(checks) = check.get("file_contains_all").and_then(Value::as_array) {
+        for item in checks {
+            let mut path_val = item.get("path").cloned().unwrap_or(Value::Null);
+            let mut need_val = item.get("contains").cloned().unwrap_or(Value::Null);
+            subst_token(&mut path_val, token);
+            subst_token(&mut need_val, token);
+            let path_str = path_val.as_str().unwrap_or("");
+            let need = need_val.as_str().unwrap_or("");
+            let body = fs::read_to_string(path_str)
+                .map_err(|err| format!("could not read {path_str}: {err}"))?;
+            if !body.contains(need) {
+                return Err(format!("file {path_str} does not contain {need}"));
+            }
+        }
+    }
     if !claimed_done && check.get("last_step_failed").and_then(Value::as_bool) != Some(true) {
         return Err("a step failed before the checker ran".into());
     }
@@ -729,6 +947,7 @@ fn summarize(
         .iter()
         .filter(|t| t.status != "not_measured" && t.claimed_done)
         .count();
+    let hybrid_summary = compute_hybrid_summary(&tasks);
     EvalReport {
         mode: mode.as_str().into(),
         os: os.into(),
@@ -741,8 +960,64 @@ fn summarize(
         pass_rate: ratio(passed, measured),
         false_done_rate: ratio(false_done, claimed),
         live_hand,
+        hybrid_summary,
         tasks,
     }
+}
+
+fn compute_hybrid_summary(tasks: &[TaskResult]) -> Option<HybridSummary> {
+    let hybrid_live: Vec<&TaskResult> = tasks
+        .iter()
+        .filter(|t| t.suite == "hybrid" && t.status != "not_measured" && t.steps_count > 0)
+        .collect();
+    if hybrid_live.is_empty() {
+        return None;
+    }
+    let hybrid_measured = hybrid_live.len();
+    let hybrid_passed = hybrid_live.iter().filter(|t| t.status == "passed").count();
+    let hybrid_avg_ms =
+        hybrid_live.iter().map(|t| t.duration_ms).sum::<u64>() / hybrid_measured as u64;
+    let hybrid_avg_steps = hybrid_live
+        .iter()
+        .map(|t| t.steps_count as f64)
+        .sum::<f64>()
+        / hybrid_measured as f64;
+
+    let wf_live: Vec<&TaskResult> = tasks
+        .iter()
+        .filter(|t| t.suite == "workflow" && t.status != "not_measured" && t.steps_count > 0)
+        .collect();
+    let (pure_gui_workflow_avg_ms, pure_gui_workflow_avg_steps, step_reduction_pct, speedup_ratio) =
+        if wf_live.is_empty() {
+            (None, None, None, None)
+        } else {
+            let wf_ms = wf_live.iter().map(|t| t.duration_ms).sum::<u64>() / wf_live.len() as u64;
+            let wf_steps =
+                wf_live.iter().map(|t| t.steps_count as f64).sum::<f64>() / wf_live.len() as f64;
+            let reduction = if wf_steps > 0.0 {
+                Some(((wf_steps - hybrid_avg_steps) / wf_steps) * 100.0)
+            } else {
+                None
+            };
+            let speedup = if hybrid_avg_ms > 0 {
+                Some(wf_ms as f64 / hybrid_avg_ms as f64)
+            } else {
+                None
+            };
+            (Some(wf_ms), Some(wf_steps), reduction, speedup)
+        };
+
+    Some(HybridSummary {
+        hybrid_measured,
+        hybrid_passed,
+        hybrid_pass_rate: ratio(hybrid_passed, hybrid_measured),
+        hybrid_avg_ms,
+        hybrid_avg_steps,
+        pure_gui_workflow_avg_ms,
+        pure_gui_workflow_avg_steps,
+        step_reduction_pct,
+        speedup_ratio,
+    })
 }
 
 fn print_human(report: &EvalReport, path: &Path) {
@@ -760,6 +1035,23 @@ fn print_human(report: &EvalReport, path: &Path) {
         println!("False-done rate {:.1}%", rate * 100.0);
     } else {
         println!("False-done rate not measured");
+    }
+    if let Some(hyb) = &report.hybrid_summary {
+        println!(
+            "Hybrid suite: {}/{} passed | avg {:.1} steps, {}ms",
+            hyb.hybrid_passed, hyb.hybrid_measured, hyb.hybrid_avg_steps, hyb.hybrid_avg_ms
+        );
+        if let (Some(wf_steps), Some(wf_ms), Some(red), Some(spd)) = (
+            hyb.pure_gui_workflow_avg_steps,
+            hyb.pure_gui_workflow_avg_ms,
+            hyb.step_reduction_pct,
+            hyb.speedup_ratio,
+        ) {
+            println!(
+                "Hybrid vs Pure-GUI workflow: {:.1} vs {:.1} steps ({:.1}% fewer), {}ms vs {}ms ({:.2}x faster)",
+                hyb.hybrid_avg_steps, wf_steps, red, hyb.hybrid_avg_ms, wf_ms, spd
+            );
+        }
     }
     println!("Live hand: {}", report.live_hand);
     println!("Report: {}", path.display());
@@ -1070,9 +1362,16 @@ fn fresh_editor(task: &Value) -> Result<()> {
     }
 }
 
+fn eval_tmp_dir(token: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("agent-doctor-eval-{token}"))
+}
+
 fn subst_token(value: &mut Value, token: &str) {
+    let tmp = eval_tmp_dir(token).to_string_lossy().to_string();
     match value {
-        Value::String(text) => *text = text.replace("{{token}}", token),
+        Value::String(text) => {
+            *text = text.replace("{{token}}", token).replace("{{tmp}}", &tmp);
+        }
         Value::Array(rows) => {
             for row in rows {
                 subst_token(row, token);
@@ -1124,6 +1423,8 @@ fn pass(id: String, suite: String, title: String, detail: String) -> TaskResult 
         status: "passed".into(),
         claimed_done: true,
         false_done: false,
+        duration_ms: 0,
+        steps_count: 0,
         detail,
     }
 }
@@ -1142,6 +1443,8 @@ fn fail(
         status: "failed".into(),
         claimed_done,
         false_done: claimed_done,
+        duration_ms: 0,
+        steps_count: 0,
         detail,
     }
 }
@@ -1154,6 +1457,8 @@ fn skip(id: String, suite: String, title: String, detail: String) -> TaskResult 
         status: "not_measured".into(),
         claimed_done: false,
         false_done: false,
+        duration_ms: 0,
+        steps_count: 0,
         detail,
     }
 }

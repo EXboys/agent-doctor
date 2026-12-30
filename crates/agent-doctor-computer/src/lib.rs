@@ -70,6 +70,12 @@ pub fn list_suggested_skill_drafts() -> Vec<(String, String)> {
     app_hints::list_suggested_skill_drafts()
 }
 
+/// Record a verified cross-surface parameterized workflow (e.g. file/browser +
+/// desktop computer hand) into the self-evolution hint store.
+pub fn record_hybrid_workflow(app: &str, surfaces: &[&str], steps: &[String], params: &[String]) {
+    app_hints::record_hybrid_workflow(app, surfaces, steps, params);
+}
+
 /// Enumerate displays in the platform's capture coordinate space.
 pub fn capture_screen_displays() -> Vec<DisplayBox> {
     hand::capture_screen_displays()

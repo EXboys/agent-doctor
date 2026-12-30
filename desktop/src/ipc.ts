@@ -1733,6 +1733,8 @@ export type SavedComputerSkillItem = {
   preview: string;
   steps: string[];
   shortcuts: string[];
+  surfaces: string[];
+  params: string[];
   content: string;
 };
 

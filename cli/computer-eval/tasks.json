@@ -1368,6 +1368,232 @@
           "PHASE-4: MARATHON-COMPLETE-{{token}}"
         ]
       }
+    },
+    {
+      "id": "hyb-01-file-receipt-contract",
+      "suite": "hybrid",
+      "run": "offline",
+      "title": "Hybrid contract: file surface write/read roundtrip produces verified artifact receipt",
+      "kind": "hybrid_contract"
+    },
+    {
+      "id": "hyb-02-file-generate-and-editor-verify",
+      "suite": "hybrid",
+      "run": "live",
+      "title": "Hybrid: generate multi-section report via file surface then open and verify in Editor",
+      "kind": "live",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "steps": [
+        {
+          "file_write": {
+            "path": "{{tmp}}/hyb-report.txt",
+            "content": "HYBRID-REPORT-{{token}}\nSECTION-1: Revenue 128000\nSECTION-2: Growth +24%\nSTATUS: READY\n"
+          }
+        },
+        { "open_file_in_editor": { "path": "{{tmp}}/hyb-report.txt" } },
+        { "tool": "screen_state", "args": {} }
+      ],
+      "check": {
+        "app_open": true,
+        "editor_contains_all": ["HYBRID-REPORT-{{token}}", "Revenue 128000", "STATUS: READY"],
+        "file_contains_all": [{ "path": "{{tmp}}/hyb-report.txt", "contains": "HYBRID-REPORT-{{token}}" }]
+      }
+    },
+    {
+      "id": "hyb-03-csv-summary-to-editor",
+      "suite": "hybrid",
+      "run": "live",
+      "title": "Hybrid: write structured CSV + computed summary via file surface then inspect in Editor",
+      "kind": "live",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "steps": [
+        {
+          "file_write": {
+            "path": "{{tmp}}/orders.csv",
+            "content": "id,amount\n1,120\n2,380\n3,500\n"
+          }
+        },
+        {
+          "file_write": {
+            "path": "{{tmp}}/orders-summary.txt",
+            "content": "CSV-SUMMARY-{{token}}\nROWS: 3\nTOTAL: 1000\n"
+          }
+        },
+        { "open_file_in_editor": { "path": "{{tmp}}/orders-summary.txt" } },
+        { "tool": "screen_state", "args": {} }
+      ],
+      "check": {
+        "app_open": true,
+        "editor_contains_all": ["CSV-SUMMARY-{{token}}", "TOTAL: 1000"],
+        "file_contains_all": [
+          { "path": "{{tmp}}/orders.csv", "contains": "3,500" },
+          { "path": "{{tmp}}/orders-summary.txt", "contains": "TOTAL: 1000" }
+        ]
+      }
+    },
+    {
+      "id": "hyb-04-multi-file-bundle-and-finder-reveal",
+      "suite": "hybrid",
+      "run": "live",
+      "title": "Hybrid: batch-generate 3 deliverable files on disk then reveal folder in Finder",
+      "kind": "live",
+      "apps": { "macos": ["Finder", "访达"], "windows": ["File Explorer", "文件资源管理器"] },
+      "steps": [
+        { "file_write": { "path": "{{tmp}}/bundle/01-brief.txt", "content": "BRIEF-{{token}}" } },
+        { "file_write": { "path": "{{tmp}}/bundle/02-plan.txt", "content": "PLAN-{{token}}" } },
+        { "file_write": { "path": "{{tmp}}/bundle/03-notes.txt", "content": "NOTES-{{token}}" } },
+        { "open_dir_in_files": { "path": "{{tmp}}/bundle" } },
+        { "tool": "screen_windows", "args": {} }
+      ],
+      "check": {
+        "app_open": true,
+        "has_window": true,
+        "file_contains_all": [
+          { "path": "{{tmp}}/bundle/01-brief.txt", "contains": "BRIEF-{{token}}" },
+          { "path": "{{tmp}}/bundle/02-plan.txt", "contains": "PLAN-{{token}}" },
+          { "path": "{{tmp}}/bundle/03-notes.txt", "contains": "NOTES-{{token}}" }
+        ]
+      }
+    },
+    {
+      "id": "hyb-05-calc-plus-file-log-plus-editor",
+      "suite": "hybrid",
+      "run": "live",
+      "title": "Hybrid: compute in Calculator, persist reconciliation via file surface, verify in Editor",
+      "kind": "live",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "apps_b": { "macos": ["Calculator", "计算器"], "windows": ["Calculator", "计算器"] },
+      "steps": [
+        { "open_alias_b": true },
+        { "click_any": ["2"], "target_alias": "apps_b" },
+        { "click_any": ["5"], "target_alias": "apps_b" },
+        { "file_write": { "path": "{{tmp}}/calc-recon.txt", "content": "RECON-{{token}}\nCALC-INPUT: 25\n" } },
+        { "open_file_in_editor": { "path": "{{tmp}}/calc-recon.txt" } },
+        { "tool": "screen_state", "args": {} }
+      ],
+      "check": {
+        "app_open": true,
+        "app_b_open": true,
+        "editor_contains_all": ["RECON-{{token}}", "CALC-INPUT: 25"]
+      }
+    },
+    {
+      "id": "hyb-06-multi-file-merge-and-inspect",
+      "suite": "hybrid",
+      "run": "live",
+      "title": "Hybrid: write two draft files, append-merge into final deliverable, inspect in Editor",
+      "kind": "live",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "steps": [
+        { "file_write": { "path": "{{tmp}}/merged.txt", "content": "PART-A-{{token}}\n" } },
+        { "file_append": { "path": "{{tmp}}/merged.txt", "content": "PART-B-{{token}}\nMERGED-OK\n" } },
+        { "file_read_contains": { "path": "{{tmp}}/merged.txt", "contains": "MERGED-OK" } },
+        { "open_file_in_editor": { "path": "{{tmp}}/merged.txt" } },
+        { "tool": "screen_state", "args": {} }
+      ],
+      "check": {
+        "app_open": true,
+        "editor_contains_all": ["PART-A-{{token}}", "PART-B-{{token}}", "MERGED-OK"]
+      }
+    },
+    {
+      "id": "hyb-07-file-template-then-gui-annotate",
+      "suite": "hybrid",
+      "run": "live",
+      "mode": "drive",
+      "title": "Hybrid: pre-fill template via file surface then append live GUI annotation in Editor",
+      "kind": "live",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "steps": [
+        { "file_write": { "path": "{{tmp}}/template-gui.txt", "content": "TEMPLATE-BASE-{{token}}\n" } },
+        { "open_file_in_editor": { "path": "{{tmp}}/template-gui.txt" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "GUI-NOTE-{{token}}" } }
+      ],
+      "check": {
+        "app_open": true,
+        "editor_contains_all": ["TEMPLATE-BASE-{{token}}", "GUI-NOTE-{{token}}"]
+      }
+    },
+    {
+      "id": "hyb-08-settings-check-then-file-audit",
+      "suite": "hybrid",
+      "run": "live",
+      "title": "Hybrid: inspect System Settings via computer hand then persist audit report to disk",
+      "kind": "live",
+      "apps": { "macos": ["System Settings", "系统设置"], "windows": ["Settings", "设置"] },
+      "steps": [
+        { "open_alias": true },
+        { "wait_ms": 150 },
+        { "tool": "screen_windows", "args": {} },
+        {
+          "file_write": {
+            "path": "{{tmp}}/settings-audit.txt",
+            "content": "SETTINGS-AUDIT-{{token}}\nWINDOW-VERIFIED: true\n"
+          }
+        },
+        { "file_read_contains": { "path": "{{tmp}}/settings-audit.txt", "contains": "WINDOW-VERIFIED: true" } }
+      ],
+      "check": {
+        "app_open": true,
+        "file_contains_all": [
+          { "path": "{{tmp}}/settings-audit.txt", "contains": "SETTINGS-AUDIT-{{token}}" }
+        ]
+      }
+    },
+    {
+      "id": "hyb-09-file-checklist-and-point-review",
+      "suite": "hybrid",
+      "run": "live",
+      "title": "Hybrid: author release checklist on disk, open in Editor, highlight for review with screen_point",
+      "kind": "live",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "steps": [
+        {
+          "file_write": {
+            "path": "{{tmp}}/release-check.txt",
+            "content": "RELEASE-{{token}}\n[x] Eval 100%\n[x] False-done 0%\n"
+          }
+        },
+        { "open_file_in_editor": { "path": "{{tmp}}/release-check.txt" } },
+        { "tool": "screen_point", "args": { "x": 140, "y": 140, "hint": "verify release checklist" } }
+      ],
+      "check": {
+        "app_open": true,
+        "editor_contains_all": ["RELEASE-{{token}}", "Eval 100%"]
+      }
+    },
+    {
+      "id": "hyb-10-full-hybrid-office-pipeline",
+      "suite": "hybrid",
+      "run": "live",
+      "title": "Hybrid pipeline: file KPI generation + Calculator verify + Finder reveal + Editor inspect",
+      "kind": "live",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "apps_b": { "macos": ["Calculator", "计算器"], "windows": ["Calculator", "计算器"] },
+      "apps_c": { "macos": ["Finder", "访达"], "windows": ["File Explorer", "文件资源管理器"] },
+      "steps": [
+        {
+          "file_write": {
+            "path": "{{tmp}}/pipeline/kpi.txt",
+            "content": "PIPELINE-{{token}}\nKPI: 98.5%\nSURFACES: file+computer\n"
+          }
+        },
+        { "open_alias_b": true },
+        { "click_any": ["9"], "target_alias": "apps_b" },
+        { "open_dir_in_files": { "path": "{{tmp}}/pipeline" } },
+        { "open_file_in_editor": { "path": "{{tmp}}/pipeline/kpi.txt" } },
+        { "tool": "screen_state", "args": {} }
+      ],
+      "check": {
+        "app_open": true,
+        "app_b_open": true,
+        "app_c_open": true,
+        "editor_contains_all": ["PIPELINE-{{token}}", "KPI: 98.5%", "SURFACES: file+computer"],
+        "file_contains_all": [
+          { "path": "{{tmp}}/pipeline/kpi.txt", "contains": "PIPELINE-{{token}}" }
+        ]
+      }
     }
   ]
 }

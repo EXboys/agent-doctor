@@ -523,6 +523,43 @@ function renderSavedSkillsBlock(
     detail.className = "chat-learned-skill-detail";
     detail.hidden = true;
 
+    if (item.surfaces && item.surfaces.length) {
+      const surfaceLabels: Record<string, string> = {
+        file: "文件",
+        shell: "命令",
+        browser: "网页",
+        computer: "电脑",
+      };
+      const chips = document.createElement("div");
+      chips.className = "chat-learned-skill-surfaces";
+      for (const s of item.surfaces) {
+        const chip = document.createElement("span");
+        chip.className = "chat-learned-skill-surface-chip";
+        chip.textContent = surfaceLabels[s] ?? s;
+        chips.append(chip);
+      }
+      detail.append(chips);
+    }
+
+    const paramInputs = new Map<string, HTMLInputElement>();
+    if (item.params && item.params.length) {
+      const paramWrap = document.createElement("div");
+      paramWrap.className = "chat-learned-skill-params";
+      for (const paramName of item.params) {
+        const label = document.createElement("label");
+        label.className = "chat-learned-skill-param-field";
+        const span = document.createElement("span");
+        span.textContent = paramName;
+        const input = document.createElement("input");
+        input.type = "text";
+        input.placeholder = `可选：填入「${paramName}」`;
+        paramInputs.set(paramName, input);
+        label.append(span, input);
+        paramWrap.append(label);
+      }
+      detail.append(paramWrap);
+    }
+
     const intro = document.createElement("p");
     intro.className = "chat-learned-skill-detail-intro";
     intro.textContent = item.steps.length
@@ -576,11 +613,19 @@ function renderSavedSkillsBlock(
       const hhmm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
       const planId = `learned-plan-${now}`;
+      const filledParams: string[] = [];
+      for (const [key, input] of paramInputs.entries()) {
+        const val = input.value.trim();
+        if (val) filledParams.push(`${key}=${val}`);
+      }
+      const paramSuffix = filledParams.length
+        ? ` 本次参数：${filledParams.join("，")}。`
+        : "";
       const spec: TaskSpec = {
         id: `learned-skill-${item.slug}-${now}`,
         title: item.title,
         mode: "plan",
-        prompt: `按工作区里已保存的技能「${item.slug}」（${item.title}）执行这套常用操作。遇到高风险步骤先征得我同意。`,
+        prompt: `按工作区里已保存的技能「${item.slug}」（${item.title}）执行这套常用操作。${paramSuffix}遇到高风险步骤先征得我同意。`,
         schedule: {
           kind: "once",
           freq: "once",

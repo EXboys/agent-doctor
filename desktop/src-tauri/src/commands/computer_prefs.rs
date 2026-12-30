@@ -293,6 +293,8 @@ pub struct SavedComputerSkillItem {
     pub preview: String,
     pub steps: Vec<String>,
     pub shortcuts: Vec<String>,
+    pub surfaces: Vec<String>,
+    pub params: Vec<String>,
     pub content: String,
 }
 
@@ -303,9 +305,18 @@ fn is_self_evolving_skill_markdown(slug: &str, content: &str) -> bool {
     content.contains("source: computer-self-evolution") || content.contains("## 已验证的高频步骤")
 }
 
-fn parse_skill_sections(content: &str) -> (Vec<String>, Vec<String>) {
+struct ParsedSkillSections {
+    steps: Vec<String>,
+    shortcuts: Vec<String>,
+    surfaces: Vec<String>,
+    params: Vec<String>,
+}
+
+fn parse_skill_sections(content: &str) -> ParsedSkillSections {
     let mut steps = Vec::new();
     let mut shortcuts = Vec::new();
+    let mut surfaces = Vec::new();
+    let mut params = Vec::new();
     let mut section = "";
     for raw in content.lines() {
         let line = raw.trim();
@@ -324,10 +335,28 @@ fn parse_skill_sections(content: &str) -> (Vec<String>, Vec<String>) {
                 for key in cleaned.split(',').map(str::trim).filter(|s| !s.is_empty()) {
                     shortcuts.push(key.to_string());
                 }
+            } else if section.contains("涉及执行面") {
+                let s = cleaned.to_ascii_lowercase();
+                if !surfaces.contains(&s) {
+                    surfaces.push(s);
+                }
+            } else if section.contains("可替换参数") {
+                let p = cleaned.trim_matches(|c| c == '{' || c == '}').trim();
+                if !p.is_empty() && !params.iter().any(|x| x == p) {
+                    params.push(p.to_string());
+                }
             }
         }
     }
-    (steps, shortcuts)
+    if surfaces.is_empty() {
+        surfaces.push("computer".to_string());
+    }
+    ParsedSkillSections {
+        steps,
+        shortcuts,
+        surfaces,
+        params,
+    }
 }
 
 #[tauri::command]
@@ -357,14 +386,16 @@ pub fn computer_list_saved_skills() -> Vec<SavedComputerSkillItem> {
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .unwrap_or_else(|| slug.trim_start_matches("computer-").to_string());
-        let (steps, shortcuts) = parse_skill_sections(&content);
-        let preview = steps.first().cloned().unwrap_or_default();
+        let parsed = parse_skill_sections(&content);
+        let preview = parsed.steps.first().cloned().unwrap_or_default();
         out.push(SavedComputerSkillItem {
             slug,
             title,
             preview,
-            steps,
-            shortcuts,
+            steps: parsed.steps,
+            shortcuts: parsed.shortcuts,
+            surfaces: parsed.surfaces,
+            params: parsed.params,
             content,
         });
     }
