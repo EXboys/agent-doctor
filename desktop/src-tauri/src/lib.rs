@@ -1328,6 +1328,8 @@ pub fn run() {
             computer_clear_app_hints,
             computer_list_skill_drafts,
             computer_save_skill_draft,
+            computer_list_saved_skills,
+            computer_delete_saved_skill,
             computer_set_app_notes_enabled,
             computer_get_whisper_local,
             computer_set_whisper_local,

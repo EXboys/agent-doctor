@@ -6,9 +6,12 @@
 
 import { getLocale, t } from "../../i18n";
 import {
+  computerDeleteSavedSkill,
+  computerListSavedSkills,
   computerListSkillDrafts,
   computerSaveSkillDraft,
   type ComputerSkillDraftItem,
+  type SavedComputerSkillItem,
 } from "../../ipc";
 import { commitApprovedProposals, commitRejectedProposals } from "./memory-store";
 import {
@@ -451,6 +454,115 @@ function renderSkillEvolutionCard(
   return card;
 }
 
+function renderSavedSkillsBlock(
+  items: SavedComputerSkillItem[],
+  deps: PlanCardDeps,
+  repaint: () => void,
+): HTMLElement {
+  const box = document.createElement("details");
+  box.className = "chat-proactive-plan-card";
+  box.dataset.learnedSkills = "1";
+  box.open = items.length <= 3;
+
+  const summary = document.createElement("summary");
+  summary.className = "chat-proactive-plan-head";
+  const titleWrap = document.createElement("div");
+  titleWrap.className = "chat-proactive-plan-title-wrap";
+  const title = document.createElement("strong");
+  title.className = "chat-proactive-plan-title";
+  title.textContent = t("chat.proactiveLearnedTitle", { count: String(items.length) });
+  const badge = document.createElement("span");
+  badge.className = "chat-proactive-plan-badge";
+  badge.textContent = t("chat.proactiveSkillBadge");
+  titleWrap.append(title, badge);
+  summary.append(titleWrap);
+  box.append(summary);
+
+  const list = document.createElement("div");
+  list.className = "chat-proactive-plan-list";
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = "chat-proactive-plan-foot";
+    const info = document.createElement("span");
+    info.className = "chat-proactive-plan-safety";
+    info.textContent = item.preview ? `${item.title} · ${compactLine(item.preview, 36)}` : item.title;
+
+    const actions = document.createElement("div");
+    actions.className = "chat-proactive-plan-actions";
+
+    const tryBtn = document.createElement("button");
+    tryBtn.type = "button";
+    tryBtn.className = "chat-schedules-ghost";
+    tryBtn.textContent = t("chat.proactiveLearnedTry");
+    tryBtn.addEventListener("click", () => {
+      const now = Date.now();
+      const d = new Date(now);
+      const hhmm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
+      const planId = `learned-plan-${now}`;
+      const spec: TaskSpec = {
+        id: `learned-skill-${item.slug}-${now}`,
+        title: item.title,
+        mode: "plan",
+        prompt: `按工作区里已保存的技能「${item.slug}」（${item.title}）执行这套常用操作。遇到高风险步骤先征得我同意。`,
+        schedule: {
+          kind: "once",
+          freq: "once",
+          hhmm,
+          weekdays: "",
+          tz,
+        },
+        target: {
+          clientId: "",
+          projectName: null,
+          runtime: null,
+        },
+        gate: { kind: "none" },
+        permission: "write_with_backup",
+        notify: { enabled: false, channel: "none", respectQuietHours: false },
+        sourcePlanId: planId,
+      };
+      const syntheticPlan: DailyPlan = {
+        planId,
+        date: d.toISOString().slice(0, 10),
+        clientId: "",
+        computerName: "",
+        projectName: null,
+        status: "decided",
+        createdAtMs: now,
+        expiresAtMs: now + 3600_000,
+        proposals: [],
+        approvedIds: [],
+        rejectedIds: [],
+      };
+      deps.onApproved([spec], syntheticPlan);
+    });
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "chat-schedules-ghost";
+    delBtn.textContent = t("chat.proactiveLearnedDelete");
+    delBtn.addEventListener("click", () => {
+      delBtn.disabled = true;
+      void computerDeleteSavedSkill(item.slug)
+        .then(() => {
+          deps.setStatus(t("chat.proactiveLearnedDeleted", { title: item.title }), "muted");
+          repaint();
+        })
+        .catch(() => {
+          delBtn.disabled = false;
+          deps.setStatus(t("chat.proactiveLearnedDeleteFailed"), "error");
+        });
+    });
+
+    actions.append(tryBtn, delBtn);
+    row.append(info, actions);
+    list.append(row);
+  }
+  box.append(list);
+  return box;
+}
+
 let skillDraftPaintSeq = 0;
 
 /** Paint pending DailyPlans, or the empty 今日计划 block, on the schedule page. */
@@ -469,17 +581,24 @@ export function paintPendingPlans(deps: PlanCardDeps): void {
     }
   }
 
-  // Self-evolution nudge: surface learned multi-step desktop workflows right
-  // inside Proactive Assistant so beginners can save them as cross-model Skills.
+  // Self-evolution nudge & learned Skills echo: surface newly learned desktop
+  // workflows at the top and keep saved Skills visible below with 1-click try/delete.
   const mySeq = ++skillDraftPaintSeq;
-  void computerListSkillDrafts()
-    .then((drafts) => {
-      if (mySeq !== skillDraftPaintSeq || !host.isConnected) return;
-      const seen = readSeenSkillDrafts();
-      const fresh = drafts.filter((item) => !seen.has(skillDraftKey(item)));
-      for (const item of fresh) {
-        host.prepend(renderSkillEvolutionCard(item, deps, () => {}));
-      }
-    })
-    .catch(() => {});
+  void Promise.all([
+    computerListSkillDrafts().catch(() => [] as ComputerSkillDraftItem[]),
+    computerListSavedSkills().catch(() => [] as SavedComputerSkillItem[]),
+  ]).then(([drafts, saved]) => {
+    if (mySeq !== skillDraftPaintSeq || !host.isConnected) return;
+    const savedSlugs = new Set(saved.map((item) => item.slug));
+    const seen = readSeenSkillDrafts();
+    const fresh = drafts.filter(
+      (item) => !savedSlugs.has(item.slug) && !seen.has(skillDraftKey(item)),
+    );
+    for (const item of fresh) {
+      host.prepend(renderSkillEvolutionCard(item, deps, repaint));
+    }
+    if (saved.length > 0) {
+      host.append(renderSavedSkillsBlock(saved, deps, repaint));
+    }
+  });
 }

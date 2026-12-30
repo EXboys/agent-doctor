@@ -270,17 +270,8 @@ pub fn computer_list_skill_drafts() -> Vec<ComputerSkillDraftItem> {
         .collect()
 }
 
-#[tauri::command]
-pub fn computer_save_skill_draft(app: String) -> Result<String, String> {
-    let app = app.trim();
-    if app.is_empty() {
-        return Err("请先选择要保存的软件。".into());
-    }
-    let Some(markdown) = agent_doctor_computer::suggested_skill_draft(app) else {
-        return Err("这个软件还没有沉淀出可复用的多步流程。".into());
-    };
-    let slug = skill_slug_for_app(app);
-    let base_dir = agent_doctor_core::workspace::load_workspaces()
+fn workspace_skills_base_dir() -> Result<std::path::PathBuf, String> {
+    agent_doctor_core::workspace::load_workspaces()
         .ok()
         .and_then(|doc| {
             let active_name = doc.active.as_deref()?;
@@ -292,7 +283,82 @@ pub fn computer_save_skill_draft(app: String) -> Result<String, String> {
             )
         })
         .or_else(|| dirs::home_dir().map(|home| home.join(".claude").join("skills")))
-        .ok_or_else(|| "找不到可保存技能的目录。".to_string())?;
+        .ok_or_else(|| "找不到可保存技能的目录。".to_string())
+}
+
+#[derive(serde::Serialize)]
+pub struct SavedComputerSkillItem {
+    pub slug: String,
+    pub title: String,
+    pub preview: String,
+}
+
+#[tauri::command]
+pub fn computer_list_saved_skills() -> Vec<SavedComputerSkillItem> {
+    let Ok(base_dir) = workspace_skills_base_dir() else {
+        return Vec::new();
+    };
+    let Ok(entries) = std::fs::read_dir(&base_dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let slug = entry.file_name().to_string_lossy().to_string();
+        if !slug.starts_with("computer-") {
+            continue;
+        }
+        let skill_file = entry.path().join("SKILL.md");
+        let Ok(content) = std::fs::read_to_string(&skill_file) else {
+            continue;
+        };
+        let title = content
+            .lines()
+            .find_map(|line| line.strip_prefix("# ").map(str::trim))
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| slug.trim_start_matches("computer-").to_string());
+        let preview = content
+            .lines()
+            .find(|line| line.starts_with("- `"))
+            .map(|line| line.trim_start_matches("- ").trim_matches('`').to_string())
+            .unwrap_or_default();
+        out.push(SavedComputerSkillItem {
+            slug,
+            title,
+            preview,
+        });
+    }
+    out.sort_by(|a, b| a.slug.cmp(&b.slug));
+    out
+}
+
+#[tauri::command]
+pub fn computer_delete_saved_skill(slug: String) -> Result<(), String> {
+    let slug = slug.trim();
+    if !slug.starts_with("computer-")
+        || !slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return Err("无效的技能名称。".into());
+    }
+    let base_dir = workspace_skills_base_dir()?;
+    let target_dir = base_dir.join(slug);
+    if target_dir.exists() {
+        std::fs::remove_dir_all(&target_dir).map_err(|err| format!("删除技能失败：{err}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn computer_save_skill_draft(app: String) -> Result<String, String> {
+    let app = app.trim();
+    if app.is_empty() {
+        return Err("请先选择要保存的软件。".into());
+    }
+    let Some(markdown) = agent_doctor_computer::suggested_skill_draft(app) else {
+        return Err("这个软件还没有沉淀出可复用的多步流程。".into());
+    };
+    let slug = skill_slug_for_app(app);
+    let base_dir = workspace_skills_base_dir()?;
     let target_dir = base_dir.join(&slug);
     std::fs::create_dir_all(&target_dir).map_err(|err| format!("创建技能目录失败：{err}"))?;
     let target_file = target_dir.join("SKILL.md");

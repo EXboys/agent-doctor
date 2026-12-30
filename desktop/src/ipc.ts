@@ -1727,6 +1727,20 @@ export function computerSaveSkillDraft(app: string): Promise<string> {
   return invoke("computer_save_skill_draft", { app });
 }
 
+export type SavedComputerSkillItem = {
+  slug: string;
+  title: string;
+  preview: string;
+};
+
+export function computerListSavedSkills(): Promise<SavedComputerSkillItem[]> {
+  return invoke("computer_list_saved_skills");
+}
+
+export function computerDeleteSavedSkill(slug: string): Promise<void> {
+  return invoke("computer_delete_saved_skill", { slug });
+}
+
 export type WhisperLocalConfig = {
   enabled: boolean;
   base_url: string;
