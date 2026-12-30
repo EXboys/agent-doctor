@@ -39,6 +39,12 @@ fn wire_browser_mcp_for_desktop() -> Result<BrowserMcpWireReport, String> {
     wire_browser_mcp_installed(&options)
 }
 
+fn wire_computer_mcp_for_desktop() -> Result<BrowserMcpWireReport, String> {
+    let binary = resolve_agent_doctor_binary().map_err(|error| error.to_string())?;
+    let options = browser_mcp_wire_options_for_active_workspace(binary);
+    agent_doctor_core::browser_wire::wire_computer_mcp(&options)
+}
+
 #[tauri::command]
 pub async fn get_personal_provider_status_command() -> PersonalProviderStatus {
     tauri::async_runtime::spawn_blocking(|| {
@@ -278,6 +284,13 @@ pub async fn switch_to_team_mode_command(
 #[tauri::command]
 pub async fn wire_browser_mcp_command() -> Result<BrowserMcpWireReport, String> {
     tauri::async_runtime::spawn_blocking(wire_browser_mcp_for_desktop)
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn wire_computer_mcp_command() -> Result<BrowserMcpWireReport, String> {
+    tauri::async_runtime::spawn_blocking(wire_computer_mcp_for_desktop)
         .await
         .map_err(|error| error.to_string())?
 }

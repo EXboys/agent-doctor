@@ -451,8 +451,25 @@ fn open(
                 }
 
                 let snap = session.snapshot();
+                let barged = snap.barge_count != last_barge;
+                if barged {
+                    // User spoke over the assistant: immediately cancel any queued or
+                    // multi-step desktop action (screen_batch / drag / type) before
+                    // waiting for the voice model to emit a tool stop.
+                    agent_doctor_computer::bump_action_generation();
+                    if screen_stream_allowed {
+                        agent_doctor_computer::warm_watch("");
+                        if let Some((seq, jpeg, width, height)) =
+                            agent_doctor_computer::latest_watch_jpeg(last_screen_seq, 768)
+                        {
+                            last_screen_seq = seq;
+                            let effects = session.on_screen_frame(jpeg, width, height, seq);
+                            apply_effects(&effects, adapter.as_mut(), &audio);
+                        }
+                    }
+                }
                 if screen_stream_allowed
-                    && last_screen_poll.elapsed() >= Duration::from_millis(1000)
+                    && last_screen_poll.elapsed() >= Duration::from_millis(350)
                     && matches!(
                         snap.phase,
                         LivePhase::Listening | LivePhase::Speaking | LivePhase::Interrupted
@@ -470,7 +487,7 @@ fn open(
                 }
                 let changed = snap.phase != last_phase
                     || snap.elapsed_secs != last_elapsed
-                    || snap.barge_count != last_barge
+                    || barged
                     || snap.muted != last_muted
                     || snap.task != last_task;
                 if changed || last_emit.elapsed() >= Duration::from_millis(160) {

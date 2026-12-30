@@ -2,6 +2,7 @@ import "./platform";
 import { mountWindowChrome } from "./window-chrome";
 import { listen } from "@tauri-apps/api/event";
 import { getLocale, t } from "./i18n";
+import { computerUseAccess, wireComputerMcp } from "./ipc";
 import { bindLocaleSync } from "./locale-sync";
 import type { MessageKey } from "./i18n";
 import type { ResourceRow } from "./types";
@@ -488,6 +489,76 @@ mcpProfileIsolatedEl.addEventListener("click", () => {
 mcpDiagnoseWireEl.addEventListener("click", () => {
   void diagnoseAndWireBrowserMcp();
 });
+
+const mcpComputerBadgeEl = document.querySelector<HTMLElement>("#mcp-computer-badge");
+const mcpComputerHintEl = document.querySelector<HTMLElement>("#mcp-computer-hint");
+const mcpComputerWireEl = document.querySelector<HTMLButtonElement>("#mcp-computer-wire");
+const mcpComputerTargetsEl = document.querySelector<HTMLUListElement>("#mcp-computer-targets");
+const mcpComputerFeedbackEl = document.querySelector<HTMLElement>("#mcp-computer-feedback");
+
+async function syncComputerMcpCard(): Promise<void> {
+  if (!mcpComputerWireEl) return;
+  try {
+    const access = await computerUseAccess();
+    if (access.platform === "linux") {
+      mcpComputerWireEl.disabled = true;
+      if (mcpComputerBadgeEl) {
+        mcpComputerBadgeEl.textContent = "Linux";
+        mcpComputerBadgeEl.className = "badge muted";
+      }
+      if (mcpComputerHintEl) {
+        mcpComputerHintEl.textContent = t("mcp.computerUnsupported");
+      }
+    }
+  } catch {
+    // ignore probe failures
+  }
+}
+
+if (mcpComputerWireEl) {
+  void syncComputerMcpCard();
+  mcpComputerWireEl.addEventListener("click", () => {
+    void (async () => {
+      mcpComputerWireEl.disabled = true;
+      mcpComputerWireEl.textContent = t("mcp.computerWiring");
+      if (mcpComputerFeedbackEl) mcpComputerFeedbackEl.textContent = "";
+      try {
+        const report = await wireComputerMcp();
+        const targets = report.results ?? [];
+        const wired = targets.filter((item) => item.ok);
+        if (mcpComputerTargetsEl) {
+          mcpComputerTargetsEl.replaceChildren();
+          for (const item of targets) {
+            const li = document.createElement("li");
+            li.className = "mcp-target-row";
+            li.textContent = `${item.runtime}: ${item.ok ? "✓" : item.message || "—"}`;
+            mcpComputerTargetsEl.append(li);
+          }
+        }
+        if (mcpComputerBadgeEl) {
+          mcpComputerBadgeEl.textContent =
+            wired.length > 0
+              ? t("mcp.computerReady", { count: String(wired.length) })
+              : t("mcp.computerNone");
+          mcpComputerBadgeEl.className = wired.length > 0 ? "badge ok" : "badge muted";
+        }
+        if (mcpComputerFeedbackEl) {
+          mcpComputerFeedbackEl.textContent =
+            wired.length > 0
+              ? t("mcp.computerReady", { count: String(wired.length) })
+              : t("mcp.computerNone");
+        }
+      } catch {
+        if (mcpComputerFeedbackEl) {
+          mcpComputerFeedbackEl.textContent = t("mcp.computerFailed");
+        }
+      } finally {
+        mcpComputerWireEl.disabled = false;
+        mcpComputerWireEl.textContent = t("mcp.computerWire");
+      }
+    })();
+  });
+}
 
 function resourcesLaunchSection(): string | null {
   const injected = (window as Window & { __AD_RESOURCES_SECTION__?: string }).__AD_RESOURCES_SECTION__;

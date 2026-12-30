@@ -684,11 +684,28 @@ fn hand_token() -> Option<String> {
     }
 }
 
+thread_local! {
+    static BATCH_GENERATION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+struct BatchGenerationGuard;
+
+impl Drop for BatchGenerationGuard {
+    fn drop(&mut self) {
+        BATCH_GENERATION.with(|cell| cell.set(None));
+    }
+}
+
 fn ask_hand(tool: &str, args: &Value) -> Result<Value> {
     let mut payload = json!({ "tool": tool, "args": args });
     if let Some(tok) = hand_token() {
         if let Some(obj) = payload.as_object_mut() {
             obj.insert("token".into(), json!(tok));
+        }
+    }
+    if let Some(gen_id) = BATCH_GENERATION.with(|cell| cell.get()) {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("generation".into(), json!(gen_id));
         }
     }
     let line = payload.to_string();
@@ -1196,6 +1213,8 @@ fn screen_batch(args: &Value) -> Result<Value> {
         .and_then(Value::as_bool)
         .unwrap_or(true);
 
+    let _batch_gen_guard = BatchGenerationGuard;
+    BATCH_GENERATION.with(|cell| cell.set(None));
     let mut results = Vec::with_capacity(steps.len());
     let mut completed = 0usize;
     let mut stopped_early = false;
@@ -1225,6 +1244,7 @@ fn screen_batch(args: &Value) -> Result<Value> {
             "type" => screen_type(&step_args),
             "press" => screen_press(step_args.get("key").and_then(Value::as_str).unwrap_or("")),
             "set" => screen_set(&step_args),
+            "drag" => screen_drag(&step_args),
             "wait_ms" => {
                 let ms = step_args
                     .get("ms")
@@ -1239,6 +1259,11 @@ fn screen_batch(args: &Value) -> Result<Value> {
         match outcome {
             Ok(res) => {
                 completed += 1;
+                if BATCH_GENERATION.with(|cell| cell.get()).is_none() {
+                    if let Some(gen_id) = res.get("action_generation").and_then(Value::as_u64) {
+                        BATCH_GENERATION.with(|cell| cell.set(Some(gen_id)));
+                    }
+                }
                 let has_more = idx + 1 < steps.len();
                 let diff = res.get("semantic_diff");
                 let modal_opened = diff.and_then(|d| d.get("modal_opened")).is_some();

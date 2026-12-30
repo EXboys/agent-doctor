@@ -1177,6 +1177,7 @@ pub fn run() {
             switch_to_personal_mode_command,
             switch_to_team_mode_command,
             wire_browser_mcp_command,
+            wire_computer_mcp_command,
             rewire_current_mode_command,
             run_doctor_command,
             list_installed_ask_agents_command,

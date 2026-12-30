@@ -939,6 +939,10 @@ export function wireBrowserMcp(): Promise<BrowserMcpWireReport> {
   return invoke("wire_browser_mcp_command");
 }
 
+export function wireComputerMcp(): Promise<BrowserMcpWireReport> {
+  return invoke("wire_computer_mcp_command");
+}
+
 export function rewireCurrentMode(args: {
   withBrowserMcp?: boolean | null;
 }): Promise<ModeSwitchReport> {

@@ -176,6 +176,18 @@
         </section>
 
         <section class="resources-panel" id="panel-tools" data-section-panel="tools" hidden>
+          <div class="skill-detail-card" id="mcp-computer-card">
+            <div class="section-label">
+              <h3 data-i18n="mcp.computerTitle">操作电脑</h3>
+              <span id="mcp-computer-badge" class="badge muted">—</span>
+            </div>
+            <p class="section-hint" id="mcp-computer-hint" data-i18n="mcp.computerHint">把操作电脑的能力接到本机助手（Claude Code / Codex / OpenClaw / Hermes / DeepSeek），共用同一套安全确认与双击 Esc 急停。</p>
+            <div class="runtime-actions mcp-actions">
+              <button id="mcp-computer-wire" type="button" class="btn-primary btn-compact" data-i18n="mcp.computerWire">一键接到本机助手</button>
+            </div>
+            <ul id="mcp-computer-targets" class="mcp-targets" aria-live="polite"></ul>
+            <p id="mcp-computer-feedback" class="section-footnote"></p>
+          </div>
           <div class="resources-toolbar">
             <div class="filters" id="resources-tool-filters" role="group" aria-label="Tool filters">
               <button type="button" class="filter-chip is-active" data-tool-filter="all" data-i18n="resources.filterAll">全部</button>

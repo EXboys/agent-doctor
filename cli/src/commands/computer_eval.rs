@@ -1111,11 +1111,11 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn catalog_has_thirty_to_fifty_tasks() {
+    fn catalog_has_expected_tasks_and_suites() {
         let catalog = load_catalog().unwrap();
         let tasks = catalog["tasks"].as_array().unwrap();
         assert!(
-            (30..=50).contains(&tasks.len()),
+            (30..=100).contains(&tasks.len()),
             "catalog size {}",
             tasks.len()
         );

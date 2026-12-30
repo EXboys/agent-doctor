@@ -992,6 +992,12 @@ fn dispatch_line(
             let after = hand.ui_snapshot();
             let diff = diff_ui_snapshot(&before, &after);
             attach_step_verification(tool, &mut value, diff);
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert(
+                    "action_generation".into(),
+                    json!(current_action_generation()),
+                );
+            }
             Ok(value)
         }
         (other, _) => other,
