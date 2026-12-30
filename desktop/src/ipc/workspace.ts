@@ -420,3 +420,27 @@ export function linkedWorkspaceFix(args: {
     migrateClaudeMcp: args.migrateClaudeMcp,
   });
 }
+
+export type TaskBackupInfo = {
+  files: Array<{ path: string; kind: "added" | "edited" | "deleted" }>;
+  changedSince: string[];
+  uncertain: boolean;
+  restored: boolean;
+  expiresAtMs: number;
+};
+
+export function taskBackupCreate(projectPath: string, sessionId: string): Promise<void> {
+  return invoke("task_backup_create_command", { projectPath, sessionId });
+}
+
+export function taskBackupFinish(sessionId: string): Promise<void> {
+  return invoke("task_backup_finish_command", { sessionId });
+}
+
+export function taskBackupInfo(sessionId: string): Promise<TaskBackupInfo | null> {
+  return invoke("task_backup_info_command", { sessionId });
+}
+
+export function taskBackupRestore(sessionId: string, acceptChanges: boolean): Promise<void> {
+  return invoke("task_backup_restore_command", { sessionId, acceptChanges });
+}

@@ -410,10 +410,12 @@ export function applyFormMode(mode: "schedule" | "oneshot"): void {
   }
   const whenField = document.querySelector<HTMLElement>("#chat-schedules-when-field");
   const clientField = document.querySelector<HTMLElement>("#chat-schedules-client-field");
+  const scenesWrap = document.querySelector<HTMLElement>("#chat-schedules-scenes");
   const days = daysEl();
   const isOnce = scheduleState.formMode === "oneshot";
   if (whenField) whenField.hidden = isOnce;
   if (clientField) clientField.hidden = isOnce;
+  if (scenesWrap) scenesWrap.hidden = Boolean(scheduleState.editingSchedule) || isOnce;
   if (days) days.hidden = isOnce || (freqEl()?.value || "daily") !== "weekly";
   paintPoolField();
   paintClientSelect();

@@ -10,7 +10,7 @@ use agent_doctor_prompt::{PromptSessionEvent, PromptSessionStatus};
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 use tokio_tungstenite::{
     connect_async,
@@ -57,6 +57,11 @@ pub fn cancel_pool_run(client_run_id: &str) -> bool {
 }
 
 fn emit(app: &AppHandle, target: &str, event: &PromptSessionEvent) {
+    if let Some(registry) = app.try_state::<crate::task_runs::TaskRunRegistry>() {
+        if let Some(snap) = registry.apply_event(None, event, crate::task_runs::now_ms()) {
+            crate::task_runs::emit_changed(app, &snap);
+        }
+    }
     let _ = app.emit_to(target, "prompt-session-event", event);
 }
 
@@ -171,6 +176,20 @@ pub async fn dispatch_advanced_job(
         key: run_key.clone(),
     };
 
+    if let Some(registry) = app.try_state::<crate::task_runs::TaskRunRegistry>() {
+        let snap = registry.begin_run(
+            crate::task_runs::TaskRunStart {
+                id: run_key.clone(),
+                owner: window_label.clone(),
+                runtime: "node-pool".to_string(),
+                cwd: String::new(),
+                workspace_name: None,
+                source: crate::task_runs::TaskSource::Chat,
+            },
+            crate::task_runs::now_ms(),
+        );
+        crate::task_runs::emit_changed(&app, &snap);
+    }
     emit(
         &app,
         &window_label,

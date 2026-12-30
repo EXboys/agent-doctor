@@ -45,6 +45,7 @@ mod prompt_log;
 mod quit;
 mod speech;
 mod state;
+mod task_runs;
 mod teamups_login;
 mod tray;
 mod voice_ptt;
@@ -69,6 +70,7 @@ use link_remote::{
 use link_session::LinkSessionState;
 use quit::{confirm_app_quit_command, dismiss_quit_prompt_command, quit_prompt_pending_command};
 use state::{ActivePromptRun, LivePromptRun, PromptSessionState};
+use task_runs::{TaskRunRegistry, TaskRunSnapshot, TaskRunStart, TaskSource, TaskStatus};
 use windows::{
     close_ask_window_command, close_diagnose_window_command, close_resources_window_command,
     companion_windows_state_command, focus_main_tab_command, hide_main_window_command,
@@ -412,6 +414,7 @@ async fn start_prompt_session_command(
     computer_use_enabled: Option<bool>,
     resume_fallback: Option<String>,
     fast_turn: Option<bool>,
+    source: Option<String>,
 ) -> Result<PromptSessionReport, String> {
     let owner_label = window.label().to_string();
     // Chat sessions pass their own id so several can run together. Callers
@@ -420,6 +423,9 @@ async fn start_prompt_session_command(
         .map(|id| id.trim().to_string())
         .filter(|id| !id.is_empty())
         .unwrap_or_else(|| owner_label.clone());
+    let task_source = TaskSource::from_opt(source.as_deref());
+    let registry_cwd = cwd.clone().unwrap_or_default();
+    let registry_ws = workspace_name.clone();
 
     if let Some((host_id, remote_project)) = split_linked_workspace(workspace_name.as_deref()) {
         let cancel = PromptSessionCancel::new();
@@ -428,6 +434,20 @@ async fn start_prompt_session_command(
             client_key.clone(),
             ActivePromptRun::new(cancel.clone(), control.clone(), owner_label.clone()),
         )?;
+        if let Some(registry) = app.try_state::<TaskRunRegistry>() {
+            let snap = registry.begin_run(
+                TaskRunStart {
+                    id: client_key.clone(),
+                    owner: owner_label.clone(),
+                    runtime: runtime.clone(),
+                    cwd: registry_cwd.clone(),
+                    workspace_name: registry_ws.clone(),
+                    source: task_source,
+                },
+                task_runs::now_ms(),
+            );
+            task_runs::emit_changed(&app, &snap);
+        }
 
         let link_sessions = (*link_sessions).clone();
         let linked_index = (*linked_index).clone();
@@ -500,6 +520,15 @@ async fn start_prompt_session_command(
                     if let Some(backend_id) = event_session_id(&event) {
                         linked_index.note_backend(backend_id, &client_for_events);
                     }
+                    if let Some(registry) = app_for_emit.try_state::<TaskRunRegistry>() {
+                        if let Some(snap) = registry.apply_event(
+                            Some(&client_for_events),
+                            &event,
+                            task_runs::now_ms(),
+                        ) {
+                            task_runs::emit_changed(&app_for_emit, &snap);
+                        }
+                    }
                     let _ =
                         app_for_emit.emit_to(emit_target.as_str(), "prompt-session-event", &event);
                 },
@@ -522,6 +551,21 @@ async fn start_prompt_session_command(
                 "runtime_thread_id": null,
             }),
         };
+        if let Some(registry) = app.try_state::<TaskRunRegistry>() {
+            let final_status = match &report {
+                Ok(rep) => TaskStatus::from_prompt_status(&rep.status),
+                Err(_) => TaskStatus::Failed,
+            };
+            let final_summary = report.as_ref().ok().map(|rep| rep.summary.as_str());
+            if let Some(snap) = registry.finish_run(
+                &client_key,
+                final_status,
+                final_summary,
+                task_runs::now_ms(),
+            ) {
+                task_runs::emit_changed(&app, &snap);
+            }
+        }
         let _ = app.emit_to(owner_label.as_str(), "prompt-session-finished", &finished);
         prompt_log::event(
             "run_finished",
@@ -582,6 +626,20 @@ async fn start_prompt_session_command(
         ActivePromptRun::new(cancel.clone(), control.clone(), owner_label.clone())
             .with_computer_use(computer_use_active),
     )?;
+    if let Some(registry) = app.try_state::<TaskRunRegistry>() {
+        let snap = registry.begin_run(
+            TaskRunStart {
+                id: client_key.clone(),
+                owner: owner_label.clone(),
+                runtime: options.runtime.clone(),
+                cwd: registry_cwd,
+                workspace_name: registry_ws,
+                source: task_source,
+            },
+            task_runs::now_ms(),
+        );
+        task_runs::emit_changed(&app, &snap);
+    }
     computer_esc_stop::on_run_started(computer_use_active);
     if computer_use_active {
         agent_doctor_computer::warm_watch("");
@@ -654,6 +712,13 @@ async fn start_prompt_session_command(
                     }
                     sessions.note_event(&client_for_events, &event);
                 }
+                if let Some(registry) = app_for_emit.try_state::<TaskRunRegistry>() {
+                    if let Some(snap) =
+                        registry.apply_event(Some(&client_for_events), &event, task_runs::now_ms())
+                    {
+                        task_runs::emit_changed(&app_for_emit, &snap);
+                    }
+                }
                 // Only the window that started this run: Ask and Diagnose share the
                 // event name, and a broadcast made each one render the other's reply.
                 let _ = app_for_emit.emit_to(emit_target.as_str(), "prompt-session-event", &event);
@@ -681,6 +746,21 @@ async fn start_prompt_session_command(
             "runtime_thread_id": null,
         }),
     };
+    if let Some(registry) = app.try_state::<TaskRunRegistry>() {
+        let final_status = match &report {
+            Ok(rep) => TaskStatus::from_prompt_status(&rep.status),
+            Err(_) => TaskStatus::Failed,
+        };
+        let final_summary = report.as_ref().ok().map(|rep| rep.summary.as_str());
+        if let Some(snap) = registry.finish_run(
+            &client_key,
+            final_status,
+            final_summary,
+            task_runs::now_ms(),
+        ) {
+            task_runs::emit_changed(&app, &snap);
+        }
+    }
     let _ = app.emit_to(owner_label.as_str(), "prompt-session-finished", &finished);
     prompt_log::event(
         "run_finished",
@@ -700,6 +780,40 @@ fn list_prompt_runs_command(
     state: State<'_, PromptSessionState>,
 ) -> Vec<LivePromptRun> {
     state.live_runs(window.label())
+}
+
+/// Global snapshot of all active and recent task runs across desktop windows.
+#[tauri::command]
+fn list_task_runs_command(registry: State<'_, TaskRunRegistry>) -> TaskRunSnapshot {
+    registry.snapshot()
+}
+
+/// Stop any active task run by \`client_run_id\`, regardless of which window
+/// started it (for home task list and island stop controls).
+#[tauri::command]
+async fn cancel_task_run_command(
+    state: State<'_, PromptSessionState>,
+    link_sessions: State<'_, LinkSessionState>,
+    linked_index: State<'_, LinkedPromptIndex>,
+    client_run_id: String,
+) -> Result<bool, String> {
+    let key = client_run_id.trim().to_string();
+    if key.is_empty() {
+        return Ok(false);
+    }
+    if pool_dispatch::cancel_pool_run(&key) {
+        return Ok(true);
+    }
+    if linked_index.is_remote_client(&key) {
+        let link_sessions = (*link_sessions).clone();
+        let linked_index = (*linked_index).clone();
+        return tauri::async_runtime::spawn_blocking(move || {
+            cancel_linked_prompt(&link_sessions, &linked_index, &key)
+        })
+        .await
+        .map_err(|err| err.to_string())?;
+    }
+    state.cancel_any(&key)
 }
 
 /// Send the questions a reloaded page never saw. Returns how many.
@@ -794,15 +908,18 @@ async fn resolve_permission_session_command(
         .map_err(|err| err.to_string())??;
         let sent_text = text.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let allowed = sent_text.is_some() || allow;
+        let resolved = PromptSessionEvent::PermissionResolved {
+            session_id: session_id.clone(),
+            request_id: request_id.clone(),
+            allowed,
+        };
+        if let Some(registry) = app.try_state::<TaskRunRegistry>() {
+            if let Some(snap) = registry.apply_event(None, &resolved, task_runs::now_ms()) {
+                task_runs::emit_changed(&app, &snap);
+            }
+        }
         // Emit on every ask window; the stream controller filters by chat id.
-        let _ = app.emit(
-            "prompt-session-event",
-            &PromptSessionEvent::PermissionResolved {
-                session_id: session_id.clone(),
-                request_id: request_id.clone(),
-                allowed,
-            },
-        );
+        let _ = app.emit("prompt-session-event", &resolved);
         return Ok(ok);
     }
 
@@ -839,15 +956,17 @@ async fn resolve_permission_session_command(
     let sent_text = text.as_deref().map(str::trim).filter(|s| !s.is_empty());
     let allowed = sent_text.is_some() || allow;
     state.forget_ask(&session_id, &request_id);
-    let _ = app.emit_to(
-        owner.as_str(),
-        "prompt-session-event",
-        &PromptSessionEvent::PermissionResolved {
-            session_id,
-            request_id,
-            allowed,
-        },
-    );
+    let resolved = PromptSessionEvent::PermissionResolved {
+        session_id,
+        request_id,
+        allowed,
+    };
+    if let Some(registry) = app.try_state::<TaskRunRegistry>() {
+        if let Some(snap) = registry.apply_event(None, &resolved, task_runs::now_ms()) {
+            task_runs::emit_changed(&app, &snap);
+        }
+    }
+    let _ = app.emit_to(owner.as_str(), "prompt-session-event", &resolved);
     Ok(true)
 }
 
@@ -990,6 +1109,7 @@ pub fn run() {
             let link_session_state = LinkSessionState::default();
             app.manage(Mutex::new(tray::TrayCompactState::default()));
             app.manage(PromptSessionState::default());
+            app.manage(TaskRunRegistry::default());
             app.manage(link_session_state.clone());
             app.manage(LinkedPromptIndex::default());
             if let Ok(dir) = app.path().app_log_dir() {
@@ -1122,6 +1242,10 @@ pub fn run() {
             teamups_dispatch_pool_command,
             teamups_channel_client_id_command,
             polish_schedule_prompt_command,
+            task_backup_create_command,
+            task_backup_finish_command,
+            task_backup_info_command,
+            task_backup_restore_command,
             ui_custom_load_command,
             ui_custom_save_command,
             ui_custom_apply_prompt_command,
@@ -1286,6 +1410,8 @@ pub fn run() {
             cancel_prompt_session_command,
             steer_prompt_session_command,
             list_prompt_runs_command,
+            list_task_runs_command,
+            cancel_task_run_command,
             replay_prompt_asks_command,
             resolve_permission_session_command,
             report_prompt_log_command,

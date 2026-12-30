@@ -1,93 +1,106 @@
 /* Proactive Autonomy Bar & Operating Principles Panel */
 
 .chat-autonomy-card {
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--panel);
-  margin-bottom: 14px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: var(--fill);
   overflow: hidden;
-  transition: border-color 0.16s ease, background-color 0.16s ease;
+  transition: background-color 0.16s ease;
 }
 
 .chat-autonomy-card.is-on {
-  border-color: var(--line);
-  background: color-mix(in srgb, var(--panel-soft) 72%, var(--panel));
+  background: color-mix(in srgb, var(--accent) 7%, var(--main-bg));
 }
 
 .chat-autonomy-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 9px 14px;
+  gap: 16px;
+  padding: 12px 14px;
 }
 
 .chat-autonomy-info {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
   flex: 1 1 auto;
 }
 
-.chat-autonomy-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  margin-top: 0;
+/* The badge tells the state at a glance: grey off, blue on, moon at night, amber needs you. */
+.chat-autonomy-badge {
   flex: none;
-  background: var(--muted);
-  opacity: 0.4;
-  transition: background-color 0.16s ease, opacity 0.16s ease, box-shadow 0.16s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--muted) 16%, transparent);
+  color: var(--muted);
+  transition: background-color 0.16s ease, color 0.16s ease;
 }
 
-.chat-autonomy-card.is-on .chat-autonomy-dot {
-  background: #16a34a;
-  opacity: 1;
-  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.14);
+.chat-autonomy-card.is-on .chat-autonomy-badge {
+  background: #2f6fed;
+  color: #fff;
+}
+
+.chat-autonomy-card.is-on[data-mood="quiet"] .chat-autonomy-badge {
+  background: #4b5a8c;
+}
+
+.chat-autonomy-card[data-mood="waiting"] .chat-autonomy-badge {
+  background: #c26a08;
+  color: #fff;
+}
+
+.chat-autonomy-badge [data-mood-icon="moon"],
+.chat-autonomy-card[data-mood="quiet"] [data-mood-icon="spark"] {
+  display: none;
+}
+
+.chat-autonomy-card[data-mood="quiet"] [data-mood-icon="moon"] {
+  display: block;
+}
+
+.chat-autonomy-card[data-mood="looking"] .chat-autonomy-badge svg {
+  animation: chat-autonomy-look 1.4s ease-in-out infinite;
+}
+
+@keyframes chat-autonomy-look {
+  50% {
+    opacity: 0.45;
+    transform: scale(0.86);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-autonomy-card[data-mood="looking"] .chat-autonomy-badge svg {
+    animation: none;
+  }
 }
 
 .chat-autonomy-copy {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   min-width: 0;
 }
 
-.chat-autonomy-title-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-}
-
 .chat-autonomy-title {
-  font-size: 0.84rem;
-  font-weight: 600;
+  font-size: 0.94rem;
+  font-weight: 650;
+  line-height: 1.4;
   color: var(--text);
-}
-
-.chat-autonomy-badge {
-  font-size: 0.69rem;
-  line-height: 1.2;
-  padding: 2px 7px;
-  border-radius: 5px;
-  border: 0;
-  color: var(--muted);
-  background: var(--fill);
-  font-weight: 500;
-}
-
-.chat-autonomy-card.is-on .chat-autonomy-badge {
-  color: #15803d;
-  border: 0;
-  background: rgba(22, 163, 74, 0.1);
 }
 
 .chat-autonomy-summary {
   margin: 0;
-  font-size: 0.75rem;
-  line-height: 1.4;
+  min-width: 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
   color: var(--muted);
 }
 
@@ -120,6 +133,42 @@
   align-items: center;
   gap: 10px;
   flex: none;
+}
+
+.chat-autonomy-scan-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.12s ease;
+}
+
+.chat-autonomy-scan-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.chat-autonomy-scan-btn.is-attention {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+}
+
+html[data-theme="dark"] .chat-autonomy-scan-btn.is-attention {
+  color: #fcd34d;
+}
+
+.chat-autonomy-scan-btn:disabled {
+  opacity: 0.58;
+  cursor: default;
 }
 
 .chat-autonomy-config-btn {
@@ -822,6 +871,11 @@ html[data-theme="dark"] .chat-autonomy-voice-panel {
 
 .chat-autonomy-voice-panel[data-phase="speaking"] .chat-autonomy-voice-bars span {
   animation-duration: 0.72s;
+}
+
+.chat-autonomy-voice-mini[data-phase="working"] .chat-autonomy-voice-bars span {
+  animation: autonomy-voice-eq 0.52s ease-in-out infinite;
+  opacity: 1;
 }
 
 .chat-autonomy-voice-panel[data-phase="listening"] .chat-autonomy-voice-bars span {

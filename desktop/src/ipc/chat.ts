@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { PromptSessionReport, TranscriptImportCandidate, TranscriptImportPayload } from "../chat/types";
-import type { OpenSessionReport } from "../types";
+import type { OpenSessionReport, TaskRunSnapshot, TaskSource } from "../types";
 import { readBrowserToolsEnabled, readComputerUseEnabled } from "../chat/hands-pref";
 
 export type ImageTextReport = {
@@ -35,6 +35,8 @@ export type StartPromptSessionArgs = {
   resumeFallback?: string | null;
   /** Voice-led fast turn: prefer low thinking / low reasoning effort. */
   fastTurn?: boolean | null;
+  /** Optional origin surface for cross-window task attribution. */
+  source?: TaskSource | null;
 };
 
 export function listInstalledAskAgents(): Promise<Array<{ id: string; label: string }>> {
@@ -152,6 +154,16 @@ export type LivePromptRun = {
 /** Runs this window started that are still going (they outlive a page reload). */
 export function listPromptRuns(): Promise<LivePromptRun[]> {
   return invoke("list_prompt_runs_command");
+}
+
+/** Global snapshot of active and recent task runs across all windows. */
+export function listTaskRuns(): Promise<TaskRunSnapshot> {
+  return invoke("list_task_runs_command");
+}
+
+/** Stop any active task run by client_run_id from any window (home, island, chat). */
+export function cancelTaskRun(clientRunId: string): Promise<boolean> {
+  return invoke("cancel_task_run_command", { clientRunId });
 }
 
 /** Show again the questions a reloaded page never saw. */

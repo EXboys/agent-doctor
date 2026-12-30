@@ -2,6 +2,7 @@
 
 import { listen } from "@tauri-apps/api/event";
 import { closeChatSettings } from "../settings-page";
+import { setTaskBackupListener } from "../task-backup";
 import { t } from "../../i18n";
 import {
   closeFilesPanel,
@@ -44,11 +45,12 @@ import {
   drawerBackdropEl,
 } from "./dom";
 import { hydrateProactiveLocalState } from "../proactive/local-state-sync";
-import { scheduleState, type Deps } from "./state";
-import { applyScheduleView, closeScheduleDrawer, paintFilterBar } from "./board";
+import { scheduleState, type Deps, type DrawerSelection, type TaskListTab } from "./state";
+import { paintScheduleDrawer, applyScheduleView, applyTaskListTab, closeScheduleDrawer, oneShotTaskSessions, paintFilterBar, scheduleTaskState, sessionTaskState } from "./board";
+import { setTaskLinkResolver, type TaskLink } from "../task-link";
 import { applyFormMode, closeForm, closeTimePicker, currentHhmm, ensureInstalledAgents, openForm, paintClientSelect, paintDays, paintManageChrome, resizePromptTextarea, runPolishDraft, setScheduleTime, submitForm, syncOnceTimeHint, toggleTimePicker, undoPolishDraft, useScene } from "./form";
-import { hasDailyPlanSchedule, normalizeScheduleHhmm } from "./format";
-import { ensureOwnClientInfo, handleGuardAction, loadSchedules, paintGuard, paintSchedules } from "./manage";
+import { hasDailyPlanSchedule, isDailyPlanSchedule, nextRunText, normalizeScheduleHhmm } from "./format";
+import { ensureOwnClientInfo, findScheduleSession, handleGuardAction, loadSchedules, paintGuard, paintSchedules } from "./manage";
 import { bindAutonomyControls, paintAutonomyCard, paintPlans, saveScenesPref, startPlanWatch, syncScenesSection } from "./proactive-ui";
 import { applyAssistantTab, bindRolesControls, paintRolesSection } from "./roles-ui";
 
@@ -61,41 +63,19 @@ export function paint(): void {
     const button = document.createElement("button");
     button.type = "button";
     button.className =
-      scene === "plan" && !planExists ? "chat-schedule-card is-plan" : "chat-schedule-card";
+      scene === "plan" && !planExists ? "chat-schedule-scene-chip is-plan" : "chat-schedule-scene-chip";
     button.dataset.scheduleScene = scene;
-    const when = document.createElement("span");
-    when.className = "chat-schedule-card-when";
-    when.textContent = scheduleSceneWhen(scene);
-    if (scene === "plan") {
-      const mark = document.createElement("em");
-      if (planExists) {
-        mark.className = "is-added";
-        mark.textContent = t("chat.scheduleScenesAdded");
-      } else {
-        mark.textContent = t("chat.scheduleScenesRecommended");
-      }
-      when.append(mark);
-    }
-    const title = document.createElement("strong");
+    button.title = `${scheduleSceneWhen(scene)} · ${scheduleSceneIntro(scene)}`;
+    const title = document.createElement("span");
     title.textContent = scheduleSceneTitle(scene);
-    const intro = document.createElement("span");
-    intro.textContent = scheduleSceneIntro(scene);
-    button.append(when, title, intro);
+    button.append(title);
+    if (scene === "plan" && !planExists) {
+      const mark = document.createElement("em");
+      mark.textContent = t("chat.scheduleScenesRecommended");
+      button.append(mark);
+    }
     grid.append(button);
   }
-  const customBtn = document.createElement("button");
-  customBtn.type = "button";
-  customBtn.className = "chat-schedule-card is-custom";
-  customBtn.addEventListener("click", () => openForm());
-  const customWhen = document.createElement("span");
-  customWhen.className = "chat-schedule-card-when";
-  customWhen.textContent = t("chat.scheduleCustomWhen");
-  const customTitle = document.createElement("strong");
-  customTitle.textContent = t("chat.scheduleCustom");
-  const customIntro = document.createElement("span");
-  customIntro.textContent = t("chat.scheduleCustomIntro");
-  customBtn.append(customWhen, customTitle, customIntro);
-  grid.append(customBtn);
 }
 
 
@@ -120,10 +100,48 @@ export function openSchedule(): void {
   paintPlans();
   paintManageChrome();
   paintSchedules();
+  applyTaskListTab(scheduleState.taskListTab);
   applyAssistantTab(scheduleState.assistantTab);
   void loadSchedules({ silent: scheduleState.schedulesLoaded });
 }
 
+
+/** Open the task page with this task's details showing, whatever filter was on. */
+function openTask(selection: DrawerSelection): void {
+  scheduleState.assistantTab = "tasks";
+  scheduleState.taskListTab = "all";
+  scheduleState.filterProject = "";
+  scheduleState.filterRuntime = "";
+  scheduleState.drawerSelection = selection;
+  openSchedule();
+  document.querySelector(".chat-task-row.is-selected")?.scrollIntoView({ block: "nearest" });
+}
+
+function resolveTaskLink(sessionId: string): TaskLink | null {
+  const schedule = scheduleState.schedulesCache.find((item) => findScheduleSession(item)?.id === sessionId);
+  if (schedule) {
+    return {
+      // A clock time, not a countdown: this label is not redrawn every minute.
+      label:
+        schedule.enabled && schedule.next_run_at
+          ? nextRunText(schedule.next_run_at)
+          : t("chat.taskLinkLabel"),
+      title: isDailyPlanSchedule(schedule)
+        ? t("chat.proactivePlanEmptyTitle")
+        : schedule.title || schedule.prompt.slice(0, 40),
+      state: scheduleTaskState(schedule),
+      open: () => openTask({ kind: "schedule", scheduleId: schedule.id }),
+    };
+  }
+  const session = oneShotTaskSessions().find((item) => item.id === sessionId);
+  if (!session) return null;
+  return {
+    label: t("chat.taskLinkLabel"),
+    title: session.title || t("chat.scheduleModeOnce"),
+    state: sessionTaskState(session),
+    open: () => openTask({ kind: "session", sessionId }),
+  };
+}
 
 export function syncScheduleLabels(): void {
   paintAutonomyCard();
@@ -139,6 +157,10 @@ export function syncScheduleLabels(): void {
 
 export function bindSchedule(next: Deps): void {
   scheduleState.deps = next;
+  setTaskLinkResolver(resolveTaskLink);
+  setTaskBackupListener(() => {
+    if (scheduleState.drawerSelection?.kind === "session") paintScheduleDrawer();
+  });
   void hydrateProactiveLocalState(() => {
     if (isSchedulePageOpen()) paintSchedules();
   });
@@ -180,7 +202,15 @@ export function bindSchedule(next: Deps): void {
     const next = scheduleState.scheduleView === "board" ? "list" : "board";
     applyScheduleView(next, true);
   });
-  applyScheduleView(scheduleState.scheduleView);
+  applyScheduleView("list");
+  document.querySelector<HTMLElement>("#chat-schedule-subtabs")?.addEventListener("click", (event) => {
+    const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-task-tab]");
+    const next = btn?.dataset.taskTab;
+    if (next === "all" || next === "pending" || next === "running" || next === "scheduled" || next === "done") {
+      applyTaskListTab(next as TaskListTab);
+    }
+  });
+  applyTaskListTab(scheduleState.taskListTab);
   bindRolesControls();
   applyAssistantTab(scheduleState.assistantTab);
   syncWorkspaceModeTabs();

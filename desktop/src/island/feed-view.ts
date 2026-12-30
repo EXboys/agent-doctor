@@ -4,7 +4,9 @@ import { t } from "../i18n";
 import { foldPreview, stripMarkdown } from "../chat/format";
 import { conversationTurns, latestExchange, makeProjectPill, projectForSessionId, rowsFromChat } from "./backing";
 import { renderMarkdown } from "../markdown";
-import { islandOpenSession, islandSetReading } from "../ipc";
+import { cancelTaskRun, islandOpenSession, islandSetReading } from "../ipc";
+import { getLocale } from "../i18n";
+import { mergeTaskRunsIntoIslandRows } from "./task-runs-adapter";
 import { setAgentBrandIcon } from "../agent-brand";
 import { setIslandComputerTaskTitle } from "./computer-bar";
 import { parseFeedPayload, renderPlain, renderProactivePlanCard } from "./proactive-view";
@@ -275,6 +277,18 @@ export function renderFeed(rows: IslandFeedRow[]): void {
       if (projectPill) headline.append(projectPill);
       headline.append(when);
       appendState(meta, row);
+      if (row.working || row.needsYou) {
+        const stopBtn = document.createElement("button");
+        stopBtn.type = "button";
+        stopBtn.className = "island-stop-btn";
+        stopBtn.textContent = getLocale() === "en" ? "Stop" : "停止";
+        stopBtn.addEventListener("click", (event) => {
+          event.stopPropagation();
+          stopBtn.disabled = true;
+          void cancelTaskRun(row.id).catch(() => false);
+        });
+        meta.append(stopBtn);
+      }
       const more = document.createElement("button");
       more.type = "button";
       more.className = "island-more";
@@ -300,6 +314,18 @@ export function renderFeed(rows: IslandFeedRow[]): void {
     head.setAttribute("aria-expanded", String(open));
     if (head instanceof HTMLButtonElement) head.addEventListener("click", () => toggleRow(row.id));
     item.append(head);
+    if (!open && (row.working || row.needsYou)) {
+      const stopBtn = document.createElement("button");
+      stopBtn.type = "button";
+      stopBtn.className = "island-stop-btn island-stop-btn-inline";
+      stopBtn.textContent = getLocale() === "en" ? "Stop" : "停止";
+      stopBtn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        stopBtn.disabled = true;
+        void cancelTaskRun(row.id).catch(() => false);
+      });
+      item.append(stopBtn);
+    }
     if (row.id === islandState.openRowId) {
       const panel = document.createElement("div");
       panel.className = "island-row-panel";
@@ -346,9 +372,12 @@ export function renderDetail(raw: string): void {
   } else {
     chosen = storeRows;
   }
-  const rows = chosen.map((row) =>
+  const enriched = chosen.map((row) =>
     row.project ? row : { ...row, project: projectForSessionId(row.id) },
   );
+  const rows = islandState.taskRuns.length
+    ? mergeTaskRunsIntoIslandRows(enriched, islandState.taskRuns)
+    : enriched;
   if (rows.length > 0 || islandState.activeProactivePlan) renderFeed(rows);
   else renderPlain(raw);
 }

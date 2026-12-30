@@ -13,7 +13,7 @@ Object.defineProperty(globalThis, "localStorage", {
 });
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: { language: "zh-CN" } });
 
-const { createLiveTasks } = await import("../src/chat/live-tasks.ts");
+const { createLiveTasks, isProgressCheckQuery, isDirectVoiceFollowUp } = await import("../src/chat/live-tasks.ts");
 const { t } = await import("../src/i18n.ts");
 
 type Message = Record<string, unknown>;
@@ -305,6 +305,361 @@ const tick = () => new Promise((done) => setTimeout(done, 5));
     step: { id: "t4", name: "screen_click", title: "正在整理文件", status: "running" },
   } as never);
   assert.equal(reports.filter((r) => r.speech).length, 2);
+}
+
+// Pure progress questions, including common spoken fillers.
+const progressQueries = [
+  "进度怎么样", "到哪了", "到哪一步了", "做好了吗", "做完了吗", "好了吗", "好了没有",
+  "完成没", "完事没", "怎么样了", "有结果了吗", "出来了吗", "还在跑吗", "卡住了吗",
+  "怎么还没好", "还要多久", "查一下进度", "看看进度", "现在啥情况", "现在什么情况",
+  "喂，好了吗？", "请问现在到哪一步了呢？", "帮我看看当前进度", "帮我查一下这个任务的进度",
+  "这个任务做完了没啊", "现在 进度 怎么样 了", "结果出来了吗？", "好了吗？还要多久？",
+  "Hey，你卡住了吗",
+  "how is it going", "what's the status", "any update", "is it done", "are you done",
+  "finished yet", "how long", "still running", "check progress", "status?", "progress?",
+  "Hey, how's it going?", "Could you check the status of the task, please?",
+  "IS IT STUCK??", "how’s it going", "What is the status of this task now?",
+];
+for (const query of progressQueries) {
+  assert.equal(isProgressCheckQuery(query), true, query);
+}
+
+// Changes, additions, UI requirements and cancellations must keep their normal path.
+const taskInstructions = [
+  "", "   ", "？？？", "现在", "好了", "改成明天", "换成蓝色", "顺便再打开备忘录",
+  "另外加上一个文件", "加上备注", "不要打开计算器", "别做了", "停下", "取消任务",
+  "改成用 Python", "先去查天气", "帮我改一下", "顺便看看进度条样式",
+  "帮我把进度条改成蓝色", "看看进度条样式", "检查进度条", "进度条怎么样",
+  "好了吗？顺便打开备忘录", "做完了吗，没做完就停下", "看看进度，然后发给我",
+  "如果还没好就取消", "不要查进度", "status + update", "stop", "cancel the task",
+  "update", "check the progress bar styles", "is it done? stop it",
+  "update the status to done", "how's it going, and also open Notes",
+  "change the progress bar to blue", "how long is the report", "statusupdate",
+  "is it done / restart", "progress 2",
+  "请问这个任务现在进行到哪一步了，如果离完成还很远，你能不能先把已经整理好的内容发给我看看",
+];
+for (const instruction of taskInstructions) {
+  assert.equal(isProgressCheckQuery(instruction), false, instruction);
+}
+
+for (const action of ["change_task", "speak_task"]) {
+  // Asking for progress returns the same status as check_task and leaves the job alone.
+  {
+    const { say, api, state } = setup();
+    await say("start_task", "打开计算器");
+    api.onChatEvent("a", {
+      type: "tool",
+      session_id: "s",
+      step: { id: "step-1", name: "custom_step", title: "正在打开计算器", status: "running" },
+    } as never);
+    const before = api.list();
+    const reportsBefore = [...state.reports];
+    let changes = 0;
+    api.subscribe(() => { changes += 1; });
+
+    const reply = await say(action, "喂，现在进度怎么样？");
+    assert.notEqual(reply.isError, true);
+    const jobs = reply.output.jobs as { request: string; state: string; current_step: string }[];
+    assert.equal(jobs.length, 1);
+    assert.equal(jobs[0]!.request, "打开计算器");
+    assert.equal(jobs[0]!.state, "running");
+    assert.equal(jobs[0]!.current_step, before[0]!.step);
+    assert.ok(jobs[0]!.current_step.includes("正在打开计算器"));
+    assert.match(String(reply.output.note), /Still running in the background/);
+
+    const english = await say(action, "Is it done?");
+    assert.deepEqual(english.output.jobs, jobs);
+    assert.deepEqual(state.steered, []);
+    assert.deepEqual(state.stopped, []);
+    assert.deepEqual(state.queued, []);
+    assert.deepEqual(state.reports, reportsBefore);
+    assert.deepEqual(api.list(), before);
+    assert.equal(changes, 0);
+
+    // A normal completion is still reported: the progress check did not mark the job as restarting.
+    for (const correction of ["改成打开备忘录", "帮我把进度条改成蓝色"]) {
+      assert.equal((await say(action, correction)).output.status, "changed");
+    }
+    assert.deepEqual(state.steered, ["a:改成打开备忘录", "a:帮我把进度条改成蓝色"]);
+  }
+
+  // Completion after a progress check settles normally.
+  {
+    const { say, api, end } = setup();
+    await say("start_task", "打开计算器");
+    await say(action, "好了吗");
+    end("a", "succeeded", "已打开计算器。");
+    assert.equal(api.list()[0]!.state, "done");
+    assert.equal(api.list()[0]!.result, "已打开计算器。");
+  }
+
+  // A chat job started outside voice is also checked without creating a tracked job.
+  {
+    const { say, api, state, running } = setup();
+    running.add("a");
+    const reply = await say(action, "进度怎么样");
+    assert.deepEqual(reply.output.jobs, [{ state: "running", latest: "" }]);
+    assert.deepEqual(api.list(), []);
+    assert.deepEqual(state.steered, []);
+  }
+}
+
+// With nothing running, the original behavior stays unchanged.
+{
+  const { say, state, sessions } = setup();
+  const change = await say("change_task", "进度怎么样");
+  assert.equal(change.output.status, "nothing_running");
+  assert.equal(change.isError, true);
+  assert.deepEqual(sessions.a!.messages, []);
+
+  assert.deepEqual((await say("speak_task", "进度怎么样")).output, { status: "started" });
+  assert.deepEqual(sessions.a!.messages, [{ role: "user", content: "进度怎么样" }]);
+  assert.deepEqual(state.steered, []);
+}
+
+
+// Independent voice jobs get separate chats; explicit and recent direct follow-ups keep theirs.
+function voiceSessions(history = false) {
+  type TestSession = Partial<import("../src/chat/types.ts").ChatSession> & {
+    id: string;
+    messages: Message[];
+  };
+  const sessions: Record<string, TestSession> = {
+    a: {
+      id: "a",
+      messages: history ? [{ role: "user", content: "以前的任务", at: 1_000_000 }] : [],
+      runtimeThreadId: history ? "old-thread" : null,
+      updatedAt: 1_000_000,
+    },
+  };
+  const running = new Set<string>();
+  const state = {
+    active: "a",
+    clock: 1_000_000,
+    capped: false,
+    failCreate: false,
+    created: 0,
+    sent: [] as string[],
+    queued: [] as string[],
+    queuedText: [] as string[],
+    steered: [] as string[],
+    stopped: [] as string[],
+  };
+  const api = createLiveTasks({
+    activeId: () => state.active,
+    createSession: (fromId) => {
+      if (state.failCreate) throw new Error("cannot create");
+      assert.ok(sessions[fromId]);
+      state.created += 1;
+      const id = "new-" + state.created;
+      sessions[id] = { id, messages: [], runtimeThreadId: null };
+      state.active = id;
+      return id;
+    },
+    atCapacity: () => state.capped,
+    sessionById: (id) => sessions[id] as never,
+    isRunning: (id) => running.has(id),
+    send: (draft) => {
+      state.sent.push(draft.sessionId + ":" + draft.text);
+      if (state.capped) return Promise.resolve("capped");
+      running.add(draft.sessionId);
+      sessions[draft.sessionId]!.messages.push({ role: "user", content: draft.text, at: state.clock });
+      return new Promise(() => {});
+    },
+    queue: (draft) => {
+      state.queued.push(draft.sessionId + ":" + draft.text);
+      state.queuedText.push(draft.text);
+    },
+    queuedCount: (id) => state.queued.filter((item) => item.startsWith(id + ":")).length,
+    steer: async (id, text) => {
+      state.steered.push(id + ":" + text);
+      return "added";
+    },
+    stop: async (id) => {
+      state.stopped.push(id);
+      running.delete(id);
+      return "stopped";
+    },
+    report: () => {},
+    wait: () => new Promise((done) => setTimeout(done, 0)),
+    now: () => state.clock,
+  });
+  const say = (action: string, request: string, extra: Record<string, unknown> = {}) =>
+    api.handle({ id: "voice", action, request, ...extra });
+  const end = (id: string, reply = "完成。") => {
+    sessions[id]!.messages.push({ role: "assistant", content: reply, at: state.clock });
+    running.delete(id);
+    api.onChatEvent(id, { type: "completed", session_id: id, status: "succeeded" } as never);
+  };
+  return { api, sessions, running, state, say, end };
+}
+
+for (const action of ["start_task", "speak_task"]) {
+  // An empty chat is used as it is.
+  const v = voiceSessions();
+  assert.equal((await v.say(action, "打开计算器")).output.status, "started");
+  assert.equal(v.state.created, 0);
+  assert.equal(v.state.active, "a");
+  assert.deepEqual(v.state.sent, ["a:打开计算器"]);
+  v.end("a");
+
+  // The next independent job starts in a fresh chat and leaves the old one intact.
+  const previous = structuredClone(v.sessions.a);
+  assert.equal((await v.say(action, "查一下明天的天气")).output.status, "started");
+  assert.equal(v.state.created, 1);
+  assert.equal(v.state.active, "new-1");
+  assert.equal(v.state.sent.at(-1), "new-1:查一下明天的天气");
+  assert.equal(v.api.list()[0]?.sessionId, "new-1");
+  assert.deepEqual(v.sessions.a, previous);
+}
+
+// A native thread, an unread transcript, a running chat, or an external channel is not an empty chat.
+for (const existing of [
+  { runtimeThreadId: "old-thread" },
+  { bodyLoaded: false, messageCount: 3 },
+  { bodyLoaded: false },
+  { channelKey: "feishu:conversation" },
+] as const) {
+  const v = voiceSessions();
+  Object.assign(v.sessions.a!, existing);
+  await v.say("start_task", "打开计算器");
+  assert.equal(v.state.created, 1, JSON.stringify(existing));
+  assert.deepEqual(v.state.sent, ["new-1:打开计算器"]);
+}
+{
+  const v = voiceSessions();
+  v.running.add("a");
+  await v.say("start_task", "打开计算器");
+  assert.deepEqual(v.state.sent, ["new-1:打开计算器"]);
+  assert.equal(v.running.has("a"), true);
+}
+{
+  const v = voiceSessions();
+  Object.assign(v.sessions.a!, { bodyLoaded: false, messageCount: 0 });
+  await v.say("start_task", "打开计算器");
+  assert.equal(v.state.created, 0);
+}
+
+// The voice model must explicitly ask to continue. Even a phrase that sounds like a follow-up
+// starts a new chat when start_task leaves the flag out.
+{
+  const v = voiceSessions(true);
+  v.state.clock += 24 * 60 * 60_000;
+  await v.say("start_task", "把结果发给我", { continueCurrent: true });
+  assert.equal(v.state.created, 0);
+  assert.equal(v.state.sent.at(-1), "a:把结果发给我");
+  v.end("a");
+
+  await v.say("start_task", "继续解释", { continue_current: true });
+  assert.equal(v.state.created, 0);
+  assert.equal(v.state.sent.at(-1), "a:继续解释");
+  v.end("a");
+
+  await v.say("start_task", "继续解释", { continueCurrent: false });
+  assert.equal(v.state.created, 1);
+  assert.equal(v.state.sent.at(-1), "new-1:继续解释");
+}
+
+// Direct voice continues only clear follow-ups within five minutes after the last job.
+for (const phrase of [
+  "继续", "接着说", "再帮我改一下", "刚才那个再解释一下", "上面的内容保存下来",
+  "把结果发给我", "顺便再检查一下", "把刚才的文件重命名", "好的，继续吧",
+  "Continue with the next step", "Save the result",
+]) {
+  assert.equal(isDirectVoiceFollowUp(phrase), true, phrase);
+  const v = voiceSessions();
+  await v.say("speak_task", "打开计算器");
+  v.state.clock += 20 * 60_000; // A long job is recent once it ends.
+  v.end("a");
+  v.state.clock += 5 * 60_000;
+  await v.say("speak_task", phrase);
+  assert.equal(v.state.created, 0, phrase);
+  assert.equal(v.state.sent.at(-1), "a:" + phrase);
+}
+for (const phrase of [
+  "打开浏览器", "查一下天气", "继续讨论新任务", "开始一个新任务", "顺便开个新的对话",
+  "open the browser", "don't continue", "继续" + "说明".repeat(31),
+]) {
+  assert.equal(isDirectVoiceFollowUp(phrase), false, phrase);
+}
+{
+  const v = voiceSessions();
+  await v.say("speak_task", "打开计算器");
+  v.end("a");
+  v.state.clock += 5 * 60_000 + 1;
+  await v.say("speak_task", "继续");
+  assert.equal(v.state.created, 1);
+  assert.equal(v.state.sent.at(-1), "new-1:继续");
+}
+{
+  // After reopening the app, the saved chat still tells whether it is recent.
+  const recent = voiceSessions(true);
+  recent.state.clock += 60_000;
+  await recent.say("speak_task", "把结果发给我");
+  assert.equal(recent.state.created, 0);
+
+  const old = voiceSessions(true);
+  old.state.clock += 30 * 24 * 60 * 60_000;
+  await old.say("speak_task", "把结果发给我");
+  assert.equal(old.state.created, 1);
+}
+
+// Independent jobs run beside an existing job; explicit continuations still queue.
+{
+  const v = voiceSessions();
+  await v.say("start_task", "整理文件");
+  assert.equal(
+    (await v.say("start_task", "再加一个备注", { continueCurrent: true })).output.status,
+    "queued",
+  );
+  assert.deepEqual(v.state.queued, ["a:再加一个备注"]);
+  assert.equal(v.state.created, 0);
+
+  assert.equal((await v.say("start_task", "查一下天气")).output.status, "started");
+  assert.deepEqual(v.running, new Set(["a", "new-1"]));
+  assert.equal(v.api.list().length, 2);
+
+  // Changes and direct speech go to the latest running job without creating another chat.
+  assert.equal((await v.say("change_task", "改成查明天")).output.status, "changed");
+  assert.equal((await v.say("speak_task", "再加上风力")).output.status, "changed");
+  assert.deepEqual(v.state.steered, ["new-1:改成查明天", "new-1:再加上风力"]);
+
+  // When the user views another chat, corrections still target the running voice job.
+  v.sessions.other = { id: "other", messages: [{ role: "user", content: "别的聊天" }] };
+  v.state.active = "other";
+  for (const action of ["change_task", "speak_task"]) {
+    const reply = await v.say(action, "现在进度怎么样？");
+    assert.ok(Array.isArray(reply.output.jobs));
+    assert.notEqual(reply.isError, true);
+  }
+  assert.equal(v.state.steered.length, 2);
+  assert.deepEqual(v.state.stopped, []);
+  assert.equal((await v.say("change_task", "改成查后天")).output.status, "changed");
+  assert.equal(v.state.steered.at(-1), "new-1:改成查后天");
+  assert.equal(v.state.created, 1);
+  assert.equal(v.running.has("a"), true);
+  assert.equal(v.running.has("new-1"), true);
+}
+
+// Reaching the concurrency limit neither creates a chat nor stops existing work.
+{
+  const v = voiceSessions(true);
+  v.running.add("a");
+  v.state.capped = true;
+  const reply = await v.say("start_task", "打开计算器");
+  assert.equal(reply.output.status, "too_many");
+  assert.equal(reply.isError, true);
+  assert.equal(v.state.created, 0);
+  assert.deepEqual(v.state.sent, []);
+  assert.equal(v.running.has("a"), true);
+
+  // If a new chat cannot be opened, never fall back into the old conversation.
+  v.state.capped = false;
+  v.state.failCreate = true;
+  const failed = await v.say("start_task", "打开计算器");
+  assert.equal(failed.output.status, "failed");
+  assert.equal(failed.isError, true);
+  assert.deepEqual(v.state.sent, []);
 }
 
 console.log("live tasks: ok");

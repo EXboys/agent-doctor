@@ -20,12 +20,19 @@ export type Deps = {
     providerId: string | null;
     model: string | null;
   };
+  /** The open chat has a confirm card on screen. */
+  awaitingConfirm?: (sessionId: string) => boolean;
   sendFollowUp?: (sessionId: string, text: string) => Promise<boolean>;
   dispatchOneShotTask?: (opts: {
     prompt: string;
     projectName: string;
     runtime: string;
     permission?: TaskPermission;
+    /** Copy the project first. Throws `NoBackupError` when that fails. */
+    backupFirst?: boolean;
+    /** Keep the run in this task's own chat instead of a separate one-off. */
+    channelKey?: string;
+    title?: string;
   }) => Promise<string | null>;
 };
 
@@ -41,14 +48,6 @@ export type DrawerSelection =
   | { kind: "proposal"; plan: DailyPlan; proposal: TaskProposal }
   | null;
 
-function initialScheduleView(): "board" | "list" {
-  try {
-    return localStorage.getItem(SCHEDULE_VIEW_KEY) === "list" ? "list" : "board";
-  } catch {
-    return "board";
-  }
-}
-
 function loadScenesPref(): boolean | null {
   try {
     const raw = localStorage.getItem(SCENES_OPEN_KEY);
@@ -60,14 +59,18 @@ function loadScenesPref(): boolean | null {
   return null;
 }
 
+export type TaskListTab = "all" | "pending" | "running" | "scheduled" | "done";
+
 /** Shared mutable state for the schedule overlay modules. */
 export const scheduleState = {
   drawerSelection: null as DrawerSelection,
+  dispatchingScheduleId: null as string | null,
   drawerRunNote: null as { scheduleId: string; text: string; tone: "ok" | "warn" | "error" } | null,
   formMode: "schedule" as "schedule" | "oneshot",
   filterProject: "",
   filterRuntime: "",
-  scheduleView: initialScheduleView(),
+  scheduleView: "list" as "board" | "list",
+  taskListTab: "all" as TaskListTab,
   deps: {
     activeSession: () => {
       throw new Error("schedule page is not bound");
@@ -117,7 +120,7 @@ export const scheduleState = {
   projectSubagentsFor: "",
   selectedRoleProject: "",
   assistantTab: "tasks" as "live" | "tasks" | "roles",
-  rolesSubTab: "brain" as "brain" | "specialists",
+  rolesSubTab: "brain" as "brain" | "specialists" | "learned",
   roleEditorOpen: false,
   editingRoleId: null as string | null,
   editingRoleScope: "global" as "global" | "project",

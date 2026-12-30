@@ -113,15 +113,15 @@
 .chat-schedule-filter-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--panel);
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   font-weight: 500;
   cursor: pointer;
   transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
@@ -129,7 +129,6 @@
 
 .chat-schedule-filter-trigger:hover {
   background: var(--fill);
-  border-color: var(--line-strong);
   color: var(--text);
 }
 
@@ -165,7 +164,9 @@
   top: calc(100% + 6px);
   left: 0;
   z-index: 30;
+  width: max-content;
   min-width: 176px;
+  max-width: min(280px, calc(100vw - 24px));
   max-height: 260px;
   overflow-y: auto;
   padding: 4px;
@@ -209,6 +210,13 @@
   align-items: center;
   gap: 7px;
   min-width: 0;
+}
+
+.chat-schedule-filter-option-left > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .chat-schedule-filter-check {

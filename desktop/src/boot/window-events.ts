@@ -10,7 +10,8 @@ import { fileLinkRoot } from "../chat/file-links";
 import { syncKnowledgeFolder } from "../chat/knowledge-sync";
 import { sessionWorkspaceName } from "../chat/session-workspace";
 import { syncSubagentNames } from "../chat/resources-page";
-import { runningCount } from "../chat/live-runs";
+import { applyTaskRunSnapshot, runningCount } from "../chat/live-runs";
+import { subscribeTaskRuns } from "../task-runs-client";
 import { getLocale, t } from "../i18n";
 import { bindLocaleSync } from "../locale-sync";
 import { refreshConfirmCopy } from "../chat/settings-page";
@@ -21,6 +22,11 @@ export function bindWindowEvents(): void {
   // to abort the function, and the chat then never heard a tile click.
   void listen(ASK_RUNTIME_QUERY_EVENT, () => {
     publishActiveRuntime();
+  });
+  void subscribeTaskRuns((snapshot) => {
+    if (applyTaskRunSnapshot(snapshot)) {
+      scheduleSessionListRender();
+    }
   });
   void listen("ad-quit-while-running", () => {
     void showQuitPromptIfNeeded();

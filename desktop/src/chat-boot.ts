@@ -1,3 +1,6 @@
+import type { SendAskResult } from "./chat/send";
+import { takeBackupFailure } from "./chat/task-backup";
+import { isChatRunning } from "./chat/live-runs";
 import { setFollowQueueInsertHandler } from "./chat/follow-queue";
 import { chatState } from "./chat-state";
 import { wireChatControllers } from "./chat-wire";
@@ -117,6 +120,10 @@ export function bootChat(): void {
       promptEl.setSelectionRange(end, end);
     },
     setStatus,
+    awaitingConfirm: (sessionId) =>
+      sessionId === chatState.store?.activeId &&
+      isChatRunning(sessionId) &&
+      (chatState.permissions?.pendingPermissionBatch.length ?? 0) > 0,
     liveTasks: () => chatState.liveTasks?.list() ?? [],
     onLiveTasksChange: (fn) => chatState.liveTasks?.subscribe(fn) ?? (() => {}),
     stopLiveTask: async (sessionId) => {
@@ -149,7 +156,7 @@ export function bootChat(): void {
       });
       return result === "started" || result === "queued";
     },
-    dispatchOneShotTask: async ({ prompt, projectName, runtime, permission }) => {
+    dispatchOneShotTask: async ({ prompt, projectName, runtime, permission, backupFirst, channelKey, title }) => {
       const store = chatState.store;
       if (!store) return null;
       const doc = chatState.workspaceDoc;
@@ -158,23 +165,45 @@ export function bootChat(): void {
           ? projectName
           : defaultWorkspaceName(doc);
       const named = isAskRuntime(runtime) ? runtime : selectedRuntime();
-      const session = createEmptySession(named, pinned);
-      session.title = prompt.replace(/\s+/g, " ").trim().slice(0, 28) || t("chat.scheduleModeOnce");
-      session.channelKey = `phone:task-${session.id.slice(0, 8)}`;
-      store.sessions = [session, ...store.sessions];
-      saveStore();
-      renderSessionList();
-      const result = await chatState.send.sendAsk({
-        lane: "channel",
-        draft: {
-          id: crypto.randomUUID(),
-          sessionId: session.id,
-          text: prompt,
-          attachments: [],
-          mentions: [],
-          ...(permission ? { proactivePermission: permission } : {}),
-        },
+      // A task that already has a chat keeps it, even when the first resend failed.
+      const existing = channelKey
+        ? store.sessions.find((item) => item.channelKey === channelKey)
+        : undefined;
+      const session = existing ?? createEmptySession(named, pinned);
+      if (!existing) {
+        session.title = title?.trim() || prompt.replace(/\s+/g, " ").trim().slice(0, 28) || t("chat.scheduleModeOnce");
+        session.channelKey = channelKey || `phone:task-${session.id.slice(0, 8)}`;
+        store.sessions = [session, ...store.sessions];
+        saveStore();
+        renderSessionList();
+      }
+      // Callers follow the task in its list; they only wait until it is running.
+      const send = chatState.send;
+      const result = await new Promise<SendAskResult>((resolve, reject) => {
+        send
+          .sendAsk({
+            lane: "channel",
+            onStarted: () => resolve("started"),
+            draft: {
+              id: crypto.randomUUID(),
+              sessionId: session.id,
+              text: prompt,
+              attachments: [],
+              mentions: [],
+              ...(permission ? { proactivePermission: permission } : {}),
+              ...(backupFirst ? { backupFirst } : {}),
+            },
+          })
+          .then(resolve, reject);
       });
+      if (result === "no_backup") {
+        if (!existing) {
+          store.sessions = store.sessions.filter((item) => item.id !== session.id);
+          saveStore();
+          renderSessionList();
+        }
+        throw takeBackupFailure(session.id);
+      }
       return result === "started" || result === "queued" ? session.id : null;
     },
   });

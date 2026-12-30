@@ -47,40 +47,6 @@
   color: var(--danger);
 }
 
-.chat-proactive-plan-badges {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.chat-proactive-plan-cat-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 6px;
-  border-radius: 5px;
-  font-size: 0.68rem;
-  font-weight: 500;
-  white-space: nowrap;
-  background: var(--fill);
-  color: var(--muted);
-}
-
-.chat-proactive-plan-cat-badge.is-knowledge {
-  background: color-mix(in srgb, #0ea5e9 14%, transparent);
-  color: #0284c7;
-}
-
-.chat-proactive-plan-cat-badge.is-memory {
-  background: color-mix(in srgb, #a855f7 14%, transparent);
-  color: #9333ea;
-}
-
-.chat-proactive-plan-cat-badge.is-skill {
-  background: color-mix(in srgb, #f59e0b 16%, transparent);
-  color: #b45309;
-}
-
 .chat-proactive-plan-draft-badge {
   display: inline-flex;
   align-items: center;
@@ -116,54 +82,6 @@
 .chat-proactive-plan-risk.is-high {
   background: color-mix(in srgb, var(--danger) 16%, transparent);
   color: var(--danger);
-}
-
-.chat-proactive-plan-assess {
-  display: grid;
-  gap: 4px;
-  margin-top: 6px;
-}
-
-.chat-proactive-plan-value,
-.chat-proactive-plan-risk-row {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 0.78rem;
-  line-height: 1.45;
-  color: var(--muted);
-}
-
-.chat-proactive-plan-value strong,
-.chat-proactive-plan-risk-row strong {
-  flex-shrink: 0;
-  min-width: 2.2em;
-  font-size: 0.72rem;
-  font-weight: 500;
-  color: var(--muted);
-}
-
-.chat-proactive-plan-value strong {
-  color: var(--muted);
-}
-
-.chat-proactive-plan-risk-row.is-low strong {
-  color: var(--muted);
-}
-
-.chat-proactive-plan-risk-row.is-medium strong {
-  color: var(--warn);
-  font-weight: 600;
-}
-
-.chat-proactive-plan-risk-row.is-high strong {
-  color: var(--danger);
-  font-weight: 600;
-}
-
-.chat-proactive-plan-value span,
-.chat-proactive-plan-risk-row span {
-  min-width: 0;
 }
 
 .chat-schedule-drawer-assess {
@@ -366,3 +284,70 @@
   border-color: var(--accent);
 }
 
+.chat-task-backup {
+  font-size: 0.8rem;
+  color: var(--text);
+}
+
+.chat-task-backup > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 32px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.chat-task-backup > summary::-webkit-details-marker {
+  display: none;
+}
+
+.chat-task-backup > summary > span::after {
+  content: "›";
+  display: inline-block;
+  margin-left: 6px;
+  color: var(--muted);
+  transition: transform 0.12s ease;
+}
+
+.chat-task-backup[open] > summary > span::after {
+  transform: rotate(90deg);
+}
+
+.chat-task-backup ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+}
+
+.chat-task-backup li {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chat-task-backup-kind {
+  flex: none;
+}
+
+.chat-task-backup-kind.is-deleted {
+  color: var(--danger, #dc2626);
+}
+
+.chat-task-backup-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-task-backup-note {
+  margin: 6px 0 0;
+  font-size: 0.78rem;
+  color: var(--danger, #dc2626);
+}

@@ -12,6 +12,7 @@ import { getLocale, t } from "../i18n";
 import { consumeVoicePttPendingReply, markVoicePttPendingReply } from "./voice/route";
 import { buildDoctorPrompt, buildResumeFallback } from "./context";
 import { appendKnowledgeToPrompt } from "./knowledge-page";
+import { backUpBeforeTask, noteTaskFinished } from "./task-backup";
 import { appState } from "../app-state";
 import {
   explainChatFailure,
@@ -35,6 +36,7 @@ import {
   askImageSupport,
   cancelPromptSession,
   listPromptRuns,
+  listTaskRuns,
   readImageTexts,
   readPastedText,
   replayPromptAsks,
@@ -62,7 +64,8 @@ import {
 } from "./ui-custom";
 import { sealBackgroundReply } from "./background-run";
 import { askPoolComputerId, askPoolNodes, askPoolOn } from "./node-pool";
-import { bindBackendSession, MAX_PARALLEL_RUNS } from "./live-runs";
+import { applyTaskRunSnapshot, bindBackendSession, MAX_PARALLEL_RUNS } from "./live-runs";
+import { isTaskRunActive } from "../task-runs-client";
 import { planPictures, type PictureInput, type PictureTurn } from "./picture-route";
 import {
   consumeDrainIntent,
@@ -199,7 +202,7 @@ export type SendDeps = {
 
 export type SendApi = ReturnType<typeof createSendController>;
 
-export type SendAskResult = "started" | "queued" | "empty" | "capped" | "blocked";
+export type SendAskResult = "started" | "queued" | "empty" | "capped" | "blocked" | "no_backup";
 
 /** `added`: the running turn took it. `restarted`: it stopped and began again with it. */
 export type SteerResult = "added" | "restarted" | "idle";
@@ -415,7 +418,8 @@ export function createSendController(deps: SendDeps) {
         item.mentions.length === 0 &&
         !item.verifyMcp &&
         !item.channelJobId &&
-        !item.proactivePermission,
+        !item.proactivePermission &&
+        !item.backupFirst,
     );
     if (items.length > 0 && plain) {
       const text = items.map((item) => item.text).join("\n");
@@ -479,6 +483,8 @@ export function createSendController(deps: SendDeps) {
     draft?: FollowDraft;
     /** Feishu keeps its own queue and may run beside other chats. */
     lane?: "channel";
+    /** The agent is about to run. The returned promise waits for the whole turn. */
+    onStarted?: () => void;
   }): Promise<SendAskResult> {
     const targetId = opts?.draft?.sessionId || deps.getStore().activeId;
     const channel = opts?.lane === "channel";
@@ -678,7 +684,17 @@ export function createSendController(deps: SendDeps) {
     if (foreground) markTurnStarted();
     deps.setBusy(true, chatSessionId);
     const turnGen = deps.runBusyGen?.(chatSessionId) ?? deps.getBusyGen();
+    let backedUp = false;
     try {
+    if (draft.backupFirst || draft.proactivePermission === "write_with_backup") {
+      if (here()) deps.setStatus(t("chat.backupWorking"), "muted");
+      backedUp = await backUpBeforeTask(
+        chatSessionId,
+        deps.resolveSendWorkspace(sendSessionEarly).cwd,
+      );
+      if (here()) deps.setStatus("", "muted");
+      if (!backedUp) return "no_backup";
+    }
     if (channel && draft.channelJobId) {
       beginChannelJob(draft.channelJobId, chatSessionId, draft.channelChat ?? "");
       publishPhoneChats();
@@ -846,6 +862,7 @@ export function createSendController(deps: SendDeps) {
         resumeThreadId,
         resumeFallback: resumeThreadId ? buildResumeFallback(sendSession) : null,
         fastTurn: Boolean(draft.fromVoice || opts?.fromVoice),
+        source: draft.fromVoice || opts?.fromVoice ? "voice" : channel ? "phone" : "chat",
         selectedMcps,
         imagePaths: turn?.sendPaths ?? [],
         clientRunId: chatSessionId,
@@ -862,6 +879,7 @@ export function createSendController(deps: SendDeps) {
         markVoicePttPendingReply(chatSessionId);
         markedVoiceReply = true;
       }
+      opts?.onStarted?.();
       let report = await startRound(pictures);
       if (pictures?.sendPaths.length && rejectedPictures(report)) {
         // The provider said no to pictures. Read the words now, then send once.
@@ -986,6 +1004,7 @@ export function createSendController(deps: SendDeps) {
       // Yield so any trailing `completed` / delta events from this invoke are
       // handled before we tear down this chat's run (avoids dropping the rest of the turn).
       await Promise.resolve();
+      if (backedUp) await noteTaskFinished(chatSessionId);
       if (markedVoiceReply) consumeVoicePttPendingReply(chatSessionId);
       if (channel && draft.channelJobId) endChannelJob(chatSessionId, draft.channelJobId);
       deps.setBusy(false, chatSessionId);
@@ -1056,6 +1075,7 @@ export function createSendController(deps: SendDeps) {
   async function settleAdopted(done: PromptSessionFinished): Promise<void> {
     const chatSessionId = done.client_run_id;
     if (!adopted.delete(chatSessionId)) return;
+    await noteTaskFinished(chatSessionId);
     const session = deps.sessionById(chatSessionId);
     if (session) {
       session.interrupted =
@@ -1082,11 +1102,27 @@ export function createSendController(deps: SendDeps) {
    */
   async function adoptLiveRuns(opts?: { only?: string; force?: boolean }): Promise<number> {
     await Promise.all([deps.ensureListener(), listenForFinished()]);
-    let runs;
+    let runs: Array<{ client_run_id: string; session_id: string | null }> = [];
     try {
-      runs = (await listPromptRuns()) ?? [];
+      const snap = await listTaskRuns();
+      if (snap && Array.isArray(snap.runs)) {
+        applyTaskRunSnapshot(snap);
+        runs = snap.runs
+          .filter((run) => run.kind === "chat" && isTaskRunActive(run))
+          .map((run) => ({
+            client_run_id: run.id,
+            session_id: run.backend_session_id,
+          }));
+      }
     } catch {
-      return 0;
+      /* fall back to legacy window-scoped listing below */
+    }
+    if (runs.length === 0) {
+      try {
+        runs = (await listPromptRuns()) ?? [];
+      } catch {
+        return 0;
+      }
     }
     let count = 0;
     for (const run of runs) {

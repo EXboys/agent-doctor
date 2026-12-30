@@ -306,8 +306,8 @@ export function resolveProposalRisk(
         : "Involves external or hard-to-reverse actions. Review carefully first."
       : level === "medium"
         ? zh
-          ? "会修改项目文件，执行前会自动备份，可随时还原。"
-          : "Will edit project files with an automatic backup so you can revert."
+          ? "会修改项目文件，执行前会自动备份，14 天内可以还原。"
+          : "Will edit project files. A copy is made first, so you can undo it for 14 days."
         : proposal.draftContent
           ? zh
             ? "草稿阶段不改动原文件，采纳前随时可以丢弃。"

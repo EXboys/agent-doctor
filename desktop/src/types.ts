@@ -797,3 +797,82 @@ export interface RemoteDoctorReport {
   }>;
   report_path: string | null;
 }
+
+export type TaskRunKind = "chat" | "knowledge";
+
+export type TaskSource = "chat" | "voice" | "phone" | "schedule" | "island" | "unknown";
+
+export type TaskStatus =
+  | "running"
+  | "waiting_approval"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "timed_out";
+
+export interface TaskArtifact {
+  path: string;
+  additions: number;
+  deletions: number;
+}
+
+export interface TaskPendingApproval {
+  session_id: string;
+  request_id: string;
+  tool_name: string;
+  detail: string;
+  input_json: string;
+  input_mode: string;
+  suggestions_json?: string | null;
+}
+
+export interface TaskPlanStep {
+  text: string;
+  state: "pending" | "doing" | "done";
+}
+
+export interface TaskToolStep {
+  id: string;
+  kind?: string;
+  name?: string;
+  status: string;
+  title?: string;
+  path?: string;
+  command?: string;
+  query?: string;
+  line_start?: number | null;
+  line_end?: number | null;
+  additions?: number;
+  deletions?: number;
+  added_lines?: string[];
+  deleted_lines?: string[];
+  output?: string;
+  exit_code?: number | null;
+}
+
+export interface TaskRun {
+  id: string;
+  backend_session_id: string | null;
+  owner: string;
+  kind: TaskRunKind;
+  runtime: string;
+  cwd: string;
+  workspace_name: string | null;
+  source: TaskSource;
+  status: TaskStatus;
+  phase: string;
+  detail: string;
+  plan: TaskPlanStep[];
+  steps: TaskToolStep[];
+  artifacts: TaskArtifact[];
+  pending: TaskPendingApproval[];
+  summary: string;
+  started_at_ms: number;
+  updated_at_ms: number;
+  finished_at_ms: number | null;
+}
+
+export interface TaskRunSnapshot {
+  version: number;
+  runs: TaskRun[];
+}

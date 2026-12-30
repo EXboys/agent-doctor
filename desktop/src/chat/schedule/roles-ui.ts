@@ -1,5 +1,6 @@
 /** Assistant Roles tab: resident brain picker + unified scoped role roster (global routing + project helpers). */
 
+import { paintLearned, refreshLearned } from "./learned-ui";
 import {
   deleteProjectSubagent,
   listProjectSubagents,
@@ -871,7 +872,7 @@ export function paintRolesSection(): void {
   }
 }
 
-export function applyRolesSubTab(sub: "brain" | "specialists"): void {
+export function applyRolesSubTab(sub: "brain" | "specialists" | "learned"): void {
   scheduleState.rolesSubTab = sub;
   document.querySelectorAll<HTMLButtonElement>("[data-roles-subtab]").forEach((btn) => {
     const on = btn.dataset.rolesSubtab === sub;
@@ -882,6 +883,11 @@ export function applyRolesSubTab(sub: "brain" | "specialists"): void {
   const rolesSection = document.querySelector<HTMLElement>("#chat-roles-section");
   if (brainCard) brainCard.hidden = sub !== "brain";
   if (rolesSection) rolesSection.hidden = sub !== "specialists";
+  const learnedSection = document.querySelector<HTMLElement>("#chat-learned-section");
+  if (learnedSection) learnedSection.hidden = sub !== "learned";
+  const headAddBtn = document.querySelector<HTMLElement>("#chat-roles-head-add");
+  if (headAddBtn) headAddBtn.hidden = scheduleState.assistantTab !== "roles" || sub === "learned";
+  paintLearned();
 }
 
 export function applyAssistantTab(tab: "live" | "tasks" | "roles"): void {
@@ -902,6 +908,7 @@ export function applyAssistantTab(tab: "live" | "tasks" | "roles"): void {
   const tasksPane = document.querySelector<HTMLElement>("#chat-assistant-tasks-pane");
   const rolesPane = document.querySelector<HTMLElement>("#chat-assistant-roles-pane");
   const autonomyCard = document.querySelector<HTMLElement>("#chat-autonomy-card");
+  const scanNowBtn = document.querySelector<HTMLElement>("#chat-autonomy-scan-now");
   const guardEl = document.querySelector<HTMLElement>("#chat-schedules-guard");
   const viewToggle = document.querySelector<HTMLElement>("#chat-schedule-view-toggle");
   const refreshBtn = document.querySelector<HTMLElement>("#chat-schedules-refresh");
@@ -912,8 +919,9 @@ export function applyAssistantTab(tab: "live" | "tasks" | "roles"): void {
   if (tasksPane) tasksPane.hidden = !isTasks;
   if (rolesPane) rolesPane.hidden = !isRoles;
   if (autonomyCard) autonomyCard.hidden = isLive;
+  if (scanNowBtn) scanNowBtn.hidden = !isTasks;
   if (guardEl && !isTasks) guardEl.hidden = true;
-  if (viewToggle) viewToggle.hidden = !isTasks;
+  if (viewToggle) viewToggle.hidden = true;
   if (refreshBtn) refreshBtn.hidden = !isTasks;
   if (newScheduleBtn) {
     const formOpen = Boolean(document.querySelector<HTMLElement>("#chat-schedule-form") && !document.querySelector<HTMLElement>("#chat-schedule-form")?.hidden);
@@ -933,6 +941,7 @@ export function applyAssistantTab(tab: "live" | "tasks" | "roles"): void {
   if (isRoles) {
     applyRolesSubTab(scheduleState.rolesSubTab);
     paintRolesSection();
+    void refreshLearned();
     void Promise.all([ensureBrainConfig(), ensureProjectSubagents()]).then(() => paintRolesSection());
   }
   syncVoicePanelTabMode();
@@ -952,7 +961,7 @@ export function bindRolesControls(): void {
   document.querySelector<HTMLElement>("#chat-roles-subtabs")?.addEventListener("click", (event) => {
     const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-roles-subtab]");
     const next = btn?.dataset.rolesSubtab;
-    if (next === "brain" || next === "specialists") {
+    if (next === "brain" || next === "specialists" || next === "learned") {
       applyRolesSubTab(next);
     }
   });

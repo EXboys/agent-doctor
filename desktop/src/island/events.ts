@@ -1,5 +1,6 @@
 import { backEl, detailEl, errorEl, hideIdleEl, islandHooks, islandState, root, screenshotEl, scrollHintEl, shotCardEl } from "./state";
 import { applyStaticI18n, t } from "../i18n";
+import { subscribeTaskRuns } from "../task-runs-client";
 import { bindIslandComputerBar, refreshIslandComputerBar } from "./computer-bar";
 import { bindLocaleSync } from "../locale-sync";
 import { pointerOverIsland, setHover, showError, showSendResult } from "./ask-view";
@@ -137,6 +138,12 @@ export function boot(): void {
     })
     .catch(() => {});
   refreshLocalBacking(true);
+  void subscribeTaskRuns((snapshot) => {
+    islandState.taskRuns = snapshot.runs;
+    islandState.taskRunsVersion = snapshot.version;
+    islandState.feedSig = "";
+    if (islandState.lastView) islandHooks.render(islandState.lastView);
+  });
   void currentIslandView()
     .then(islandHooks.render)
     .catch(() => {});

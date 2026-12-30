@@ -667,7 +667,7 @@ body.chat-project-dragging .chat-session-group-drag-handle {
 
 .chat-session.is-compact .chat-session-dot {
   grid-column: 1;
-  grid-row: 1;
+  grid-row: 1 / 3;
   justify-self: center;
   align-self: center;
   flex-shrink: 0;
@@ -706,6 +706,52 @@ body.chat-project-dragging .chat-session-group-drag-handle {
   opacity: 1;
 }
 
+/* Chats started by a task carry the same state icon as their row on the task page. */
+.chat-session.is-compact.is-task .chat-session-dot {
+  display: inline-flex;
+  width: 12px;
+  height: 12px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 1;
+}
+
+.chat-session.is-compact.is-task.is-active .chat-session-dot,
+.chat-session.is-compact.is-task.is-running .chat-session-dot {
+  color: var(--accent, #2f6fed);
+}
+
+.chat-session.is-compact.is-task.is-awaiting-confirm .chat-session-dot {
+  color: var(--warn, #c47a12);
+}
+
+.chat-session.is-compact.is-task.is-done-unseen .chat-session-dot {
+  color: var(--ok, #1a7f4b);
+}
+
+.chat-session.is-compact.is-task .chat-session-dot[data-task-state="waiting"] {
+  color: var(--warn, #c47a12);
+}
+
+.chat-session.is-compact.is-task .chat-session-dot[data-task-state="failed"] {
+  color: var(--danger, #c0392b);
+}
+
+.chat-session-dot[data-task-state] svg {
+  width: 12px;
+  height: 12px;
+}
+
+.chat-session-dot[data-task-state="running"] svg {
+  animation: chat-task-spin 1.1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-session-dot[data-task-state="running"] svg {
+    animation: none;
+  }
+}
+
 .chat-session.is-compact .chat-session-title-inline {
   grid-column: 2;
   grid-row: 1;
@@ -722,7 +768,7 @@ body.chat-project-dragging .chat-session-group-drag-handle {
 
 .chat-session.is-compact .chat-session-when {
   grid-column: 3;
-  grid-row: 1;
+  grid-row: 1 / 3;
   align-self: center;
   flex-shrink: 0;
   font-size: 11.5px;
@@ -731,7 +777,7 @@ body.chat-project-dragging .chat-session-group-drag-handle {
 }
 
 .chat-session.is-compact .chat-session-agent {
-  grid-column: 2 / 4;
+  grid-column: 2;
   grid-row: 2;
   display: block;
   min-width: 0;

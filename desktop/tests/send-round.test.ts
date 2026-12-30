@@ -52,6 +52,7 @@ let confirmReply = true;
 let confirmAsked = 0;
 let startReply: () => Promise<Report> = async () => okReport();
 let cancelReply: () => Promise<boolean> = async () => true;
+let backupReply: () => Promise<null> = async () => null;
 let liveRuns: Array<{ client_run_id: string; session_id: string | null }> = [];
 
 function okReport(extra: Partial<Report> = {}): Report {
@@ -75,6 +76,7 @@ Object.defineProperty(globalThis, "window", {
       invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
         invokes.push({ cmd, args });
         if (cmd === "start_prompt_session_command") return startReply();
+        if (cmd === "task_backup_create_command") return backupReply();
         if (cmd === "cancel_prompt_session_command") return cancelReply();
         if (cmd === "list_prompt_runs_command") return liveRuns;
         if (cmd === "replay_prompt_asks_command") return 0;
@@ -142,6 +144,7 @@ function reset(): void {
   confirmAsked = 0;
   startReply = async () => okReport();
   cancelReply = async () => true;
+  backupReply = async () => null;
   liveRuns = [];
   consumeDrainIntent();
 }
@@ -636,6 +639,76 @@ await check("image support check receives the chat's pinned providerId, model, a
     },
     "session-scoped routing passed to ask_image_support_command",
   );
+});
+
+console.log("\nsend: tasks that edit files");
+
+const { takeBackupFailure } = await import("../src/chat/task-backup.ts");
+const editDraft = (sessionId: string, extra: Record<string, unknown> = {}) =>
+  ({ id: "d", sessionId, text: "tidy the notes", attachments: [], mentions: [], ...extra }) as never;
+const order = () =>
+  invokes.map((call) => call.cmd).filter((cmd) => /task_backup|start_prompt_session/.test(cmd));
+
+await check("the project is copied before the agent runs, and closed off after", async () => {
+  reset();
+  const { api, state } = newController({ sessions: [makeSession("s-edit")] });
+  let startedAt = -1;
+  const result = await api.sendAsk({
+    lane: "channel",
+    draft: editDraft("s-edit", { backupFirst: true }),
+    onStarted: () => {
+      startedAt = order().length;
+    },
+  });
+  eq(result, "started", "result");
+  eq(
+    order(),
+    ["task_backup_create_command", "start_prompt_session_command", "task_backup_finish_command"],
+    "order",
+  );
+  eq(startedAt, 1, "started is told after the copy, before the run");
+  eq(invokes.find((call) => call.cmd === "task_backup_create_command")?.args, { projectPath: "/tmp/ws", sessionId: "s-edit" }, "what is copied");
+  eq(state.busy, false, "busy released");
+});
+
+await check("without a copy the agent never runs", async () => {
+  reset();
+  backupReply = () => Promise.reject("too_large");
+  const session = makeSession("s-big");
+  const { api, state } = newController({ sessions: [session] });
+  let started = false;
+  const result = await api.sendAsk({
+    lane: "channel",
+    draft: editDraft("s-big", { backupFirst: true }),
+    onStarted: () => {
+      started = true;
+    },
+  });
+  eq(result, "no_backup", "result");
+  eq(roundCalls().length, 0, "no run");
+  eq(started, false, "not reported as started");
+  eq(session.messages.length + state.persisted.length, 0, "no message left behind");
+  eq(state.busy, false, "busy released");
+  eq(takeBackupFailure("s-big").message, t("chat.backupTooLarge"), "plain reason");
+});
+
+await check("an unattended task allowed to write is copied too, and still has to ask", async () => {
+  reset();
+  const { api } = newController({ sessions: [makeSession("s-sched")], elevated: true });
+  await api.sendAsk({
+    lane: "channel",
+    draft: editDraft("s-sched", { proactivePermission: "write_with_backup" }),
+  });
+  eq(order()[0], "task_backup_create_command", "copied first");
+  eq(roundCalls()[0].args.dangerouslySkipPermissions, false, "a copy does not widen approval");
+});
+
+await check("ordinary chats are not copied", async () => {
+  reset();
+  const { api, promptEl } = newController({ sessions: [makeSession("s-chat")] });
+  promptEl.value = "hi";
+  await api.sendAsk();
+  eq(order(), ["start_prompt_session_command"], "no backup calls");
 });
 
 console.log("");

@@ -1,5 +1,6 @@
 /** Daily plan, autonomy, and proactive surfaces on the schedule page. */
 
+import { NoBackupError } from "../task-backup";
 import { listen } from "@tauri-apps/api/event";
 import { channelSessionWaiting } from "../channel-ask";
 import {
@@ -86,12 +87,10 @@ import {
 } from "../proactive/ui-plan-card";
 import {
   openEl,
-  gridEl,
 } from "./dom";
 import { scheduleState, RECOVER_KEY, SCENES_OPEN_KEY } from "./state";
-import { paintFlowSections, selectProposalCard, selectSessionCard } from "./board";
-import { useScene } from "./form";
-import { friendlyScheduleError, hasDailyPlanSchedule, isDailyPlanSchedule, isScheduleWaiting, latestSessionInSelectedProject } from "./format";
+import { oneShotTaskSessions, paintFlowSections, selectProposalCard } from "./board";
+import { friendlyScheduleError, isDailyPlanSchedule, isScheduleWaiting, latestSessionInSelectedProject } from "./format";
 import { ensureOwnClientInfo, findScheduleSession, openScheduleSession, paintSchedules } from "./manage";
 import { openSchedule } from "./page";
 
@@ -101,20 +100,19 @@ export function planCardDeps(): PlanCardDeps {
       if (!projectName) return null;
       return scheduleState.deps.workspaceDoc()?.workspaces[projectName]?.path?.trim() || null;
     },
-    planScheduled: hasDailyPlanSchedule(),
-    onCreatePlan: () => useScene("plan"),
-    onAskPlan: () => void askTodayPlan(),
+    refresh: () => {
+      paintPlans();
+      if (isSchedulePageOpen()) paintSchedules();
+    },
     onOpenRun: () => openDailyPlanRun(),
-    asking: scheduleState.planAskBusy,
-    askNote: scheduleState.planAskNote,
     waitingChoice: dailyPlanWaitingChoice(),
     selectedProposalId:
       scheduleState.drawerSelection?.kind === "proposal" ? scheduleState.drawerSelection.proposal.proposalId : null,
     onSelectProposal: (proposal, plan) => {
       selectProposalCard(proposal, plan);
     },
-    onApproved: (tasks, plan) => {
-      if (tasks.length === 0) return;
+    onApproved: async (tasks, plan) => {
+      if (tasks.length === 0) return false;
       for (const id of plan.approvedIds) {
         scheduleState.dispatchedCloudProposals.add(`${plan.planId}:${id}`);
       }
@@ -138,34 +136,35 @@ export function planCardDeps(): PlanCardDeps {
         }
       }
 
+      let saved = true;
       if (directProposals.length > 0) {
-        void Promise.all(
+        const results = await Promise.all(
           directProposals.map((proposal) =>
             applyDirectKnowledgeDraft({ projectPath, proposal }).catch(() => ({
               saved: false,
               path: "",
             })),
           ),
-        ).then((results) => {
-          const savedCount = results.filter((r) => r.saved).length;
-          if (savedCount > 0 && agentTasks.length === 0) {
-            scheduleState.deps.setStatus(
-              t("chat.proactivePlanSavedDirect", { count: String(savedCount) }),
-              "ok",
-            );
-          } else if (savedCount > 0) {
-            scheduleState.deps.setStatus(
-              t("chat.proactivePlanSavedAndStarted", {
-                saved: String(savedCount),
-                started: String(agentTasks.length),
-              }),
-              "ok",
-            );
-          }
-        });
+        );
+        const savedCount = results.filter((r) => r.saved).length;
+        saved = savedCount === directProposals.length;
+        if (savedCount > 0 && agentTasks.length === 0) {
+          scheduleState.deps.setStatus(
+            t("chat.proactivePlanSavedDirect", { count: String(savedCount) }),
+            "ok",
+          );
+        } else if (savedCount > 0) {
+          scheduleState.deps.setStatus(
+            t("chat.proactivePlanSavedAndStarted", {
+              saved: String(savedCount),
+              started: String(agentTasks.length),
+            }),
+            "ok",
+          );
+        }
       }
 
-      if (agentTasks.length === 0) return;
+      if (agentTasks.length === 0) return saved;
       const combined = agentTasks
         .map((task, idx) => `${idx + 1}. ${task.title}：${task.prompt}`)
         .join("\n");
@@ -174,7 +173,7 @@ export function planCardDeps(): PlanCardDeps {
 
       if (scheduleState.deps.dispatchOneShotTask) {
         const dispatchPrompt = `请按顺序完成我确认的今日计划，并在结束后简要汇报结果：\n${combined}`;
-        void proactiveDispatchPreview(
+        const decision = await proactiveDispatchPreview(
           buildDispatchRequest({
             taskId: `plan-${plan.planId}`,
             title: agentTasks.length === 1 ? agentTasks[0].title : t("chat.schedulePlan"),
@@ -184,27 +183,29 @@ export function planCardDeps(): PlanCardDeps {
             workspaceName: plan.projectName || null,
             preferredRuntime: null,
           }),
-        )
-          .catch(() => null)
-          .then(async (decision) => {
-            const sessionId = await scheduleState.deps.dispatchOneShotTask?.({
-              prompt: dispatchPrompt,
-              projectName: plan.projectName || "",
-              runtime: decision?.runtime || "",
-            });
-            if (sessionId) {
-              if (decision) {
-                const roleLabel = resolveSpecialistLabel(
-                  decision.slotId,
-                  scheduleState.brainConfig?.specialists,
-                );
-                recordSessionDispatch(sessionId, taskKind, decision, roleLabel);
-              }
-              selectSessionCard(sessionId);
-              paintPlans();
-            }
-          });
-        return;
+        ).catch(() => null);
+        const sessionId = await scheduleState.deps.dispatchOneShotTask({
+          prompt: dispatchPrompt,
+          projectName: plan.projectName || "",
+          runtime: decision?.runtime || "",
+          title: agentTasks.length === 1 ? agentTasks[0].title : undefined,
+          // Not marked "edits files" means it must ask before it does.
+          permission: agentTasks.every((task) => task.permission === "readonly") ? "readonly" : undefined,
+          backupFirst: agentTasks.some(
+            (task) => approvedById.get(task.id)?.permission === "write_with_backup",
+          ),
+        });
+        if (!sessionId) {
+          for (const id of plan.approvedIds) {
+            scheduleState.dispatchedCloudProposals.delete(`${plan.planId}:${id}`);
+          }
+          return false;
+        }
+        if (decision) {
+          const roleLabel = resolveSpecialistLabel(decision.slotId, scheduleState.brainConfig?.specialists);
+          recordSessionDispatch(sessionId, taskKind, decision, roleLabel);
+        }
+        return saved;
       }
 
       const target = latestSessionInSelectedProject(
@@ -215,8 +216,8 @@ export function planCardDeps(): PlanCardDeps {
       closeSchedulePage();
       scheduleState.deps.switchSession(target.id);
       scheduleState.deps.fillPrompt(`请按顺序完成我确认的今日计划，并在结束后简要汇报结果：\n${combined}`);
+      return saved;
     },
-    setStatus: (text, tone) => scheduleState.deps.setStatus(text, tone),
   };
 }
 
@@ -465,6 +466,7 @@ export function paintPlans(): void {
   recoverFinishedPlan();
   paintPendingPlans(planCardDeps());
   paintFlowSections();
+  paintAutonomyCard();
   paintScheduleHint();
   refreshIslandFeed();
   void pushPendingPlansToPhone();
@@ -526,17 +528,7 @@ export async function runLocalTodayPlan(): Promise<boolean> {
     projectName || null,
   );
   const knowledgeIndex = await knowledgePromptBlock(projectName || null).catch(() => "");
-  const learnedWorkflows = await import("../../ipc")
-    .then((m) => m.computerListSkillDrafts())
-    .then((items) =>
-      items.length > 0
-        ? `本机已观察到的高频桌面操作轨迹（可提议沉淀为跨模型复用的 skill）：\n${items
-            .map((it) => `- ${it.app}：${it.preview}`)
-            .join("\n")}`
-        : "",
-    )
-    .catch(() => "");
-  const contextSection = [recentChatsSection, knowledgeIndex, learnedWorkflows]
+  const contextSection = [recentChatsSection, knowledgeIndex]
     .filter(Boolean)
     .join("\n\n");
   const prompt = buildProactivePrompt({
@@ -687,25 +679,9 @@ export function saveScenesPref(open: boolean): void {
 
 export function syncScenesSection(): void {
   const wrap = document.querySelector<HTMLElement>("#chat-schedules-scenes");
-  const toggle = document.querySelector<HTMLButtonElement>("#chat-schedules-scenes-toggle");
-  const grid = gridEl();
-  const label = document.querySelector<HTMLElement>("#chat-schedules-scenes-toggle-label");
-  if (!wrap || !toggle || !grid) return;
-
-  if (scheduleState.scenesManualOpen === null && scheduleState.scenesSessionDefault === null && scheduleState.schedulesLoaded) {
-    scheduleState.scenesSessionDefault = scheduleState.schedulesCache.length === 0;
-  }
-  const shouldOpen =
-    scheduleState.scenesManualOpen !== null
-      ? scheduleState.scenesManualOpen
-      : (scheduleState.scenesSessionDefault ?? scheduleState.schedulesCache.length === 0);
-  wrap.classList.toggle("is-collapsed", !shouldOpen);
-  grid.hidden = !shouldOpen;
-  toggle.setAttribute("aria-expanded", shouldOpen ? "true" : "false");
-  if (label) {
-    const zh = getLocale() !== "en";
-    label.textContent = shouldOpen ? (zh ? "收起" : "Hide") : zh ? "展开模板" : "Templates";
-  }
+  if (!wrap) return;
+  const show = scheduleState.editingSchedule === null && scheduleState.formMode === "schedule";
+  wrap.hidden = !show;
 }
 
 export function activeWorkspacePath(): string | null {
@@ -742,19 +718,42 @@ export function paintAutonomyCard(): void {
   const cfg = loadAutonomyConfig(locale);
   card.classList.toggle("is-on", cfg.enabled);
 
-  const badge = document.querySelector<HTMLElement>("#chat-autonomy-badge");
-  if (badge) {
-    badge.textContent = cfg.enabled ? t("chat.autonomyOnBadge") : t("chat.autonomyOffBadge");
-  }
   const summary = document.querySelector<HTMLElement>("#chat-autonomy-summary");
+  const waitingChoice = dailyPlanWaitingChoice();
+  const latest = loadAutonomyLog().find((entry) => entry.reason !== "disabled");
+  // Follows the sentence beside it, so the badge and the words never disagree.
+  card.dataset.mood = scheduleState.planAskBusy
+    ? "looking"
+    : waitingChoice
+      ? "waiting"
+      : cfg.enabled && !scheduleState.planAskNote && latest?.reason === "quiet_hours"
+        ? "quiet"
+        : "ready";
   if (summary) {
-    const latest = loadAutonomyLog().find((entry) => entry.reason !== "disabled");
-    summary.textContent =
-      cfg.enabled && latest
-        ? formatAutonomyCheckSentence(latest, locale === "zh")
-        : cfg.enabled
-          ? t("chat.autonomyOnSummary")
-          : t("chat.autonomyOffSummary");
+    if (scheduleState.planAskBusy) {
+      summary.textContent = t("chat.proactivePlanAsking");
+    } else if (waitingChoice) {
+      summary.textContent = t("chat.proactivePlanAskWaitingChoice");
+    } else if (scheduleState.planAskNote) {
+      summary.textContent = scheduleState.planAskNote;
+    } else {
+      summary.textContent =
+        cfg.enabled && latest
+          ? formatAutonomyCheckSentence(latest, locale === "zh")
+          : cfg.enabled
+            ? t("chat.autonomyOnSummary")
+            : t("chat.autonomyOffSummary");
+    }
+  }
+  const scanBtn = document.querySelector<HTMLButtonElement>("#chat-autonomy-scan-now");
+  if (scanBtn) {
+    scanBtn.disabled = Boolean(scheduleState.planAskBusy);
+    scanBtn.textContent = waitingChoice
+      ? t("chat.proactivePlanOpenChoice")
+      : scheduleState.planAskBusy
+        ? t("chat.proactivePlanAskingAction")
+        : t("chat.proactivePlanEmptyAction");
+    scanBtn.classList.toggle("is-attention", waitingChoice);
   }
   paintAutonomyLog(locale === "zh");
   const toggle = document.querySelector<HTMLButtonElement>("#chat-autonomy-toggle");
@@ -822,8 +821,14 @@ export function noteAutonomyCheck(entry: AutonomyCheckEntry): void {
 
 export function bindAutonomyControls(): void {
   const toggle = document.querySelector<HTMLButtonElement>("#chat-autonomy-toggle");
+  const scanNowBtn = document.querySelector<HTMLButtonElement>("#chat-autonomy-scan-now");
   const saveBtn = document.querySelector<HTMLButtonElement>("#chat-autonomy-save");
   const resetBtn = document.querySelector<HTMLButtonElement>("#chat-autonomy-reset");
+
+  scanNowBtn?.addEventListener("click", () => {
+    if (dailyPlanWaitingChoice()) openDailyPlanRun();
+    else void askTodayPlan();
+  });
 
   for (const id of [
     "#chat-autonomy-worldview",
@@ -1300,8 +1305,28 @@ export function bindIslandProactiveEvents(): void {
       const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
       const tasks = approvedProposalsToTasks(applied.plan, tz, hhmm);
-      planCardDeps().onApproved(tasks, applied.plan);
-      scheduleState.deps.setStatus(t("chat.proactivePlanStarted", { count: String(tasks.length) }), "ok");
+      void planCardDeps()
+        .onApproved(tasks, applied.plan)
+        .then((ok) => (ok ? "" : t("chat.proposalStartFailed")))
+        .catch((error) =>
+          error instanceof NoBackupError ? error.message : t("chat.proposalStartFailed"),
+        )
+        .then((problem) => {
+          if (problem) {
+            // Not started, so the suggestions go back to the list.
+            savePendingPlan("desktop", {
+              ...plan,
+              proposals: plan.proposals.filter((p) => approvedIds.includes(p.proposalId)),
+            });
+            scheduleState.deps.setStatus(problem, "error");
+          } else {
+            scheduleState.deps.setStatus(
+              t("chat.proactivePlanStarted", { count: String(tasks.length) }),
+              "ok",
+            );
+          }
+          planCardDeps().refresh();
+        });
     }
     paintPlans();
     if (isSchedulePageOpen()) paintSchedules();
@@ -1337,6 +1362,11 @@ export function startPlanWatch(): void {
         const w = isScheduleWaiting(m.id) ? "w" : "";
         return `${s.id}:${r}${w}:${m.updatedAt}`;
       })
+      .concat(
+        oneShotTaskSessions().map(
+          (s) => `${s.id}:${isChatRunning(s.id) ? "r" : ""}${isScheduleWaiting(s.id) ? "w" : ""}:${s.updatedAt}`,
+        ),
+      )
       .join(",");
     const key = `${pending.map((plan) => plan.planId).join(",")}|${scheduleState.planAskBusy}|${scheduleState.planAskNote}|${dailyPlanWaitingChoice()}|${collapsed}|${flowSig}`;
     if (key === last) return;

@@ -6,7 +6,6 @@
  */
 
 import {
-  collectRecentDoneRuns,
   collectWaitingSchedules,
   sortSchedulesForFlow,
   summarizeAssistantReply,
@@ -109,31 +108,6 @@ check("collectWaitingSchedules returns non-skipped waiting sessions only", () =>
     waiting.map((w) => w.schedule.id),
     [2],
     "waiting ids",
-  );
-});
-
-check("collectRecentDoneRuns excludes running/waiting and sorts newest first", () => {
-  const s1 = fakeSchedule(1, { last_status: "ok" });
-  const s2 = fakeSchedule(2, { last_status: "error" });
-  const s3 = fakeSchedule(3, { last_status: "ok" });
-  const sessions = new Map<number, ChatSession>([
-    [1, fakeSession("c1", [{ id: "m1", role: "assistant", content: "First done", at: 1000 }])],
-    [2, fakeSession("c2", [{ id: "m2", role: "assistant", content: "Second done", at: 3000 }])],
-    [3, fakeSession("c3", [{ id: "m3", role: "assistant", content: "Running now", at: 5000 }])],
-  ]);
-  const done = collectRecentDoneRuns({
-    schedules: [s1, s2, s3],
-    findSession: (s) => sessions.get(s.id),
-    isRunning: (id) => id === "c3",
-    isWaiting: () => false,
-  });
-  assertEq(
-    done.map((d) => ({ id: d.schedule.id, ok: d.ok, summary: d.summary })),
-    [
-      { id: 2, ok: false, summary: "Second done" },
-      { id: 1, ok: true, summary: "First done" },
-    ],
-    "done runs",
   );
 });
 

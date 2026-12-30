@@ -79,6 +79,15 @@ function finalizeLiveTurns(exceptSpeaker?: "user" | "assistant"): void {
   if (changed) transcriptVersion += 1;
 }
 
+/** True while a live-dispatched chat is actually running tools (not just waiting to talk). */
+function agentIsWorking(items: LiveTaskView[]): boolean {
+  return items.some(
+    (item) =>
+      item.state === "running" &&
+      (item.sending || item.steps.some((step) => step.status === "running")),
+  );
+}
+
 function cleanTranscriptText(raw: string): string {
   const collapsed = raw.replace(/\s+/g, " ").trim();
   if (!collapsed) return "";
@@ -651,13 +660,23 @@ export function bindVoiceWorkspace(): void {
     syncNewTaskChips(items);
 
     const on = duplexActive || duplexConnecting;
-    const phase = duplexConnecting || !lastSnap ? "connecting" : lastSnap.phase;
+    const voicePhase = duplexConnecting || !lastSnap ? "connecting" : lastSnap.phase;
+    const executing = on && voicePhase === "listening" && agentIsWorking(items);
+    const uiPhase = executing ? "working" : voicePhase;
     const muted = Boolean(on && lastSnap?.muted);
     const level = on ? Math.min(1, Math.max(0.15, (lastSnap?.micRms ?? 0) * 14)) : 0.15;
-    const { phaseText, captionText } = computeStatusCopy(phase, muted);
+    let { phaseText, captionText } = computeStatusCopy(voicePhase, muted);
+    if (uiPhase === "working") {
+      phaseText = t("chat.autonomyVoicePhaseWorking");
+      const active = items.find((item) => item.state === "running");
+      const stepHint = active?.step?.trim();
+      captionText = stepHint
+        ? t("chat.autonomyVoiceWorkingStep", { step: stepHint })
+        : t("chat.autonomyVoiceTaskRunning");
+    }
     const muteText = muted ? t("island.liveDuplexUnmute") : t("island.liveDuplexMute");
     const metaText =
-      on && lastSnap && phase !== "connecting"
+      on && lastSnap && uiPhase !== "connecting"
         ? [liveElapsed(lastSnap.elapsedSecs), liveCost(lastSnap)].filter(Boolean).join(" · ")
         : "";
     const tasksSig = items
@@ -678,7 +697,7 @@ export function bindVoiceWorkspace(): void {
       const showMini = on && scheduleState.assistantTab !== "live";
       miniBar.hidden = !showMini;
       if (showMini) {
-        miniBar.dataset.phase = phase;
+        miniBar.dataset.phase = uiPhase;
         miniBar.dataset.muted = muted ? "true" : "false";
         miniBar.style.setProperty("--voice-level", level.toFixed(2));
         if (miniPhase) miniPhase.textContent = phaseText;
@@ -694,7 +713,7 @@ export function bindVoiceWorkspace(): void {
           }
         }
         if (miniMuteBtn) {
-          miniMuteBtn.hidden = phase === "connecting";
+          miniMuteBtn.hidden = uiPhase === "connecting";
           miniMuteBtn.classList.toggle("is-muted", muted);
           miniMuteBtn.setAttribute("aria-pressed", muted ? "true" : "false");
           miniMuteBtn.textContent = muteText;
@@ -704,7 +723,7 @@ export function bindVoiceWorkspace(): void {
 
     // 4. Full Live tab pane
     if (livePane) {
-      livePane.dataset.phase = on ? phase : "off";
+      livePane.dataset.phase = on ? uiPhase : "off";
       livePane.dataset.muted = muted ? "true" : "false";
       livePane.style.setProperty("--voice-level", level.toFixed(2));
     }
@@ -738,7 +757,7 @@ export function bindVoiceWorkspace(): void {
       liveRailToggleCount.hidden = items.length === 0;
     }
     if (liveDockMute) {
-      liveDockMute.hidden = phase === "connecting";
+      liveDockMute.hidden = uiPhase === "connecting";
       liveDockMute.classList.toggle("is-muted", muted);
       liveDockMute.setAttribute("aria-pressed", muted ? "true" : "false");
       if (liveDockMuteLabel) liveDockMuteLabel.textContent = muteText;

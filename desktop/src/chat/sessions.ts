@@ -35,7 +35,10 @@ import { askDeleteChat } from "./confirm-dialog";
 import { loadCollapsedProjects, saveCollapsedProjects } from "./project-collapse";
 import { captureReadingAnchor, forgetReadingAnchor, saveReadingAnchor } from "./reading-position";
 import { formatTime } from "./copy-ui";
-import { leaveChatOverlayPages } from "./overlay-pages";
+import { isSchedulePageOpen, leaveChatOverlayPages } from "./overlay-pages";
+import { TASK_STATE_ICONS } from "./task-icons";
+import { highlightedSessionId, isTaskSession, TASK_LINK_EVENT, taskLinkFor } from "./task-link";
+import { taskState } from "./task-state";
 import { syncSubagentNames } from "./resources-page";
 import { closeChatSettings } from "./settings-page";
 import { backgroundChoiceCount, isChatRunning, runningCount } from "./live-runs";
@@ -180,6 +183,65 @@ export function createSessionsController(deps: SessionsDeps) {
     return pin;
   }
 
+  function highlightedId(): string | null {
+    return highlightedSessionId(deps.getStore().activeId, isSchedulePageOpen());
+  }
+
+  /** The way back from a chat to the task that produced it. */
+  function syncTaskLink(): void {
+    const button = document.querySelector<HTMLButtonElement>("#chat-task-link");
+    if (!button) return;
+    const link = taskLinkFor(deps.getStore().activeId);
+    button.hidden = !link;
+    if (!link) return;
+    const label = button.querySelector<HTMLElement>("[data-task-link-label]");
+    if (label) label.textContent = link.label;
+    const hint = t("chat.taskLinkOpen", { name: link.title });
+    button.title = hint;
+    button.setAttribute("aria-label", hint);
+    button.onclick = () => link.open();
+  }
+
+  let shownHighlight: string | null = null;
+
+  function syncTaskHighlight(): void {
+    syncTaskLink();
+    if (!renamingSessionId) {
+      for (const row of deps.sessionListEl.querySelectorAll<HTMLElement>(".chat-session.is-task")) {
+        const session = deps.getStore().sessions.find((item) => item.id === row.dataset.sessionId);
+        if (session) refreshSessionRowFace(row, session);
+      }
+    }
+    const id = highlightedId();
+    if (id === shownHighlight || renamingSessionId) return;
+    shownHighlight = id;
+    const onScreen = (rowId: string) =>
+      deps.sessionListEl.querySelector<HTMLElement>(`.chat-session[data-session-id="${CSS.escape(rowId)}"]`);
+    // A task's chat may sit under "more"; redraw so it gets its own row.
+    if (id && !onScreen(id)) {
+      renderSessionList();
+    } else {
+      for (const row of deps.sessionListEl.querySelectorAll<HTMLElement>(".chat-session")) {
+        row.classList.toggle("is-active", row.dataset.sessionId === id);
+      }
+    }
+    if (id && isSchedulePageOpen()) onScreen(id)?.scrollIntoView({ block: "nearest" });
+  }
+
+  /** Same icon as this task's row on the task page. */
+  function paintTaskIcon(dot: HTMLElement, session: ChatSession, running: boolean, waiting: boolean): void {
+    const link = taskLinkFor(session.id);
+    const state = waiting
+      ? "waiting"
+      : ((link ? link.state : taskState({ session, running, waiting })) ?? "scheduled");
+    if (dot.dataset.taskState === state) return;
+    dot.dataset.taskState = state;
+    dot.setAttribute("role", "img");
+    dot.setAttribute("aria-label", t("chat.taskSessionHint"));
+    dot.title = t("chat.taskSessionHint");
+    dot.innerHTML = TASK_STATE_ICONS[state];
+  }
+
   function renderSessionRow(session: ChatSession, layout: "default" | "compact" = "default"): HTMLElement {
     const isRunning = isChatRunning(session.id);
     const awaitingConfirm =
@@ -190,7 +252,7 @@ export function createSessionsController(deps: SessionsDeps) {
     const doneUnseen = !isRunning && deps.getUnseenCompletedSessionIds().has(session.id);
     const renaming = renamingSessionId === session.id;
     const row = document.createElement("div");
-    row.className = `chat-session${session.id === deps.getStore().activeId ? " is-active" : ""}${
+    row.className = `chat-session${session.id === highlightedId() ? " is-active" : ""}${isTaskSession(session) ? " is-task" : ""}${
       awaitingConfirm ? " is-awaiting-confirm" : isRunning ? " is-running" : ""
     }${doneUnseen ? " is-done-unseen" : ""}${renaming ? " is-renaming" : ""}`;
     row.dataset.sessionId = session.id;
@@ -252,10 +314,11 @@ export function createSessionsController(deps: SessionsDeps) {
       line.className = "chat-session-line";
       const dot = document.createElement("span");
       dot.className = "chat-session-dot";
-      dot.setAttribute("aria-hidden", "true");
+      if (isTaskSession(session)) paintTaskIcon(dot, session, isRunning, awaitingConfirm);
+      else dot.setAttribute("aria-hidden", "true");
       const when = document.createElement("span");
       when.className = "chat-session-when";
-      when.textContent = awaitingConfirm || isRunning || doneUnseen ? "…" : formatTime(session.updatedAt);
+      when.textContent = awaitingConfirm || isRunning || doneUnseen ? "" : formatTime(session.updatedAt);
       title.classList.add("chat-session-title-inline");
       line.append(dot, title, when);
       const agent = document.createElement("span");
@@ -661,6 +724,8 @@ export function createSessionsController(deps: SessionsDeps) {
   }
 
   function renderSessionList(): void {
+    shownHighlight = highlightedId();
+    syncTaskLink();
     deps.sessionListEl.replaceChildren();
     deps.renderImportEntry?.(deps.sessionListEl);
     const doc = deps.getWorkspaceDoc();
@@ -787,7 +852,10 @@ export function createSessionsController(deps: SessionsDeps) {
 
       {
         const shown = expandedSessionLists.get(key) ?? SESSIONS_PREVIEW_COUNT;
-        const { visible } = visibleSessionsForGroup(group.sessions, shown);
+        const preview = visibleSessionsForGroup(group.sessions, shown).visible;
+        // The highlighted chat always has a row, even when it sits under "more".
+        const focused = group.sessions.find((session) => session.id === highlightedId());
+        const visible = focused && !preview.includes(focused) ? [...preview, focused] : preview;
         const list = document.createElement("div");
         list.className = "chat-session-group-list";
         list.setAttribute("role", "list");
@@ -928,10 +996,12 @@ export function createSessionsController(deps: SessionsDeps) {
         ? deps.getPendingPermissionBatch().length > 0
         : backgroundChoiceCount(session.id) > 0);
     const doneUnseen = !isRunning && deps.getUnseenCompletedSessionIds().has(session.id);
-    row.classList.toggle("is-active", session.id === deps.getStore().activeId);
+    row.classList.toggle("is-active", session.id === highlightedId());
     row.classList.toggle("is-awaiting-confirm", awaitingConfirm);
     row.classList.toggle("is-running", isRunning && !awaitingConfirm);
     row.classList.toggle("is-done-unseen", doneUnseen);
+    const dot = row.querySelector<HTMLElement>(".chat-session-dot");
+    if (dot && isTaskSession(session)) paintTaskIcon(dot, session, isRunning, awaitingConfirm);
     const metaText = sessionMetaLine(session, isRunning, awaitingConfirm, doneUnseen);
     const meta = row.querySelector(".chat-session-meta");
     if (meta) meta.textContent = metaText;
@@ -941,7 +1011,7 @@ export function createSessionsController(deps: SessionsDeps) {
         awaitingConfirm || isRunning || doneUnseen ? metaText : runtimeDisplayName(session.runtime);
     }
     const when = row.querySelector(".chat-session-when");
-    if (when) when.textContent = awaitingConfirm || isRunning || doneUnseen ? "…" : formatTime(session.updatedAt);
+    if (when) when.textContent = awaitingConfirm || isRunning || doneUnseen ? "" : formatTime(session.updatedAt);
   }
 
   /** Move the open mark onto a row that is already on screen. False when the list must be rebuilt. */
@@ -1023,6 +1093,8 @@ export function createSessionsController(deps: SessionsDeps) {
       // Opened after finishing elsewhere — clear 【完成】 badge.
     }
     if (!markSessionOpen(id)) renderSessionList();
+    shownHighlight = highlightedId();
+    syncTaskLink();
     deps.renderActiveMessages();
     if (session.bodyLoaded === false && deps.ensureSessionBody) {
       void deps.ensureSessionBody(id).then(() => {
@@ -1444,8 +1516,27 @@ export function createSessionsController(deps: SessionsDeps) {
   }
 
   function startNewSession(workspaceName?: string | null, runtime?: AskRuntime): void {
-    leaveChatOverlayPages();
-    closeChatSettings();
+    createAndActivateSession(workspaceName, runtime);
+  }
+
+  /** A separate voice job starts clean, with the settings of the chat it came from. */
+  function startNewVoiceSession(fromId: string): string {
+    const previous = deps.getStore().sessions.find((session) => session.id === fromId);
+    if (!previous) throw new Error("Chat session not found");
+    return createAndActivateSession(previous.workspaceName, previous.runtime, previous);
+  }
+
+  function createAndActivateSession(
+    workspaceName?: string | null,
+    runtime?: AskRuntime,
+    voiceFrom?: ChatSession,
+  ): string {
+    // The live voice studio is part of the task page. Stay there while voice starts a job.
+    const keepVoicePage = voiceFrom !== undefined && isSchedulePageOpen();
+    if (!keepVoicePage) {
+      leaveChatOverlayPages();
+      closeChatSettings();
+    }
     const chosen = runtime ?? deps.selectedRuntime();
     if (chosen !== deps.getCurrentRuntime()) {
       deps.setCurrentRuntime(chosen);
@@ -1466,6 +1557,14 @@ export function createSessionsController(deps: SessionsDeps) {
       undefined;
     saveComposerDraft(deps.getStore().activeId);
     const session = createEmptySession(chosen, pinned);
+    if (voiceFrom) {
+      session.workspaceName = voiceFrom.workspaceName ?? null;
+      if (voiceFrom.providerId !== undefined) session.providerId = voiceFrom.providerId;
+      if (voiceFrom.providerTag !== undefined) session.providerTag = voiceFrom.providerTag;
+      if (voiceFrom.model !== undefined) session.model = voiceFrom.model;
+      // A missing value means off; do not turn on auto-approval from a global default.
+      session.autoApprove = voiceFrom.autoApprove === true;
+    }
     deps.getStore().sessions.unshift(session);
     deps.getStore().activeId = session.id;
     deps.saveStore();
@@ -1484,8 +1583,9 @@ export function createSessionsController(deps: SessionsDeps) {
       deps.setStatus(t("chat.newSessionReady"), "ok");
     }
     deps.updateContextMeter();
-    deps.promptEl.focus();
+    if (!keepVoicePage) deps.promptEl.focus();
     deps.noteChatShown?.(session);
+    return session.id;
   }
 
   function clearActiveSession(): void {
@@ -1551,6 +1651,8 @@ export function createSessionsController(deps: SessionsDeps) {
   }
 
 
+  document.addEventListener(TASK_LINK_EVENT, syncTaskHighlight);
+
   document.querySelector("#chat-archive-restore")?.addEventListener("click", () => {
     restoreSession(deps.getStore().activeId);
   });
@@ -1588,6 +1690,7 @@ export function createSessionsController(deps: SessionsDeps) {
     syncArchiveRestore,
     ensureRuntimeSession,
     startNewSession,
+    startNewVoiceSession,
     clearActiveSession,
     compactActiveSession,
     ensureSessionBody: (id: string) => deps.ensureSessionBody?.(id) ?? Promise.resolve(),

@@ -14,7 +14,7 @@ import { applyBackgroundEvent } from "./chat/background-run";
 import { mountReplyChangeCard } from "./chat/reply-changes";
 import { uid } from "./chat/store";
 import { omitBareToolStarts } from "./chat/tool-records";
-import { busyGenFor, isChatRunning, runningCount } from "./chat/live-runs";
+import { busyGenFor, isChatRunning, MAX_PARALLEL_RUNS, runningCount } from "./chat/live-runs";
 import { chatState } from "./chat-state";
 import { normalizePlanItems, paintChatPlan, planStepsFromMessages } from "./plan";
 
@@ -1019,6 +1019,12 @@ export function wireChatControllers(): void {
 
   chatState.liveTasks = createLiveTasks({
     activeId: () => chatState.store?.activeId ?? "",
+    createSession: (fromId) => {
+      const id = chatState.sessions.startNewVoiceSession(fromId);
+      chatState.modelPicker?.renderModelPickerLabel();
+      return id;
+    },
+    atCapacity: () => runningCount() >= MAX_PARALLEL_RUNS,
     sessionById: (id) => sessionById(id),
     isRunning: (id) => isChatRunning(id),
     send: (draft) => chatState.send.sendAsk({ draft, fromVoice: true }),

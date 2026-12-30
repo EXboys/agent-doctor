@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { getLocale, t } from "../i18n";
+import { humanizeSkillSteps, skillAppName } from "./skill-steps";
 import {
   computerAddAppNote,
   computerClearAppHints,
@@ -696,7 +697,7 @@ function renderSkillDrafts(items: ComputerSkillDraftItem[]): void {
     row.className = "chat-settings-note-row";
     const copy = document.createElement("span");
     copy.className = "chat-settings-note-text";
-    copy.textContent = `${item.app} · ${item.preview}`;
+    copy.textContent = `${skillAppName(item.app)} · ${humanizeSkillSteps(item.preview, getLocale() !== "en")}`;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "chat-settings-mini-btn";

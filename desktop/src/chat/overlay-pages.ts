@@ -1,5 +1,7 @@
 /** Full-page overlays inside #chat-main (knowledge, settings). */
 
+import { announceTaskLink } from "./task-link";
+
 export function isKnowledgePageOpen(): boolean {
   const page = document.querySelector<HTMLElement>("#chat-knowledge");
   if (page && !page.hidden) return true;
@@ -91,6 +93,7 @@ export function syncWorkspaceModeTabs(): void {
     planBtn.setAttribute("aria-selected", planOn ? "true" : "false");
     planBtn.setAttribute("aria-pressed", planOn ? "true" : "false");
   }
+  announceTaskLink();
 }
 
 export function closeSchedulePage(): void {

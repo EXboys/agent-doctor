@@ -55,6 +55,8 @@ pub mod skills;
 pub mod store;
 pub mod subagents;
 pub mod subscription;
+/// Copy a project before a task edits it, and put it back on request.
+pub mod task_backup;
 /// Character-boundary helpers for text that gets cut by byte count.
 pub mod text;
 pub mod ui_custom;

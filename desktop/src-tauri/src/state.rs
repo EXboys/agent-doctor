@@ -204,6 +204,21 @@ impl PromptSessionState {
         Ok(true)
     }
 
+    /// Cancel one run by `client_run_id` regardless of which window started it.
+    /// Used by cross-window controls (home task list, island stop button).
+    pub fn cancel_any(&self, client_run_id: &str) -> Result<bool, String> {
+        let key = client_run_id.trim();
+        if key.is_empty() {
+            return Ok(false);
+        }
+        let runs = self.runs.lock().map_err(|e| e.to_string())?;
+        let Some(run) = runs.get(key) else {
+            return Ok(false);
+        };
+        run.cancel.request();
+        Ok(true)
+    }
+
     /// Add the person's words to a turn that is still going. `false` when this
     /// turn cannot take them.
     pub fn add_note(&self, owner: &str, client_run_id: &str, text: &str) -> bool {
@@ -379,5 +394,26 @@ mod tests {
 
         state.release("chat-screen");
         assert!(!state.has_computer_active());
+    }
+
+    #[test]
+    fn cross_window_cancel_stops_run_owned_by_another_window() {
+        let state = PromptSessionState::default();
+        let cancel = PromptSessionCancel::new();
+        state
+            .try_insert(
+                "chat-42".into(),
+                ActivePromptRun::new(cancel.clone(), PromptSessionControl::new(), "ask".into()),
+            )
+            .unwrap();
+
+        // Owner-scoped cancel from another window refuses.
+        assert!(!state.cancel_owned("main", Some("chat-42".into())).unwrap());
+        assert!(!cancel.is_requested());
+
+        // Global cancel_any stops the run regardless of owner.
+        assert!(state.cancel_any("chat-42").unwrap());
+        assert!(cancel.is_requested());
+        assert!(!state.cancel_any("missing-run").unwrap());
     }
 }

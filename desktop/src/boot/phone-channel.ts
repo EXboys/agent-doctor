@@ -28,6 +28,7 @@ import { getScheduleBindingForChat } from "../chat/proactive/schedule-bindings";
 import { isAskRuntime } from "../chat/runtime";
 import { channelSessionTitle, placeChannelSession } from "../chat/channel-route";
 import type { SendAskResult } from "../chat/send";
+import { takeBackupFailure } from "../chat/task-backup";
 import { refreshProactiveSurfacesLazy } from "../chat/schedule-lazy";
 import { contextLimitForModel, estimateTokens, sessionContextText } from "../chat/context";
 import { collectChannelReplyImages } from "../chat/channel-images";
@@ -308,6 +309,8 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
     publishPhoneChats();
   }
   const phoneStops = new Set<string>();
+  /** Confirmed jobs that edit files: the project is copied before they start. */
+  const backupJobs = new Set<string>();
   async function stopAsked(id: string): Promise<void> {
     const jobId = id.trim();
     // The phone repeats stop while the screen stays quiet. One request is enough.
@@ -693,6 +696,7 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
           channelChat: job.chat,
           intentText: job.text,
           ...(proactiveSpec ? { proactivePermission: proactiveSpec.permission } : {}),
+          ...(backupJobs.has(job.id) ? { backupFirst: true } : {}),
         },
       });
     } catch (error) {
@@ -706,6 +710,11 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
       finishChannel(job.id, t("chat.handsBlockedChannel"), false, job.chat);
       return;
     }
+    if (result === "no_backup") {
+      backupJobs.delete(job.id);
+      finishChannel(job.id, takeBackupFailure(job.sessionId).message, false, job.chat);
+      return;
+    }
     if (result === "queued") {
       channelLedger.unstart(job.id);
       tellChannelQueued(job);
@@ -717,6 +726,7 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
       finishChannel(job.id, t("chat.channelFailed"), false, job.chat);
       return;
     }
+    backupJobs.delete(job.id);
     const answer = await settleChannelAnswer(replyText, { flush: flushPendingTextSync });
     const session = chatState.store.sessions.find((item) => item.id === job.sessionId);
     const halted =
@@ -921,6 +931,9 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
           const combined = intercepted.approvedTasks
             .map((task, idx) => `${idx + 1}. ${task.title}：${task.prompt}`)
             .join("\n");
+          if (intercepted.approvedTasks.some((task) => task.permission === "write_with_backup")) {
+            backupJobs.add(id);
+          }
           job.text = `用户已确认执行今日计划里的以下任务，请按顺序完成并给出简要结果：\n${combined}`;
           void teamupsChannelReply(id, intercepted.ackText, true, false, undefined, chat).catch(() => {});
         }

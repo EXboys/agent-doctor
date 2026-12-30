@@ -2,19 +2,11 @@
  * Pure helpers for the 3-stage schedule flow:
  *   1. Waiting for you (pending daily plans + schedules waiting for a choice)
  *   2. Running & scheduled (running tasks pinned first, then active/paused schedules)
- *   3. Recent results (latest finished schedule runs with a 1-line summary)
+ *   3. Finished (one-off tasks only; a repeating task stays one upcoming row)
  */
 
 import type { TeamupsSchedule } from "../../ipc";
 import type { ChatMessage, ChatSession } from "../types";
-
-export interface RecentScheduleRun {
-  schedule: TeamupsSchedule;
-  session: ChatSession;
-  summary: string;
-  completedAt: number;
-  ok: boolean;
-}
 
 export interface WaitingScheduleRun {
   schedule: TeamupsSchedule;
@@ -111,33 +103,4 @@ export function collectWaitingSchedules(params: {
     out.push({ schedule, session });
   }
   return out;
-}
-
-/**
- * Finished schedule runs that have a readable assistant reply, newest first.
- */
-export function collectRecentDoneRuns(params: {
-  schedules: TeamupsSchedule[];
-  findSession: (schedule: TeamupsSchedule) => ChatSession | undefined;
-  isRunning: (sessionId: string) => boolean;
-  isWaiting: (sessionId: string) => boolean;
-  limit?: number;
-}): RecentScheduleRun[] {
-  const limit = params.limit ?? 6;
-  const out: RecentScheduleRun[] = [];
-  for (const schedule of params.schedules) {
-    const session = params.findSession(schedule);
-    if (!session) continue;
-    if (params.isRunning(session.id) || params.isWaiting(session.id)) continue;
-    const summary = summarizeAssistantReply(session.messages);
-    if (!summary) continue;
-    const lastAssistant = [...session.messages]
-      .reverse()
-      .find((m) => m.role === "assistant" && m.content.trim().length > 0);
-    const completedAt = lastAssistant?.at || session.updatedAt || schedule.last_run_at * 1000 || 0;
-    const ok = !session.interrupted && schedule.last_status !== "error";
-    out.push({ schedule, session, summary, completedAt, ok });
-  }
-  out.sort((a, b) => b.completedAt - a.completedAt);
-  return out.slice(0, limit);
 }

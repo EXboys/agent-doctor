@@ -254,6 +254,13 @@
               </svg>
             </button>
             <h1 id="chat-title" class="chat-title">对话</h1>
+            <button id="chat-task-link" type="button" class="chat-task-link" hidden>
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8" r="6.25" stroke="currentColor" stroke-width="1.4"/>
+                <path d="M8 4.75V8l2.2 1.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span data-task-link-label></span>
+            </button>
           </div>
           <div class="chat-top-actions">
             <button
@@ -1105,9 +1112,10 @@
                 <button
                   type="button"
                   id="chat-schedule-view-toggle"
-                  class="chat-schedules-iconbtn"
+                  class="chat-schedules-toolbtn"
                   title="切换为列表视图"
                   aria-label="切换为列表视图"
+                  hidden
                 >
                   <svg data-view-icon="board" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                     <rect x="1.5" y="2.25" width="3.5" height="11.5" rx="1" stroke="currentColor" stroke-width="1.3"/>
@@ -1117,13 +1125,14 @@
                   <svg data-view-icon="list" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true" style="display: none">
                     <path d="M2.25 4h11.5M2.25 8h11.5M2.25 12h11.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
                   </svg>
+                  <span data-view-label>列表</span>
                 </button>
                 <button type="button" id="chat-schedules-refresh" class="chat-schedules-iconbtn" title="刷新" aria-label="刷新" data-i18n-title="chat.schedulesRefresh">
                   <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                     <path d="M13.5 8a5.5 5.5 0 1 1-1.45-3.72M13.5 2.75v2.75h-2.75" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
                   </svg>
                 </button>
-                <button type="button" id="chat-schedules-new" class="chat-schedules-addbtn" data-i18n="chat.schedulesNew" hidden>＋ 新建排期</button>
+                <button type="button" id="chat-schedules-new" class="chat-schedules-addbtn" data-i18n="chat.schedulesNew" hidden>＋ 新建任务</button>
                 <button type="button" id="chat-roles-head-add" class="chat-schedules-addbtn" data-i18n="chat.rolesAddBtn" hidden>＋ 添加角色</button>
               </div>
             </header>
@@ -1134,16 +1143,24 @@
             <section id="chat-autonomy-card" class="chat-autonomy-card" aria-label="主动助手">
               <div class="chat-autonomy-bar">
                 <div class="chat-autonomy-info">
-                  <span id="chat-autonomy-dot" class="chat-autonomy-dot" aria-hidden="true"></span>
+                  <span class="chat-autonomy-badge" aria-hidden="true">
+                    <svg data-mood-icon="spark" width="20" height="20" viewBox="0 0 24 24" fill="none">
+                      <path d="M11 4.5c.7 4.2 2.6 6.1 6.8 6.8-4.2.7-6.1 2.6-6.8 6.8-.7-4.2-2.6-6.1-6.8-6.8 4.2-.7 6.1-2.6 6.8-6.8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+                      <path d="M18.5 15.5v4M16.5 17.5h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                    </svg>
+                    <svg data-mood-icon="moon" width="20" height="20" viewBox="0 0 24 24" fill="none">
+                      <path d="M19.5 14.2A8 8 0 0 1 9.8 4.5a8 8 0 1 0 9.7 9.7Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+                    </svg>
+                  </span>
                   <div class="chat-autonomy-copy">
                     <div class="chat-autonomy-title-row">
                       <strong class="chat-autonomy-title" data-i18n="chat.autonomyTitle">主动助手</strong>
-                      <span id="chat-autonomy-badge" class="chat-autonomy-badge">默认关闭</span>
                     </div>
                     <p id="chat-autonomy-summary" class="chat-autonomy-summary"></p>
                   </div>
                 </div>
                 <div class="chat-autonomy-actions">
+                  <button type="button" id="chat-autonomy-scan-now" class="chat-autonomy-scan-btn" data-i18n="chat.proactivePlanEmptyAction">看看今天做什么</button>
                   <button type="button" id="chat-autonomy-toggle" class="chat-autonomy-switch" role="switch" aria-checked="false" aria-label="开启主动助手">
                     <span class="chat-autonomy-switch-thumb" aria-hidden="true"></span>
                   </button>
@@ -1284,6 +1301,16 @@
                 >
                   <span data-i18n="chat.rolesSpecialistsTitle">其他角色</span>
                   <span id="chat-roles-subtab-count" class="chat-roles-subtab-count" hidden>0</span>
+                </button>
+                <button
+                  type="button"
+                  class="chat-roles-subtab"
+                  role="tab"
+                  aria-selected="false"
+                  data-roles-subtab="learned"
+                >
+                  <span data-i18n="chat.learnedTab">学会的</span>
+                  <span id="chat-learned-tab-dot" class="chat-learned-dot" hidden></span>
                 </button>
               </div>
               <div class="chat-autonomy-brain-card" id="chat-autonomy-brain-section">
@@ -1470,12 +1497,17 @@
                   </div>
                 </div>
               </section>
+              <section id="chat-learned-section" class="chat-learned-section" aria-label="学会的" hidden>
+                <p id="chat-learned-hint" class="chat-learned-hint" data-i18n="chat.learnedHint">助手操作软件时自己记住的，不用管它也会照着做。想随时拿来用，就点「留下」。</p>
+                <div id="chat-learned-list" class="chat-learned-list"></div>
+                <p id="chat-learned-empty" class="chat-schedules-done-empty" data-i18n="chat.learnedEmpty" hidden>还没有。同一套操作做过几次后，会自动出现在这里。</p>
+              </section>
             </div>
             <div id="chat-assistant-tasks-pane" class="chat-assistant-tasks-pane">
             <form id="chat-schedules-form" class="chat-schedules-form" hidden>
               <div class="chat-schedules-form-head">
                 <div class="chat-schedules-form-title-group">
-                  <strong id="chat-schedules-form-title" class="chat-schedules-form-title" data-i18n="chat.schedulesFormNewTitle">新建排期</strong>
+                  <strong id="chat-schedules-form-title" class="chat-schedules-form-title" data-i18n="chat.schedulesFormNewTitle">新建任务</strong>
                   <div id="chat-schedules-mode-toggle" class="chat-schedules-mode-toggle" role="tablist" aria-label="任务方式">
                     <button type="button" class="chat-schedules-mode-btn is-on" data-form-mode="schedule" role="tab" aria-selected="true" data-i18n="chat.scheduleModeRepeat">按时间重复</button>
                     <button type="button" class="chat-schedules-mode-btn" data-form-mode="oneshot" role="tab" aria-selected="false" data-i18n="chat.scheduleModeOnce">现在做一次</button>
@@ -1491,6 +1523,9 @@
                     <span id="chat-schedules-polish-label" data-i18n="chat.schedulesPolish">AI 润色</span>
                   </button>
                 </div>
+              </div>
+              <div id="chat-schedules-scenes" class="chat-schedules-scenes-inline">
+                <div id="chat-schedule-grid" class="chat-schedule-grid-chips"></div>
               </div>
               <textarea id="chat-schedules-prompt" class="chat-schedules-prompt" rows="3" data-i18n-placeholder="chat.schedulesPromptPlaceholder"></textarea>
               <div class="chat-schedules-fields">
@@ -1574,15 +1609,39 @@
                 <button type="submit" id="chat-schedules-save" class="chat-schedules-primary" data-i18n="chat.schedulesSave">保存</button>
               </div>
             </form>
-            <div id="chat-schedule-filters" class="chat-schedule-filters" hidden></div>
-            <section id="chat-schedule-stage-pending" class="chat-schedule-pending-bar">
-              <div class="chat-schedule-col-head">
+            <div id="chat-schedule-tabbar" class="chat-schedule-tabbar">
+              <div id="chat-schedule-subtabs" class="chat-schedule-subtabs" role="tablist" aria-label="任务分组">
+                <button type="button" class="chat-schedule-subtab is-on" role="tab" aria-selected="true" data-task-tab="all">
+                  <span data-i18n="chat.taskTabAll">全部</span>
+                </button>
+                <button type="button" class="chat-schedule-subtab" role="tab" aria-selected="false" data-task-tab="pending">
+                  <span data-i18n="chat.scheduleFlowPending">待你确认</span>
+                  <span id="chat-task-tab-count-pending" class="chat-schedule-subtab-count is-pending" hidden>0</span>
+                </button>
+                <button type="button" class="chat-schedule-subtab" role="tab" aria-selected="false" data-task-tab="running">
+                  <span data-i18n="chat.scheduleFlowRunning">进行中</span>
+                  <span id="chat-task-tab-count-running" class="chat-schedule-subtab-count is-running" hidden>0</span>
+                </button>
+                <button type="button" class="chat-schedule-subtab" role="tab" aria-selected="false" data-task-tab="scheduled">
+                  <span data-i18n="chat.scheduleFlowScheduled">已排期</span>
+                  <span id="chat-task-tab-count-scheduled" class="chat-schedule-subtab-count" hidden>0</span>
+                </button>
+                <button type="button" class="chat-schedule-subtab" role="tab" aria-selected="false" data-task-tab="done">
+                  <span data-i18n="chat.schedulesDoneTitle">已结束</span>
+                  <span id="chat-task-tab-count-done" class="chat-schedule-subtab-count" hidden>0</span>
+                </button>
+              </div>
+              <div id="chat-schedule-filters" class="chat-schedule-filters" hidden></div>
+            </div>
+            <section id="chat-schedule-stage-pending" class="chat-schedule-pending-bar" hidden>
+              <div id="chat-schedule-pending-head" class="chat-schedule-col-head">
                 <span class="chat-schedule-flow-dot is-pending" aria-hidden="true"></span>
                 <h3 class="chat-schedules-mine" data-i18n="chat.scheduleFlowPending">待你确认</h3>
                 <span id="chat-schedules-pending-col-count" class="chat-schedules-count" hidden>0</span>
               </div>
               <div id="chat-proactive-plans" class="chat-proactive-plans"></div>
               <div id="chat-schedules-waiting" class="chat-schedules-waiting" hidden></div>
+              <p id="chat-schedules-pending-empty" class="chat-schedules-done-empty" data-i18n="chat.taskTabPendingEmpty" hidden>目前没有待确认的建议，可以点上方「看看今天做什么」立即看一次。</p>
             </section>
             <div class="chat-schedule-workspace">
               <div id="chat-schedule-board" class="chat-schedule-board">
@@ -1611,28 +1670,13 @@
                 <section id="chat-schedule-stage-done" class="chat-schedule-col chat-schedules-done">
                   <div class="chat-schedule-col-head">
                     <span class="chat-schedule-flow-dot is-done" aria-hidden="true"></span>
-                    <h3 class="chat-schedules-mine" data-i18n="chat.schedulesDoneTitle">已完成</h3>
+                    <h3 class="chat-schedules-mine" data-i18n="chat.schedulesDoneTitle">已结束</h3>
                     <span id="chat-schedules-done-count" class="chat-schedules-count" hidden>0</span>
                   </div>
                   <div id="chat-schedules-done-list" class="chat-schedules-done-list"></div>
                   <p id="chat-schedules-done-empty" class="chat-schedules-done-empty" data-i18n="chat.schedulesDoneEmpty" hidden>跑完的计划会出现在这里，点进去看完整对话。</p>
                 </section>
               </div>
-            </div>
-            <div id="chat-schedules-scenes" class="chat-schedules-scenes">
-              <button type="button" id="chat-schedules-scenes-toggle" class="chat-schedules-scenes-head" aria-expanded="true">
-                <div class="chat-schedules-scenes-copy">
-                  <h3 class="chat-schedules-mine" data-i18n="chat.scheduleScenesTitle">常用排期</h3>
-                  <p class="chat-schedules-note" data-i18n="chat.scheduleHint">选一种。上面会填好时间和要做的事，改完点保存。</p>
-                </div>
-                <span class="chat-schedules-scenes-toggle-hint">
-                  <span id="chat-schedules-scenes-toggle-label">收起</span>
-                  <svg class="chat-autonomy-chevron" width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                    <path d="M2.5 4.5L6 8l3.5-3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-                  </svg>
-                </span>
-              </button>
-              <div id="chat-schedule-grid" class="chat-schedule-grid"></div>
             </div>
             </div>
           </div>

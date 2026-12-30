@@ -23,6 +23,8 @@ const MAX_AVOID: usize = 5;
 const MAX_WORKFLOWS: usize = 4;
 const AVOID_MIN_FAILS: u32 = 2;
 const WORKFLOW_MIN_HITS: u32 = 2;
+/// Hints reuse a flow after two runs; offering it to the person takes one more.
+const SKILL_MIN_HITS: u32 = 3;
 const WORKFLOW_WINDOW_SECS: u64 = 25;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -620,11 +622,32 @@ fn collect_surfaces(flows: &[&str], explicit: &[String]) -> Vec<String> {
     out
 }
 
+/// Typing, scrolling, Enter and everyday edit shortcuts work in every app, so
+/// they say nothing about this one.
+fn is_generic_step(step: &str) -> bool {
+    let step = step.trim().to_ascii_lowercase();
+    let (kind, value) = step.split_once(':').unwrap_or((step.as_str(), ""));
+    match kind {
+        "type" | "scroll" | "paste" | "copy" | "double_click" | "right_click" => true,
+        "click" | "menu" => value.trim().is_empty(),
+        "key" => match value.rsplit_once('+') {
+            None => true,
+            Some((_, key)) => matches!(key.trim(), "a" | "c" | "v" | "x" | "z" | "s"),
+        },
+        _ => false,
+    }
+}
+
+/// Worth keeping only when at least one step names a button, menu or the like.
+fn is_specific_flow(flow: &str) -> bool {
+    flow.split("->").any(|step| !is_generic_step(step))
+}
+
 fn build_skill_draft(name: &str, learned: &AppHintEntry) -> Option<String> {
     let flows: Vec<&str> = learned
         .workflows
         .iter()
-        .filter(|h| h.hits >= WORKFLOW_MIN_HITS)
+        .filter(|h| h.hits >= SKILL_MIN_HITS && is_specific_flow(&h.text))
         .map(|h| h.text.as_str())
         .collect();
     if flows.is_empty() {
@@ -838,7 +861,7 @@ mod tests {
             ],
             workflows: vec![ScoredHint {
                 text: "key:cmd+f -> type -> key:return".into(),
-                hits: 2,
+                hits: 3,
             }],
             hybrid_surfaces: vec!["file".into(), "computer".into()],
             hybrid_params: vec!["文件".into(), "联系人".into()],
@@ -863,5 +886,21 @@ mod tests {
         assert!(draft.contains("- {文件}"));
         assert!(draft.contains("`key:cmd+f -> type -> key:return`"));
         assert!(draft.contains("cmd+f"));
+    }
+
+    #[test]
+    fn skill_drafts_need_a_specific_step_and_three_runs() {
+        let entry = |text: &str, hits: u32| AppHintEntry {
+            workflows: vec![ScoredHint {
+                text: text.into(),
+                hits,
+            }],
+            ..Default::default()
+        };
+        assert!(build_skill_draft("textedit", &entry("type -> key:enter", 9)).is_none());
+        assert!(build_skill_draft("textedit", &entry("key:cmd+v -> key:return", 9)).is_none());
+        assert!(build_skill_draft("textedit", &entry("click:发送 -> key:enter", 2)).is_none());
+        assert!(build_skill_draft("textedit", &entry("click:发送 -> key:enter", 3)).is_some());
+        assert!(build_skill_draft("textedit", &entry("type -> menu:File > Save", 3)).is_some());
     }
 }

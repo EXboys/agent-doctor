@@ -46,7 +46,12 @@ fn take_waiting(id: &str) -> Option<SyncSender<TaskReply>> {
 }
 
 /// Blocks until the Ask window answers. Call it off the main thread.
-pub fn ask_window(app: &AppHandle, action: &str, request: &str) -> TaskReply {
+pub fn ask_window_with_continuation(
+    app: &AppHandle,
+    action: &str,
+    request: &str,
+    continue_current: bool,
+) -> TaskReply {
     if app.get_webview_window("ask").is_none() {
         return TaskReply::failed(
             "chat_window_closed",
@@ -55,7 +60,7 @@ pub fn ask_window(app: &AppHandle, action: &str, request: &str) -> TaskReply {
     }
     let id = uuid::Uuid::new_v4().to_string();
     let rx = wait_for(&id);
-    let payload = serde_json::json!({ "id": id, "action": action, "request": request });
+    let payload = task_payload(&id, action, request, continue_current);
     // `emit` runs script in the page, which has to happen on the main thread.
     let handle = app.clone();
     let sent = app.run_on_main_thread(move || {
@@ -71,6 +76,19 @@ pub fn ask_window(app: &AppHandle, action: &str, request: &str) -> TaskReply {
             "It is unclear whether this went through. Use check_task before trying again.",
         )
     })
+}
+
+fn task_payload(
+    id: &str,
+    action: &str,
+    request: &str,
+    continue_current: bool,
+) -> serde_json::Value {
+    let mut payload = serde_json::json!({ "id": id, "action": action, "request": request });
+    if continue_current && action == agent_doctor_live::tasks::TOOL_START {
+        payload["continueCurrent"] = serde_json::Value::Bool(true);
+    }
+    payload
 }
 
 /// `false` when nobody waits for this answer any more.
@@ -163,6 +181,22 @@ fn wav_samples(wav: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_explicit_start_continuation_is_forwarded() {
+        assert_eq!(
+            task_payload("1", "start_task", "继续", true),
+            serde_json::json!({"id":"1","action":"start_task","request":"继续","continueCurrent":true})
+        );
+        assert_eq!(
+            task_payload("1", "start_task", "打开计算器", false),
+            serde_json::json!({"id":"1","action":"start_task","request":"打开计算器"})
+        );
+        assert_eq!(
+            task_payload("1", "speak_task", "继续", true),
+            serde_json::json!({"id":"1","action":"speak_task","request":"继续"})
+        );
+    }
 
     #[test]
     fn an_answer_reaches_its_own_call_once() {

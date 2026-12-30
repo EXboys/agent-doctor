@@ -3,6 +3,7 @@
 import type { WorkspaceDoc } from "../../ask-resources";
 import { channelSessionWaiting } from "../channel-ask";
 import { sessionWorkspaceName } from "../session-workspace";
+import type { TaskState } from "../task-state";
 import type { ChatSession } from "../types";
 import {
   type TeamupsComputer,
@@ -35,12 +36,26 @@ export function friendlyScheduleError(error: unknown, fallbackKey: MessageKey): 
 }
 
 
-export function isSettledOnceSchedule(schedule: TeamupsSchedule): boolean {
-  return (
-    schedule.freq === "once" &&
-    !schedule.enabled &&
-    ["done", "failed", "missed"].includes(schedule.last_status)
-  );
+/** The words behind a state icon, the same in the list and in the details. */
+export function taskStateLabel(state: TaskState, schedule?: TeamupsSchedule): string {
+  switch (state) {
+    case "waiting":
+      return t("chat.sessionAwaitingConfirm");
+    case "running":
+      return t("chat.schedulesRunningNow");
+    case "done":
+      return t("chat.schedulesDoneOk");
+    case "failed":
+      return schedule?.last_status === "missed" ? t("chat.schedulesStMissed") : t("chat.schedulesStFailed");
+    case "stopped":
+      return t("chat.autonomyVoiceTaskStopped");
+    case "paused":
+      return t("chat.schedulesDisabled");
+    default:
+      return schedule && ["sent", "queued"].includes(schedule.last_status)
+        ? statusLabel(schedule.last_status, schedule.enabled, schedule.freq)
+        : t("chat.schedulesStWaiting");
+  }
 }
 
 export function runningStartMs(session: ChatSession | undefined, fallbackMs = 0): number {
@@ -117,6 +132,10 @@ export function nextRunText(at: number, allowRelative = false): string {
     hour12: false,
   });
   if (date.toDateString() === now.toDateString()) return clock;
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (date.toDateString() === tomorrow.toDateString()) {
+    return getLocale() === "en" ? `Tomorrow ${clock}` : `明天 ${clock}`;
+  }
   return `${date.getMonth() + 1}/${date.getDate()} ${clock}`;
 }
 
@@ -339,7 +358,11 @@ export function runtimeDisplayLabel(runtime: string): string {
 }
 
 export function isScheduleWaiting(sessionId: string): boolean {
-  return channelSessionWaiting(sessionId) || backgroundChoiceCount(sessionId) > 0;
+  return (
+    channelSessionWaiting(sessionId) ||
+    backgroundChoiceCount(sessionId) > 0 ||
+    Boolean(scheduleState.deps?.awaitingConfirm?.(sessionId))
+  );
 }
 
 export function formatDoneTime(atMs: number): string {

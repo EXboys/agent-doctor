@@ -16,6 +16,7 @@ import { initWiringUi } from "./wiring-ui";
 import { initWorkspaceUi } from "./workspace-ui";
 import { initResourcesHub } from "./resources-hub";
 import { initFirstRunUi } from "./first-run-ui";
+import { initHomeTasks } from "./home-tasks";
 import { loadRuntimeCatalog } from "./runtime-catalog";
 import type { DoctorReport, MainTabId } from "./types";
 
@@ -39,6 +40,7 @@ type ModuleRefs = {
   workspace: ReturnType<typeof initWorkspaceUi> | null;
   resources: ReturnType<typeof initResourcesHub> | null;
   firstRun: ReturnType<typeof initFirstRunUi> | null;
+  tasks: ReturnType<typeof initHomeTasks> | null;
 };
 
 const refs: ModuleRefs = {
@@ -47,6 +49,7 @@ const refs: ModuleRefs = {
   workspace: null,
   resources: null,
   firstRun: null,
+  tasks: null,
 };
 
 function setMainTab(tab: MainTabId) {
@@ -95,6 +98,7 @@ function applyMainLocale() {
   if (refs.firstRun && refs.firstRun.getPhase() !== "hidden" && refs.firstRun.getPhase() !== "awaitingWiring") {
     refs.firstRun.renderFirstRunUi();
   }
+  refs.tasks?.reloadLocale();
   refs.workspace?.reloadLocale();
   refs.resources?.reloadLocale();
   void refs.agents?.reloadLocale();
@@ -131,6 +135,7 @@ refs.workspace = initWorkspaceUi({
 });
 
 refs.resources = initResourcesHub();
+refs.tasks = initHomeTasks();
 
 refs.firstRun = initFirstRunUi({
   panelDiagnoseEl: refs.agents.panelDiagnoseEl,

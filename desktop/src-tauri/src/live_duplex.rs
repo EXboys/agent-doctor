@@ -547,6 +547,8 @@ fn apply_effects(
                 let replies = replies.clone();
                 let (call_id, name) = (call_id.clone(), name.clone());
                 let request = agent_doctor_live::tasks::request_text(arguments);
+                let continue_current = name == agent_doctor_live::tasks::TOOL_START
+                    && agent_doctor_live::tasks::continue_current(arguments);
                 let generation = GENERATION.load(Ordering::SeqCst);
                 if name == agent_doctor_live::tasks::TOOL_STOP {
                     agent_doctor_computer::bump_action_generation();
@@ -562,7 +564,12 @@ fn apply_effects(
                         if GENERATION.load(Ordering::SeqCst) != generation {
                             return;
                         }
-                        let reply = crate::live_tasks::ask_window(&app, &name, &request);
+                        let reply = crate::live_tasks::ask_window_with_continuation(
+                            &app,
+                            &name,
+                            &request,
+                            continue_current,
+                        );
                         let result = serde_json::from_str::<serde_json::Value>(&reply.output).ok();
                         let status = result
                             .as_ref()
@@ -576,7 +583,17 @@ fn apply_effects(
                             || name == agent_doctor_live::tasks::TOOL_SPEAK)
                             && GENERATION.load(Ordering::SeqCst) == generation
                         {
-                            let _ = app.emit("live-task-delivery", status);
+                            if let Some(speech) = direct_progress_speech(
+                                &name,
+                                result.as_ref(),
+                                reply.is_error,
+                                &request,
+                            ) {
+                                // Direct mode drops local tool results, and a status check is not a failed delivery.
+                                speak_live_notice(speech);
+                            } else {
+                                let _ = app.emit("live-task-delivery", status);
+                            }
                         }
                         let _ = replies.send(ControlCmd::ToolDone { call_id, reply });
                     });
@@ -584,6 +601,46 @@ fn apply_effects(
             LiveEffect::CloseSession { .. } => {}
         }
     }
+}
+
+/// The spoken answer when a direct voice turn only asked about the running job.
+fn direct_progress_speech(
+    name: &str,
+    result: Option<&serde_json::Value>,
+    is_error: bool,
+    request: &str,
+) -> Option<String> {
+    if name != agent_doctor_live::tasks::TOOL_SPEAK || is_error {
+        return None;
+    }
+    let jobs = result?.get("jobs")?.as_array()?;
+    let chinese = request
+        .chars()
+        .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch));
+    let active = jobs
+        .iter()
+        .rev()
+        .find(|job| matches!(job["state"].as_str(), Some("running" | "needs_you")));
+    if active.is_some_and(|job| job["state"] == "needs_you") {
+        return Some(if chinese {
+            "有一步要你在对话里点一下确认，才能继续。".into()
+        } else {
+            "The task needs your confirmation in the chat to continue.".into()
+        });
+    }
+    let detail = active.and_then(|job| {
+        [&job["current_step"], &job["latest"]]
+            .into_iter()
+            .filter_map(|value| value.as_str())
+            .map(str::trim)
+            .find(|value| !value.is_empty())
+    });
+    Some(match (chinese, detail) {
+        (true, Some(detail)) => format!("任务还在进行中。{detail}"),
+        (false, Some(detail)) => format!("The task is still running. {detail}"),
+        (true, None) => "任务还在进行中。".into(),
+        (false, None) => "The task is still running.".into(),
+    })
 }
 
 fn send_control(cmd: ControlCmd) {
@@ -721,4 +778,40 @@ pub fn stop(app: &AppHandle) -> LiveSnapshot {
     snap.mic_rms = 0.0;
     publish(app, snap.clone());
     snap
+}
+
+#[cfg(test)]
+mod progress_check_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn direct_progress_checks_have_a_spoken_answer() {
+        let result = json!({"jobs": [
+            {"state": "done", "result": "旧结果"},
+            {"state": "running", "current_step": "正在打开计算器。"}
+        ]});
+        assert_eq!(
+            direct_progress_speech("speak_task", Some(&result), false, "好了吗").as_deref(),
+            Some("任务还在进行中。正在打开计算器。")
+        );
+        let unchanged = json!({"status": "unchanged", "jobs": [{"state": "running"}]});
+        assert_eq!(
+            direct_progress_speech("speak_task", Some(&unchanged), false, "is it done?").as_deref(),
+            Some("The task is still running.")
+        );
+        let started = json!({"status": "started"});
+        assert_eq!(
+            direct_progress_speech("speak_task", Some(&started), false, "好了吗"),
+            None
+        );
+        assert_eq!(
+            direct_progress_speech("change_task", Some(&result), false, "好了吗"),
+            None
+        );
+        assert_eq!(
+            direct_progress_speech("speak_task", Some(&result), true, "好了吗"),
+            None
+        );
+    }
 }

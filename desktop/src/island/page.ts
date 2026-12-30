@@ -2,6 +2,7 @@ import { detailEl, errorEl, islandHooks, islandState, root, scrollHintEl, titleE
 import { islandSetContentHeight } from "../ipc";
 import type { IslandView } from "./track";
 import { applyFocusChrome, fieldCaret, renderDetail, restoreCaret } from "./feed-view";
+import { resolveActivePendingFromTaskRuns } from "./task-runs-adapter";
 import { refreshLocalBacking } from "./backing";
 import { t } from "../i18n";
 import { placeActions, renderActions } from "./ask-view";
@@ -157,7 +158,7 @@ export function render(view: IslandView): void {
   root.classList.toggle("is-done", Boolean(toast?.ok) || tone === "done");
   root.classList.toggle("is-failed", tone === "failed");
   titleEl.textContent = toast ? toast.short : view.title || t("island.idle");
-  islandState.activePending = view.expanded ? view.pending : null;
+  islandState.activePending = view.expanded ? resolveActivePendingFromTaskRuns(islandState.taskRuns, view.pending) : null;
   renderDetail(view.detail);
   renderActions(view);
   placeActions(view);

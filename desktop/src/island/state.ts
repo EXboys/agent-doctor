@@ -1,6 +1,7 @@
 import type { IslandPending, IslandProactivePlan, IslandRow, IslandView } from "./track";
 import type { SessionStore } from "../chat/types";
 import type { WorkspaceDoc } from "../ask-resources";
+import type { TaskRun } from "../types";
 
 export type ShotStatus = "" | "sent" | "queued" | "busy" | "failed";
 
@@ -55,6 +56,8 @@ export interface IslandState {
   feedSig: string;
   openRowId: string;
   lastRows: IslandFeedRow[];
+  taskRuns: TaskRun[];
+  taskRunsVersion: number;
   activePending: IslandPending | null;
   activeProactivePlan: IslandProactivePlan | null;
   proactiveResult: { planId: string; text: string; ok: boolean; until: number } | null;
@@ -85,6 +88,8 @@ export const islandState: IslandState = {
   feedSig: "",
   openRowId: "",
   lastRows: [],
+  taskRuns: [],
+  taskRunsVersion: -1,
   activePending: null,
   activeProactivePlan: null,
   proactiveResult: null,

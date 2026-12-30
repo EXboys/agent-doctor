@@ -49,6 +49,10 @@
   --voice-color: var(--accent);
 }
 
+.chat-autonomy-voice-mini[data-phase="working"] {
+  --voice-color: var(--accent);
+}
+
 .chat-autonomy-voice-mini[data-phase="connecting"],
 .chat-autonomy-voice-mini[data-phase="reconnecting"] {
   --voice-color: #d97706;
@@ -99,6 +103,10 @@
 }
 
 .chat-assistant-live-pane[data-phase="speaking"] {
+  --voice-color: var(--accent);
+}
+
+.chat-assistant-live-pane[data-phase="working"] {
   --voice-color: var(--accent);
 }
 
@@ -744,6 +752,27 @@ html[data-theme="dark"] .chat-live-dock {
 
 .chat-assistant-live-pane[data-phase="speaking"] .chat-live-dock-bars span {
   animation-duration: 0.72s;
+}
+
+.chat-assistant-live-pane[data-phase="working"] .chat-live-dock-bars span {
+  animation: autonomy-voice-eq 0.52s ease-in-out infinite;
+  opacity: 1;
+}
+
+.chat-assistant-live-pane[data-phase="working"] .chat-live-dock {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line-strong));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent),
+    0 10px 30px rgba(15, 23, 42, 0.09);
+}
+
+.chat-assistant-live-pane[data-phase="working"] .chat-live-dock-bars span:nth-child(1),
+.chat-assistant-live-pane[data-phase="working"] .chat-live-dock-bars span:nth-child(5) {
+  animation-duration: 0.58s;
+}
+
+.chat-assistant-live-pane[data-phase="working"] .chat-live-dock-bars span:nth-child(3) {
+  animation-duration: 0.46s;
 }
 
 .chat-assistant-live-pane[data-phase="listening"] .chat-live-dock-bars span {

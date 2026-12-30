@@ -17,6 +17,8 @@ export type FollowDraft = {
   channelChat?: string;
   /** Set for unattended proactive turns so permission never inherits interactive autoApprove. */
   proactivePermission?: TaskPermission;
+  /** Copy the project first, and do not start without that copy. */
+  backupFirst?: boolean;
   /** Raw user task text for intent checks (excludes injected proactive memory/system wrappers). */
   intentText?: string;
 };

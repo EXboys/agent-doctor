@@ -10,11 +10,22 @@ import { plainRunningToolText } from "./format";
 import type { ChatSession, PromptSessionEvent, ToolStep } from "./types";
 import { summarizeForSpeech } from "./voice/route";
 
-export type LiveTaskRequest = { id: string; action: string; request: string };
+export type LiveTaskRequest = {
+  id: string;
+  action: string;
+  request: string;
+  /** Only an explicit follow-up continues the current chat. */
+  continueCurrent?: boolean;
+  continue_current?: boolean;
+};
 export type LiveTaskReply = { output: Record<string, unknown>; isError?: boolean };
 
 export type LiveTaskDeps = {
   activeId: () => string;
+  /** Opens a fresh chat with the same settings and returns its id. */
+  createSession?: (fromId: string) => string;
+  /** True when no more chats can start working at the same time. */
+  atCapacity?: () => boolean;
   sessionById: (id: string) => ChatSession | undefined;
   isRunning: (id: string) => boolean;
   /** Settles when the turn ends, or right away when it could not start. */
@@ -67,6 +78,7 @@ type Task = {
   waitingFor: string | null;
   startedAt: number;
   updatedAt: number;
+  endedAt?: number;
   lastProgressAt: number;
   lastProgressLabel: string;
   progressCount: number;
@@ -106,6 +118,167 @@ function normalizeStepStatus(status: string | undefined): LiveTaskStep["status"]
   if (status === "failed" || status === "error") return "failed";
   if (status === "done" || status === "succeeded" || status === "completed") return "done";
   return "running";
+}
+
+/** Long requests are treated as instructions: a missed status check is safer than a swallowed change. */
+const PROGRESS_QUERY_MAX_CHARS = 60;
+
+const zhDone = ["做", "做好", "做完", "好", "完成", "完事", "搞定", "弄好", "弄完", "处理完", "算完", "算好", "结束"];
+const zhDoneEndings = ["了吗", "了么", "了没有", "了没", "没有", "没"];
+const zhWhere = ["到", "做到", "做到了", "进行到", "进行到了", "跑到", "跑到了"];
+
+const ZH_PROGRESS_QUERIES = [
+  ...zhDone.flatMap((verb) =>
+    zhDoneEndings.map((ending) => verb + ending),
+  ),
+  ...zhWhere.flatMap((verb) =>
+    ["哪", "哪里", "哪儿", "哪一步", "哪步", "哪个步骤", "第几步"].flatMap((where) => [verb + where, verb + where + "了"]),
+  ),
+  "进度", "的进度", "状态", "的状态", "进度怎么样", "进度怎么样了", "进度如何", "进度怎样", "进度怎样了", "进度如何了", "进度到哪了", "进度到哪里了", "进度到哪一步了",
+  "进度是多少", "进度多少了", "进度百分之多少", "的进度怎么样", "的进度如何", "进展如何", "进展怎么样", "进展怎么样了", "有进展吗", "有进展没", "有进展了吗", "有没有进展",
+  "查进度", "查一下进度", "查下进度", "查询进度", "查看进度", "检查进度", "看看进度", "看下进度", "看一下进度", "问一下进度", "汇报进度", "汇报一下进度",
+  "报告一下进度", "说说进度", "查一下状态", "查看状态", "查询状态", "看看状态", "问进度", "检查任务进度", "怎么样了", "怎样了", "进行得怎么样", "进行得怎么样了",
+  "进行得如何", "做得怎么样", "做得怎么样了", "做得如何", "什么情况", "啥情况", "是什么情况", "什么状态", "啥状态", "是什么状态", "状态如何", "状态怎么样",
+  "有结果了吗", "有结果吗", "有结果没", "有结果了没", "有结果没有", "有没有结果", "有结果了没有", "结果出来了吗", "结果出来没", "结果出来了没", "结果出来没有",
+  "结果出来了没有", "结果有了吗", "结果有了没", "出来了吗", "出来没", "出来了没", "出来没有", "出来了没有", "还在跑吗", "还在跑没", "还在做吗", "还在运行吗",
+  "还在处理吗", "还在进行吗", "还在忙吗", "还在继续吗", "在做什么", "在做啥", "在干嘛", "在干什么", "正在做什么", "正在干嘛", "卡住了吗", "卡住了没", "卡住了没有",
+  "卡住没", "卡住没有", "卡了吗", "卡了没", "卡住了", "是不是卡住了", "是不是卡住了吗", "是不是卡了", "是否卡住了", "有没有卡住", "是不是还在做", "还没好", "还没好吗",
+  "还没好啊", "还没做完", "还没做完吗", "还没完成吗", "怎么还没好", "怎么还没做好", "怎么还没做完", "怎么还没完成", "怎么还没结束", "怎么还没结果", "为什么还没好",
+  "为什么还没完成", "怎么这么慢", "怎么那么慢", "为什么这么慢", "怎么这么久", "怎么要这么久", "还要多久", "还需要多久", "要多久", "需要多久", "还要多长时间",
+  "还需要多长时间", "还要等多久", "还得等多久", "还要等一会儿吗", "多久能好", "多久能完成", "多久能做完", "多久做好", "多久完成", "什么时候好", "什么时候能好",
+  "什么时候完成", "什么时候能完成", "什么时候做完", "什么时候能做完", "快好了吗", "快好了没", "快好了没有", "快完成了吗", "差不多了吗", "好了没好", "完成了没完成",
+  "做完没做完",
+];
+
+const ZH_PROGRESS_PREFIXES = [
+  "喂", "你好", "哈喽", "嗨", "嘿", "嗯", "呃", "额", "诶", "哎", "那个", "请问", "问一下", "我想问一下", "想问一下", "我问一下", "麻烦", "麻烦你",
+  "帮我", "帮忙", "给我", "能不能", "能否", "可不可以", "看看", "看一下", "看下", "查一下", "查下", "告诉我", "我想知道", "现在", "目前", "当前",
+  "这会儿", "这个", "这个任务", "任务", "这次任务", "这件事", "这个事", "你", "你们", "它", "这边", "大概", "大约", "到底", "的", "hey",
+  "hello", "hi",
+];
+
+const ZH_PROGRESS_SUFFIXES = ["啊", "呀", "呢", "嘛", "啦", "哦", "喔", "哈", "吗", "谢谢", "谢谢你"];
+
+const EN_PROGRESS_QUERIES = [
+  "how is it going", "how's it going", "hows it going", "how are you doing", "how are you getting on",
+  "how is the task going", "how's the task going", "how is this going", "how are things going",
+  "what's the status", "whats the status", "what is the status", "what's the current status",
+  "what is the current status", "what's your status", "what is your status", "what's the progress",
+  "whats the progress", "what is the progress", "what's the current progress", "what is the current progress",
+  "any update", "any updates", "any news", "any progress", "any result", "any results", "is there any update",
+  "is there an update", "are there any updates", "is there any result", "is the result ready",
+  "are the results ready", "what's the result", "is it done", "is it done yet", "are you done", "are we done",
+  "done yet", "finished yet", "is it finished", "are you finished", "have you finished", "has it finished",
+  "did you finish", "did it finish", "is it complete", "is it completed", "is it ready", "almost done",
+  "are you almost done", "is it almost done", "how long", "how much longer", "how long will it take",
+  "how long does it take", "how long will this take", "how long until it's done", "how long until it is done",
+  "why is it taking so long", "why is this taking so long", "still running", "are you still running",
+  "is it still running", "still working", "are you still working", "are you still working on it",
+  "is it still working", "is it stuck", "are you stuck", "did it get stuck", "did you get stuck",
+  "has it stuck", "check progress", "check the progress", "check status", "check the status",
+  "check current status", "check the current status", "check the current progress", "check on the task",
+  "check the task", "where are we", "where are you", "where are you at", "what are you doing",
+  "what are you working on", "status", "status update", "progress", "progress update", "current status",
+  "current progress",
+];
+
+const EN_PROGRESS_PREFIXES = [
+  "hey", "hi", "hello", "please", "so", "um", "uh", "ok", "okay", "well", "can you", "could you", "would you",
+  "tell me", "let me know", "i want to know", "give me", "give me a",
+];
+
+const EN_PROGRESS_SUFFIXES = [
+  "please", "now", "right now", "yet", "thanks", "thank you", "so far", "of the task", "of this task",
+  "of the current task", "on the task", "on this task", "for this task",
+];
+
+/** Match the entire utterance; nothing outside the listed words may remain. */
+function matchesWholeProgressQuery(
+  text: string,
+  prefixes: readonly string[],
+  queries: readonly string[],
+  suffixes: readonly string[],
+  wordBoundaries: boolean,
+): boolean {
+  const BEFORE = 1;
+  const AFTER = 2;
+  const states = new Array<number>(text.length + 1).fill(0);
+  states[0] = BEFORE;
+  for (let i = 0; i < text.length; i += 1) {
+    const state = states[i]!;
+    if (!state) continue;
+    if (text[i] === " ") {
+      states[i + 1]! |= state;
+      continue;
+    }
+    const advance = (phrases: readonly string[], next: number) => {
+      for (const phrase of phrases) {
+        if (!text.startsWith(phrase, i)) continue;
+        const end = i + phrase.length;
+        if (wordBoundaries && end < text.length && text[end] !== " ") continue;
+        states[end]! |= next;
+      }
+    };
+    if (state & BEFORE) {
+      advance(prefixes, BEFORE);
+      advance(queries, AFTER);
+    }
+    if (state & AFTER) {
+      advance(suffixes, AFTER);
+      advance(queries, AFTER);
+    }
+  }
+  return (states[text.length]! & AFTER) !== 0;
+}
+
+/**
+ * Whether the person is only asking about the running job's progress or result.
+ * The whole sentence must match known, harmless wording; any added instruction,
+ * correction or cancellation keeps the normal steering path.
+ */
+export function isProgressCheckQuery(request: string): boolean {
+  const raw = request.normalize("NFKC").trim();
+  if (!raw || raw.length > PROGRESS_QUERY_MAX_CHARS) return false;
+  const text = raw
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/[\s，。！？、；：,.!?;…~“”"「」『』()]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!text) return false;
+  if (/[\u4e00-\u9fff]/.test(text)) {
+    // Removing spaces is only safe between Chinese characters or around a greeting.
+    const compact = text.replace(/ +/g, (space, offset: number) => {
+      const before = text[offset - 1] ?? "";
+      const after = text[offset + space.length] ?? "";
+      return /[a-z]/.test(before) && /[a-z]/.test(after) ? " " : "";
+    });
+    return matchesWholeProgressQuery(compact, ZH_PROGRESS_PREFIXES, ZH_PROGRESS_QUERIES, ZH_PROGRESS_SUFFIXES, false);
+  }
+  return matchesWholeProgressQuery(text, EN_PROGRESS_PREFIXES, EN_PROGRESS_QUERIES, EN_PROGRESS_SUFFIXES, true);
+}
+
+const DIRECT_FOLLOW_UP_MS = 5 * 60_000;
+const DIRECT_FOLLOW_UP_MAX_CHARS = 60;
+
+/** Direct voice has no model flag, so only short, explicit references continue a job. */
+export function isDirectVoiceFollowUp(request: string): boolean {
+  const raw = request.normalize("NFKC").trim();
+  if (!raw || Array.from(raw).length > DIRECT_FOLLOW_UP_MAX_CHARS) return false;
+  const text = raw.toLowerCase();
+  if (
+    /新任务|新的任务|另一个任务|另外一个任务|新会话|新的会话|新对话|新的对话|换个话题|另起|不要继续|别继续|不用继续/.test(text) ||
+    /\b(new task|another task|new chat|new conversation|different topic|separate task)\b/.test(text)
+  ) {
+    return false;
+  }
+  const compact = text.replace(/[\s，。！？、；：,.!?;…]+/g, "");
+  const zh = compact.replace(/^(?:好的|好吧|嗯|那么|那|请你|请|麻烦你|麻烦)+/, "");
+  if (/^(?:继续|接着|再帮我|刚才|刚刚那个|刚刚的|把刚才|将刚才|把刚刚|上面|把上面|将上面|把结果|将结果|顺便|解释一下刚才|解释一下上面)/.test(zh)) {
+    return true;
+  }
+  const english = text.replace(/[,.!?;]+/g, " ").replace(/\s+/g, " ").trim();
+  return /^(?:(?:ok|okay|please|now|and) )*(?:continue|go on|carry on|keep going|follow up|the previous|the above|that result|(?:save|send|explain|use|copy|translate|export) (?:that result|the result|the previous|the above|the last result))\b/.test(english);
 }
 
 export function createLiveTasks(deps: LiveTaskDeps) {
@@ -263,9 +436,63 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     return { id: crypto.randomUUID(), sessionId, text, attachments: [], mentions: [], fromVoice: true };
   }
 
-  async function start(request: string): Promise<LiveTaskReply> {
+  function continuesRecentSession(sessionId: string, request: string): boolean {
+    if (!isDirectVoiceFollowUp(request) || deps.isRunning(sessionId)) return false;
+    const session = deps.sessionById(sessionId);
+    if (!session) return false;
+    let latest = 0;
+    for (const task of tasks) {
+      if (task.sessionId === sessionId && !isOpen(task)) {
+        latest = Math.max(latest, task.endedAt ?? task.updatedAt);
+      }
+    }
+    for (const message of session.messages ?? []) {
+      if (typeof message.at === "number" && Number.isFinite(message.at)) {
+        latest = Math.max(latest, message.at);
+      }
+    }
+    if (!latest) latest = session.updatedAt ?? 0;
+    const elapsed = nowMs() - latest;
+    return latest > 0 && elapsed >= 0 && elapsed <= DIRECT_FOLLOW_UP_MS;
+  }
+
+  async function start(request: string, mode: "new" | "continue" | "direct" = "new"): Promise<LiveTaskReply> {
     if (!request) return { output: { status: "empty", note: "Ask the user what they want done." }, isError: true };
-    const sessionId = deps.activeId();
+    let sessionId = deps.activeId();
+    if (deps.createSession) {
+      const session = deps.sessionById(sessionId);
+      const empty =
+        session !== undefined &&
+        (session.messages?.length ?? 0) === 0 &&
+        !session.runtimeThreadId?.trim() &&
+        !deps.isRunning(sessionId) &&
+        !openTaskIn(sessionId) &&
+        deps.queuedCount(sessionId) === 0 &&
+        (session.messageCount ?? 0) === 0 &&
+        !(session.bodyLoaded === false && session.messageCount !== 0) &&
+        !session.channelKey &&
+        !session.interrupted;
+      const continuation =
+        mode === "continue" || (mode === "direct" && continuesRecentSession(sessionId, request));
+      if (!empty && !continuation) {
+        if (deps.atCapacity?.()) {
+          return {
+            output: { status: "too_many", note: "Too many chats are working. Wait for one to finish." },
+            isError: true,
+          };
+        }
+        try {
+          const created = deps.createSession(sessionId);
+          if (!created || created === sessionId) throw new Error("No new chat session");
+          sessionId = created;
+        } catch {
+          return {
+            output: { status: "failed", note: "Could not open a new chat for this job." },
+            isError: true,
+          };
+        }
+      }
+    }
     if (deps.isRunning(sessionId)) {
       const task = openTaskIn(sessionId);
       if (task) {
@@ -327,6 +554,7 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     if (!request) return { output: { status: "empty", note: "Ask the user what to change." }, isError: true };
     const sessionId = targetId();
     if (!sessionId) return nothingRunning;
+    if (isProgressCheckQuery(request)) return check();
     const existing = openTaskIn(sessionId);
     const task = existing ?? track(sessionId, request);
     task.endedMeanwhile = null;
@@ -360,6 +588,7 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     await deps.stop(sessionId);
     if (task) {
       task.state = "stopped";
+      task.endedAt = nowMs();
       task.restarting = false;
       task.next = [];
       task.step = "";
@@ -426,6 +655,7 @@ export function createLiveTasks(deps: LiveTaskDeps) {
   }
 
   function finish(task: Task, state: "done" | "failed"): void {
+    task.endedAt = nowMs();
     const session = deps.sessionById(task.sessionId);
     task.result = latestReply(session);
     task.waitingFor = null;
@@ -446,6 +676,7 @@ export function createLiveTasks(deps: LiveTaskDeps) {
   function settle(task: Task, status: string): void {
     if (status === "cancelled") {
       task.state = "stopped";
+      task.endedAt = nowMs();
       task.next = [];
       closeRunningSteps(task, "done");
       publish(task);
@@ -502,17 +733,21 @@ export function createLiveTasks(deps: LiveTaskDeps) {
   async function speak(request: string): Promise<LiveTaskReply> {
     if (!request) return { output: { status: "empty", note: "Ask the user what they want done." }, isError: true };
     if (targetId()) {
+      if (isProgressCheckQuery(request)) return check();
       const reply = await change(request);
       if (reply.output.status !== "nothing_running") return reply;
     }
-    return start(request);
+    return start(request, "direct");
   }
 
   async function handle(request: LiveTaskRequest): Promise<LiveTaskReply> {
     const words = request.request.trim();
     switch (request.action) {
       case "start_task":
-        return start(words);
+        return start(
+          words,
+          request.continueCurrent === true || request.continue_current === true ? "continue" : "new",
+        );
       case "speak_task":
         return speak(words);
       case "change_task":
