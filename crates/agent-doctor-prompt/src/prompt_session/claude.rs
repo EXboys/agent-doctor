@@ -18,8 +18,8 @@ use super::resume::{resolve_runtime_thread_id, resume_thread_rejected};
 use super::tool_step::{tool_result_text, tool_step, tool_step_result, ToolStep};
 use super::util::{
     combine_output, command_from_cli, force_stop_child, format_tool_status,
-    is_runtime_stderr_noise, summarize, tool_activity_detail, tool_chip, turn_error, SessionClock,
-    ThinkingLine, ToolWatch, THINKING_AFTER_TOOL,
+    is_runtime_stderr_noise, strip_runtime_stderr_noise, summarize, tool_activity_detail,
+    tool_chip, turn_error, SessionClock, ThinkingLine, ToolWatch, THINKING_AFTER_TOOL,
 };
 use super::warm::{self, LivePipes};
 use super::{
@@ -509,13 +509,16 @@ fn run_claude(
                 });
             }
             let display = display_text.lock().map(|g| g.clone()).unwrap_or_default();
+            // Gateway model names warn on stderr and the request still runs.
+            // That warning is not the turn's leftover text.
+            let stderr_text = strip_runtime_stderr_noise(&stderr);
             let combined = if display.trim().is_empty() {
-                combine_output(&stdout, &stderr)
+                combine_output(&stdout, &stderr_text)
             } else {
                 display.clone()
             };
             let readable = if display.trim().is_empty() {
-                combine_output(&without_stream_json(&stdout), &stderr)
+                combine_output(&without_stream_json(&stdout), &stderr_text)
             } else {
                 display
             };

@@ -139,7 +139,12 @@ export function coveredRunLogPointers(
   let logContent = "";
   const finish = () => {
     if (logAt < 0) return;
-    if (markedFailed || !hadAssistant || logStopsAfterReply(logContent)) failedLogs.add(logAt);
+    // A stopped turn can leave only runtime chatter. That chatter is not a failure.
+    if (markedFailed || logStopsAfterReply(logContent)) {
+      failedLogs.add(logAt);
+      return;
+    }
+    if (!hadAssistant && !logIsOnlyRuntimeChatter(logContent)) failedLogs.add(logAt);
   };
   for (let i = 0; i < messages.length; i += 1) {
     const message = messages[i];
@@ -165,6 +170,15 @@ export function coveredRunLogPointers(
   }
   finish();
   return { failedLogs, hidden };
+}
+
+/** Every kept line is a runtime record, recognized by shape. */
+function logIsOnlyRuntimeChatter(content: string): boolean {
+  const lines = content
+    .split("\n")
+    .map((line) => stripLogAnsi(line).trim())
+    .filter(Boolean);
+  return lines.length > 0 && lines.every((line) => isRuntimeLog(line));
 }
 
 /** A stop that can still land after the turn already wrote a sentence. */

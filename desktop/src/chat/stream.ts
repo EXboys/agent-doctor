@@ -303,7 +303,13 @@ export function createStreamController(deps: StreamDeps) {
             payload.status !== "timed_out";
           const completedRuntime = deps.getStore().sessions.find((item) => item.id === completedSessionId)?.runtime;
           // The summary is process output, not a reply: the reply only comes from delta events.
-          if (!deps.getTurnHadAssistantText() && !deps.getAssistantRaw().trim() && payload.summary?.trim()) {
+          // A stopped turn did not fail, so its leftover process text stays out of the chat.
+          if (
+            payload.status !== "cancelled" &&
+            !deps.getTurnHadAssistantText() &&
+            !deps.getAssistantRaw().trim() &&
+            payload.summary?.trim()
+          ) {
             const leftover = preferPlainSummary(payload.summary);
             if (leftover) deps.appendStderrLine(leftover);
           }

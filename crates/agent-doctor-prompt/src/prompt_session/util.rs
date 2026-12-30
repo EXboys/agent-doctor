@@ -752,6 +752,12 @@ mod tests {
         assert!(!is_runtime_stderr_noise(
             "Failed to write to stdout: permission denied (os error 13)"
         ));
+        assert_eq!(
+            strip_runtime_stderr_noise(
+                "[claude-code:unrecognized_model] {\"model\":\"GLM-5.3\",\"query_source\":\"sdk\"}\nprovider rejected the key"
+            ),
+            "provider rejected the key"
+        );
     }
 
     #[test]

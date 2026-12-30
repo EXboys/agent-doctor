@@ -84,6 +84,18 @@ const onlyLog = coveredRunLogPointers([
   { id: "log2", role: "meta" as const, content: "Installing Python dependencies failed", at: 0, log: true },
 ]);
 assert(onlyLog.failedLogs.has(1), "a log with no reply is the failure line");
+const chatterOnly = coveredRunLogPointers([
+  user("过程中需要点"),
+  {
+    id: "chatter",
+    role: "meta" as const,
+    content: '[claude-code:unrecognized_model] {"model":"GLM-5.3","query_source":"sdk"}',
+    at: 0,
+    log: true,
+  },
+]);
+assert(!chatterOnly.failedLogs.has(1), "runtime chatter with no reply is not a failure");
+assert(isRuntimeLog('[claude-code:unrecognized_model] {"model":"GLM-5.3","query_source":"sdk"}'), "a subsystem tag is a runtime log");
 assert(markTurnLogFailed(saved), "marking finds this turn's log");
 assert(saved[1].summary === "commandFailed", "the log row keeps the failure sentence");
 assert(!markTurnLogFailed([user("只有一句")]), "a turn with no log is not marked");

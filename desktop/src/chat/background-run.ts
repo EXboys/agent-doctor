@@ -172,7 +172,7 @@ export function applyBackgroundEvent(ctx: BackgroundRunCtx, chatId: string, payl
     }
     case "completed": {
       const noReply = !run.turnHadAssistantText && !run.assistantRaw.trim();
-      if (noReply && payload.summary?.trim()) {
+      if (payload.status !== "cancelled" && noReply && payload.summary?.trim()) {
         const leftover = preferPlainSummary(payload.summary);
         if (leftover) {
           run.turnErrors.push(leftover);

@@ -25,7 +25,9 @@ use super::claude::{
 use super::control::PromptSessionControl;
 use super::mcp_ensure::wire_hands;
 use super::resume::{resolve_runtime_thread_id, resume_thread_rejected};
-use super::util::{combine_output, command_from_cli, summarize, turn_error};
+use super::util::{
+    combine_output, command_from_cli, strip_runtime_stderr_noise, summarize, turn_error,
+};
 use super::vision::prepare_turn_images;
 use super::warm::LivePipes;
 use super::{
@@ -197,19 +199,20 @@ fn run_qoder(
             if result_err.is_some() && turn.status == PromptSessionStatus::Succeeded {
                 turn.status = PromptSessionStatus::Failed;
             }
+            let stderr_text = strip_runtime_stderr_noise(&turn.stderr);
             let combined = if !turn.display.trim().is_empty() {
                 turn.display.clone()
             } else if let Some(err) = result_err.as_deref() {
                 err.to_string()
             } else {
-                combine_output(&turn.stdout, &turn.stderr)
+                combine_output(&turn.stdout, &stderr_text)
             };
             let readable = if !turn.display.trim().is_empty() {
                 turn.display
             } else if let Some(err) = result_err {
                 err
             } else {
-                combine_output(&without_stream_json(&turn.stdout), &turn.stderr)
+                combine_output(&without_stream_json(&turn.stdout), &stderr_text)
             };
             if turn.status != PromptSessionStatus::Succeeded && !readable.trim().is_empty() {
                 on_event(turn_error(&session_id, readable.trim()));
