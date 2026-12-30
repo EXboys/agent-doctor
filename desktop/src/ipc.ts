@@ -1731,6 +1731,9 @@ export type SavedComputerSkillItem = {
   slug: string;
   title: string;
   preview: string;
+  steps: string[];
+  shortcuts: string[];
+  content: string;
 };
 
 export function computerListSavedSkills(): Promise<SavedComputerSkillItem[]> {

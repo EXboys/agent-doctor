@@ -537,7 +537,7 @@ fn build_skill_draft(name: &str, learned: &AppHintEntry) -> Option<String> {
         format!("computer-{slug}")
     };
     let mut md = format!(
-        "---\nname: {skill_name}\ndescription: {name} 的高频桌面操作流程（由本机已验证轨迹自动整理，可跨模型复用）。\n---\n\n# {name} 常用操作技能\n\n## 已验证的高频步骤\n"
+        "---\nname: {skill_name}\nsource: computer-self-evolution\ndescription: {name} 的高频桌面操作流程（由本机已验证轨迹自动整理，可跨模型复用）。\n---\n\n# {name} 常用操作技能\n\n## 已验证的高频步骤\n"
     );
     for flow in flows {
         md.push_str(&format!("- `{flow}`\n"));

@@ -77,9 +77,10 @@ export function entryFromLocalSkill(skill: NonNullable<SkillsInventoryReport["sk
     name: displayName,
     description: skillDisplayDesc(skill.skill_id, skill.name, skill.description, catalogDesc),
     category,
-    badgeLabel: skill.skill_id.startsWith("computer-")
-      ? t("resources.skillLearnedBadge")
-      : t(skillCategoryLabelKey(category) as MessageKey),
+    badgeLabel:
+      skill.skill_id.startsWith("computer-") && skill.skill_id !== "computer-use"
+        ? t("resources.skillLearnedBadge")
+        : t(skillCategoryLabelKey(category) as MessageKey),
     sub: skill.name && skill.name !== displayName ? skill.name : "",
     meta: skillSourceLine(skill),
     tone: needsMount ? "warn" : anyUnmounted ? "warn" : "ok",

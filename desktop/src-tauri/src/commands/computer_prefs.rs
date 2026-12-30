@@ -291,6 +291,43 @@ pub struct SavedComputerSkillItem {
     pub slug: String,
     pub title: String,
     pub preview: String,
+    pub steps: Vec<String>,
+    pub shortcuts: Vec<String>,
+    pub content: String,
+}
+
+fn is_self_evolving_skill_markdown(slug: &str, content: &str) -> bool {
+    if !slug.starts_with("computer-") || slug == "computer-use" {
+        return false;
+    }
+    content.contains("source: computer-self-evolution") || content.contains("## 已验证的高频步骤")
+}
+
+fn parse_skill_sections(content: &str) -> (Vec<String>, Vec<String>) {
+    let mut steps = Vec::new();
+    let mut shortcuts = Vec::new();
+    let mut section = "";
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.starts_with("## ") {
+            section = line;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("- ") {
+            let cleaned = rest.trim().trim_matches('`').trim();
+            if cleaned.is_empty() {
+                continue;
+            }
+            if section.contains("已验证的高频步骤") {
+                steps.push(cleaned.to_string());
+            } else if section.contains("常用快捷键") {
+                for key in cleaned.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    shortcuts.push(key.to_string());
+                }
+            }
+        }
+    }
+    (steps, shortcuts)
 }
 
 #[tauri::command]
@@ -304,28 +341,31 @@ pub fn computer_list_saved_skills() -> Vec<SavedComputerSkillItem> {
     let mut out = Vec::new();
     for entry in entries.flatten() {
         let slug = entry.file_name().to_string_lossy().to_string();
-        if !slug.starts_with("computer-") {
+        if !slug.starts_with("computer-") || slug == "computer-use" {
             continue;
         }
         let skill_file = entry.path().join("SKILL.md");
         let Ok(content) = std::fs::read_to_string(&skill_file) else {
             continue;
         };
+        if !is_self_evolving_skill_markdown(&slug, &content) {
+            continue;
+        }
         let title = content
             .lines()
             .find_map(|line| line.strip_prefix("# ").map(str::trim))
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .unwrap_or_else(|| slug.trim_start_matches("computer-").to_string());
-        let preview = content
-            .lines()
-            .find(|line| line.starts_with("- `"))
-            .map(|line| line.trim_start_matches("- ").trim_matches('`').to_string())
-            .unwrap_or_default();
+        let (steps, shortcuts) = parse_skill_sections(&content);
+        let preview = steps.first().cloned().unwrap_or_default();
         out.push(SavedComputerSkillItem {
             slug,
             title,
             preview,
+            steps,
+            shortcuts,
+            content,
         });
     }
     out.sort_by(|a, b| a.slug.cmp(&b.slug));
@@ -336,12 +376,19 @@ pub fn computer_list_saved_skills() -> Vec<SavedComputerSkillItem> {
 pub fn computer_delete_saved_skill(slug: String) -> Result<(), String> {
     let slug = slug.trim();
     if !slug.starts_with("computer-")
+        || slug == "computer-use"
         || !slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     {
         return Err("无效的技能名称。".into());
     }
     let base_dir = workspace_skills_base_dir()?;
     let target_dir = base_dir.join(slug);
+    let skill_file = target_dir.join("SKILL.md");
+    if let Ok(content) = std::fs::read_to_string(&skill_file) {
+        if !is_self_evolving_skill_markdown(slug, &content) {
+            return Err("只能删除自动学到的操作技能。".into());
+        }
+    }
     if target_dir.exists() {
         std::fs::remove_dir_all(&target_dir).map_err(|err| format!("删除技能失败：{err}"))?;
     }

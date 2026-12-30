@@ -460,39 +460,115 @@ function renderSavedSkillsBlock(
   repaint: () => void,
 ): HTMLElement {
   const box = document.createElement("details");
-  box.className = "chat-proactive-plan-card";
+  box.className = "chat-proactive-plan-card chat-learned-skills";
   box.dataset.learnedSkills = "1";
   box.open = items.length <= 3;
 
   const summary = document.createElement("summary");
-  summary.className = "chat-proactive-plan-head";
+  summary.className = "chat-proactive-plan-head chat-learned-skills-head";
+
   const titleWrap = document.createElement("div");
   titleWrap.className = "chat-proactive-plan-title-wrap";
+  const chevron = document.createElement("span");
+  chevron.className = "chat-learned-skills-chevron";
+  chevron.setAttribute("aria-hidden", "true");
+  chevron.textContent = "▸";
   const title = document.createElement("strong");
   title.className = "chat-proactive-plan-title";
   title.textContent = t("chat.proactiveLearnedTitle", { count: String(items.length) });
   const badge = document.createElement("span");
   badge.className = "chat-proactive-plan-badge";
-  badge.textContent = t("chat.proactiveSkillBadge");
-  titleWrap.append(title, badge);
-  summary.append(titleWrap);
+  badge.textContent = t("resources.skillLearnedBadge");
+  titleWrap.append(chevron, title, badge);
+
+  const hint = document.createElement("span");
+  hint.className = "chat-proactive-plan-meta";
+  hint.textContent = t("chat.proactiveLearnedHint");
+
+  summary.append(titleWrap, hint);
   box.append(summary);
 
   const list = document.createElement("div");
   list.className = "chat-proactive-plan-list";
   for (const item of items) {
     const row = document.createElement("div");
-    row.className = "chat-proactive-plan-foot";
-    const info = document.createElement("span");
-    info.className = "chat-proactive-plan-safety";
-    info.textContent = item.preview ? `${item.title} · ${compactLine(item.preview, 36)}` : item.title;
+    row.className = "chat-learned-skill-row";
+
+    const top = document.createElement("div");
+    top.className = "chat-learned-skill-top";
+
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "chat-learned-skill-copy";
+    const nameEl = document.createElement("span");
+    nameEl.className = "chat-learned-skill-name";
+    nameEl.textContent = item.title;
+    copy.append(nameEl);
+    if (item.preview) {
+      const subEl = document.createElement("span");
+      subEl.className = "chat-learned-skill-sub";
+      subEl.textContent = compactLine(item.preview, 72);
+      copy.append(subEl);
+    }
 
     const actions = document.createElement("div");
-    actions.className = "chat-proactive-plan-actions";
+    actions.className = "chat-learned-skill-actions";
+
+    const viewBtn = document.createElement("button");
+    viewBtn.type = "button";
+    viewBtn.className = "chat-learned-skill-btn";
+    viewBtn.textContent = t("chat.proactiveLearnedView");
+
+    const detail = document.createElement("div");
+    detail.className = "chat-learned-skill-detail";
+    detail.hidden = true;
+
+    const intro = document.createElement("p");
+    intro.className = "chat-learned-skill-detail-intro";
+    intro.textContent = item.steps.length
+      ? t("chat.proactiveLearnedStepsIntro")
+      : t("chat.proactiveLearnedEmptySteps");
+    detail.append(intro);
+
+    if (item.steps.length) {
+      const ol = document.createElement("ol");
+      ol.className = "chat-learned-skill-steps";
+      for (const step of item.steps) {
+        const li = document.createElement("li");
+        li.textContent = step;
+        ol.append(li);
+      }
+      detail.append(ol);
+    }
+
+    if (item.shortcuts.length) {
+      const scWrap = document.createElement("div");
+      scWrap.className = "chat-learned-skill-shortcuts";
+      const scLabel = document.createElement("span");
+      scLabel.className = "chat-learned-skill-shortcuts-label";
+      scLabel.textContent = t("chat.proactiveLearnedShortcuts");
+      scWrap.append(scLabel);
+      for (const sc of item.shortcuts) {
+        const kbd = document.createElement("kbd");
+        kbd.textContent = sc;
+        scWrap.append(kbd);
+      }
+      detail.append(scWrap);
+    }
+
+    const toggleDetail = () => {
+      detail.hidden = !detail.hidden;
+      viewBtn.textContent = detail.hidden
+        ? t("chat.proactiveLearnedView")
+        : t("chat.proactiveLearnedHide");
+      row.classList.toggle("is-expanded", !detail.hidden);
+    };
+    copy.addEventListener("click", toggleDetail);
+    viewBtn.addEventListener("click", toggleDetail);
 
     const tryBtn = document.createElement("button");
     tryBtn.type = "button";
-    tryBtn.className = "chat-schedules-ghost";
+    tryBtn.className = "chat-learned-skill-btn is-primary";
     tryBtn.textContent = t("chat.proactiveLearnedTry");
     tryBtn.addEventListener("click", () => {
       const now = Date.now();
@@ -540,7 +616,7 @@ function renderSavedSkillsBlock(
 
     const delBtn = document.createElement("button");
     delBtn.type = "button";
-    delBtn.className = "chat-schedules-ghost";
+    delBtn.className = "chat-learned-skill-btn is-danger";
     delBtn.textContent = t("chat.proactiveLearnedDelete");
     delBtn.addEventListener("click", () => {
       delBtn.disabled = true;
@@ -555,8 +631,9 @@ function renderSavedSkillsBlock(
         });
     });
 
-    actions.append(tryBtn, delBtn);
-    row.append(info, actions);
+    actions.append(viewBtn, tryBtn, delBtn);
+    top.append(copy, actions);
+    row.append(top, detail);
     list.append(row);
   }
   box.append(list);
