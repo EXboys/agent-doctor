@@ -120,15 +120,17 @@ func englishCard() {
     drawLogo(ctx, path: "/Users/airlu/Documents/agent-doctor/site/assets/icon-128.png", x: 84, y: 84, size: 56)
     drawText(ctx, "Agent Doctor", font("AvenirNext-DemiBold", 30), color: rgb(238, 243, 248), x: 158, baseline: 121)
 
-    let h1 = font("AvenirNext-Heavy", 82)
-    drawText(ctx, "Agents break.", h1, color: rgb(238, 243, 248), x: 84, baseline: 290)
-    drawGradientText(ctx, "Now you can fix them.", h1, x: 84, baseline: 380,
+    let h1 = font("AvenirNext-Heavy", 64)
+    drawText(ctx, "Your Agent Manager —", h1, color: rgb(238, 243, 248), x: 84, baseline: 270)
+    drawGradientText(ctx, "manage your AIs and let them", h1, x: 84, baseline: 350,
+                     colors: [rgb(216, 255, 251), rgb(46, 200, 214), rgb(228, 178, 58)])
+    drawGradientText(ctx, "reliably run your computer.", h1, x: 84, baseline: 430,
                      colors: [rgb(216, 255, 251), rgb(46, 200, 214), rgb(228, 178, 58)])
 
-    drawText(ctx, "Scan, diagnose, repair, roll back — one desktop app for the agents",
-             font("HelveticaNeue", 27), color: rgb(169, 182, 198), x: 84, baseline: 460)
+    drawText(ctx, "智能体管家 · Verifiable hybrid computer control for the agents",
+             font("HelveticaNeue", 27), color: rgb(169, 182, 198), x: 84, baseline: 500)
     drawText(ctx, "already on your computer.",
-             font("HelveticaNeue", 27), color: rgb(169, 182, 198), x: 84, baseline: 496)
+             font("HelveticaNeue", 27), color: rgb(169, 182, 198), x: 84, baseline: 536)
 
     drawText(ctx, "agentdoctor.io", font("Menlo-Bold", 21), color: rgb(46, 200, 214), x: 84, baseline: 570)
 

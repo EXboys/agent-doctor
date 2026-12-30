@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Agent Doctor — everyone builds agents, we keep yours working</title>
-  <meta name="description" content="Agent Doctor scans the AI agents on your computer, says what is wrong in one sentence, and repairs it after you confirm. Backup before every repair, roll back if you need to. Claude Code, Codex, OpenClaw, Hermes, and DeepSeek Harness.">
+  <title>Agent Doctor · Your Agent Manager — manage your AIs and let them reliably run your computer</title>
+  <meta name="description" content="Your Agent Manager — manage your AIs and let them reliably run your computer. Agent Doctor manages OpenClaw, Hermes, DeepSeek Harness, Claude Code, Codex, and more, and gives them one verifiable way to operate this computer: after each step it checks the real state, so a step that did not take effect is not reported as done.">
   <link rel="canonical" href="https://agentdoctor.io/">
   <meta name="theme-color" content="#070b10">
   <link rel="icon" href="/assets/favicon-32.png" type="image/png">
@@ -14,16 +14,16 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/site.css?v=0be73ae8">
   <meta property="og:site_name" content="Agent Doctor">
-  <meta property="og:title" content="Agents break. Now you can fix them.">
-  <meta property="og:description" content="One desktop app for the agents already on your computer. Scan, explain the problem, repair with a backup, and roll back if you need to.">
+  <meta property="og:title" content="Your Agent Manager — manage your AIs and let them reliably run your computer.">
+  <meta property="og:description" content="Agent Doctor manages the AI assistants on your computer and gives them one verifiable way to operate files, the shell, Chrome, and desktop apps. Each step is checked against the real state.">
   <meta property="og:url" content="https://agentdoctor.io/">
   <meta property="og:type" content="website">
   <meta property="og:image" content="https://agentdoctor.io/assets/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Agents break. Now you can fix them.">
-  <meta name="twitter:description" content="One desktop app for the agents already on your computer. Scan, explain the problem, repair with a backup, and roll back if you need to.">
+  <meta name="twitter:title" content="Your Agent Manager — manage your AIs and let them reliably run your computer.">
+  <meta name="twitter:description" content="Agent Doctor manages the AI assistants on your computer and gives them one verifiable way to operate files, the shell, Chrome, and desktop apps. Each step is checked against the real state.">
   <meta name="twitter:image" content="https://agentdoctor.io/assets/og.png">
   <script type="application/ld+json">
   {
@@ -38,7 +38,7 @@
     "downloadUrl": "https://github.com/EXboys/agent-doctor/releases/latest",
     "codeRepository": "https://github.com/EXboys/agent-doctor",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-    "description": "Diagnose, repair, and isolate local AI agent runtimes on one machine."
+    "description": "Your Agent Manager — manage your AIs and let them reliably run your computer."
   }
   </script>
 </head>
@@ -80,17 +80,18 @@
   <main id="main">
     <div class="wrap hero">
       <div>
-        <p class="kicker">Local agent ops</p>
-        <h1>Everyone builds agents. <em>We keep yours working.</em></h1>
-        <p class="triple">Install · Repair · Run — OpenClaw, Hermes, Claude Code, Codex, DeepSeek Harness, one place.</p>
-        <p class="lead">Agent Doctor is a desktop app for the AI agents already on this computer. It scans what is installed, says what is wrong in one sentence, and repairs it only after you confirm — backup first, rollback if it goes wrong.</p>
+        <p class="kicker">智能体管家 · Your Agent Manager</p>
+        <h1>Your Agent Manager. <em>Manage your AIs and let them reliably run your computer.</em></h1>
+        <p class="triple">Manage · Operate · Verify — OpenClaw, Hermes, Claude Code, Codex, DeepSeek Harness, one place.</p>
+        <p class="lead">Agent Doctor manages the AI assistants installed on this computer — OpenClaw, Hermes, DeepSeek Harness, Claude Code, Codex, and more — and gives them one verifiable way to operate it. Through the desktop chat, or through the <code>computer</code> and <code>browser</code> MCP servers, an assistant can use files, the shell, Chrome, and desktop apps. After each step Agent Doctor checks the real state of the target, so a step that did not take effect is not reported as done.</p>
         <div class="hero-actions">
           <a class="btn btn-primary" id="hero-download" href="#download">Download</a>
           <a class="btn btn-ghost" href="https://github.com/EXboys/agent-doctor">View the source</a>
         </div>
         <ul class="trust">
           <li>Runs on your computer</li>
-          <li>Keys stay in a local file</li>
+          <li>Checked against the real state</li>
+          <li>Background mode by default</li>
           <li>Backup before a repair</li>
           <li>MIT license</li>
         </ul>
@@ -165,37 +166,37 @@
 
     <section class="band" id="product">
       <div class="wrap section">
-        <h2>Scan, explain, then repair.</h2>
-        <p class="section-lead">The same loop every time an agent stops connecting, asks for a key, or starts mixing one project with another.</p>
+        <h2>Three pillars.</h2>
+        <p class="section-lead">Manage the agents on this computer, let them operate it in a way you can verify, and talk to them or reuse what they learned.</p>
         <ol class="steps">
           <li>
             <div class="step-no">01</div>
-            <h3>Scan</h3>
-            <p>Lists the agents on this computer and scores the environment. You see what is installed and what is waiting.</p>
+            <h3>Agent manager and governance</h3>
+            <p>Discovers installed runtimes, wires the model service and MCP, keeps each project’s memory and skills separate, and repairs broken configs: preview first, backup before writing, roll back if needed.</p>
           </li>
           <li>
             <div class="step-no">02</div>
-            <h3>Diagnose</h3>
-            <p>Says the problem in words you already use: this project, this tool, cannot connect, needs a key.</p>
+            <h3>Verifiable hybrid computer control</h3>
+            <p>Uses the fastest reliable surface first — files, the shell, Chrome over CDP, or desktop controls through accessibility, OCR, and a visual grounder — then checks the real state after each step.</p>
           </li>
           <li>
             <div class="step-no">03</div>
-            <h3>Repair</h3>
-            <p>You confirm first. Agent Doctor takes a backup, applies a typed fix, then checks again. You can roll back to that backup.</p>
+            <h3>Full-duplex voice and self-evolving skills</h3>
+            <p>On-device speech on macOS and Windows, and a full-duplex live session you can interrupt by speaking (off by default). Verified frequent desktop workflows are drafted as reusable skills.</p>
           </li>
         </ol>
         <div class="panels">
           <article class="panel">
-            <h3>Your endpoint, written into each agent</h3>
-            <p>Bring your own address, key, and model. Agent Doctor writes that connection into the agents on this computer and checks that it answers.</p>
+            <h3>Fewer steps than pixel-only clicking</h3>
+            <p>Pixel-only agents take a screenshot, ask the model, and click for every step. In the macOS acceptance suite, hybrid workflows took about 68% fewer steps and ran about 1.8× faster than pure GUI.</p>
           </article>
           <article class="panel">
-            <h3>Projects stay separate</h3>
-            <p>Switch the active project so one project’s memory and tools do not leak into the next one.</p>
+            <h3>No false “done”</h3>
+            <p>A step counts only when the target’s real state shows it took effect. macOS live suite: 95 / 95 passed, 0.0% false-done. Windows and Linux pass the 32 / 32 offline gate in CI; Windows live acceptance is still pending.</p>
           </article>
           <article class="panel">
-            <h3>Ask it to look again</h3>
-            <p>After a repair, ask in a sentence why something still fails. The check runs through the agent that is already installed.</p>
+            <h3>Stops when it is stuck, and you can take over</h3>
+            <p>After 2 steps with no progress it stops as stuck. A missed accessibility target falls back to a shortcut, OCR, or the menu. Background mode is the default, with guide and dry-run modes, and Esc or stop.</p>
           </article>
           <article class="panel">
             <h3>A team build, when you need one</h3>
@@ -354,7 +355,7 @@ tar -xzf agent-doctor-*-macos-arm64.tar.gz && chmod +x agent-doctor
 
   <footer class="site-footer">
     <div class="wrap">
-      <div>Agent Doctor · diagnose, repair, and keep projects separate.</div>
+      <div>Agent Doctor · Your Agent Manager — manage your AIs and let them reliably run your computer.</div>
       <nav aria-label="Footer">
         <a href="#download">Download</a>
         <a href="/skills">Skills</a>
