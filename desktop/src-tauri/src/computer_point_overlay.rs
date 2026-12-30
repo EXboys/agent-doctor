@@ -911,9 +911,52 @@ mod mac {
         raw
     }
 
+    /// Find the AppKit `NSScreen` frame containing `(global_x, global_y)` (CG
+    /// top-left coordinates), falling back to the primary display frame.
+    fn screen_frame_for_point(
+        global_x: f64,
+        global_y: f64,
+        primary_w: f64,
+        primary_h: f64,
+    ) -> CGRect {
+        let fallback = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(primary_w, primary_h));
+        if !global_x.is_finite() || !global_y.is_finite() {
+            return fallback;
+        }
+        let appkit_x = global_x;
+        let appkit_y = primary_h - global_y;
+        unsafe {
+            let Some(screen_cls) = AnyClass::get(c"NSScreen") else {
+                return fallback;
+            };
+            let screens: *mut AnyObject = msg_send![screen_cls, screens];
+            if screens.is_null() {
+                return fallback;
+            }
+            let count: usize = msg_send![screens, count];
+            for i in 0..count {
+                let screen: *mut AnyObject = msg_send![screens, objectAtIndex: i];
+                if screen.is_null() {
+                    continue;
+                }
+                let frame: CGRect = msg_send![screen, frame];
+                let inside_x =
+                    appkit_x >= frame.origin.x && appkit_x <= frame.origin.x + frame.size.width;
+                let inside_y =
+                    appkit_y >= frame.origin.y && appkit_y <= frame.origin.y + frame.size.height;
+                if inside_x && inside_y {
+                    return frame;
+                }
+            }
+        }
+        fallback
+    }
+
     fn update_edge_border_on_main(
         mtm: MainThreadMarker,
         state: OverlayState,
+        global_x: f64,
+        global_y: f64,
         screen_w: f64,
         screen_h: f64,
     ) {
@@ -930,8 +973,9 @@ mod mac {
             return;
         }
         let win: &NSWindow = unsafe { &*(panel_ptr as *const NSWindow) };
-        let frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(screen_w, screen_h));
-        let view = NSView::initWithFrame(mtm.alloc::<NSView>(), frame);
+        let frame = screen_frame_for_point(global_x, global_y, screen_w, screen_h);
+        let local_bounds = CGRect::new(CGPoint::new(0.0, 0.0), frame.size);
+        let view = NSView::initWithFrame(mtm.alloc::<NSView>(), local_bounds);
         view.setWantsLayer(true);
         unsafe {
             let layer: *mut AnyObject = msg_send![&*view, layer];
@@ -1665,7 +1709,14 @@ mod mac {
         }
 
         let win: &NSWindow = unsafe { &*(panel_ptr as *const NSWindow) };
-        update_edge_border_on_main(mtm, payload.state, screen_w, screen_h);
+        update_edge_border_on_main(
+            mtm,
+            payload.state,
+            payload.global_x,
+            payload.global_y,
+            screen_w,
+            screen_h,
+        );
         let content = build_content_view(mtm, &layout, payload.state);
         win.setContentView(Some(&content));
         let target = cg_rect(&layout.panel);
@@ -2493,7 +2544,103 @@ mod win {
         (wx, wy, w, h, pill_left)
     }
 
+    thread_local! {
+        static BORDER_HWND: RefCell<isize> = const { RefCell::new(0) };
+        static BORDER_COLOR: RefCell<Option<COLORREF>> = const { RefCell::new(None) };
+    }
+
+    fn border_color_for(state: OverlayState) -> Option<COLORREF> {
+        match state {
+            // Win32 COLORREF is 0x00BBGGRR:
+            // Blue (#2563EB) -> 0x00EB6325
+            OverlayState::Working | OverlayState::Thinking | OverlayState::Listening => {
+                Some(COLORREF(0x00EB_6325))
+            }
+            // Amber (#F59E0B) -> 0x000B9EF5
+            OverlayState::Paused => Some(COLORREF(0x000B_9EF5)),
+            // Soft Red (#EF4444) -> 0x004444EF
+            OverlayState::Error => Some(COLORREF(0x0044_44EF)),
+            OverlayState::Idle | OverlayState::Done | OverlayState::Point => None,
+        }
+    }
+
+    unsafe extern "system" fn border_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_PAINT {
+            let mut ps = PAINTSTRUCT::default();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            if !hdc.is_invalid() {
+                let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+                let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+                let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1);
+                let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1);
+                let _ = (vx, vy);
+                let key_brush = CreateSolidBrush(KEY_COLOR);
+                let full = RECT {
+                    left: 0,
+                    top: 0,
+                    right: vw,
+                    bottom: vh,
+                };
+                let _ = FillRect(hdc, &full, key_brush);
+                let _ = DeleteObject(HGDIOBJ::from(key_brush));
+                if let Some(color) = BORDER_COLOR.with(|c| *c.borrow()) {
+                    let pen = CreatePen(PS_SOLID, 6, color);
+                    let old_pen = SelectObject(hdc, HGDIOBJ::from(pen));
+                    let null_brush = windows::Win32::Graphics::Gdi::GetStockObject(NULL_BRUSH);
+                    let old_brush = SelectObject(hdc, null_brush);
+                    let _ = RoundRect(hdc, 2, 2, vw - 2, vh - 2, 12, 12);
+                    let _ = SelectObject(hdc, old_brush);
+                    let _ = SelectObject(hdc, old_pen);
+                    let _ = DeleteObject(HGDIOBJ::from(pen));
+                }
+                let _ = EndPaint(hwnd, &ps);
+            }
+            return LRESULT(0);
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+
+    fn update_border_view(visible: bool, state: OverlayState) {
+        let raw = BORDER_HWND.with(|h| *h.borrow());
+        if raw == 0 {
+            return;
+        }
+        let bhwnd = HWND(raw as *mut std::ffi::c_void);
+        unsafe {
+            let color = if visible {
+                border_color_for(state)
+            } else {
+                None
+            };
+            BORDER_COLOR.with(|c| *c.borrow_mut() = color);
+            if color.is_none() {
+                let _ = ShowWindow(bhwnd, SW_HIDE);
+                return;
+            }
+            let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1);
+            let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1);
+            let _ = SetWindowPos(
+                bhwnd,
+                HWND_TOPMOST,
+                vx,
+                vy,
+                vw,
+                vh,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+            let _ = InvalidateRect(bhwnd, None, true);
+        }
+    }
+
     fn apply_view(hwnd: HWND, view: &View, repaint: bool) {
+        update_border_view(view.visible, view.state);
         unsafe {
             if !view.visible {
                 let _ = ShowWindow(hwnd, SW_HIDE);
@@ -2765,6 +2912,38 @@ mod win {
                             LWA_COLORKEY | LWA_ALPHA,
                         );
                         let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+                        let border_class = wide("AgentDoctorEdgeBorder");
+                        let bwc = WNDCLASSEXW {
+                            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+                            lpfnWndProc: Some(border_wnd_proc),
+                            hInstance: hinst,
+                            lpszClassName: PCWSTR(border_class.as_ptr()),
+                            ..Default::default()
+                        };
+                        let _ = RegisterClassExW(&bwc);
+                        if let Ok(bhwnd) = CreateWindowExW(
+                            ex,
+                            PCWSTR(border_class.as_ptr()),
+                            PCWSTR::null(),
+                            WS_POPUP,
+                            0,
+                            0,
+                            1,
+                            1,
+                            HWND::default(),
+                            None,
+                            hinst,
+                            None,
+                        ) {
+                            let _ = SetLayeredWindowAttributes(
+                                bhwnd,
+                                KEY_COLOR,
+                                200,
+                                LWA_COLORKEY | LWA_ALPHA,
+                            );
+                            let _ = SetWindowDisplayAffinity(bhwnd, WDA_EXCLUDEFROMCAPTURE);
+                            BORDER_HWND.with(|slot| *slot.borrow_mut() = bhwnd.0 as isize);
+                        }
                         RX.with(|slot| *slot.borrow_mut() = Some(cmd_rx));
                         let _ = ready_tx.send(Some(hwnd.0 as isize));
 

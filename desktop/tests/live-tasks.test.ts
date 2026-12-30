@@ -245,4 +245,66 @@ const tick = () => new Promise((done) => setTimeout(done, 5));
   end("a", "succeeded", "今天晴。");
 }
 
+// Long-running tasks speak throttled plain-language progress updates after 6s, never spamming short jobs.
+{
+  let clock = 1_000_000;
+  const reports: Array<{ state: string; text: string; speech: string }> = [];
+  const running = new Set<string>();
+  const api = createLiveTasks({
+    activeId: () => "a",
+    sessionById: () => undefined,
+    isRunning: (id) => running.has(id),
+    send: async (draft) => {
+      running.add(draft.sessionId);
+      return "started";
+    },
+    queue: () => {},
+    queuedCount: () => 0,
+    steer: async () => "idle",
+    stop: async () => "stopped",
+    report: (state, text, speech) => reports.push({ state, text, speech }),
+    wait: async () => {},
+    now: () => clock,
+  });
+
+  await api.handle({ id: "p1", action: "speak_task", request: "帮我整理桌面文件" });
+  // At +2s (< 6s threshold): silent.
+  clock += 2_000;
+  api.onChatEvent("a", {
+    type: "tool",
+    session_id: "s",
+    step: { id: "t1", name: "screen_snapshot", title: "正在看屏幕", status: "running" },
+  } as never);
+  assert.equal(reports.filter((r) => r.speech).length, 0);
+
+  // At +7s (>= 6s): first progress update spoken.
+  clock += 5_000;
+  api.onChatEvent("a", {
+    type: "tool",
+    session_id: "s",
+    step: { id: "t2", name: "screen_open", title: "正在打开访达", status: "running" },
+  } as never);
+  const firstSpoken = reports.filter((r) => r.speech);
+  assert.equal(firstSpoken.length, 1);
+  assert.ok(firstSpoken[0]!.speech.endsWith("。"));
+
+  // At +10s (gap 3s < 9s): throttled.
+  clock += 3_000;
+  api.onChatEvent("a", {
+    type: "tool",
+    session_id: "s",
+    step: { id: "t3", name: "screen_click", title: "正在点击整理", status: "running" },
+  } as never);
+  assert.equal(reports.filter((r) => r.speech).length, 1);
+
+  // At +20s (gap 13s >= 9s): second progress update spoken.
+  clock += 10_000;
+  api.onChatEvent("a", {
+    type: "tool",
+    session_id: "s",
+    step: { id: "t4", name: "screen_click", title: "正在整理文件", status: "running" },
+  } as never);
+  assert.equal(reports.filter((r) => r.speech).length, 2);
+}
+
 console.log("live tasks: ok");

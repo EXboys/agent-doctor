@@ -372,6 +372,7 @@ fn screen_look_with_options(app: &str, after_action: bool, wait_change_ms: u64) 
     }
 
     crate::watch::touch(want);
+    proto::maybe_cleanup_stale_shots();
     let prev_print = proto::last_print();
     let cached = if wait_change_ms > 0 {
         let since = crate::watch::current_seq();

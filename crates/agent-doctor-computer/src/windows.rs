@@ -87,6 +87,7 @@ extern "system" {
 static LAST_SCREEN: Mutex<Option<Desktop>> = Mutex::new(None);
 
 pub fn spawn() {
+    crate::watch::register_capture(capture_watch_frame);
     proto::spawn(serve);
 }
 
@@ -317,7 +318,16 @@ impl proto::Hand for WinHand {
     }
 
     fn look(&self, app: &str) -> Result<Value> {
-        screen_look(app)
+        look_with_options(app, false, 0)
+    }
+
+    fn look_with_options(
+        &self,
+        app: &str,
+        after_action: bool,
+        wait_change_ms: u64,
+    ) -> Result<Value> {
+        look_with_options(app, after_action, wait_change_ms)
     }
 
     fn picture_origin(&self) -> (f64, f64) {
@@ -404,6 +414,142 @@ unsafe extern "system" fn collect_desks(
     BOOL(1)
 }
 
+fn capture_watch_frame(app: &str) -> Option<crate::watch::RawWatchCapture> {
+    let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
+    let want = app.trim();
+    if !want.is_empty() && privacy.is_app_excluded(want) {
+        return None;
+    }
+    let hwnd = if !want.is_empty() {
+        window_for(want)
+    } else {
+        front_window()
+    };
+    if let Some(h) = hwnd {
+        if let Some(name) = process_name(h) {
+            if privacy.is_app_excluded(&name) {
+                return None;
+            }
+        }
+    }
+    let desk = hwnd.and_then(window_desk).unwrap_or_else(desktop_rect);
+    let shot = hwnd
+        .and_then(capture_app_window)
+        .or_else(|| capture_png(&desk).ok())?;
+    let fingerprint = proto::shot_fingerprint(&shot.path)?;
+    Some(crate::watch::RawWatchCapture {
+        shot,
+        origin: (desk.origin_x as f64, desk.origin_y as f64),
+        fingerprint,
+    })
+}
+
+fn merge_win_ocr_controls(body: &str, shot: &proto::Shot) -> String {
+    let mut ax_count = 0usize;
+    let mut existing = Vec::new();
+    for line in body.lines() {
+        let mut parts = line.split('\t');
+        let role = parts.next().unwrap_or("").trim();
+        if !matches!(role, "button" | "text field" | "text" | "row" | "ocr") {
+            continue;
+        }
+        ax_count += 1;
+        let label = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+        let x: f64 = parts
+            .next()
+            .unwrap_or("")
+            .trim()
+            .parse()
+            .unwrap_or(f64::NAN);
+        let y: f64 = parts
+            .next()
+            .unwrap_or("")
+            .trim()
+            .parse()
+            .unwrap_or(f64::NAN);
+        if !label.is_empty() && x.is_finite() && y.is_finite() {
+            existing.push((label, x, y));
+        }
+    }
+    if ax_count >= 30 {
+        return body.to_string();
+    }
+    let boxes = agent_doctor_ocr::recognize_boxes(std::path::Path::new(&shot.path));
+    if boxes.is_empty() {
+        return body.to_string();
+    }
+    let w = shot.points.0.max(1) as f64;
+    let h = shot.points.1.max(1) as f64;
+    let mut merged = body.to_string();
+    if !merged.is_empty() && !merged.ends_with('\n') {
+        merged.push('\n');
+    }
+    let mut added = 0usize;
+    for item in boxes {
+        if added >= 80 || item.confidence < 0.30 {
+            continue;
+        }
+        let label = item.text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if label.is_empty() {
+            continue;
+        }
+        let cx = (item.x + item.width * 0.5) * w;
+        let cy = (item.y + item.height * 0.5) * h;
+        let norm = label.to_ascii_lowercase();
+        let dup = existing.iter().any(|(ex_l, ex_x, ex_y)| {
+            let d = ((cx - ex_x).powi(2) + (cy - ex_y).powi(2)).sqrt();
+            d <= 18.0 || (d <= 48.0 && *ex_l == norm)
+        });
+        if dup {
+            continue;
+        }
+        merged.push_str(&format!(
+            "ocr\t{label}\t{}\t{}\n",
+            cx.round() as i64,
+            cy.round() as i64
+        ));
+        added += 1;
+    }
+    merged
+}
+
+fn look_with_options(app: &str, after_action: bool, wait_change_ms: u64) -> Result<Value> {
+    let want = app.trim();
+    crate::watch::touch(want);
+    proto::maybe_cleanup_stale_shots();
+    let prev_print = proto::last_print();
+    if wait_change_ms > 0 {
+        let since = crate::watch::current_seq();
+        let _ = crate::watch::wait_for_change(
+            want,
+            since,
+            std::time::Duration::from_millis(wait_change_ms.min(8_000)),
+        );
+    } else if after_action {
+        let since = crate::watch::current_seq();
+        let _ = crate::watch::wait_for_change(want, since, std::time::Duration::from_millis(450));
+    }
+    let mut value = screen_look(want)?;
+    let curr_print = proto::last_print();
+    if let Some(diff) = crate::watch::compute_diff_summary(&prev_print, &curr_print) {
+        if diff.is_unchanged() && after_action {
+            if let Some(obj) = value.as_object_mut() {
+                obj.remove("image");
+                obj.insert("unchanged".into(), json!(true));
+                if let Some(text) = obj.get("text").and_then(Value::as_str) {
+                    obj.insert(
+                        "text".into(),
+                        json!(format!(
+                            "{text}\nScreen diff: unchanged since last snapshot."
+                        )),
+                    );
+                }
+            }
+        }
+    }
+    Ok(value)
+}
+
 fn screen_look(app: &str) -> Result<Value> {
     let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
     let want = app.trim();
@@ -458,6 +604,7 @@ fn screen_look(app: &str) -> Result<Value> {
     }
     *LAST_SCREEN.lock().unwrap_or_else(|err| err.into_inner()) = Some(desk);
     let mut body = format!("{}{}", window_header(hwnd), body);
+    body = merge_win_ocr_controls(&body, &shot);
     let hint_app = if !want.is_empty() {
         want.to_string()
     } else {

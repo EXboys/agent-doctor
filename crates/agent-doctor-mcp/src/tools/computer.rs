@@ -21,6 +21,7 @@ struct Target {
     x: f64,
     y: f64,
     label: String,
+    is_ocr: bool,
 }
 
 static TARGETS: Mutex<Vec<Target>> = Mutex::new(Vec::new());
@@ -534,6 +535,7 @@ fn number_controls(text: &str, offset: usize) -> (String, Vec<Target>) {
             x,
             y,
             label: label.clone(),
+            is_ocr: role == "ocr",
         });
         lines.push(format!(
             "@e{} {role} {label} {x} {y}",
@@ -740,8 +742,13 @@ fn plan_click(args: &Value, background: bool) -> Result<ClickPlan> {
         .map(str::trim)
         .filter(|refer| !refer.is_empty())
     {
-        let (x, y, label) = lookup(refer)?;
+        let (x, y, label, is_ocr) = lookup(refer)?;
         if background {
+            if is_ocr {
+                bail!(
+                    "「{label}」是自绘界面里的文字，后台模式无法不抢鼠标直接点击。请改用快捷键（screen_press）或菜单（screen_menu），或者让用户切到前台操作模式。"
+                );
+            }
             if label.trim().is_empty() {
                 bail!("后台请按按钮名字点。先看一下窗口，再点清单里的名字。");
             }
@@ -838,7 +845,7 @@ fn screen_point(args: &Value) -> Result<Value> {
         return Ok(json!({ "pointed": "point", "x": x, "y": y, "hint": hint }));
     }
     let refer = args.get("ref").and_then(Value::as_str).unwrap_or("");
-    let (x, y, label) = lookup(refer)?;
+    let (x, y, label, _) = lookup(refer)?;
     let shown_hint = if hint.is_empty() {
         label.as_str()
     } else {
@@ -946,11 +953,11 @@ fn screen_press(key: &str) -> Result<Value> {
 pub fn lookup_computer_target_label(refer: &str) -> Option<String> {
     lookup(refer)
         .ok()
-        .map(|(_, _, label)| label)
+        .map(|(_, _, label, _)| label)
         .filter(|label| !label.trim().is_empty())
 }
 
-fn lookup(refer: &str) -> Result<(f64, f64, String)> {
+fn lookup(refer: &str) -> Result<(f64, f64, String, bool)> {
     let n: usize = refer
         .trim()
         .trim_start_matches('@')
@@ -962,7 +969,7 @@ fn lookup(refer: &str) -> Result<(f64, f64, String)> {
     let target = guard
         .get(n.checked_sub(1).unwrap_or(usize::MAX))
         .context("that ref is stale. Call screen_snapshot again.")?;
-    Ok((target.x, target.y, target.label.clone()))
+    Ok((target.x, target.y, target.label.clone(), target.is_ocr))
 }
 
 fn ok_response(id: Option<Value>, result: Value) -> McpResponse {
@@ -1150,6 +1157,7 @@ mod tests {
             x: 746.0,
             y: 70.0,
             label: "智能搜索栏".into(),
+            is_ocr: false,
         }];
         let plan = plan_click(
             &json!({ "ref": "@e1", "app": "Safari", "x": 746.0, "y": 70.0 }),
@@ -1186,5 +1194,18 @@ mod tests {
         assert_eq!(targets.len(), 2);
         assert_eq!(targets[1].label, "文件传输助手");
         assert_eq!((targets[1].x, targets[1].y), (180.0, 220.0));
+        assert!(targets[1].is_ocr);
+
+        *TARGETS.lock().unwrap_or_else(|e| e.into_inner()) = targets;
+        // Foreground clicks OCR ref directly by coordinates.
+        assert_eq!(
+            plan_click(&json!({ "ref": "@e2" }), false).unwrap(),
+            ClickPlan::Point { x: 180.0, y: 220.0 }
+        );
+        // Background rejects OCR ref with a clear plain-language hint instead of AX retries.
+        let err = plan_click(&json!({ "ref": "@e2", "app": "WeChat" }), true)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("自绘界面"));
     }
 }

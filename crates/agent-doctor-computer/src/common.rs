@@ -119,6 +119,9 @@ pub(crate) fn reveal_accessibility_settings() {
 
 /// Run the hand on its own thread; a stopped hand must not take the app down.
 pub(crate) fn spawn(serve: fn() -> Result<()>) {
+    let _ = thread::Builder::new()
+        .name("computer-hand-cleanup".into())
+        .spawn(|| cleanup_stale_shots_older_than(Duration::from_secs(3600)));
     thread::Builder::new()
         .name("computer-hand".into())
         .spawn(move || {
@@ -864,6 +867,58 @@ pub(crate) fn confirm_app_click(
                 bail!("这一下没有点到。画面没有变化。先看一眼屏幕，再点一次。");
             }
         }
+    }
+}
+
+/// Remove stale temporary screenshots (`agent-doctor-screen-*.png` and
+/// `agent-doctor-roi-*.png`) older than `max_age` so long sessions do not
+/// accumulate hundreds of PNGs in `/tmp`.
+pub(crate) fn cleanup_stale_shots_older_than(max_age: Duration) {
+    let mut dirs = vec![std::env::temp_dir()];
+    #[cfg(unix)]
+    {
+        let tmp = std::path::PathBuf::from("/tmp");
+        if !dirs.contains(&tmp) {
+            dirs.push(tmp);
+        }
+    }
+    let now = std::time::SystemTime::now();
+    for dir in dirs {
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in read.flatten() {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let is_temp_shot = (name.starts_with("agent-doctor-screen-")
+                || name.starts_with("agent-doctor-roi-"))
+                && name.ends_with(".png");
+            if !is_temp_shot {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let Ok(modified) = meta.modified() else {
+                continue;
+            };
+            if now.duration_since(modified).unwrap_or_default() >= max_age {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+/// Periodically trigger stale screenshot cleanup every 48 snapshots.
+pub(crate) fn maybe_cleanup_stale_shots() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    if COUNT.fetch_add(1, Ordering::Relaxed) % 48 == 47 {
+        let _ = thread::Builder::new()
+            .name("computer-hand-cleanup".into())
+            .spawn(|| cleanup_stale_shots_older_than(Duration::from_secs(3600)));
     }
 }
 

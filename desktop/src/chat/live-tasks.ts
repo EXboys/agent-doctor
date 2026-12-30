@@ -25,6 +25,7 @@ export type LiveTaskDeps = {
   stop: (id: string) => Promise<StopResult>;
   report: (state: LiveTaskState, text: string, speech: string) => void;
   wait?: (ms: number) => Promise<void>;
+  now?: () => number;
 };
 
 export type LiveTaskStep = {
@@ -66,6 +67,9 @@ type Task = {
   waitingFor: string | null;
   startedAt: number;
   updatedAt: number;
+  lastProgressAt: number;
+  lastProgressLabel: string;
+  progressCount: number;
 };
 
 const SEND_SETTLE_MS = 50;
@@ -75,11 +79,27 @@ const ASK_SETTLE_MS = 1200;
 const KEPT_TASKS = 12;
 const KEPT_STEPS = 16;
 const CHECK_COOLDOWN_MS = 15_000;
+/** Only announce mid-task progress when a job runs longer than this. */
+const PROGRESS_FIRST_AFTER_MS = 6_000;
+/** Minimum gap between two mid-task voice progress notices. */
+const PROGRESS_MIN_GAP_MS = 9_000;
+/** Cap mid-task progress notices so long jobs stay calm and concise. */
+const PROGRESS_MAX_COUNT = 3;
 
 function formatStepLabel(step: ToolStep): string {
   const plain = plainRunningToolText(step).replace(/\s+/g, " ").trim();
   if (plain) return plain;
   return (step.title || step.name || "").replace(/\s+/g, " ").trim();
+}
+
+function formatProgressSpeech(label: string): string {
+  const cleaned = label.replace(/[…\.。!！?？]+$/g, "").trim();
+  if (!cleaned) return "";
+  // Skip raw paths or technical identifiers so beginners only hear plain words.
+  if (/[\\/]/.test(cleaned) || /^[a-z0-9_.-]+$/i.test(cleaned)) return "";
+  const clipped = cleaned.length > 22 ? cleaned.slice(0, 22).trim() : cleaned;
+  const hasCjk = /[\u4e00-\u9fff]/.test(clipped);
+  return `${clipped}${hasCjk ? "。" : "."}`;
 }
 
 function normalizeStepStatus(status: string | undefined): LiveTaskStep["status"] {
@@ -90,6 +110,7 @@ function normalizeStepStatus(status: string | undefined): LiveTaskStep["status"]
 
 export function createLiveTasks(deps: LiveTaskDeps) {
   const wait = deps.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const nowMs = deps.now ?? (() => Date.now());
   /** Oldest first. The last open one is what "it" means in the talk. */
   let tasks: Task[] = [];
   let seq = 0;
@@ -185,7 +206,7 @@ export function createLiveTasks(deps: LiveTaskDeps) {
   }
 
   function track(sessionId: string, request: string, sending = false): Task {
-    const now = Date.now();
+    const now = nowMs();
     seq += 1;
     const task: Task = {
       id: `live-task-${now}-${seq}`,
@@ -202,10 +223,30 @@ export function createLiveTasks(deps: LiveTaskDeps) {
       waitingFor: null,
       startedAt: now,
       updatedAt: now,
+      lastProgressAt: 0,
+      lastProgressLabel: "",
+      progressCount: 0,
     };
     tasks = [...tasks, task].slice(-KEPT_TASKS);
     emitChange();
     return task;
+  }
+
+  function maybeAnnounceProgress(task: Task, step: ToolStep): void {
+    if (task.state !== "running") return;
+    if (normalizeStepStatus(step.status) !== "running") return;
+    if (task.progressCount >= PROGRESS_MAX_COUNT) return;
+    const now = nowMs();
+    if (now - task.startedAt < PROGRESS_FIRST_AFTER_MS) return;
+    if (task.lastProgressAt > 0 && now - task.lastProgressAt < PROGRESS_MIN_GAP_MS) return;
+    const label = formatStepLabel(step);
+    if (!label || label === task.lastProgressLabel) return;
+    const speech = formatProgressSpeech(label);
+    if (!speech) return;
+    task.lastProgressAt = now;
+    task.lastProgressLabel = label;
+    task.progressCount += 1;
+    publish(task, speech);
   }
 
   function publish(task: Task, speech = ""): void {
@@ -438,7 +479,9 @@ export function createLiveTasks(deps: LiveTaskDeps) {
       if (event.type === "permission_resolved" && event.request_id !== task.waitingFor) return;
       task.waitingFor = null;
       if (event.type === "tool") {
-        if (recordStep(task, event.step)) emitChange();
+        const changed = recordStep(task, event.step);
+        maybeAnnounceProgress(task, event.step);
+        if (changed) emitChange();
       }
       if (task.state === "needs_you") {
         task.state = "running";

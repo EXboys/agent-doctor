@@ -21,8 +21,22 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 const OCR_BUDGET: Duration = Duration::from_secs(20);
 
-pub fn recognize_boxes(_path: &Path) -> Vec<crate::TextBox> {
-    Vec::new()
+pub fn recognize_boxes(path: &Path) -> Vec<crate::TextBox> {
+    if thread_is_mta() {
+        return recognize_boxes_inner(path, Instant::now() + OCR_BUDGET).unwrap_or_default();
+    }
+    let path = path.to_path_buf();
+    thread::Builder::new()
+        .name("agent-doctor-ocr-boxes".into())
+        .spawn(move || {
+            if !thread_is_mta() {
+                return Vec::new();
+            }
+            recognize_boxes_inner(&path, Instant::now() + OCR_BUDGET).unwrap_or_default()
+        })
+        .ok()
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default()
 }
 
 pub fn recognize_text(path: &Path) -> (bool, String) {
@@ -157,4 +171,78 @@ fn recognize_inner(path: &Path, deadline: Instant) -> Result<String> {
     )?;
     let result = wait_async(ocr_engine()?.RecognizeAsync(&bitmap)?, deadline)?;
     Ok(result.Text()?.to_string())
+}
+
+fn recognize_boxes_inner(path: &Path, deadline: Instant) -> Result<Vec<crate::TextBox>> {
+    let file = wait_async(
+        StorageFile::GetFileFromPathAsync(&HSTRING::from(storage_path(path)))?,
+        deadline,
+    )?;
+    let stream = wait_async(file.OpenReadAsync()?, deadline)?;
+    let decoder = wait_async(BitmapDecoder::CreateAsync(&stream)?, deadline)?;
+    let bitmap = wait_async(
+        decoder.GetSoftwareBitmapConvertedAsync(
+            BitmapPixelFormat::Bgra8,
+            BitmapAlphaMode::Premultiplied,
+        )?,
+        deadline,
+    )?;
+    let img_w = bitmap.PixelWidth()? as f64;
+    let img_h = bitmap.PixelHeight()? as f64;
+    if img_w <= 1.0 || img_h <= 1.0 {
+        return Ok(Vec::new());
+    }
+    let result = wait_async(ocr_engine()?.RecognizeAsync(&bitmap)?, deadline)?;
+    let lines = result.Lines()?;
+    let line_count = lines.Size()?;
+    let mut out = Vec::new();
+    for i in 0..line_count {
+        let line = lines.GetAt(i)?;
+        let text = line.Text()?.to_string();
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            continue;
+        }
+        let words = line.Words()?;
+        let word_count = words.Size()?;
+        if word_count == 0 {
+            continue;
+        }
+        let mut min_x = f64::INFINITY;
+        let mut min_y = f64::INFINITY;
+        let mut max_x = 0.0f64;
+        let mut max_y = 0.0f64;
+        for w_idx in 0..word_count {
+            let word = words.GetAt(w_idx)?;
+            let rect = word.BoundingRect()?;
+            let rx = rect.X as f64;
+            let ry = rect.Y as f64;
+            let rw = rect.Width as f64;
+            let rh = rect.Height as f64;
+            if rx < min_x {
+                min_x = rx;
+            }
+            if ry < min_y {
+                min_y = ry;
+            }
+            if rx + rw > max_x {
+                max_x = rx + rw;
+            }
+            if ry + rh > max_y {
+                max_y = ry + rh;
+            }
+        }
+        if !min_x.is_finite() || max_x <= min_x || max_y <= min_y {
+            continue;
+        }
+        out.push(crate::TextBox {
+            text,
+            x: (min_x / img_w).clamp(0.0, 1.0),
+            y: (min_y / img_h).clamp(0.0, 1.0),
+            width: ((max_x - min_x) / img_w).clamp(0.0, 1.0),
+            height: ((max_y - min_y) / img_h).clamp(0.0, 1.0),
+            confidence: 0.9,
+        });
+    }
+    Ok(out)
 }
