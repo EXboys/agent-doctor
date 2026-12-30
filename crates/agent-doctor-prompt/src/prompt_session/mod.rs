@@ -102,7 +102,7 @@ pub(crate) fn ask_backend(runtime_id: &str) -> Option<AskSession> {
         "workbuddy" => Some(&WORKBUDDY_ASK),
         "pi" => Some(&PI_ASK),
         "antigravity" => Some(&ANTIGRAVITY_ASK),
-        agent_doctor_repair::OFFICIAL_AGENT_RUNTIME_ID => Some(&DOCTOR_ASK),
+        agent_doctor_kernel::OFFICIAL_AGENT_RUNTIME_ID => Some(&DOCTOR_ASK),
         _ => None,
     }
 }
@@ -121,7 +121,7 @@ pub fn ask_runtime_ids() -> Vec<&'static str> {
         "workbuddy",
         "pi",
         "antigravity",
-        agent_doctor_repair::OFFICIAL_AGENT_RUNTIME_ID,
+        agent_doctor_kernel::OFFICIAL_AGENT_RUNTIME_ID,
     ]
 }
 
@@ -135,7 +135,7 @@ pub fn installed_ask_agents() -> Vec<agent_doctor_core::InstalledAgent> {
             .collect();
     // The built-in doctor agent has no binary to find; it is always available.
     agents.push(agent_doctor_core::InstalledAgent {
-        id: agent_doctor_repair::OFFICIAL_AGENT_RUNTIME_ID.to_string(),
+        id: agent_doctor_kernel::OFFICIAL_AGENT_RUNTIME_ID.to_string(),
         label: "Agent Doctor".to_string(),
     });
     agents
@@ -721,7 +721,7 @@ fn required_protocol_for_runtime(runtime: &str) -> Option<&'static str> {
         "codex" | "hermes" | "openclaw" | "workbuddy" | "acp" => {
             Some(agent_doctor_core::setup::PROTOCOL_OPENAI)
         }
-        agent_doctor_repair::OFFICIAL_AGENT_RUNTIME_ID | "qoder" | "pi" => Some("*"),
+        agent_doctor_kernel::OFFICIAL_AGENT_RUNTIME_ID | "qoder" | "pi" => Some("*"),
         _ => None,
     }
 }
@@ -740,7 +740,7 @@ fn effective_provider_id<'a>(runtime: &str, options: &'a PromptSessionOptions) -
     if explicit.is_some() {
         return explicit;
     }
-    if runtime == agent_doctor_repair::OFFICIAL_AGENT_RUNTIME_ID {
+    if runtime == agent_doctor_kernel::OFFICIAL_AGENT_RUNTIME_ID {
         return Some(agent_doctor_core::setup::TEAMUPS_OFFICIAL_PROVIDER_ID);
     }
     None
@@ -764,7 +764,7 @@ fn prepare_failover(
 ) {
     if let Some(thread_id) = options.resume_thread_id.as_deref() {
         warm::retire_warm_thread(runtime, thread_id);
-        if runtime == agent_doctor_repair::OFFICIAL_AGENT_RUNTIME_ID {
+        if runtime == agent_doctor_kernel::OFFICIAL_AGENT_RUNTIME_ID {
             doctor::forget_parked(thread_id);
         }
     }
@@ -810,7 +810,7 @@ fn record_turn_usage(runtime: &str, options: &PromptSessionOptions, driven: &Dri
     // endpoint — so its usage attributes to the model that actually ran.
     // Its provider stays unset: usage.rs resolves the saved DeepSeek row
     // by endpoint, and the chat may be riding another provider's pin.
-    let official = runtime == agent_doctor_repair::OFFICIAL_AGENT_RUNTIME_ID;
+    let official = runtime == agent_doctor_kernel::OFFICIAL_AGENT_RUNTIME_ID;
     let model = driven.used_model.as_deref().or(options.model.as_deref());
     let provider_id = if official {
         Some(

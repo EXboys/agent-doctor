@@ -33,7 +33,7 @@ cli / desktop (Tauri)
 | `agent-doctor-mcp` | 浏览器与电脑操作 MCP 工具定义与 stdio 服务端、Chrome CDP 会话管理、`@eN` / `window_id` 目标解析及本机 `computer.sock` / pipe 客户端 | 不在自身进程里直接调用系统录屏或键鼠 API（统一交由已运行的桌面端执行） | `core` |
 | `agent-doctor-kernel` | 通用多执行面 Agent 内核（`official_agent` 主循环、`instant` 即时本地指令、`safety_gate`）、LLM 流式/非流式客户端与工具定义（`llm`）、文件/浏览器/桌面工具执行器（`tools`）及 `browser_tools_gate` | 不包含具体修复 playbook、备份回滚流程或桌面前端视图 | `core`, `mcp` |
 | `agent-doctor-repair` | 修复 playbook、备份与恢复、修复规划器及深度诊断编排（为兼容保留 `official_agent` 等转发） | 不持有通用执行内核实现，不直接绑定前端页面 | `core`, `kernel` |
-| `agent-doctor-prompt` | Ask / 对话会话调度、流式事件、热会话保活、外置 runtime（Claude/Codex 等）与内置 `doctor` 后端、按开关自动接线 MCP | 不在发送前用关键词或分类器裁剪模型工具（遵循 Ask 壳边界） | `core`, `repair`, `mcp` |
+| `agent-doctor-prompt` | Ask / 对话会话调度、流式事件、热会话保活、外置 runtime（Claude/Codex 等）与内置 `doctor` 后端、按开关自动接线 MCP | 不在发送前用关键词或分类器裁剪模型工具（遵循 Ask 壳边界） | `core`, `kernel`, `repair`, `mcp` |
 | `agent-doctor-cluster` | 多机局域网 / 本机算力编排（Exo / MLX、LAN 扫描、团队版 `local-cluster` 接入） | 不用于个人版，不负责通用对话编排 | `core` |
 | `agent-doctor-proxy` | 探测并生成子进程 CLI 所需的代理与证书环境变量计划（显式配置 → 继承 → login shell → 系统代理） | 不运行代理服务器，不转发流量，不读取用户 API Key | 无 |
 | `agent-doctor-voice` | 本机音频与语音能力（macOS / Windows 系统语音识别、合成、全双工音频流与回声消除状态） | 不绑定云端实时对话协议或聊天业务 | 无 |

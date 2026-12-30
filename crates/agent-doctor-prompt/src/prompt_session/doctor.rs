@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Result};
 
 use agent_doctor_core::session_launch::resolve_session_cwd;
-use agent_doctor_repair::official_agent::{
+use agent_doctor_kernel::official_agent::{
     run_official_agent_turn, try_run_instant_command, OfficialAgentEvent, OfficialAgentOptions,
     PermissionGate,
 };
-use agent_doctor_repair::official_llm_config_for;
-use agent_doctor_repair::OFFICIAL_AGENT_RUNTIME_ID;
+use agent_doctor_kernel::official_llm_config_for;
+use agent_doctor_kernel::OFFICIAL_AGENT_RUNTIME_ID;
 
 use super::plan::{PlanStep, PlanStepState};
 use super::tool_step::ToolStep;

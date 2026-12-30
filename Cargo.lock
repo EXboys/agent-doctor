@@ -261,6 +261,7 @@ name = "agent-doctor-prompt"
 version = "0.1.103-beta.4"
 dependencies = [
  "agent-doctor-core",
+ "agent-doctor-kernel",
  "agent-doctor-mcp",
  "agent-doctor-repair",
  "anyhow",
