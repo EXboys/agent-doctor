@@ -852,6 +852,7 @@ fn read_editor() -> Result<String, String> {
     }
 }
 
+#[cfg(target_os = "macos")]
 fn run_osascript(script: &str) -> Option<String> {
     let mut child = Command::new("osascript")
         .args(["-e", script])
