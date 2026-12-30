@@ -4,6 +4,8 @@
 //! actions, and automatically parks after [`IDLE_SLEEP`] of inactivity so idle
 //! CPU stays at zero.
 
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::{Condvar, Mutex, OnceLock};

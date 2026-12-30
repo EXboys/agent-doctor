@@ -1617,8 +1617,8 @@ fn open_named(app: &str) -> Result<Value> {
 
 /// 5-minute in-memory Start Menu shortcut index so `screen_open("微信")` or
 /// `screen_open("飞书")` resolves installed Windows apps without repeated scans.
-static WIN_APP_CACHE: std::sync::OnceLock<Mutex<(std::time::Instant, Vec<(String, String)>)>> =
-    std::sync::OnceLock::new();
+type WinAppCache = Mutex<(std::time::Instant, Vec<(String, String)>)>;
+static WIN_APP_CACHE: std::sync::OnceLock<WinAppCache> = std::sync::OnceLock::new();
 
 fn lookup_start_menu_shortcut(query: &str) -> Option<String> {
     let want = query.trim().to_lowercase();

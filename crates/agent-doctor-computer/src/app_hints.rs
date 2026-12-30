@@ -5,6 +5,8 @@
 //! Stored inside the computer-hand config folder as an execution cache — never
 //! a second user-facing memory system.
 
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
