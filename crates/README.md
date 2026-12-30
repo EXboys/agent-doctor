@@ -1,10 +1,12 @@
-# `crates/` 架构总览
+# `crates/` Overview
 
-本目录存放 Agent Doctor 的 10 个 Rust workspace crates，供 `cli/` 和 `desktop/src-tauri/` 共同复用。
+English | [简体中文](README.zh-CN.md)
 
-各 crate 的详细说明写在各自的 `src/lib.rs` 顶部 `//!` 文档注释中，避免多份独立 README 与源码脱节。
+This directory contains the 10 Rust workspace crates shared by `cli/` and `desktop/src-tauri/`.
 
-## 依赖分层
+Per-crate details live in the top-level `//!` module doc comments of each crate's `src/lib.rs`, so documentation stays next to the code rather than drifting across separate READMEs.
+
+## Dependency Layers
 
 ```
 cli / desktop (Tauri)
@@ -15,27 +17,27 @@ cli / desktop (Tauri)
   ├── agent-doctor-live     (→ core, voice)
   └── agent-doctor-cluster  (→ core)
         └── agent-doctor-core (→ proxy)
-              ├── agent-doctor-proxy (独立叶子)
-              ├── agent-doctor-voice (独立叶子)
-              └── agent-doctor-ocr   (独立叶子)
+              ├── agent-doctor-proxy (leaf)
+              ├── agent-doctor-voice (leaf)
+              └── agent-doctor-ocr   (leaf)
 ```
 
-## Crate 职责与边界
+## Crate Responsibilities & Boundaries
 
-| Crate | 管什么 | 不管什么 | 内部依赖 |
+| Crate | Owns | Does Not Own | Internal Deps |
 | --- | --- | --- | --- |
-| `agent-doctor-core` | 运行时发现、doctor 诊断模型、项目工作区隔离、密钥脱敏、电脑偏好与六段计时、安装/更新与 edition 门控 | 不直接跑 Tauri UI，不实现具体修复 playbook 或桌面键鼠操作 | `proxy` |
-| `agent-doctor-computer` | 桌面端「电脑手」：截屏、变化帧缓存（`watch`）、AX/UIA 控件与 `window_id` 精确目标绑定、输入派发、隐私屏蔽与 `generation` 急停 | 不依赖 Tauri（宿主覆盖层与快捷键经 `Hooks` 注入），不做大模型规划 | `core`, `ocr` |
-| `agent-doctor-live` | 供应商无关的全双工实时语音状态机、AEC 感知打断、屏幕变化帧发送契约、豆包 / Gemini Live 适配器与语音任务转交定义 | 不直接采集麦克风硬件，不持有桌面聊天窗口状态 | `core`, `voice` |
-| `agent-doctor-mcp` | 浏览器与电脑操作 MCP 工具定义与 stdio 服务端、Chrome CDP 会话管理、`@eN` / `window_id` 目标解析及本机 `computer.sock` / pipe 客户端 | 不在自身进程里直接调用系统录屏或键鼠 API（统一交由已运行的桌面端执行） | `core` |
-| `agent-doctor-repair` | 修复 playbook、备份与恢复、深度诊断、`official_agent` 主执行循环、即时本地指令（`instant`）及高危动作 `safety_gate` | 不直接绑定具体前端页面，不绕过备份直接改写 runtime 配置 | `core`, `mcp` |
-| `agent-doctor-prompt` | Ask / 对话会话调度、流式事件、热会话保活、外置 runtime（Claude/Codex 等）与内置 `doctor` 后端、按开关自动接线 MCP | 不在发送前用关键词或分类器裁剪模型工具（遵循 Ask 壳边界） | `core`, `repair`, `mcp` |
-| `agent-doctor-cluster` | 多机局域网 / 本机算力编排（Exo / MLX、LAN 扫描、团队版 `local-cluster` 接入） | 不用于个人版，不负责通用对话编排 | `core` |
-| `agent-doctor-proxy` | 探测并生成子进程 CLI 所需的代理与证书环境变量计划（显式配置 → 继承 → login shell → 系统代理） | 不运行代理服务器，不转发流量，不读取用户 API Key | 无 |
-| `agent-doctor-voice` | 本机音频与语音能力（macOS / Windows 系统语音识别、合成、全双工音频流与回声消除状态） | 不绑定云端实时对话协议或聊天业务 | 无 |
-| `agent-doctor-ocr` | 本机图片文字识别（macOS Vision / Windows OCR），为纯文本模型和自绘应用控件补充文字坐标 | 不联网上传图片，不做远程视觉大模型推理 | 无 |
+| `agent-doctor-core` | Runtime discovery, doctor diagnostic model, project workspace isolation, secret masking, computer-use prefs & 6-clock timing ledger, install/update, and edition gates | Direct Tauri UI, concrete repair playbooks, or OS input/capture | `proxy` |
+| `agent-doctor-computer` | Desktop "computer hand": screenshots, change-driven frame buffer (`watch`), AX/UIA controls & exact `window_id` binding, input dispatch, privacy masking, and `generation`-based stop | Tauri dependency (host overlays and shortcuts are injected via `Hooks`) or LLM planning | `core`, `ocr` |
+| `agent-doctor-live` | Provider-agnostic full-duplex live voice state machine, AEC-aware barge-in, change-driven screen frame contract, Doubao / Gemini Live adapters, and voice task handoff | Raw microphone capture hardware or desktop chat window state | `core`, `voice` |
+| `agent-doctor-mcp` | Browser & computer-use MCP tool definitions and stdio server, Chrome CDP session management, `@eN` / `window_id` target resolution, and local `computer.sock` / pipe client | Direct OS screen recording or keyboard/mouse APIs in its own process (delegated to the running desktop app) | `core` |
+| `agent-doctor-repair` | Repair playbooks, backup & rollback, deep diagnose, `official_agent` execution loop, instant local commands (`instant`), and high-risk `safety_gate` | Specific frontend views or unbacked edits to runtime config | `core`, `mcp` |
+| `agent-doctor-prompt` | Ask / chat session orchestration, streaming events, warm sessions, external runtime backends (Claude/Codex/etc.) & built-in `doctor` backend, and switch-driven MCP wiring | Pre-send keyword or classifier gating that hides tools from the model (follows the Ask-as-shell boundary) | `core`, `repair`, `mcp` |
+| `agent-doctor-cluster` | Multi-device local / LAN compute orchestration (Exo / MLX, LAN discovery, Team edition `local-cluster` provider) | Personal edition flows or general chat orchestration | `core` |
+| `agent-doctor-proxy` | Resolves proxy & certificate env vars for child agent CLIs (explicit override → inherited → login shell → OS system proxy) | Running a proxy server, forwarding traffic, or reading user API keys | none |
+| `agent-doctor-voice` | On-device audio & speech primitives (macOS / Windows speech recognition, synthesis, full-duplex audio streams, and AEC state) | Cloud realtime voice protocols or chat logic | none |
+| `agent-doctor-ocr` | On-device image text recognition (macOS Vision / Windows OCR) for text-only models and custom-drawn app controls | Cloud image uploads or remote vision LLM inference | none |
 
-## 维护约定
+## Conventions
 
-- 新增或调整 crate 职责、内部依赖时，同步更新本表与对应 `src/lib.rs` 顶部 `//!` 注释。
-- 保持依赖单向向下，禁止引入跨层循环依赖；任何桌面 UI 细节不要下沉进 `crates/`。
+- Keep this table, `README.zh-CN.md`, and the corresponding `src/lib.rs` `//!` header in sync when adding a crate or changing its responsibility or internal dependencies.
+- Keep dependencies strictly one-way downward; never push desktop UI details into `crates/`.
