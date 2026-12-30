@@ -13,10 +13,25 @@ const desktopDir = path.resolve(import.meta.dirname, "..");
 const libRsPath = path.join(desktopDir, "src-tauri/src/lib.rs");
 const brainRsPath = path.join(desktopDir, "src-tauri/src/commands/brain.rs");
 const ipcTsPath = path.join(desktopDir, "src/ipc.ts");
+const ipcDirPath = path.join(desktopDir, "src/ipc");
+
+function readIpcSources(): string {
+  const parts = [fs.readFileSync(ipcTsPath, "utf8")];
+  if (fs.existsSync(ipcDirPath)) {
+    const entries = fs
+      .readdirSync(ipcDirPath)
+      .filter((name) => name.endsWith(".ts"))
+      .sort();
+    for (const name of entries) {
+      parts.push(fs.readFileSync(path.join(ipcDirPath, name), "utf8"));
+    }
+  }
+  return parts.join("\n");
+}
 
 const libRs = fs.readFileSync(libRsPath, "utf8");
 const brainRs = fs.readFileSync(brainRsPath, "utf8");
-const ipcTs = fs.readFileSync(ipcTsPath, "utf8");
+const ipcTs = readIpcSources();
 
 function extractHandlerCommands(src: string): string[] {
   const start = src.indexOf("tauri::generate_handler!");

@@ -1597,24 +1597,43 @@ mod tests {
         }
     }
 
+    fn read_ipc_sources(frontend: &Path) -> String {
+        let mut combined = fs::read_to_string(frontend.join("ipc.ts")).expect("ipc.ts");
+        let ipc_dir = frontend.join("ipc");
+        if ipc_dir.is_dir() {
+            let mut files: Vec<_> = fs::read_dir(&ipc_dir)
+                .expect("read src/ipc")
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("ts"))
+                .collect();
+            files.sort();
+            for file in files {
+                combined.push('\n');
+                combined.push_str(&fs::read_to_string(&file).expect("read src/ipc/*.ts"));
+            }
+        }
+        combined
+    }
+
     #[test]
     fn ipc_contract_matches_registered_commands() {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let lib_rs = fs::read_to_string(manifest.join("src/lib.rs")).expect("lib.rs");
         let frontend = manifest.join("../src");
-        let ipc = fs::read_to_string(frontend.join("ipc.ts")).expect("ipc.ts");
+        let ipc = read_ipc_sources(&frontend);
         let registered = handler_idents(&lib_rs);
         let declared = command_names(&ipc);
         assert_eq!(
             declared, registered,
-            "desktop/src/ipc.ts must name every Tauri command and no others"
+            "desktop/src/ipc.ts and desktop/src/ipc/*.ts must name every Tauri command and no others"
         );
 
         let mut stray = Vec::new();
-        visit_ts(&frontend, &mut stray);
+        visit_ts(&frontend, &frontend, &mut stray);
         assert!(
             stray.is_empty(),
-            "command names belong in ipc.ts, found {stray:?}"
+            "command names belong in ipc.ts or src/ipc/*.ts, found {stray:?}"
         );
     }
 
@@ -1675,7 +1694,7 @@ mod tests {
         use std::collections::BTreeMap;
 
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-        let ipc = fs::read_to_string(manifest.join("../src/ipc.ts")).expect("ipc.ts");
+        let ipc = read_ipc_sources(&manifest.join("../src"));
 
         let slot = SpecialistSlot {
             id: "coding-slot".into(),
@@ -1783,18 +1802,23 @@ mod tests {
         }
     }
 
-    fn visit_ts(dir: &Path, stray: &mut Vec<String>) {
+    fn visit_ts(frontend_root: &Path, dir: &Path, stray: &mut Vec<String>) {
+        let ipc_dir = frontend_root.join("ipc");
+        let ipc_barrel = frontend_root.join("ipc.ts");
         let entries = fs::read_dir(dir).expect("read frontend");
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
-                visit_ts(&path, stray);
+                if path == ipc_dir {
+                    continue;
+                }
+                visit_ts(frontend_root, &path, stray);
                 continue;
             }
             if path.extension().and_then(|ext| ext.to_str()) != Some("ts") {
                 continue;
             }
-            if path.file_name().and_then(|name| name.to_str()) == Some("ipc.ts") {
+            if path == ipc_barrel {
                 continue;
             }
             let text = fs::read_to_string(&path).expect("read ts");

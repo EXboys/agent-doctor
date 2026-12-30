@@ -1,7 +1,6 @@
 import "./platform";
 import { mountWindowChrome } from "./window-chrome";
 import { fitTextarea } from "./fit-textarea";
-import { installImageLightbox } from "./chat/image-lightbox";
 import { renderFollowQueue } from "./chat/follow-queue";
 import { clearTurnClock } from "./chat/activity";
 import { HAND_MISSING_PHASE, plainRunningActivityText, plainRunningToolText } from "./chat/format";
@@ -25,7 +24,7 @@ import {
   liveRuns,
   runningCount,
 } from "./chat/live-runs";
-import { chatState, initChatStore } from "./chat-state";
+import { chatState } from "./chat-state";
 import {
   elevatedEl,
   elevatedLabelEl,
@@ -80,8 +79,6 @@ import {
 } from "./chat-dom";
 import { createFilesPanel } from "./chat/files-panel";
 import { setFileLinkRoot } from "./chat/file-links";
-import { bootChat } from "./chat-boot";
-import { bindSidebarSearch } from "./chat/sidebar-search";
 import {
   AskMentionMenuController,
   AskResourcesController,
@@ -1467,14 +1464,4 @@ export function showBootFailure(error: unknown): void {
     log.textContent =
       "对话页加载失败。请完全退出 Agent Doctor 后重试；若仍白屏，可清除本机对话缓存。";
   }
-}
-
-installImageLightbox();
-initChatStore();
-
-try {
-  bootChat();
-  bindSidebarSearch();
-} catch (error) {
-  showBootFailure(error);
 }

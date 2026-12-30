@@ -1,0 +1,122 @@
+import { listen } from "@tauri-apps/api/event";
+import { ASK_RUNTIME_QUERY_EVENT, ASK_SELECT_RUNTIME_EVENT, isAskRuntime } from "../chat/runtime";
+import { activeSession, applyI18n, applyVerifyDraftIfAny, ensureRuntimeSession, flushStorePersist, loadAskResources, publishActiveRuntime, refreshWiredProvider, releasePinnedProviderModels, renderSessionList, scheduleSessionListRender, setStatus, setupFileDrop, syncSessionWorkspaceUi } from "../chat";
+import { showQuitPromptIfNeeded } from "../chat/quit-guard";
+import { chatState } from "../chat-state";
+import { logEl, promptEl } from "../chat-dom";
+import { captureReadingAnchor, saveReadingAnchor } from "../chat/reading-position";
+import { installChatFileActions } from "../chat/file-actions";
+import { fileLinkRoot } from "../chat/file-links";
+import { syncKnowledgeFolder } from "../chat/knowledge-sync";
+import { sessionWorkspaceName } from "../chat/session-workspace";
+import { syncSubagentNames } from "../chat/resources-page";
+import { runningCount } from "../chat/live-runs";
+import { getLocale, t } from "../i18n";
+import { bindLocaleSync } from "../locale-sync";
+import { refreshConfirmCopy } from "../chat/settings-page";
+import { syncQuestionRail } from "../chat/question-rail";
+
+export function bindWindowEvents(): void {
+  // Bind this before the rest of the tail. A missing node later in boot used
+  // to abort the function, and the chat then never heard a tile click.
+  void listen(ASK_RUNTIME_QUERY_EVENT, () => {
+    publishActiveRuntime();
+  });
+  void listen("ad-quit-while-running", () => {
+    void showQuitPromptIfNeeded();
+  });
+  void showQuitPromptIfNeeded();
+  if (typeof Notification !== "undefined" && Notification.permission === "default") {
+    void Notification.requestPermission();
+  }
+  document.addEventListener("chat-settings-sync", () => {
+    chatState.sessions?.paintArchivedSettings();
+  });
+  void listen<{ runtime?: string }>(ASK_SELECT_RUNTIME_EVENT, (event) => {
+    const runtime = event.payload?.runtime;
+    if (isAskRuntime(runtime)) {
+      ensureRuntimeSession(runtime);
+    }
+  });
+  void listen<{ runtime?: string }>("ask-window-focus", (event) => {
+    const runtime = event.payload?.runtime;
+    if (isAskRuntime(runtime)) {
+      ensureRuntimeSession(runtime);
+    }
+    void (async () => {
+      await refreshWiredProvider();
+      await loadAskResources();
+      applyVerifyDraftIfAny();
+    })();
+    promptEl.focus();
+  });
+
+  window.addEventListener("beforeunload", () => {
+    const anchor = captureReadingAnchor(logEl);
+    if (anchor) saveReadingAnchor(chatState.store.activeId, anchor);
+    flushStorePersist();
+  });
+  installChatFileActions(
+    (text, tone) => setStatus(text, tone),
+    () => fileLinkRoot(),
+  );
+  void setupFileDrop();
+  // Defer non-critical background resource & knowledge scans until after first paint
+  // so the composer and session list become interactive immediately.
+  window.setTimeout(() => {
+    void (async () => {
+      await loadAskResources();
+      syncKnowledgeFolder(null);
+      const projectName = sessionWorkspaceName(activeSession(), chatState.workspaceDoc);
+      void syncSubagentNames(projectName ?? "");
+      const projectPath = projectName ? chatState.workspaceDoc?.workspaces[projectName]?.path?.trim() : "";
+      if (projectPath) syncKnowledgeFolder(projectPath);
+      syncSessionWorkspaceUi();
+      renderSessionList();
+      applyVerifyDraftIfAny();
+    })();
+  }, 0);
+
+  // Focus precedes every click, so a synchronous rebuild here delays the
+  // switch the user asked for. The debounced render repaints the same rows
+  // right after the interaction; background updates already repaint on
+  // their own 400ms cadence while runs are live.
+  window.addEventListener("focus", () => {
+    scheduleSessionListRender(150);
+    syncSessionWorkspaceUi();
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      scheduleSessionListRender(150);
+      syncSessionWorkspaceUi();
+    }
+  });
+}
+
+export function bindProviderAndLocaleEvents(onLocaleChannelPaint: () => void): void {
+  void listen<{ failover?: boolean }>("personal-provider-changed", (event) => {
+    // Refresh first: releasing pins needs the newly active provider's id.
+    void refreshWiredProvider().then(() => releasePinnedProviderModels());
+    // A failover already moved this turn. The mid-turn warning is for a click
+    // on another provider while a reply is still on the old one.
+    if (runningCount() > 0 && !event.payload?.failover) {
+      setStatus(t("chat.providerChangedMidTurn"), "warn");
+    }
+  });
+
+  void listen("workspace-changed", () => {
+    void loadAskResources();
+  });
+
+  bindLocaleSync(() => {
+    applyI18n();
+    document.querySelectorAll<HTMLButtonElement>("[data-settings-locale]").forEach((button) => {
+      const on = button.dataset.settingsLocale === getLocale();
+      button.classList.toggle("is-on", on);
+      button.setAttribute("aria-selected", on ? "true" : "false");
+    });
+    refreshConfirmCopy();
+    onLocaleChannelPaint();
+    if (chatState.store?.sessions) syncQuestionRail(activeSession().messages, logEl);
+  });
+}
