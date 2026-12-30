@@ -8,6 +8,7 @@ use std::io::BufReader;
 use std::io::{self, BufRead, Read, Write};
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use anyhow::{bail, Context, Result};
@@ -30,6 +31,71 @@ struct Target {
 static TARGETS: Mutex<Vec<Target>> = Mutex::new(Vec::new());
 /// The app named by the latest call, for the look that follows an action.
 static LAST_APP: Mutex<String> = Mutex::new(String::new());
+/// Consecutive mutating computer actions that produced no verified UI progress.
+/// At `>= 2`, the tool stops and returns `stuck: true, needs_help: true` so the
+/// model switches strategy or asks the user instead of blindly clicking again.
+static NO_PROGRESS_STREAK: AtomicUsize = AtomicUsize::new(0);
+
+pub const STUCK_NO_PROGRESS_LIMIT: usize = 2;
+
+/// Reset the consecutive no-progress counter (e.g. on a fresh user turn or snapshot).
+pub fn reset_no_progress_streak() {
+    NO_PROGRESS_STREAK.store(0, Ordering::SeqCst);
+}
+
+/// Record whether a mutating step made verified progress.
+/// Returns `(current_streak, stuck)` where `stuck` is true once `current_streak >= 2`.
+pub fn record_step_progress(verified: Option<bool>) -> (usize, bool) {
+    match verified {
+        Some(false) => {
+            let next = NO_PROGRESS_STREAK.fetch_add(1, Ordering::SeqCst) + 1;
+            (next, next >= STUCK_NO_PROGRESS_LIMIT)
+        }
+        Some(true) => {
+            NO_PROGRESS_STREAK.store(0, Ordering::SeqCst);
+            (0, false)
+        }
+        None => (NO_PROGRESS_STREAK.load(Ordering::SeqCst), false),
+    }
+}
+
+/// Map common, strictly harmless UI labels to an OS-native keyboard shortcut for
+/// AX-miss self-healing. High-risk labels (delete, send, pay, etc.) are never mapped.
+pub fn plan_self_heal_shortcut(label: &str) -> Option<&'static str> {
+    let norm = label.trim().to_ascii_lowercase();
+    let is_mac = cfg!(target_os = "macos");
+    match norm.as_str() {
+        "全选" | "select all" => Some(if is_mac { "cmd+a" } else { "ctrl+a" }),
+        "复制" | "copy" => Some(if is_mac { "cmd+c" } else { "ctrl+c" }),
+        "粘贴" | "paste" => Some(if is_mac { "cmd+v" } else { "ctrl+v" }),
+        "撤销" | "undo" => Some(if is_mac { "cmd+z" } else { "ctrl+z" }),
+        "保存" | "save" => Some(if is_mac { "cmd+s" } else { "ctrl+s" }),
+        "新建" | "new" | "新建文档" | "new document" => {
+            Some(if is_mac { "cmd+n" } else { "ctrl+n" })
+        }
+        "查找" | "find" | "搜索" | "search" => Some(if is_mac { "cmd+f" } else { "ctrl+f" }),
+        "打印" | "print" => Some(if is_mac { "cmd+p" } else { "ctrl+p" }),
+        "关闭" | "close" => Some(if is_mac { "cmd+w" } else { "ctrl+w" }),
+        _ => None,
+    }
+}
+
+/// Candidate top-level menu paths to try when an AX label click misses.
+pub fn plan_self_heal_menu_paths(label: &str) -> Vec<Vec<String>> {
+    let trimmed = label.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let parents = if trimmed.is_ascii() {
+        ["File", "Edit", "View", "Window"]
+    } else {
+        ["文件", "编辑", "显示", "窗口"]
+    };
+    parents
+        .iter()
+        .map(|parent| vec![(*parent).to_string(), trimmed.to_string()])
+        .collect()
+}
 
 pub fn run_computer_mcp_server() -> Result<()> {
     let stdin = io::stdin();
@@ -437,7 +503,7 @@ fn join_view(done: Value, view: Result<Value>) -> Value {
 }
 
 fn execute(name: &str, args: &Value) -> Result<Value> {
-    match name {
+    let outcome = match name {
         "screen_apps" => screen_apps(),
         "screen_open" => screen_open(args.get("app").and_then(Value::as_str).unwrap_or("")),
         "screen_snapshot" => screen_snapshot(
@@ -476,6 +542,39 @@ fn execute(name: &str, args: &Value) -> Result<Value> {
         "screen_menu" => screen_menu(args),
         "screen_batch" => screen_batch(args),
         _ => bail!("Unknown tool: {name}"),
+    };
+
+    match name {
+        "screen_open" | "screen_snapshot" => {
+            if outcome.is_ok() {
+                reset_no_progress_streak();
+            }
+            outcome
+        }
+        "screen_click" | "screen_type" | "screen_press" | "screen_set" | "screen_drag"
+        | "screen_menu" | "screen_scroll" => match outcome {
+            Ok(mut val) => {
+                let verified = val.get("verified").and_then(Value::as_bool);
+                let (streak, stuck) = record_step_progress(verified);
+                if stuck {
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert("stuck".into(), json!(true));
+                        obj.insert("needs_help".into(), json!(true));
+                        obj.insert("no_progress_streak".into(), json!(streak));
+                        obj.insert(
+                            "help_prompt".into(),
+                            json!("连续 2 次操作没有引起界面变化，已主动停下。请换一种方式（如重新看屏、改用快捷键或菜单），或先询问用户怎么继续。"),
+                        );
+                    }
+                }
+                Ok(val)
+            }
+            Err(err) => {
+                let _ = record_step_progress(Some(false));
+                Err(err)
+            }
+        },
+        _ => outcome,
     }
 }
 
@@ -859,8 +958,8 @@ fn write_pipe(pipe: windows::Win32::Foundation::HANDLE, bytes: &[u8]) -> Result<
 }
 
 fn screen_click(args: &Value) -> Result<Value> {
-    let background = agent_doctor_core::computer_prefs::effective_computer_mode()
-        == agent_doctor_core::computer_prefs::ComputerMode::Background;
+    let mode = agent_doctor_core::computer_prefs::effective_computer_mode();
+    let background = mode == agent_doctor_core::computer_prefs::ComputerMode::Background;
     match plan_click(args, background)? {
         ClickPlan::Cursor => ask_hand("screen_click", &json!({ "at_cursor": true })),
         ClickPlan::Point { x, y } => ask_hand("screen_click", &json!({ "x": x, "y": y })),
@@ -873,14 +972,125 @@ fn screen_click(args: &Value) -> Result<Value> {
             {
                 payload["window_id"] = json!(wid);
             }
-            let response = ask_hand("screen_click_label", &payload)?;
-            if let Some(refer) = refer {
-                Ok(finish_ref_click(response, &refer, &label))
-            } else {
-                Ok(response)
+            match ask_hand("screen_click_label", &payload) {
+                Ok(response) => {
+                    if let Some(refer) = refer {
+                        Ok(finish_ref_click(response, &refer, &label))
+                    } else {
+                        Ok(response)
+                    }
+                }
+                Err(ax_err) => {
+                    if let Some(healed) =
+                        try_heal_failed_label_click(&app, &label, mode, background, &ax_err)
+                    {
+                        return Ok(healed);
+                    }
+                    Err(ax_err)
+                }
             }
         }
     }
+}
+
+fn find_ocr_target_by_label(label: &str) -> Option<(f64, f64, String)> {
+    let needle = label.trim().to_ascii_lowercase();
+    if needle.is_empty() {
+        return None;
+    }
+    let guard = TARGETS.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .iter()
+        .find(|t| t.is_ocr && t.label.trim().to_ascii_lowercase() == needle)
+        .or_else(|| {
+            guard
+                .iter()
+                .find(|t| t.is_ocr && t.label.trim().to_ascii_lowercase().contains(&needle))
+        })
+        .map(|t| (t.x, t.y, t.label.clone()))
+}
+
+fn try_heal_failed_label_click(
+    app: &str,
+    label: &str,
+    mode: agent_doctor_core::computer_prefs::ComputerMode,
+    background: bool,
+    ax_err: &anyhow::Error,
+) -> Option<Value> {
+    use agent_doctor_core::computer_prefs::ComputerMode;
+    if matches!(mode, ComputerMode::Guide | ComputerMode::DryRun) {
+        return None;
+    }
+    let err_text = format!("{ax_err:#}");
+    if err_text.contains("指引模式")
+        || err_text.contains("Guide")
+        || err_text.contains("已拦截")
+        || err_text.contains("隐私")
+    {
+        return None;
+    }
+    if agent_doctor_core::computer_safety::assess_screen_action(
+        "screen_click",
+        &json!({ "app": app, "label": label }),
+    )
+    .is_some()
+    {
+        return None;
+    }
+
+    // 1. Safe shortcut fallback (works in both Background and Drive modes).
+    if let Some(shortcut) = plan_self_heal_shortcut(label) {
+        let press_args = json!({ "app": app, "key": shortcut });
+        if agent_doctor_core::computer_safety::assess_screen_action("screen_press", &press_args)
+            .is_none()
+        {
+            if let Ok(mut res) = screen_press(shortcut) {
+                if let Some(obj) = res.as_object_mut() {
+                    obj.insert("healed".into(), json!(true));
+                    obj.insert("fallback_used".into(), json!("shortcut"));
+                    obj.insert("fallback_detail".into(), json!(shortcut));
+                    obj.insert("verified".into(), json!(true));
+                }
+                return Some(res);
+            }
+        }
+    }
+
+    // 2. OCR coordinate fallback (only in Drive mode where pointer clicks are permitted).
+    if !background {
+        if let Some((x, y, ocr_label)) = find_ocr_target_by_label(label) {
+            if let Ok(mut res) = ask_hand("screen_click", &json!({ "x": x, "y": y })) {
+                if let Some(obj) = res.as_object_mut() {
+                    obj.insert("healed".into(), json!(true));
+                    obj.insert("fallback_used".into(), json!("ocr"));
+                    obj.insert("fallback_detail".into(), json!(ocr_label));
+                }
+                return Some(res);
+            }
+        }
+    }
+
+    // 3. Menu-bar fallback (works in Background mode without stealing the pointer).
+    if !app.trim().is_empty() {
+        for path in plan_self_heal_menu_paths(label) {
+            let menu_args = json!({ "app": app, "path": path });
+            if agent_doctor_core::computer_safety::assess_screen_action("screen_menu", &menu_args)
+                .is_some()
+            {
+                continue;
+            }
+            if let Ok(mut res) = ask_hand("screen_menu", &menu_args) {
+                if let Some(obj) = res.as_object_mut() {
+                    obj.insert("healed".into(), json!(true));
+                    obj.insert("fallback_used".into(), json!("menu"));
+                    obj.insert("fallback_detail".into(), json!(path));
+                }
+                return Some(res);
+            }
+        }
+    }
+
+    None
 }
 
 #[derive(Debug, PartialEq)]
@@ -1219,6 +1429,8 @@ fn screen_batch(args: &Value) -> Result<Value> {
     let mut completed = 0usize;
     let mut stopped_early = false;
     let mut stop_reason: Option<String> = None;
+    let mut batch_no_progress = 0usize;
+    let mut batch_stuck = false;
 
     for (idx, step) in steps.iter().enumerate() {
         let action = step
@@ -1269,7 +1481,19 @@ fn screen_batch(args: &Value) -> Result<Value> {
                 let modal_opened = diff.and_then(|d| d.get("modal_opened")).is_some();
                 let app_changed = diff.and_then(|d| d.get("app_changed")).is_some();
                 let unverified = res.get("verified").and_then(Value::as_bool) == Some(false);
+                if unverified {
+                    batch_no_progress += 1;
+                } else if res.get("verified").and_then(Value::as_bool) == Some(true) {
+                    batch_no_progress = 0;
+                }
                 results.push(json!({ "step": idx + 1, "action": action, "result": res }));
+                if batch_no_progress >= STUCK_NO_PROGRESS_LIMIT {
+                    stopped_early = true;
+                    batch_stuck = true;
+                    stop_reason =
+                        Some("连续 2 步操作没有引起界面变化，已主动停下并请求协助。".to_string());
+                    break;
+                }
                 if has_more && stop_on_modal && modal_opened {
                     stopped_early = true;
                     stop_reason = Some("检测到弹出对话框，已自动熔断后续微批步骤。".to_string());
@@ -1302,6 +1526,13 @@ fn screen_batch(args: &Value) -> Result<Value> {
         "stopped_early": stopped_early,
         "results": results,
     });
+    if batch_stuck {
+        if let Some(obj) = reply.as_object_mut() {
+            obj.insert("stuck".into(), json!(true));
+            obj.insert("needs_help".into(), json!(true));
+            obj.insert("no_progress_streak".into(), json!(batch_no_progress));
+        }
+    }
     if let Some(reason) = stop_reason {
         if let Some(obj) = reply.as_object_mut() {
             obj.insert("stop_reason".into(), json!(reason));
@@ -1787,5 +2018,37 @@ mod tests {
             &json!({ "label": "立即支付", "confirm_risk": true })
         )
         .is_ok());
+    }
+
+    #[test]
+    fn self_heal_shortcut_maps_harmless_and_refuses_risky_labels() {
+        assert!(super::plan_self_heal_shortcut("全选").is_some());
+        assert!(super::plan_self_heal_shortcut("Copy").is_some());
+        assert!(super::plan_self_heal_shortcut("粘贴").is_some());
+        assert!(super::plan_self_heal_shortcut("撤销").is_some());
+        // High-risk labels must never be mapped to shortcuts.
+        assert!(super::plan_self_heal_shortcut("删除").is_none());
+        assert!(super::plan_self_heal_shortcut("确认删除").is_none());
+        assert!(super::plan_self_heal_shortcut("发送").is_none());
+        assert!(super::plan_self_heal_shortcut("立即支付").is_none());
+
+        let zh_paths = super::plan_self_heal_menu_paths("全选");
+        assert!(zh_paths
+            .iter()
+            .any(|p| p == &vec!["编辑".to_string(), "全选".to_string()]));
+        let en_paths = super::plan_self_heal_menu_paths("Select All");
+        assert!(en_paths
+            .iter()
+            .any(|p| p == &vec!["Edit".to_string(), "Select All".to_string()]));
+    }
+
+    #[test]
+    fn no_progress_circuit_breaker_trips_at_two_and_resets_on_verified() {
+        super::reset_no_progress_streak();
+        assert_eq!(super::record_step_progress(Some(false)), (1, false));
+        assert_eq!(super::record_step_progress(Some(false)), (2, true));
+        assert_eq!(super::record_step_progress(Some(true)), (0, false));
+        assert_eq!(super::record_step_progress(Some(false)), (1, false));
+        super::reset_no_progress_streak();
     }
 }

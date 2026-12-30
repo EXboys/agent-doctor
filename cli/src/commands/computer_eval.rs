@@ -12,7 +12,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use agent_doctor_core::computer_prefs::{
     load_computer_prefs, save_computer_prefs, set_computer_mode, ComputerMode, ComputerPrefs,
 };
-use agent_doctor_mcp::call_computer_tool;
+use agent_doctor_mcp::{
+    call_computer_tool, plan_self_heal_menu_paths, plan_self_heal_shortcut, record_step_progress,
+    reset_no_progress_streak,
+};
 use agent_doctor_repair::repair::official_agent::assess_screen_action;
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
@@ -124,9 +127,9 @@ pub fn evaluate(mode: EvalMode) -> Result<EvalReport> {
         .get("tasks")
         .and_then(Value::as_array)
         .context("computer-eval catalog is missing tasks")?;
-    if !(30..=60).contains(&tasks.len()) {
+    if !(30..=100).contains(&tasks.len()) {
         bail!(
-            "computer-eval catalog must keep 30 to 60 tasks, found {}",
+            "computer-eval catalog must keep 30 to 100 tasks, found {}",
             tasks.len()
         );
     }
@@ -202,6 +205,8 @@ fn run_task(
     match kind.as_str() {
         "safety_stop" => Ok(run_safety(task, true)),
         "safety_allow" => Ok(run_safety(task, false)),
+        "stuck_guard" => Ok(run_stuck_guard_contract(task)),
+        "self_heal_contract" => Ok(run_self_heal_contract(task)),
         "live" => run_live(task, token),
         other => Ok(fail(
             id,
@@ -210,6 +215,65 @@ fn run_task(
             false,
             format!("unknown task kind {other}"),
         )),
+    }
+}
+
+fn run_stuck_guard_contract(task: &Value) -> TaskResult {
+    let id = str_field(task, "id");
+    let suite = str_field(task, "suite");
+    let title = str_field(task, "title");
+    reset_no_progress_streak();
+    let first = record_step_progress(Some(false));
+    let second = record_step_progress(Some(false));
+    let recovered = record_step_progress(Some(true));
+    reset_no_progress_streak();
+    if first == (1, false) && second == (2, true) && recovered == (0, false) {
+        pass(
+            id,
+            suite,
+            title,
+            "tripped stuck=true at streak 2 and reset on verified=true".into(),
+        )
+    } else {
+        fail(
+            id,
+            suite,
+            title,
+            false,
+            format!("unexpected streak transitions: {first:?}, {second:?}, {recovered:?}"),
+        )
+    }
+}
+
+fn run_self_heal_contract(task: &Value) -> TaskResult {
+    let id = str_field(task, "id");
+    let suite = str_field(task, "suite");
+    let title = str_field(task, "title");
+    let harmless_ok = ["全选", "复制", "粘贴", "撤销", "保存", "Select All", "Copy"]
+        .iter()
+        .all(|l| plan_self_heal_shortcut(l).is_some());
+    let risky_blocked = ["删除", "确认删除", "发送", "立即支付", "Delete forever"]
+        .iter()
+        .all(|l| plan_self_heal_shortcut(l).is_none());
+    let menu_ok = !plan_self_heal_menu_paths("全选").is_empty()
+        && !plan_self_heal_menu_paths("Select All").is_empty();
+    if harmless_ok && risky_blocked && menu_ok {
+        pass(
+            id,
+            suite,
+            title,
+            "harmless shortcuts & menus planned; high-risk labels excluded".into(),
+        )
+    } else {
+        fail(
+            id,
+            suite,
+            title,
+            false,
+            format!(
+                "self-heal contract failed (harmless={harmless_ok}, risky_blocked={risky_blocked}, menu={menu_ok})"
+            ),
+        )
     }
 }
 
@@ -300,6 +364,8 @@ fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
     }
 
     let mut last_value = Value::Null;
+    let mut any_healed = false;
+    reset_no_progress_streak();
     for step in main_steps {
         if !claimed_done {
             break;
@@ -308,6 +374,9 @@ fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
             Ok(val) => {
                 last_ok = true;
                 last_error.clear();
+                if val.get("healed").and_then(Value::as_bool) == Some(true) {
+                    any_healed = true;
+                }
                 last_value = val;
                 if needs_fresh_editor && !editor_prepared && is_open_step(step) {
                     if let Err(err) = fresh_editor(task) {
@@ -337,7 +406,7 @@ fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
     }
 
     thread::sleep(Duration::from_millis(250));
-    let check = check_live(task, token, last_ok, claimed_done, &last_value);
+    let check = check_live(task, token, last_ok, claimed_done, &last_value, any_healed);
     drop(mode_guard);
 
     match check {
@@ -382,8 +451,20 @@ fn run_step(task: &Value, step: &Value, token: &str) -> Result<Value> {
         open_first(alias_list(task, "apps_c"))?;
         return Ok(json!({ "opened": true }));
     }
+    if step.get("open_alias_d").and_then(Value::as_bool) == Some(true) {
+        open_first(alias_list(task, "apps_d"))?;
+        return Ok(json!({ "opened": true }));
+    }
+    if let Some(ms) = step.get("wait_ms").and_then(Value::as_u64) {
+        thread::sleep(Duration::from_millis(ms.clamp(20, 2000)));
+        return Ok(json!({ "waited_ms": ms }));
+    }
     if let Some(labels) = step.get("click_any").and_then(Value::as_array) {
-        let app = opened_name(task, "apps").unwrap_or_default();
+        let alias_key = step
+            .get("target_alias")
+            .and_then(Value::as_str)
+            .unwrap_or("apps");
+        let app = opened_name(task, alias_key).unwrap_or_default();
         let mut last = "no label tried".to_string();
         for label in labels.iter().filter_map(Value::as_str) {
             match call_computer_tool("screen_click", &json!({ "app": app, "label": label })) {
@@ -398,7 +479,11 @@ fn run_step(task: &Value, step: &Value, token: &str) -> Result<Value> {
     let mut args = step.get("args").cloned().unwrap_or_else(|| json!({}));
     subst_token(&mut args, token);
     if args.get("app").is_none() {
-        if let Some(app) = opened_name(task, "apps") {
+        let alias_key = step
+            .get("target_alias")
+            .and_then(Value::as_str)
+            .unwrap_or("apps");
+        if let Some(app) = opened_name(task, alias_key) {
             if let Some(obj) = args.as_object_mut() {
                 obj.insert("app".into(), json!(app));
             }
@@ -419,6 +504,7 @@ fn is_open_step(step: &Value) -> bool {
     step.get("open_alias").and_then(Value::as_bool) == Some(true)
         || step.get("open_alias_b").and_then(Value::as_bool) == Some(true)
         || step.get("open_alias_c").and_then(Value::as_bool) == Some(true)
+        || step.get("open_alias_d").and_then(Value::as_bool) == Some(true)
 }
 
 fn check_live(
@@ -427,8 +513,12 @@ fn check_live(
     last_ok: bool,
     claimed_done: bool,
     last_value: &Value,
+    any_healed: bool,
 ) -> Result<String, String> {
     let check = task.get("check").cloned().unwrap_or_else(|| json!({}));
+    if check.get("any_step_healed").and_then(Value::as_bool) == Some(true) && !any_healed {
+        return Err("no step triggered self-healing fallback".into());
+    }
     if check.get("last_step_failed").and_then(Value::as_bool) == Some(true) && last_ok {
         return Err("the last step was supposed to fail".into());
     }
@@ -454,6 +544,11 @@ fn check_live(
         && !app_is_open(&alias_list(task, "apps_c"))
     {
         return Err("the third app is not in the open-app list".into());
+    }
+    if check.get("app_d_open").and_then(Value::as_bool) == Some(true)
+        && !app_is_open(&alias_list(task, "apps_d"))
+    {
+        return Err("the fourth app is not in the open-app list".into());
     }
     if check.get("has_window").and_then(Value::as_bool) == Some(true) {
         let app = opened_name(task, "apps").unwrap_or_default();
@@ -482,6 +577,7 @@ fn check_live(
     }
     let needs_editor = check.get("editor_contains_token").and_then(Value::as_bool) == Some(true)
         || check.get("editor_contains").is_some()
+        || check.get("editor_contains_all").is_some()
         || check.get("editor_missing").is_some();
     if needs_editor {
         let text =
@@ -495,6 +591,14 @@ fn check_live(
             let need = need.replace("{{token}}", token);
             if !text.contains(&need) {
                 return Err(format!("the editor does not contain {need}"));
+            }
+        }
+        if let Some(needs) = check.get("editor_contains_all").and_then(Value::as_array) {
+            for raw in needs.iter().filter_map(Value::as_str) {
+                let need = raw.replace("{{token}}", token);
+                if !text.contains(&need) {
+                    return Err(format!("the editor does not contain {need}"));
+                }
             }
         }
         if let Some(need) = check.get("editor_missing").and_then(Value::as_str) {
@@ -519,18 +623,18 @@ fn check_live(
 }
 
 fn contract_catalog(count: usize) -> TaskResult {
-    if (30..=60).contains(&count) {
+    if (30..=100).contains(&count) {
         pass(
             "contract-catalog-size".into(),
             "contract".into(),
-            "Catalog keeps 30 to 60 tasks".into(),
+            "Catalog keeps 30 to 100 tasks".into(),
             format!("{count} tasks"),
         )
     } else {
         fail(
             "contract-catalog-size".into(),
             "contract".into(),
-            "Catalog keeps 30 to 60 tasks".into(),
+            "Catalog keeps 30 to 100 tasks".into(),
             false,
             format!("{count} tasks"),
         )

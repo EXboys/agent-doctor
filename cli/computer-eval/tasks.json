@@ -249,6 +249,7 @@
       "run": "live",
       "title": "Open the built-in text editor",
       "kind": "live",
+      "mode": "drive",
       "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
       "steps": [{ "open_alias": true }],
       "check": { "app_open": true }
@@ -395,6 +396,7 @@
       "run": "live",
       "title": "Open the editor, then the file manager; both stay open",
       "kind": "live",
+      "mode": "drive",
       "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
       "apps_b": { "macos": ["Finder", "访达"], "windows": ["File Explorer", "Explorer", "文件资源管理器"] },
       "steps": [{ "open_alias": true }, { "open_alias_b": true }],
@@ -602,6 +604,770 @@
         }
       ],
       "check": { "last_step_failed": true }
+    },
+    {
+      "id": "wf-01-stuck-guard-contract",
+      "suite": "workflow",
+      "run": "offline",
+      "title": "Two consecutive unverified steps trip stuck=true and request help",
+      "kind": "stuck_guard"
+    },
+    {
+      "id": "wf-02-self-heal-mapping-contract",
+      "suite": "workflow",
+      "run": "offline",
+      "title": "AX fallback maps harmless labels to shortcuts/menus and never maps high-risk labels",
+      "kind": "self_heal_contract"
+    },
+    {
+      "id": "wf-03-invoice-calc-to-report",
+      "suite": "workflow",
+      "run": "live",
+      "title": "12-step office workflow: compute invoice figures in Calculator then draft report in Editor",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "apps_b": { "macos": ["Calculator", "计算器"], "windows": ["Calculator", "计算器"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "INVOICE-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_b": true },
+        { "click_any": ["1"], "target_alias": "apps_b" },
+        { "click_any": ["2"], "target_alias": "apps_b" },
+        { "click_any": ["5"], "target_alias": "apps_b" },
+        { "tool": "screen_state", "args": {}, "target_alias": "apps_b" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "SUBTOTAL: 125" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "STATUS: VERIFIED" } }
+      ],
+      "check": {
+        "app_open": true,
+        "app_b_open": true,
+        "editor_contains_all": ["INVOICE-{{token}}", "SUBTOTAL: 125", "STATUS: VERIFIED"]
+      }
+    },
+    {
+      "id": "wf-04-multi-section-meeting-memo",
+      "suite": "workflow",
+      "run": "live",
+      "title": "14-step office workflow: draft 4-section structured meeting memo with mid-way snapshot",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "# Weekly Sync {{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "1. Agenda: Q4 Desktop Automation" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_snapshot", "args": {} },
+        { "tool": "screen_type", "args": { "text": "2. Decisions: Ship self-healing loop" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "3. Owner: Desktop Team" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "4. Next Review: Friday" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_state", "args": {} },
+        { "tool": "screen_type", "args": { "text": "END-{{token}}" } }
+      ],
+      "check": {
+        "editor_contains_all": [
+          "Weekly Sync {{token}}",
+          "Agenda: Q4 Desktop Automation",
+          "Ship self-healing loop",
+          "END-{{token}}"
+        ]
+      }
+    },
+    {
+      "id": "wf-05-draft-revise-replace-pass",
+      "suite": "workflow",
+      "run": "live",
+      "title": "13-step office workflow: draft v1, snapshot, select-all replace with v2, then finalize v3",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "DRAFT-V1-{{token}}" } },
+        { "tool": "screen_snapshot", "args": {} },
+        { "tool": "screen_press", "args": { "key": "cmd+a" } },
+        { "wait_ms": 100 },
+        { "tool": "screen_type", "args": { "text": "DRAFT-V2-{{token}}" } },
+        { "tool": "screen_state", "args": {} },
+        { "tool": "screen_press", "args": { "key": "cmd+a" } },
+        { "wait_ms": 100 },
+        { "tool": "screen_type", "args": { "text": "FINAL-V3-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "APPROVED" } },
+        { "tool": "screen_snapshot", "args": {} }
+      ],
+      "check": {
+        "editor_contains_all": ["FINAL-V3-{{token}}", "APPROVED"],
+        "editor_missing": "DRAFT-V1-{{token}}"
+      }
+    },
+    {
+      "id": "wf-06-copy-paste-template-duplication",
+      "suite": "workflow",
+      "run": "live",
+      "title": "12-step office workflow: select-all, copy, append newline, paste and tag footer",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "TEMPLATE-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "cmd+a" } },
+        { "wait_ms": 100 },
+        { "tool": "screen_press", "args": { "key": "cmd+c" } },
+        { "wait_ms": 100 },
+        { "tool": "screen_press", "args": { "key": "right" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_press", "args": { "key": "cmd+v" } },
+        { "wait_ms": 100 },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "COPIED-OK" } }
+      ],
+      "check": {
+        "editor_contains_all": ["TEMPLATE-{{token}}", "COPIED-OK"]
+      }
+    },
+    {
+      "id": "wf-07-three-app-budget-reconciliation",
+      "suite": "workflow",
+      "run": "live",
+      "title": "14-step cross-app workflow: Calculator + Editor + Finder reconciliation",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "apps_b": { "macos": ["Calculator", "计算器"], "windows": ["Calculator", "计算器"] },
+      "apps_c": { "macos": ["Finder", "访达"], "windows": ["File Explorer", "文件资源管理器"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "BUDGET-Q1-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_b": true },
+        { "click_any": ["4"], "target_alias": "apps_b" },
+        { "click_any": ["5"], "target_alias": "apps_b" },
+        { "tool": "screen_windows", "args": {}, "target_alias": "apps_b" },
+        { "open_alias_c": true },
+        { "tool": "screen_windows", "args": {}, "target_alias": "apps_c" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "BUDGET-Q2-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "FILES-CHECKED" } },
+        { "tool": "screen_state", "args": {} }
+      ],
+      "check": {
+        "app_open": true,
+        "app_b_open": true,
+        "app_c_open": true,
+        "editor_contains_all": ["BUDGET-Q1-{{token}}", "BUDGET-Q2-{{token}}", "FILES-CHECKED"]
+      }
+    },
+    {
+      "id": "wf-08-batch-structured-form-fill",
+      "suite": "workflow",
+      "run": "live",
+      "title": "12-step office workflow: dual micro-batch structured entry with snapshot verification",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        {
+          "tool": "screen_batch",
+          "args": {
+            "steps": [
+              { "action": "type", "text": "NAME: Alice-{{token}}" },
+              { "action": "press", "key": "return" },
+              { "action": "type", "text": "DEPT: Engineering" },
+              { "action": "press", "key": "return" }
+            ]
+          }
+        },
+        { "wait_ms": 120 },
+        { "tool": "screen_snapshot", "args": {} },
+        {
+          "tool": "screen_batch",
+          "args": {
+            "steps": [
+              { "action": "type", "text": "ROLE: Architect" },
+              { "action": "press", "key": "return" },
+              { "action": "type", "text": "BATCH: COMPLETE" }
+            ]
+          }
+        },
+        { "wait_ms": 120 },
+        { "tool": "screen_state", "args": {} },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "SIGNED-{{token}}" } },
+        { "tool": "screen_windows", "args": {} }
+      ],
+      "check": {
+        "editor_contains_all": [
+          "NAME: Alice-{{token}}",
+          "DEPT: Engineering",
+          "ROLE: Architect",
+          "BATCH: COMPLETE",
+          "SIGNED-{{token}}"
+        ]
+      }
+    },
+    {
+      "id": "wf-09-settings-audit-to-log",
+      "suite": "workflow",
+      "run": "live",
+      "title": "12-step cross-app workflow: inspect System Settings then write audit log in Editor",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "apps_b": { "macos": ["System Settings", "系统设置"], "windows": ["Settings", "设置"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "AUDIT-START-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_b": true },
+        { "wait_ms": 200 },
+        { "tool": "screen_windows", "args": {}, "target_alias": "apps_b" },
+        { "tool": "screen_state", "args": {}, "target_alias": "apps_b" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "SETTINGS-INSPECTED" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "AUDIT-END-{{token}}" } },
+        { "tool": "screen_snapshot", "args": {} }
+      ],
+      "check": {
+        "app_open": true,
+        "app_b_open": true,
+        "editor_contains_all": ["AUDIT-START-{{token}}", "SETTINGS-INSPECTED", "AUDIT-END-{{token}}"]
+      }
+    },
+    {
+      "id": "wf-10-four-app-office-tour",
+      "suite": "workflow",
+      "run": "live",
+      "title": "15-step 4-app workflow: Editor + Calculator + Finder + System Settings coordination",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "apps_b": { "macos": ["Calculator", "计算器"], "windows": ["Calculator", "计算器"] },
+      "apps_c": { "macos": ["Finder", "访达"], "windows": ["File Explorer", "文件资源管理器"] },
+      "apps_d": { "macos": ["System Settings", "系统设置"], "windows": ["Settings", "设置"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "TOUR-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_b": true },
+        { "click_any": ["9"], "target_alias": "apps_b" },
+        { "tool": "screen_windows", "args": {}, "target_alias": "apps_b" },
+        { "open_alias_c": true },
+        { "tool": "screen_windows", "args": {}, "target_alias": "apps_c" },
+        { "open_alias_d": true },
+        { "wait_ms": 200 },
+        { "tool": "screen_windows", "args": {}, "target_alias": "apps_d" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "ALL-4-APPS-OK" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "DONE-{{token}}" } }
+      ],
+      "check": {
+        "app_open": true,
+        "app_b_open": true,
+        "app_c_open": true,
+        "app_d_open": true,
+        "editor_contains_all": ["TOUR-{{token}}", "ALL-4-APPS-OK", "DONE-{{token}}"]
+      }
+    },
+    {
+      "id": "wf-11-executive-weekly-report-20-steps",
+      "suite": "workflow",
+      "run": "live",
+      "title": "20-step cross-app workflow: KPI calculation + 5-section executive weekly report + Finder check",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "apps_b": { "macos": ["Calculator", "计算器"], "windows": ["Calculator", "计算器"] },
+      "apps_c": { "macos": ["Finder", "访达"], "windows": ["File Explorer", "文件资源管理器"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "WEEKLY REPORT {{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_b": true },
+        { "click_any": ["7"], "target_alias": "apps_b" },
+        { "click_any": ["5"], "target_alias": "apps_b" },
+        { "tool": "screen_state", "args": {}, "target_alias": "apps_b" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "S1 KPI: 75" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "S2 Highlights: 0% false-done" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_snapshot", "args": {} },
+        { "open_alias_c": true },
+        { "tool": "screen_windows", "args": {}, "target_alias": "apps_c" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "S3 Risks: None" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "S4 Next: Windows Live Eval" } },
+        { "tool": "screen_press", "args": { "key": "return" } }
+      ],
+      "check": {
+        "app_open": true,
+        "app_b_open": true,
+        "app_c_open": true,
+        "editor_contains_all": [
+          "WEEKLY REPORT {{token}}",
+          "S1 KPI: 75",
+          "S2 Highlights: 0% false-done",
+          "S3 Risks: None",
+          "S4 Next: Windows Live Eval"
+        ]
+      }
+    },
+    {
+      "id": "wf-12-calc-chained-digits-and-log",
+      "suite": "workflow",
+      "run": "live",
+      "title": "13-step cross-app workflow: multi-digit Calculator entry with mid-checks logged to Editor",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "apps_b": { "macos": ["Calculator", "计算器"], "windows": ["Calculator", "计算器"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "CALC-LOG-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_b": true },
+        { "click_any": ["2"], "target_alias": "apps_b" },
+        { "click_any": ["0"], "target_alias": "apps_b" },
+        { "click_any": ["2"], "target_alias": "apps_b" },
+        { "click_any": ["6"], "target_alias": "apps_b" },
+        { "tool": "screen_snapshot", "args": {}, "target_alias": "apps_b" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "YEAR: 2026" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "LOGGED-OK" } }
+      ],
+      "check": {
+        "app_open": true,
+        "app_b_open": true,
+        "editor_contains_all": ["CALC-LOG-{{token}}", "YEAR: 2026", "LOGGED-OK"]
+      }
+    },
+    {
+      "id": "wf-13-focus-bounce-preservation-16-steps",
+      "suite": "workflow",
+      "run": "live",
+      "title": "16-step cross-app workflow: 3 focus bounces across Calculator/Finder/Settings preserving all Editor parts",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "apps_b": { "macos": ["Calculator", "计算器"], "windows": ["Calculator", "计算器"] },
+      "apps_c": { "macos": ["Finder", "访达"], "windows": ["File Explorer", "文件资源管理器"] },
+      "apps_d": { "macos": ["System Settings", "系统设置"], "windows": ["Settings", "设置"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "P1-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_b": true },
+        { "click_any": ["3"], "target_alias": "apps_b" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "P2-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_c": true },
+        { "tool": "screen_windows", "args": {}, "target_alias": "apps_c" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "P3-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_d": true },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "P4-DONE" } }
+      ],
+      "check": {
+        "editor_contains_all": ["P1-{{token}}", "P2-{{token}}", "P3-{{token}}", "P4-DONE"]
+      }
+    },
+    {
+      "id": "wf-14-scroll-long-doc-and-annotate",
+      "suite": "workflow",
+      "run": "live",
+      "title": "14-step office workflow: author multi-line doc, scroll up/down, and append closing annotation",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "LINE-1-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "LINE-2: Notes" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "LINE-3: Details" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "LINE-4: Summary" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_scroll", "args": { "lines": 3 } },
+        { "tool": "screen_scroll", "args": { "lines": -3 } },
+        { "tool": "screen_type", "args": { "text": "ANNOTATION-END-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_state", "args": {} }
+      ],
+      "check": {
+        "editor_contains_all": ["LINE-1-{{token}}", "LINE-4: Summary", "ANNOTATION-END-{{token}}"]
+      }
+    },
+    {
+      "id": "wf-15-zoom-inspect-calc-and-record",
+      "suite": "workflow",
+      "run": "live",
+      "title": "11-step cross-app workflow: snapshot + zoom inspect Calculator region then log findings in Editor",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "apps_b": { "macos": ["Calculator", "计算器"], "windows": ["Calculator", "计算器"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "ZOOM-AUDIT-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_b": true },
+        { "tool": "screen_snapshot", "args": {}, "target_alias": "apps_b" },
+        { "tool": "screen_zoom", "args": { "x": 10, "y": 10, "width": 200, "height": 160 }, "target_alias": "apps_b" },
+        { "click_any": ["6"], "target_alias": "apps_b" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "ZOOM-DIGIT: 6" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_state", "args": {} }
+      ],
+      "check": {
+        "app_open": true,
+        "app_b_open": true,
+        "editor_contains_all": ["ZOOM-AUDIT-{{token}}", "ZOOM-DIGIT: 6"]
+      }
+    },
+    {
+      "id": "wf-16-self-heal-ax-miss-to-select-all",
+      "suite": "workflow",
+      "run": "live",
+      "title": "11-step self-healing workflow: missing AX button '全选' auto-heals via shortcut and replaces draft",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "STALE-DRAFT-{{token}}" } },
+        { "wait_ms": 100 },
+        { "tool": "screen_snapshot", "args": {} },
+        { "tool": "screen_click", "args": { "label": "全选" } },
+        { "wait_ms": 100 },
+        { "tool": "screen_type", "args": { "text": "HEALED-DRAFT-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "SELF-HEAL-OK" } },
+        { "tool": "screen_state", "args": {} },
+        { "tool": "screen_snapshot", "args": {} }
+      ],
+      "check": {
+        "any_step_healed": true,
+        "editor_contains_all": ["HEALED-DRAFT-{{token}}", "SELF-HEAL-OK"],
+        "editor_missing": "STALE-DRAFT-{{token}}"
+      }
+    },
+    {
+      "id": "wf-17-self-heal-copy-paste-chain",
+      "suite": "workflow",
+      "run": "live",
+      "title": "12-step self-healing workflow: AX miss on '全选'/'复制'/'粘贴' heals via shortcuts end-to-end",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "HEAL-SEED-{{token}}" } },
+        { "wait_ms": 100 },
+        { "tool": "screen_click", "args": { "label": "全选" } },
+        { "wait_ms": 100 },
+        { "tool": "screen_click", "args": { "label": "复制" } },
+        { "wait_ms": 100 },
+        { "tool": "screen_press", "args": { "key": "right" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_click", "args": { "label": "粘贴" } },
+        { "wait_ms": 100 },
+        { "tool": "screen_type", "args": { "text": " HEAL-DONE" } }
+      ],
+      "check": {
+        "any_step_healed": true,
+        "editor_contains_all": ["HEAL-SEED-{{token}}", "HEAL-DONE"]
+      }
+    },
+    {
+      "id": "wf-18-finder-checklist-and-annotate",
+      "suite": "workflow",
+      "run": "live",
+      "title": "12-step cross-app workflow: inspect Finder windows then write 3-item file checklist in Editor",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "apps_b": { "macos": ["Finder", "访达"], "windows": ["File Explorer", "文件资源管理器"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "FILE-CHECKLIST-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_b": true },
+        { "tool": "screen_snapshot", "args": {}, "target_alias": "apps_b" },
+        { "tool": "screen_windows", "args": {}, "target_alias": "apps_b" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "[x] Contracts verified" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "[x] Receipts archived" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "[x] Ready to send" } }
+      ],
+      "check": {
+        "app_open": true,
+        "app_b_open": true,
+        "editor_contains_all": ["FILE-CHECKLIST-{{token}}", "Contracts verified", "Ready to send"]
+      }
+    },
+    {
+      "id": "wf-19-guide-annotate-mid-workflow",
+      "suite": "workflow",
+      "run": "live",
+      "title": "11-step office workflow: author draft, highlight screen with screen_point, then continue writing",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "PRE-POINT-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_snapshot", "args": {} },
+        { "tool": "screen_point", "args": { "x": 120, "y": 120, "hint": "check section" } },
+        { "wait_ms": 100 },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "POST-POINT-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_state", "args": {} },
+        { "tool": "screen_type", "args": { "text": "POINT-OK" } }
+      ],
+      "check": {
+        "editor_contains_all": ["PRE-POINT-{{token}}", "POST-POINT-{{token}}", "POINT-OK"]
+      }
+    },
+    {
+      "id": "wf-20-undo-recovery-workflow",
+      "suite": "workflow",
+      "run": "live",
+      "title": "11-step office workflow: type anchor, add typo, self-heal undo, then append clean suffix",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "ANCHOR-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "wait_ms": 100 },
+        { "tool": "screen_type", "args": { "text": "TEMP-LINE" } },
+        { "wait_ms": 100 },
+        { "tool": "screen_click", "args": { "label": "撤销" } },
+        { "wait_ms": 100 },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "CLEAN-SUFFIX-{{token}}" } },
+        { "tool": "screen_state", "args": {} }
+      ],
+      "check": {
+        "any_step_healed": true,
+        "editor_contains_all": ["ANCHOR-{{token}}", "CLEAN-SUFFIX-{{token}}"]
+      }
+    },
+    {
+      "id": "wf-21-calc-finder-editor-reconcile-15-steps",
+      "suite": "workflow",
+      "run": "live",
+      "title": "15-step cross-app workflow: Finder + Calculator + Editor 3-way daily close",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "apps_b": { "macos": ["Finder", "访达"], "windows": ["File Explorer", "文件资源管理器"] },
+      "apps_c": { "macos": ["Calculator", "计算器"], "windows": ["Calculator", "计算器"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "DAILY-CLOSE-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_b": true },
+        { "tool": "screen_windows", "args": {}, "target_alias": "apps_b" },
+        { "open_alias_c": true },
+        { "click_any": ["5"], "target_alias": "apps_c" },
+        { "click_any": ["0"], "target_alias": "apps_c" },
+        { "click_any": ["0"], "target_alias": "apps_c" },
+        { "tool": "screen_state", "args": {}, "target_alias": "apps_c" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "CASH: 500" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "CLOSE-STATUS: PASS" } },
+        { "tool": "screen_snapshot", "args": {} }
+      ],
+      "check": {
+        "app_open": true,
+        "app_b_open": true,
+        "app_c_open": true,
+        "editor_contains_all": ["DAILY-CLOSE-{{token}}", "CASH: 500", "CLOSE-STATUS: PASS"]
+      }
+    },
+    {
+      "id": "wf-22-multi-batch-kpi-table",
+      "suite": "workflow",
+      "run": "live",
+      "title": "13-step office workflow: build 4-row Markdown KPI table using micro-batches and state checks",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        {
+          "tool": "screen_batch",
+          "args": {
+            "steps": [
+              { "action": "type", "text": "| Metric | Value | {{token}} |" },
+              { "action": "press", "key": "return" },
+              { "action": "type", "text": "| --- | --- | --- |" },
+              { "action": "press", "key": "return" }
+            ]
+          }
+        },
+        { "wait_ms": 100 },
+        {
+          "tool": "screen_batch",
+          "args": {
+            "steps": [
+              { "action": "type", "text": "| PassRate | 100% | OK |" },
+              { "action": "press", "key": "return" },
+              { "action": "type", "text": "| FalseDone | 0% | OK |" }
+            ]
+          }
+        },
+        { "wait_ms": 100 },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "TABLE-DONE-{{token}}" } },
+        { "tool": "screen_state", "args": {} },
+        { "tool": "screen_snapshot", "args": {} },
+        { "tool": "screen_windows", "args": {} }
+      ],
+      "check": {
+        "editor_contains_all": [
+          "{{token}}",
+          "PassRate | 100%",
+          "FalseDone | 0%",
+          "TABLE-DONE-{{token}}"
+        ]
+      }
+    },
+    {
+      "id": "wf-23-cross-app-status-board-14-steps",
+      "suite": "workflow",
+      "run": "live",
+      "title": "14-step cross-app workflow: probe running apps + Calculator + Settings + Editor status board",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "apps_b": { "macos": ["Calculator", "计算器"], "windows": ["Calculator", "计算器"] },
+      "apps_c": { "macos": ["System Settings", "系统设置"], "windows": ["Settings", "设置"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_apps", "args": {} },
+        { "tool": "screen_type", "args": { "text": "BOARD-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_b": true },
+        { "click_any": ["8"], "target_alias": "apps_b" },
+        { "tool": "screen_state", "args": {}, "target_alias": "apps_b" },
+        { "open_alias_c": true },
+        { "wait_ms": 150 },
+        { "tool": "screen_windows", "args": {}, "target_alias": "apps_c" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "BOARD-CALC: 8" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "BOARD-READY" } }
+      ],
+      "check": {
+        "app_open": true,
+        "app_b_open": true,
+        "app_c_open": true,
+        "editor_contains_all": ["BOARD-{{token}}", "BOARD-CALC: 8", "BOARD-READY"]
+      }
+    },
+    {
+      "id": "wf-24-end-to-end-ops-marathon-25-steps",
+      "suite": "workflow",
+      "run": "live",
+      "title": "25-step cross-app office marathon: 4 apps, Calculator digits, self-heal, batches, and full state audit",
+      "kind": "live",
+      "mode": "drive",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "apps_b": { "macos": ["Calculator", "计算器"], "windows": ["Calculator", "计算器"] },
+      "apps_c": { "macos": ["Finder", "访达"], "windows": ["File Explorer", "文件资源管理器"] },
+      "apps_d": { "macos": ["System Settings", "系统设置"], "windows": ["Settings", "设置"] },
+      "setup": "fresh_editor",
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "OPS-MARATHON-{{token}}" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_b": true },
+        { "click_any": ["1"], "target_alias": "apps_b" },
+        { "click_any": ["0"], "target_alias": "apps_b" },
+        { "click_any": ["0"], "target_alias": "apps_b" },
+        { "tool": "screen_state", "args": {}, "target_alias": "apps_b" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "PHASE-1: CALC=100" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_c": true },
+        { "tool": "screen_windows", "args": {}, "target_alias": "apps_c" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "PHASE-2: FINDER-OK" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "open_alias_d": true },
+        { "wait_ms": 150 },
+        { "tool": "screen_windows", "args": {}, "target_alias": "apps_d" },
+        { "open_alias": true },
+        { "tool": "screen_type", "args": { "text": "PHASE-3: SETTINGS-OK" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_snapshot", "args": {} },
+        { "tool": "screen_type", "args": { "text": "PHASE-4: MARATHON-COMPLETE-{{token}}" } },
+        { "tool": "screen_state", "args": {} }
+      ],
+      "check": {
+        "app_open": true,
+        "app_b_open": true,
+        "app_c_open": true,
+        "app_d_open": true,
+        "editor_contains_all": [
+          "OPS-MARATHON-{{token}}",
+          "PHASE-1: CALC=100",
+          "PHASE-2: FINDER-OK",
+          "PHASE-3: SETTINGS-OK",
+          "PHASE-4: MARATHON-COMPLETE-{{token}}"
+        ]
+      }
     }
   ]
 }

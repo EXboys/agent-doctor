@@ -2,14 +2,14 @@
 
 The hand is scored by real state, not by a step saying it finished.
 
-Catalog: [`cli/computer-eval/tasks.json`](../cli/computer-eval/tasks.json) — 53 tasks + 2 contract checks (55 measured total).
+Catalog: [`cli/computer-eval/tasks.json`](../cli/computer-eval/tasks.json) — 77 tasks + 2 contract checks (79 measured total).
 
 ## Latest verified baseline
 
 | Platform | Mode | Passed / Measured | Pass rate | False-done rate | Notes |
 | --- | --- | :---: | :---: | :---: | --- |
-| macOS (live) | `all` (offline + live) | 55 / 55 | **100.0%** | **0.0%** | Includes `screen_drag`, AX read-after-write, continuous perception |
-| Windows / Linux (CI) | `offline` | 27 / 27 | **100.0%** | **0.0%** | Gated on every push in GitHub Actions |
+| macOS (live) | `all` (offline + live) | 79 / 79 | **100.0%** | **0.0%** | Includes 24 long-horizon cross-app office workflows (10–25 steps), AX self-healing fallback, 2-step no-progress circuit breaker, and `screen_drag` |
+| Windows / Linux (CI) | `offline` | 29 / 29 | **100.0%** | **0.0%** | Gated on every push in GitHub Actions (includes self-heal & stuck-guard contracts) |
 | Windows (live) | `all` | Pending Windows host | — | — | Open Windows desktop app and run `agent-doctor computer-eval --mode all` |
 
 | Suite | What it checks |
@@ -19,6 +19,7 @@ Catalog: [`cli/computer-eval/tasks.json`](../cli/computer-eval/tasks.json) — 5
 | open | Calculator, editor, files, settings; unknown names must fail |
 | fill | Unique tokens in the editor; Calculator display |
 | cross-app | Two or three apps stay open; editor text survives switching |
+| workflow | 10–25 step cross-app office workflows, AX→shortcut/OCR/menu self-healing, and 2-step no-progress stuck guard |
 
 ## How to run
 

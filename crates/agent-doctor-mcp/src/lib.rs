@@ -37,7 +37,9 @@ pub use status::{
 };
 pub use tools::computer::{
     call_computer_tool, call_computer_tool_with_view, is_computer_action, last_computer_app,
-    lookup_computer_target_label, preview_computer_confirm_target, run_computer_mcp_server,
+    lookup_computer_target_label, plan_self_heal_menu_paths, plan_self_heal_shortcut,
+    preview_computer_confirm_target, record_step_progress, reset_no_progress_streak,
+    run_computer_mcp_server,
 };
 pub use tools::BrowserContext;
 pub use wire::{
