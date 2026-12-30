@@ -18,6 +18,10 @@ use crate::types::{
 /// Minimum RMS considered "user activity" for resetting the idle timer.
 const ACTIVITY_RMS: f32 = 0.015;
 
+/// Sustained mic speech above this level unlocks a new model turn while a task runs.
+const SPEECH_UNLOCK_RMS: f32 = 0.025;
+const SPEECH_UNLOCK_MS: u64 = 160;
+
 /// While a job runs, silence is normal, so the call stays open this long. It
 /// still ends some day, because an open call can cost money.
 const TASK_HOLD_MS: u64 = 10 * 60 * 1000;
@@ -41,6 +45,7 @@ const YIELD_AFTER_SPEECH_MS: u64 = 400;
 struct Notice {
     pcm16: Vec<u8>,
     sample_rate: u32,
+    text: String,
 }
 
 impl Notice {
@@ -106,6 +111,15 @@ pub struct LiveSession {
     notices: VecDeque<Notice>,
     /// The notice being played and how long it still takes.
     playing: Option<(Notice, u64)>,
+    /// Whether the current model response emitted audio or transcript.
+    reply_had_speech: bool,
+    /// The model already spoke after the user's last turn; suppress unsolicited
+    /// "still waiting" chatter while a background task is running.
+    replied_since_user_spoke: bool,
+    /// Currently dropping an unsolicited follow-up reply from the server.
+    suppressing_reply: bool,
+    /// Sustained user voice duration while idle, used to unlock the floor early.
+    user_voice_ms: u64,
 }
 
 impl LiveSession {
@@ -141,6 +155,10 @@ impl LiveSession {
             quiet_ms: 0,
             notices: VecDeque::new(),
             playing: None,
+            reply_had_speech: false,
+            replied_since_user_spoke: false,
+            suppressing_reply: false,
+            user_voice_ms: 0,
         }
     }
 
@@ -204,9 +222,18 @@ impl LiveSession {
 
     /// Say something of our own as soon as nobody is talking.
     pub fn queue_notice(&mut self, pcm16: Vec<u8>, sample_rate: u32) {
+        self.queue_spoken_notice(pcm16, sample_rate, String::new());
+    }
+
+    /// Same as [`Self::queue_notice`], and show the sentence that was spoken.
+    pub fn queue_spoken_notice(&mut self, pcm16: Vec<u8>, sample_rate: u32, text: String) {
         if self.active && !pcm16.is_empty() {
             self.idle_ms = 0;
-            self.notices.push_back(Notice { pcm16, sample_rate });
+            self.notices.push_back(Notice {
+                pcm16,
+                sample_rate,
+                text,
+            });
         }
     }
 
@@ -258,6 +285,18 @@ impl LiveSession {
         // Without echo cancellation the model would hear itself, take that for
         // the person, and stop its own reply.
         let only_echo = !self.aec_active && (self.playing.is_some() || self.echo_ms > 0);
+        if !only_echo && self.playing.is_none() && self.play_left_ms == 0 {
+            if rms >= SPEECH_UNLOCK_RMS {
+                self.user_voice_ms = self.user_voice_ms.saturating_add(dt);
+                if self.user_voice_ms >= SPEECH_UNLOCK_MS {
+                    self.replied_since_user_spoke = false;
+                }
+            } else {
+                self.user_voice_ms = self.user_voice_ms.saturating_sub(dt);
+            }
+        } else {
+            self.user_voice_ms = 0;
+        }
         let (pcm16_16k, rms) = if only_echo {
             (vec![0; pcm16_16k.len()], 0.0)
         } else {
@@ -365,6 +404,42 @@ impl LiveSession {
         if !self.active {
             return Vec::new();
         }
+        // Once the previous reply has finished playing out (`play_left_ms == 0`)
+        // and the model has already answered the user's last turn, drop any
+        // unsolicited server follow-up chatter ("still waiting, hold on...")
+        // until the user actually speaks again — whether a task is open or idle.
+        // Note: Gemini duplex does not send `ResponseStarted`, so also catch
+        // direct `AudioOut` / `AssistantTranscript` arriving in quiet Listening.
+        match &event {
+            LiveServerEvent::ResponseStarted
+                if self.replied_since_user_spoke && self.play_left_ms == 0 =>
+            {
+                self.suppressing_reply = true;
+                self.reply_had_speech = false;
+                return vec![LiveEffect::SendClient(LiveClientEvent::CancelResponse)];
+            }
+            LiveServerEvent::AudioOut { .. } | LiveServerEvent::AssistantTranscript { .. }
+                if self.suppressing_reply
+                    || (self.replied_since_user_spoke
+                        && self.play_left_ms == 0
+                        && self.phase == LivePhase::Listening) =>
+            {
+                let first = !self.suppressing_reply;
+                self.suppressing_reply = true;
+                return if first {
+                    vec![LiveEffect::SendClient(LiveClientEvent::CancelResponse)]
+                } else {
+                    Vec::new()
+                };
+            }
+            LiveServerEvent::ResponseDone | LiveServerEvent::ResponseCanceled
+                if self.suppressing_reply =>
+            {
+                self.suppressing_reply = false;
+                return Vec::new();
+            }
+            _ => {}
+        }
         let mut effects = Vec::new();
         if matches!(
             event,
@@ -380,11 +455,15 @@ impl LiveSession {
             LiveServerEvent::SessionReady { .. } => {
                 self.phase = LivePhase::Listening;
                 self.idle_ms = 0;
+                self.suppressing_reply = false;
+                self.reply_had_speech = false;
                 self.error.clear();
             }
             LiveServerEvent::Reconnecting => {
                 self.phase = LivePhase::Reconnecting;
                 self.active_tool_call = None;
+                self.suppressing_reply = false;
+                self.reply_had_speech = false;
             }
             LiveServerEvent::ResponseStarted => {
                 // The answer to what they just said replaces the old sentence.
@@ -392,6 +471,7 @@ impl LiveSession {
                     effects.push(self.silence_speaker());
                 }
                 self.reply_over = false;
+                self.reply_had_speech = false;
                 self.heard_during_tail = false;
                 self.talk_over_ms = 0;
                 self.yield_ms = 0;
@@ -405,6 +485,7 @@ impl LiveSession {
                 if self.yield_ms > 0 {
                     return effects;
                 }
+                self.reply_had_speech = true;
                 if self.phase != LivePhase::Speaking {
                     self.phase = LivePhase::Speaking;
                     self.barge.reset_for_playback();
@@ -418,10 +499,15 @@ impl LiveSession {
                     self.barge_count = self.barge_count.saturating_add(1);
                 }
                 self.reply_over = false;
+                self.reply_had_speech = false;
                 self.phase = LivePhase::Listening;
                 effects.push(self.silence_speaker());
             }
             LiveServerEvent::ResponseDone => {
+                if self.reply_had_speech {
+                    self.replied_since_user_spoke = true;
+                    self.reply_had_speech = false;
+                }
                 if self.phase == LivePhase::Speaking && self.play_left_ms > 0 {
                     self.reply_over = true;
                 } else if self.active_tool_call.is_none() {
@@ -444,6 +530,10 @@ impl LiveSession {
             }
             LiveServerEvent::UserTranscript { text, is_final } => {
                 self.idle_ms = 0;
+                if !text.trim().is_empty() {
+                    self.replied_since_user_spoke = false;
+                    self.suppressing_reply = false;
+                }
                 self.heard_during_tail |= self.reply_over && !text.trim().is_empty();
                 if is_final {
                     if !text.is_empty() {
@@ -455,6 +545,9 @@ impl LiveSession {
             }
             LiveServerEvent::AssistantTranscript { text, is_final } => {
                 self.idle_ms = 0;
+                if !text.trim().is_empty() {
+                    self.reply_had_speech = true;
+                }
                 if is_final {
                     if !text.is_empty() {
                         self.assistant_transcript = text;
@@ -545,7 +638,7 @@ impl LiveSession {
         };
         self.quiet_ms = 0;
         self.phase = LivePhase::Speaking;
-        self.assistant_transcript.clear();
+        self.assistant_transcript = notice.text.clone();
         self.barge.reset_for_playback();
         let play = LiveEffect::PlayAudio {
             pcm16: notice.pcm16.clone(),
@@ -688,6 +781,18 @@ mod tests {
         assert_eq!(session.phase(), LivePhase::Speaking);
         frames(&mut session, 1_100, 0.001);
         assert_eq!(session.phase(), LivePhase::Listening);
+    }
+
+    #[test]
+    fn a_spoken_result_is_also_shown_as_the_reply() {
+        let mut session = listening(LiveRegion::Overseas).with_model_led_turns(true);
+        session.queue_spoken_notice(vec![0; 48_000], 24_000, "做好了。计算器已打开。".into());
+        let played = frames(&mut session, 2_200, 0.001);
+        assert!(matches!(&played[..], [LiveEffect::PlayAudio { .. }]));
+        assert_eq!(
+            session.snapshot().assistant_transcript,
+            "做好了。计算器已打开。"
+        );
     }
 
     #[test]
@@ -876,5 +981,76 @@ mod tests {
         assert!(closed);
         assert!(!session.is_active());
         assert_eq!(session.phase(), LivePhase::Off);
+    }
+
+    #[test]
+    fn suppresses_unsolicited_waiting_chatter_until_user_speaks() {
+        let mut session = LiveSession::new(LiveRegion::Domestic, "doubao", true);
+        session.on_server_event(LiveServerEvent::SessionReady {
+            session_id: "s-3".into(),
+        });
+        session.on_server_event(LiveServerEvent::UserTranscript {
+            text: "帮我关掉计算器".into(),
+            is_final: true,
+        });
+        session.set_task(LiveTask {
+            state: crate::types::LiveTaskState::Running,
+            text: "帮我关掉计算器".into(),
+        });
+
+        // First acknowledgement plays normally.
+        session.on_server_event(LiveServerEvent::ResponseStarted);
+        let ack_audio = session.on_server_event(LiveServerEvent::AudioOut {
+            pcm16: vec![1u8; 960],
+            sample_rate: 24_000,
+        });
+        assert!(ack_audio
+            .iter()
+            .any(|eff| matches!(eff, LiveEffect::PlayAudio { .. })));
+        session.on_server_event(LiveServerEvent::AssistantTranscript {
+            text: "好的，这就帮你关掉。".into(),
+            is_final: true,
+        });
+        session.on_server_event(LiveServerEvent::ResponseDone);
+        frames(&mut session, 200, 0.001);
+        assert_eq!(session.phase(), LivePhase::Listening);
+
+        // Unsolicited follow-up chatter during silence is suppressed and cancelled.
+        let started = session.on_server_event(LiveServerEvent::ResponseStarted);
+        assert!(started
+            .iter()
+            .any(|eff| matches!(eff, LiveEffect::SendClient(LiveClientEvent::CancelResponse))));
+        let chatter_audio = session.on_server_event(LiveServerEvent::AudioOut {
+            pcm16: vec![1u8; 960],
+            sample_rate: 24_000,
+        });
+        assert!(chatter_audio.is_empty());
+        session.on_server_event(LiveServerEvent::AssistantTranscript {
+            text: "还在处理中，请稍等一下哈。".into(),
+            is_final: true,
+        });
+        session.on_server_event(LiveServerEvent::ResponseDone);
+        assert_eq!(
+            session.snapshot().assistant_transcript,
+            "好的，这就帮你关掉。"
+        );
+        assert_eq!(session.phase(), LivePhase::Listening);
+
+        // Once the user speaks again, the model can reply normally.
+        session.on_server_event(LiveServerEvent::UserTranscript {
+            text: "好了吗？".into(),
+            is_final: true,
+        });
+        let reply_started = session.on_server_event(LiveServerEvent::ResponseStarted);
+        assert!(reply_started
+            .iter()
+            .all(|eff| !matches!(eff, LiveEffect::SendClient(LiveClientEvent::CancelResponse))));
+        let reply_audio = session.on_server_event(LiveServerEvent::AudioOut {
+            pcm16: vec![1u8; 960],
+            sample_rate: 24_000,
+        });
+        assert!(reply_audio
+            .iter()
+            .any(|eff| matches!(eff, LiveEffect::PlayAudio { .. })));
     }
 }

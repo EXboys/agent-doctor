@@ -320,6 +320,11 @@ export function bootChat(): void {
       promptEl.setSelectionRange(end, end);
     },
     setStatus,
+    liveTasks: () => chatState.liveTasks?.list() ?? [],
+    onLiveTasksChange: (fn) => chatState.liveTasks?.subscribe(fn) ?? (() => {}),
+    stopLiveTask: async (sessionId) => {
+      await chatState.liveTasks?.stopTask(sessionId);
+    },
     defaultModelPick: () => {
       const runtime = selectedRuntime();
       const session = activeSession();

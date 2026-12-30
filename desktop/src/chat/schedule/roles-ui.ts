@@ -12,6 +12,7 @@ import {
   type SpecialistSlot,
 } from "../../ipc";
 import { getLocale, t } from "../../i18n";
+import { syncVoicePanelTabMode } from "./voice-workspace";
 import { rememberSubagentNames } from "../format";
 import {
   DEFAULT_BRAIN_RUNTIME,
@@ -883,47 +884,70 @@ export function applyRolesSubTab(sub: "brain" | "specialists"): void {
   if (rolesSection) rolesSection.hidden = sub !== "specialists";
 }
 
-export function applyAssistantTab(tab: "tasks" | "roles"): void {
-  scheduleState.assistantTab = tab;
-  const isRoles = tab === "roles";
+export function applyAssistantTab(tab: "live" | "tasks" | "roles"): void {
+  const liveTabBtn = document.querySelector<HTMLButtonElement>('[data-assistant-tab="live"]');
+  const effectiveTab = tab === "live" && liveTabBtn?.hidden ? "tasks" : tab;
+  scheduleState.assistantTab = effectiveTab;
+  const isLive = effectiveTab === "live";
+  const isTasks = effectiveTab === "tasks";
+  const isRoles = effectiveTab === "roles";
 
   document.querySelectorAll<HTMLButtonElement>("[data-assistant-tab]").forEach((btn) => {
-    const on = btn.dataset.assistantTab === tab;
+    const on = btn.dataset.assistantTab === effectiveTab;
     btn.classList.toggle("is-on", on);
     btn.setAttribute("aria-selected", on ? "true" : "false");
   });
 
+  const livePane = document.querySelector<HTMLElement>("#chat-assistant-live-pane");
   const tasksPane = document.querySelector<HTMLElement>("#chat-assistant-tasks-pane");
   const rolesPane = document.querySelector<HTMLElement>("#chat-assistant-roles-pane");
+  const autonomyCard = document.querySelector<HTMLElement>("#chat-autonomy-card");
   const guardEl = document.querySelector<HTMLElement>("#chat-schedules-guard");
   const viewToggle = document.querySelector<HTMLElement>("#chat-schedule-view-toggle");
   const refreshBtn = document.querySelector<HTMLElement>("#chat-schedules-refresh");
   const newScheduleBtn = document.querySelector<HTMLElement>("#chat-schedules-new");
   const headAddRoleBtn = document.querySelector<HTMLElement>("#chat-roles-head-add");
 
-  if (tasksPane) tasksPane.hidden = isRoles;
+  if (livePane) livePane.hidden = !isLive;
+  if (tasksPane) tasksPane.hidden = !isTasks;
   if (rolesPane) rolesPane.hidden = !isRoles;
-  if (guardEl && isRoles) guardEl.hidden = true;
-  if (viewToggle) viewToggle.hidden = isRoles;
-  if (refreshBtn) refreshBtn.hidden = isRoles;
-  if (newScheduleBtn && isRoles) newScheduleBtn.hidden = true;
+  if (autonomyCard) autonomyCard.hidden = isLive;
+  if (guardEl && !isTasks) guardEl.hidden = true;
+  if (viewToggle) viewToggle.hidden = !isTasks;
+  if (refreshBtn) refreshBtn.hidden = !isTasks;
+  if (newScheduleBtn) {
+    const formOpen = Boolean(document.querySelector<HTMLElement>("#chat-schedule-form") && !document.querySelector<HTMLElement>("#chat-schedule-form")?.hidden);
+    newScheduleBtn.hidden = !isTasks || formOpen || scheduleState.channelSignedIn === false;
+  }
   if (headAddRoleBtn) headAddRoleBtn.hidden = !isRoles;
+
+  const pageTitle = document.querySelector<HTMLElement>("#chat-schedule-page-title");
+  if (pageTitle) {
+    pageTitle.textContent = isLive
+      ? t("chat.assistantTabLive")
+      : isRoles
+        ? t("chat.assistantTabRoles")
+        : t("chat.assistantTabTasks");
+  }
 
   if (isRoles) {
     applyRolesSubTab(scheduleState.rolesSubTab);
     paintRolesSection();
     void Promise.all([ensureBrainConfig(), ensureProjectSubagents()]).then(() => paintRolesSection());
   }
+  syncVoicePanelTabMode();
 }
 
 export function bindRolesControls(): void {
-  document.querySelector<HTMLElement>("#chat-assistant-tabs")?.addEventListener("click", (event) => {
+  const onAssistantTabClick = (event: Event) => {
     const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-assistant-tab]");
     const next = btn?.dataset.assistantTab;
-    if (next === "tasks" || next === "roles") {
+    if (next === "live" || next === "tasks" || next === "roles") {
       applyAssistantTab(next);
     }
-  });
+  };
+  document.querySelector<HTMLElement>("#chat-assistant-tabs")?.addEventListener("click", onAssistantTabClick);
+  document.querySelector<HTMLElement>("#chat-assistant-side-nav")?.addEventListener("click", onAssistantTabClick);
 
   document.querySelector<HTMLElement>("#chat-roles-subtabs")?.addEventListener("click", (event) => {
     const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-roles-subtab]");

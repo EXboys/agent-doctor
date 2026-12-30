@@ -6,7 +6,36 @@
 use serde_json::{json, Value};
 
 pub const TOOL_START: &str = "start_task";
+/// Direct voice handoff: starts a job when idle, or steers the running one.
+pub const TOOL_SPEAK: &str = "speak_task";
 pub const TOOL_CHANGE: &str = "change_task";
+
+/// Speech recognition often inserts spaces between Chinese words. Keep the
+/// person's sentence readable before it is handed to the desktop agent.
+pub fn tidy_spoken_request(text: &str) -> String {
+    let chars: Vec<char> = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .collect();
+    let mut out = String::new();
+    for (index, ch) in chars.iter().copied().enumerate() {
+        if ch == ' ' {
+            let prev = out.chars().last();
+            let next = chars.get(index + 1).copied();
+            if prev.is_some_and(is_cjk) && next.is_some_and(is_cjk) {
+                continue;
+            }
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn is_cjk(ch: char) -> bool {
+    ('\u{4e00}'..='\u{9fff}').contains(&ch)
+}
 pub const TOOL_STOP: &str = "stop_task";
 pub const TOOL_CHECK: &str = "check_task";
 
@@ -15,7 +44,7 @@ pub const INSTRUCTIONS_ZH: &str = "你自己不能操作电脑、文件和网页
 要做事就调用 start_task，用对方的原话说清楚要什么。\
 事情在做的时候，对方改主意或补充要求，就调用 change_task；要停下，就调用 stop_task；问进度或结果，就先调用 check_task 再回答。\
 工具回来只表示已经转交，不表示做完了，不要说已经做好。做完时电脑会自己说一声。\
-转交后用一句话应一声，然后继续正常聊天。";
+转交后用一句话应一声，然后安静等对方说话。";
 
 pub const INSTRUCTIONS_EN: &str =
     " You cannot touch the computer, files or web pages, or look up anything recent yourself. \
@@ -25,7 +54,7 @@ While it runs, call change_task when the user changes their mind or adds to it, 
 and check_task before you answer about progress or results. \
 A tool result only means the request was passed on, never that the job is finished. \
 The computer says so itself when it is done. \
-After passing something on, acknowledge it in one short sentence and keep talking normally.";
+After passing something on, acknowledge it in one short sentence and wait quietly.";
 
 pub fn task_tools() -> Vec<Value> {
     let words = |name: &str, description: &str, field: &str| {

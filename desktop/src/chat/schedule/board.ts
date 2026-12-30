@@ -171,9 +171,15 @@ export function paintFlowSections(): void {
       copy.className = "chat-schedules-done-copy";
       const metaTop = document.createElement("div");
       metaTop.className = "chat-schedules-card-meta-top";
+      const voiceSessionIds = new Set(
+        (scheduleState.deps.liveTasks?.() ?? []).map((item) => item.sessionId),
+      );
       const tag = document.createElement("span");
       tag.className = "chat-schedules-card-tag";
-      tag.textContent = session.workspaceName?.trim() || t("chat.scheduleModeOnce");
+      const baseTag = session.workspaceName?.trim() || t("chat.scheduleModeOnce");
+      tag.textContent = voiceSessionIds.has(session.id)
+        ? `${t("chat.autonomyVoiceBoardTag")} · ${baseTag}`
+        : baseTag;
       const badge = document.createElement("span");
       badge.className = "chat-schedules-status is-done";
       badge.textContent = t("chat.schedulesDoneOk");
@@ -408,9 +414,13 @@ export function closeScheduleDrawer(): void {
 }
 
 export function oneShotTaskSessions(): ChatSession[] {
+  const voiceIds = new Set((scheduleState.deps.liveTasks?.() ?? []).map((item) => item.sessionId));
   return scheduleState.deps
     .sessions()
-    .filter((s) => (s.channelKey?.trim() ?? "").startsWith("phone:task-"))
+    .filter(
+      (s) =>
+        (s.channelKey?.trim() ?? "").startsWith("phone:task-") || voiceIds.has(s.id),
+    )
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 

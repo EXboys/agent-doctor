@@ -77,13 +77,78 @@ impl DoubaoConfig {
 }
 
 fn default_instructions() -> &'static str {
-    "你是 Agent Doctor 的实时语音助手。接通后先用一句话打招呼，然后等对方说话。回复简短自然，像日常聊天一样说人话，不要念路径或英文报错。用户打断你时立刻顺着新话继续。"
+    "你是 Agent Doctor 桌面工作台的实时语音助手（不是医疗医生）。接通后先用一句话简短打招呼，然后等对方说话。回复简短自然，像日常聊天一样说人话，不要念路径或英文报错。用户打断你时立刻顺着新话继续。"
+}
+
+fn agent_instructions() -> &'static str {
+    "你是 Agent Doctor 桌面工作台的实时语音助手（不是医疗医生）。\
+接通后先用一句话简短打招呼，然后等对方说话。\
+对方每次说完后，立刻用一句简短自然的日常口语应一声（打招呼或表示已收到、马上开始处理）。\
+不要说已经做好了，不要编造步骤或声称已经打开应用。\
+应完这一句就保持安静等待，真正做完时电脑自己会播报结果。\
+对方再次开口时再简短回一句。不要念路径或英文报错。"
+}
+
+/// Collects completed user transcripts in direct-to-agent mode and forwards
+/// each finished utterance locally via `speak_task`.
+#[derive(Default)]
+struct DoubaoAgentTurns {
+    speaking: bool,
+    pending: String,
+    stopped: Option<Instant>,
+    muted: bool,
+}
+
+impl DoubaoAgentTurns {
+    fn on_transcript(&mut self, text: &str, is_final: bool, now: Instant) {
+        if self.muted {
+            return;
+        }
+        let piece = crate::tasks::tidy_spoken_request(text);
+        if is_final {
+            self.speaking = false;
+            if !piece.is_empty() {
+                if !self.pending.is_empty() {
+                    self.pending.push(' ');
+                }
+                self.pending.push_str(&piece);
+                self.pending = crate::tasks::tidy_spoken_request(&self.pending);
+                self.stopped = Some(now);
+            }
+        } else if !piece.is_empty() {
+            self.speaking = true;
+            self.stopped = None;
+        }
+    }
+
+    fn discard(&mut self) {
+        self.speaking = false;
+        self.pending.clear();
+        self.stopped = None;
+    }
+
+    fn take_request(&mut self, now: Instant) -> Option<LiveServerEvent> {
+        if self.speaking || now.duration_since(self.stopped?) < Duration::from_millis(650) {
+            return None;
+        }
+        self.stopped = None;
+        let request = crate::tasks::tidy_spoken_request(&std::mem::take(&mut self.pending));
+        if request.is_empty() {
+            return None;
+        }
+        Some(LiveServerEvent::ToolCall {
+            call_id: Uuid::new_v4().to_string(),
+            name: crate::tasks::TOOL_SPEAK.into(),
+            arguments: json!({ "request": request }),
+        })
+    }
 }
 
 pub struct DoubaoRealtimeAdapter {
     config: DoubaoConfig,
     outbound: Option<Sender<Outbound>>,
     inbox: Inbox,
+    agent_turns: Option<DoubaoAgentTurns>,
 }
 
 impl DoubaoRealtimeAdapter {
@@ -92,13 +157,28 @@ impl DoubaoRealtimeAdapter {
             config,
             outbound: None,
             inbox: Inbox::default(),
+            agent_turns: None,
         }
+    }
+
+    /// Doubao answers out loud. The desktop agent still receives every finished
+    /// sentence itself via `speak_task` (starts when idle, steers mid-task).
+    pub fn for_agent(api_key: impl Into<String>) -> Self {
+        let mut config = DoubaoConfig::new(api_key);
+        config.instructions = agent_instructions().to_string();
+        let mut adapter = Self::new(config);
+        adapter.agent_turns = Some(DoubaoAgentTurns::default());
+        adapter
     }
 }
 
 impl LiveAdapter for DoubaoRealtimeAdapter {
     fn id(&self) -> &'static str {
-        "doubao-seed-realtime"
+        if self.agent_turns.is_some() {
+            "doubao-live-agent"
+        } else {
+            "doubao-seed-realtime"
+        }
     }
 
     fn region(&self) -> LiveRegion {
@@ -128,6 +208,19 @@ impl LiveAdapter for DoubaoRealtimeAdapter {
     }
 
     fn send(&mut self, event: LiveClientEvent) -> Result<()> {
+        if let Some(turns) = &mut self.agent_turns {
+            match &event {
+                // Local handoffs have no corresponding Doubao function_call.
+                LiveClientEvent::ToolResult { .. } => return Ok(()),
+                LiveClientEvent::MuteChanged { muted } => {
+                    turns.muted = *muted;
+                    if *muted {
+                        turns.discard();
+                    }
+                }
+                _ => {}
+            }
+        }
         let outbound = match event {
             LiveClientEvent::AudioFrame { pcm16_16k, .. } => Outbound::Audio(pcm16_16k),
             LiveClientEvent::Close => Outbound::Close,
@@ -140,10 +233,30 @@ impl LiveAdapter for DoubaoRealtimeAdapter {
     }
 
     fn poll(&mut self) -> Vec<LiveServerEvent> {
-        let Ok(mut guard) = self.inbox.lock() else {
-            return Vec::new();
+        let incoming: Vec<LiveServerEvent> = match self.inbox.lock() {
+            Ok(mut guard) => guard.drain(..).collect(),
+            Err(_) => Vec::new(),
         };
-        guard.drain(..).collect()
+        let Some(turns) = &mut self.agent_turns else {
+            return incoming;
+        };
+        let now = Instant::now();
+        let mut out = Vec::with_capacity(incoming.len() + 1);
+        for event in incoming {
+            match &event {
+                LiveServerEvent::ToolCall { .. } => continue,
+                LiveServerEvent::Reconnecting | LiveServerEvent::Error { .. } => {
+                    turns.discard();
+                }
+                LiveServerEvent::UserTranscript { text, is_final } => {
+                    turns.on_transcript(text, *is_final, now);
+                }
+                _ => {}
+            }
+            out.push(event);
+        }
+        out.extend(turns.take_request(now));
+        out
     }
 }
 
@@ -800,6 +913,86 @@ mod tests {
         drop(tx);
         client.join().unwrap();
         assert_eq!(server.join().unwrap(), [MUTE]);
+    }
+
+    #[test]
+    fn voice_task_hands_final_user_words_to_the_agent_and_keeps_spoken_ack() {
+        let mut adapter = DoubaoRealtimeAdapter::for_agent("k");
+        assert_eq!(adapter.id(), "doubao-live-agent");
+        assert!(adapter.config.tools.is_empty());
+        let mut session = crate::LiveSession::new(adapter.region(), adapter.id(), true);
+        {
+            let mut inbox = adapter.inbox.lock().unwrap();
+            inbox.push_back(LiveServerEvent::SessionReady {
+                session_id: "s-1".into(),
+            });
+            inbox.push_back(LiveServerEvent::UserTranscript {
+                text: "打开一下".into(),
+                is_final: false,
+            });
+            inbox.push_back(LiveServerEvent::UserTranscript {
+                text: "帮忙 打开 一下 计算器".into(),
+                is_final: true,
+            });
+            inbox.push_back(LiveServerEvent::ResponseStarted);
+            inbox.push_back(LiveServerEvent::AssistantTranscript {
+                text: "好的，马上打开。".into(),
+                is_final: true,
+            });
+            inbox.push_back(LiveServerEvent::ResponseDone);
+        }
+        for event in adapter.poll() {
+            let _ = session.on_server_event(event);
+        }
+        assert_eq!(session.snapshot().assistant_transcript, "好的，马上打开。");
+
+        adapter.agent_turns.as_mut().unwrap().stopped =
+            Some(Instant::now() - Duration::from_secs(1));
+        let effects: Vec<_> = adapter
+            .poll()
+            .into_iter()
+            .flat_map(|event| session.on_server_event(event))
+            .collect();
+        let [crate::LiveEffect::RunTool {
+            name,
+            arguments,
+            call_id,
+        }] = effects.as_slice()
+        else {
+            panic!("expected one local handoff, got {effects:?}");
+        };
+        assert_eq!(name, "speak_task");
+        assert_eq!(crate::tasks::request_text(arguments), "帮忙打开一下计算器");
+
+        let (tx, rx) = mpsc::channel();
+        adapter.outbound = Some(tx);
+        for effect in
+            session.on_tool_finished(call_id.clone(), r#"{"status":"started"}"#.into(), false)
+        {
+            if let crate::LiveEffect::SendClient(event) = effect {
+                adapter.send(event).unwrap();
+            }
+        }
+        assert!(
+            rx.try_recv().is_err(),
+            "local replies are not Doubao function results"
+        );
+
+        adapter
+            .send(LiveClientEvent::MuteChanged { muted: true })
+            .unwrap();
+        adapter
+            .inbox
+            .lock()
+            .unwrap()
+            .push_back(LiveServerEvent::UserTranscript {
+                text: "静音后不发送".into(),
+                is_final: true,
+            });
+        let _ = adapter.poll();
+        adapter.agent_turns.as_mut().unwrap().stopped =
+            Some(Instant::now() - Duration::from_secs(1));
+        assert!(adapter.poll().is_empty());
     }
 
     /// Talks to Volcengine with a key that cannot work. Run by hand:

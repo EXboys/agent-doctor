@@ -106,11 +106,12 @@ pub fn live_duplex_state() -> agent_doctor_live::LiveSnapshot {
 pub fn live_duplex_start(
     app: tauri::AppHandle,
     region: Option<String>,
+    direct_to_agent: Option<bool>,
 ) -> Result<agent_doctor_live::LiveSnapshot, String> {
-    crate::live_duplex::start(&app, region)
+    crate::live_duplex::start(&app, region, direct_to_agent.unwrap_or(false))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn live_duplex_stop(app: tauri::AppHandle) -> agent_doctor_live::LiveSnapshot {
     crate::live_duplex::stop(&app)
 }

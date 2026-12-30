@@ -6,7 +6,8 @@ import { t } from "../i18n";
 import type { LiveTaskState } from "../ipc";
 import type { StopResult, SteerResult } from "./send";
 import type { FollowDraft } from "./follow-queue";
-import type { ChatSession, PromptSessionEvent } from "./types";
+import { plainRunningToolText } from "./format";
+import type { ChatSession, PromptSessionEvent, ToolStep } from "./types";
 import { summarizeForSpeech } from "./voice/route";
 
 export type LiveTaskRequest = { id: string; action: string; request: string };
@@ -26,58 +27,195 @@ export type LiveTaskDeps = {
   wait?: (ms: number) => Promise<void>;
 };
 
-type Task = {
+export type LiveTaskStep = {
+  id: string;
+  label: string;
+  status: "running" | "done" | "failed";
+  at: number;
+};
+
+export type LiveTaskView = {
+  id: string;
   sessionId: string;
   request: string;
+  sending: boolean;
+  state: Exclude<LiveTaskState, "idle"> | "stopped";
+  step: string;
+  steps: LiveTaskStep[];
+  result: string;
+  queued: string[];
+  startedAt: number;
+  updatedAt: number;
+};
+
+type Task = {
+  id: string;
+  sessionId: string;
+  request: string;
+  sending: boolean;
   state: Exclude<LiveTaskState, "idle"> | "stopped";
   /** Said while this one ran, and waiting for their turn. */
   next: string[];
+  step: string;
+  steps: LiveTaskStep[];
   result: string;
   /** The old turn was stopped only to make room for the correction. */
   restarting: boolean;
   /** How the turn ended while a correction was on its way. */
   endedMeanwhile: string | null;
   waitingFor: string | null;
+  startedAt: number;
+  updatedAt: number;
 };
 
 const SEND_SETTLE_MS = 50;
 const SEND_SETTLE_TRIES = 60;
 /** Auto-approve answers within this time. Only a card that stays is worth saying. */
 const ASK_SETTLE_MS = 1200;
-const KEPT_TASKS = 6;
+const KEPT_TASKS = 12;
+const KEPT_STEPS = 16;
+const CHECK_COOLDOWN_MS = 15_000;
+
+function formatStepLabel(step: ToolStep): string {
+  const plain = plainRunningToolText(step).replace(/\s+/g, " ").trim();
+  if (plain) return plain;
+  return (step.title || step.name || "").replace(/\s+/g, " ").trim();
+}
+
+function normalizeStepStatus(status: string | undefined): LiveTaskStep["status"] {
+  if (status === "failed" || status === "error") return "failed";
+  if (status === "done" || status === "succeeded" || status === "completed") return "done";
+  return "running";
+}
 
 export function createLiveTasks(deps: LiveTaskDeps) {
   const wait = deps.wait ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
   /** Oldest first. The last open one is what "it" means in the talk. */
   let tasks: Task[] = [];
+  let seq = 0;
+  let lastCheckSig = "";
+  let lastCheckAt = 0;
+  const listeners = new Set<() => void>();
 
   const isOpen = (task: Task) => task.state === "running" || task.state === "needs_you";
-  const taskIn = (sessionId: string) => tasks.find((task) => task.sessionId === sessionId);
+  const openTaskIn = (sessionId: string) =>
+    [...tasks].reverse().find((task) => task.sessionId === sessionId && isOpen(task));
+
+  function emitChange(): void {
+    for (const fn of listeners) {
+      try {
+        fn();
+      } catch {
+        /* listener errors must not break voice task tracking */
+      }
+    }
+  }
+
+  function currentStepOf(task: Task): string {
+    if (task.state === "needs_you") return t("chat.autonomyVoiceTaskNeedsYouHint");
+    const session = deps.sessionById(task.sessionId);
+    const plan = session?.plan?.items ?? [];
+    const activePlan = plan.find((item) => item.state === "doing") ?? plan.find((item) => item.state === "pending");
+    if (activePlan?.text?.trim()) return activePlan.text.trim();
+    if (task.step.trim()) return task.step.trim();
+    const reply = latestReply(session);
+    if (reply) return reply;
+    return "";
+  }
+
+  function recordStep(task: Task, step: ToolStep): boolean {
+    const label = formatStepLabel(step);
+    if (!label) return false;
+    const status = normalizeStepStatus(step.status);
+    const id = step.id || `${label}-${task.steps.length}`;
+    const now = Date.now();
+    const existing = task.steps.find((item) => item.id === id);
+    if (existing) {
+      if (existing.label === label && existing.status === status) return false;
+      existing.label = label;
+      existing.status = status;
+      existing.at = now;
+    } else {
+      for (const prev of task.steps) {
+        if (prev.status === "running") prev.status = "done";
+      }
+      task.steps.push({ id, label, status, at: now });
+      if (task.steps.length > KEPT_STEPS) {
+        task.steps = task.steps.slice(-KEPT_STEPS);
+      }
+    }
+    task.step = label;
+    task.updatedAt = now;
+    return true;
+  }
+
+  function closeRunningSteps(task: Task, outcome: "done" | "failed"): void {
+    for (const item of task.steps) {
+      if (item.status === "running") item.status = outcome;
+    }
+  }
+
+  function list(): LiveTaskView[] {
+    return [...tasks]
+      .reverse()
+      .map((task) => ({
+        id: task.id,
+        sessionId: task.sessionId,
+        request: task.request,
+        sending: task.sending,
+        state: task.state,
+        step: isOpen(task) ? currentStepOf(task) : "",
+        steps: task.steps.map((item) => ({ ...item })),
+        result: task.result,
+        queued: [...task.next],
+        startedAt: task.startedAt,
+        updatedAt: task.updatedAt,
+      }));
+  }
+
+  function subscribe(fn: () => void): () => void {
+    listeners.add(fn);
+    return () => {
+      listeners.delete(fn);
+    };
+  }
 
   function current(): Task | undefined {
     return [...tasks].reverse().find(isOpen);
   }
 
-  function track(sessionId: string, request: string): Task {
+  function track(sessionId: string, request: string, sending = false): Task {
+    const now = Date.now();
+    seq += 1;
     const task: Task = {
+      id: `live-task-${now}-${seq}`,
       sessionId,
       request,
+      sending,
       state: "running",
       next: [],
+      step: "",
+      steps: [],
       result: "",
       restarting: false,
       endedMeanwhile: null,
       waitingFor: null,
+      startedAt: now,
+      updatedAt: now,
     };
-    tasks = [...tasks.filter((item) => item.sessionId !== sessionId), task].slice(-KEPT_TASKS);
+    tasks = [...tasks, task].slice(-KEPT_TASKS);
+    emitChange();
     return task;
   }
 
   function publish(task: Task, speech = ""): void {
+    task.sending = false;
+    task.updatedAt = Date.now();
     // Another job may still be going; keep showing that one.
     const shown = isOpen(task) ? task : (current() ?? task);
     const state = shown.state === "stopped" ? "idle" : shown.state;
     deps.report(state, state === "idle" ? "" : shown.request, speech);
+    emitChange();
   }
 
   function draft(sessionId: string, text: string): FollowDraft {
@@ -88,12 +226,16 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     if (!request) return { output: { status: "empty", note: "Ask the user what they want done." }, isError: true };
     const sessionId = deps.activeId();
     if (deps.isRunning(sessionId)) {
-      const task = taskIn(sessionId);
-      if (task && isOpen(task)) task.next.push(request);
+      const task = openTaskIn(sessionId);
+      if (task) {
+        task.next.push(request);
+        task.updatedAt = Date.now();
+        emitChange();
+      }
       deps.queue(draft(sessionId, request));
       return { output: { status: "queued", note: "It starts after the job that is running now." } };
     }
-    const task = track(sessionId, request);
+    const task = track(sessionId, request, true);
     const outcome: { value: string | null } = { value: null };
     const sent = deps
       .send(draft(sessionId, request))
@@ -106,14 +248,15 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     }
     const result = outcome.value;
     if (result === null || !isOpen(task) || deps.isRunning(sessionId)) {
-      if (isOpen(task)) publish(task);
+      if (isOpen(task) && deps.isRunning(sessionId)) publish(task);
       // An agent that fails to start sends no closing event.
       void sent.then(() => {
         if (isOpen(task) && !deps.isRunning(sessionId)) finish(task, "failed");
       });
-      return { output: { status: "started" } };
+      return { output: { status: task.sending ? "no_answer" : "started" }, isError: task.sending || undefined };
     }
     tasks = tasks.filter((item) => item !== task);
+    emitChange();
     if (result === "blocked") {
       return {
         output: { status: "needs_switch", note: "A switch has to be turned on first. The chat window shows which one." },
@@ -143,8 +286,8 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     if (!request) return { output: { status: "empty", note: "Ask the user what to change." }, isError: true };
     const sessionId = targetId();
     if (!sessionId) return nothingRunning;
-    const existing = taskIn(sessionId);
-    const task = existing && isOpen(existing) ? existing : track(sessionId, request);
+    const existing = openTaskIn(sessionId);
+    const task = existing ?? track(sessionId, request);
     task.endedMeanwhile = null;
     task.restarting = true;
     let result: SteerResult;
@@ -156,7 +299,10 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     if (result !== "restarted") task.restarting = false;
     if (result === "idle") {
       if (task === existing) settle(task, task.endedMeanwhile ?? "failed");
-      else tasks = tasks.filter((item) => item !== task);
+      else {
+        tasks = tasks.filter((item) => item !== task);
+        emitChange();
+      }
       return nothingRunning;
     }
     task.request = request;
@@ -167,17 +313,24 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     return { output: { status: "changed" } };
   }
 
-  async function stop(): Promise<LiveTaskReply> {
-    const sessionId = targetId();
-    if (!sessionId) return nothingRunning;
-    const task = taskIn(sessionId);
+  async function stopTask(sessionId: string): Promise<void> {
+    if (!sessionId) return;
+    const task = openTaskIn(sessionId);
     await deps.stop(sessionId);
     if (task) {
       task.state = "stopped";
       task.restarting = false;
       task.next = [];
+      task.step = "";
+      closeRunningSteps(task, "done");
       publish(task);
     }
+  }
+
+  async function stop(): Promise<LiveTaskReply> {
+    const sessionId = targetId();
+    if (!sessionId) return nothingRunning;
+    await stopTask(sessionId);
     return { output: { status: "stopped" } };
   }
 
@@ -185,18 +338,48 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     const listed = tasks.map((task) => {
       const session = deps.sessionById(task.sessionId);
       const plan = session?.plan?.items ?? [];
+      const currentStep = isOpen(task) ? currentStepOf(task) : "";
       return {
         request: task.request,
         state: task.state,
         ...(isOpen(task) && plan.length
           ? { steps_done: plan.filter((item) => item.state === "done").length, steps: plan.map((item) => item.text) }
           : {}),
+        ...(isOpen(task) && currentStep ? { current_step: currentStep } : {}),
         ...(isOpen(task) ? { latest: latestReply(session) } : { result: task.result }),
         ...(task.state === "needs_you" ? { note: "It waits for a click in the chat window. Only the user can do that." } : {}),
       };
     });
     if (listed.length === 0 && deps.isRunning(deps.activeId())) {
-      return { output: { jobs: [{ state: "running", latest: latestReply(deps.sessionById(deps.activeId())) }] } };
+      return {
+        output: {
+          jobs: [{ state: "running", latest: latestReply(deps.sessionById(deps.activeId())) }],
+          note: "Still running. Answer briefly once only if the user asked; do not poll check_task again or repeat waiting messages.",
+        },
+      };
+    }
+    const openJobs = tasks.filter(isOpen);
+    if (openJobs.length > 0) {
+      const sig = openJobs.map((item) => `${item.id}:${item.state}:${item.step}:${item.steps.length}`).join("|");
+      const now = Date.now();
+      const unchanged = sig === lastCheckSig && now - lastCheckAt < CHECK_COOLDOWN_MS;
+      lastCheckSig = sig;
+      lastCheckAt = now;
+      if (unchanged) {
+        return {
+          output: {
+            status: "unchanged",
+            jobs: listed,
+            note: "No new progress since your last check. Do NOT speak or repeat 'still waiting' reminders. Stay silent until the user speaks or the computer announces completion.",
+          },
+        };
+      }
+      return {
+        output: {
+          jobs: listed,
+          note: "Still running in the background. Mention progress briefly once ONLY if the user just asked; do NOT call check_task again on your own or repeat waiting messages — the computer announces automatically when done.",
+        },
+      };
     }
     return { output: { jobs: listed } };
   }
@@ -205,23 +388,25 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     const session = deps.sessionById(task.sessionId);
     task.result = latestReply(session);
     task.waitingFor = null;
+    closeRunningSteps(task, state === "done" ? "done" : "failed");
     const speech =
       state === "done" ? t("live.saidDone", { result: task.result }).trim() : t("live.saidFailed");
-    if (task.next.length && deps.queuedCount(task.sessionId) > 0) {
-      // The queue sends everything that waited as one message.
-      task.request = task.next.join(" ");
-      task.next = [];
-      task.state = "running";
+    const queuedRequest = task.next.length && deps.queuedCount(task.sessionId) > 0 ? task.next.join(" ") : "";
+    task.next = [];
+    task.state = state;
+    if (queuedRequest) {
+      const nextTask = track(task.sessionId, queuedRequest);
+      publish(nextTask, speech);
     } else {
-      task.state = state;
+      publish(task, speech);
     }
-    publish(task, speech);
   }
 
   function settle(task: Task, status: string): void {
     if (status === "cancelled") {
       task.state = "stopped";
       task.next = [];
+      closeRunningSteps(task, "done");
       publish(task);
     } else {
       finish(task, status === "succeeded" ? "done" : "failed");
@@ -229,10 +414,11 @@ export function createLiveTasks(deps: LiveTaskDeps) {
   }
 
   function onChatEvent(sessionId: string, event: PromptSessionEvent): void {
-    const task = taskIn(sessionId);
-    if (!task || !isOpen(task)) return;
+    const task = openTaskIn(sessionId);
+    if (!task) return;
     if (event.type === "started") {
       task.restarting = false;
+      if (task.sending) publish(task);
     } else if (event.type === "permission_request") {
       const requestId = event.request_id;
       task.waitingFor = requestId;
@@ -245,12 +431,24 @@ export function createLiveTasks(deps: LiveTaskDeps) {
         task.state = "needs_you";
         publish(task, t("live.saidNeedsYou"));
       });
+    } else if (event.type === "plan") {
+      task.updatedAt = Date.now();
+      emitChange();
     } else if (event.type === "permission_resolved" || event.type === "tool" || event.type === "delta") {
       if (event.type === "permission_resolved" && event.request_id !== task.waitingFor) return;
       task.waitingFor = null;
+      if (event.type === "tool") {
+        if (recordStep(task, event.step)) emitChange();
+      }
       if (task.state === "needs_you") {
         task.state = "running";
         publish(task);
+      } else if (event.type === "delta") {
+        const now = Date.now();
+        if (now - task.updatedAt >= 400) {
+          task.updatedAt = now;
+          emitChange();
+        }
       }
     } else if (event.type === "completed") {
       if (task.restarting) task.endedMeanwhile = event.status;
@@ -258,11 +456,22 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     }
   }
 
+  async function speak(request: string): Promise<LiveTaskReply> {
+    if (!request) return { output: { status: "empty", note: "Ask the user what they want done." }, isError: true };
+    if (targetId()) {
+      const reply = await change(request);
+      if (reply.output.status !== "nothing_running") return reply;
+    }
+    return start(request);
+  }
+
   async function handle(request: LiveTaskRequest): Promise<LiveTaskReply> {
     const words = request.request.trim();
     switch (request.action) {
       case "start_task":
         return start(words);
+      case "speak_task":
+        return speak(words);
       case "change_task":
         return change(words);
       case "stop_task":
@@ -277,10 +486,12 @@ export function createLiveTasks(deps: LiveTaskDeps) {
   return {
     handle,
     onChatEvent,
+    list,
+    subscribe,
+    stopTask,
     /** The call says this result itself, so nothing else should read it aloud. */
     speaksFor: (sessionId: string | undefined) => {
-      const task = sessionId ? taskIn(sessionId) : undefined;
-      return Boolean(task && isOpen(task));
+      return Boolean(sessionId && openTaskIn(sessionId));
     },
   };
 }

@@ -28,9 +28,16 @@ use crate::live_tasks::TaskReply;
 enum ControlCmd {
     SetMuted(bool),
     TestAec,
-    ToolDone { call_id: String, reply: TaskReply },
+    ToolDone {
+        call_id: String,
+        reply: TaskReply,
+    },
     Task(LiveTask),
-    Notice { pcm16: Vec<u8>, sample_rate: u32 },
+    Notice {
+        pcm16: Vec<u8>,
+        sample_rate: u32,
+        text: String,
+    },
     Stop,
 }
 
@@ -128,46 +135,60 @@ pub fn set_prefs(app: &AppHandle, prefs: LivePrefs) -> Result<LivePrefs, String>
     Ok(saved)
 }
 
-pub fn start(app: &AppHandle, region_override: Option<String>) -> Result<LiveSnapshot, String> {
-    // Stop any previous live session or PTT capture first so the mic is free.
-    if is_active() {
-        stop(app);
-        thread::sleep(Duration::from_millis(60));
-    }
-    if crate::voice_ptt::is_active() {
-        crate::voice_ptt::cancel();
-        thread::sleep(Duration::from_millis(80));
-    }
-
+pub fn start(
+    app: &AppHandle,
+    region_override: Option<String>,
+    direct_to_agent: bool,
+) -> Result<LiveSnapshot, String> {
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     let prefs = load_live_prefs();
     let region = region_override
         .as_deref()
         .and_then(LiveRegion::parse)
         .unwrap_or(prefs.region);
-    publish(
-        app,
-        LiveSnapshot {
-            active: true,
-            phase: LivePhase::Connecting,
-            region,
-            ..Default::default()
-        },
-    );
-    let opened = open(app, generation, region, prefs);
-    if let Err(err) = &opened {
-        publish_from(
-            app,
-            generation,
-            LiveSnapshot {
-                phase: LivePhase::Error,
-                region,
-                error: err.clone(),
-                ..Default::default()
-            },
-        );
-    }
-    opened
+    let connecting = LiveSnapshot {
+        active: true,
+        phase: LivePhase::Connecting,
+        region,
+        ..Default::default()
+    };
+    publish(app, connecting.clone());
+
+    let app_handle = app.clone();
+    thread::Builder::new()
+        .name("live-duplex-open".into())
+        .spawn(move || {
+            // Stop any previous live session or PTT capture first so the mic is free.
+            if let Ok(mut guard) = control_lock().lock() {
+                if let Some(tx) = guard.take() {
+                    let _ = tx.send(ControlCmd::Stop);
+                    drop(guard);
+                    thread::sleep(Duration::from_millis(60));
+                }
+            }
+            if crate::voice_ptt::is_active() {
+                crate::voice_ptt::cancel();
+                thread::sleep(Duration::from_millis(80));
+            }
+            if GENERATION.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            if let Err(err) = open(&app_handle, generation, region, prefs, direct_to_agent) {
+                publish_from(
+                    &app_handle,
+                    generation,
+                    LiveSnapshot {
+                        phase: LivePhase::Error,
+                        region,
+                        error: err,
+                        ..Default::default()
+                    },
+                );
+            }
+        })
+        .map_err(|err| format!("failed to spawn live open thread: {err}"))?;
+
+    Ok(connecting)
 }
 
 fn open(
@@ -175,6 +196,7 @@ fn open(
     generation: u64,
     region: LiveRegion,
     prefs: LivePrefs,
+    direct_to_agent: bool,
 ) -> Result<LiveSnapshot, String> {
     let audio = start_duplex_audio(DuplexConfig {
         aec_enabled: prefs.aec_enabled,
@@ -192,18 +214,32 @@ fn open(
     let mut adapter: Box<dyn LiveAdapter> = match region {
         LiveRegion::Domestic => {
             if let Some(key) = load_live_api_key(VENDOR_DOUBAO) {
-                Box::new(DoubaoRealtimeAdapter::new(
-                    DoubaoConfig::new(key).with_task_tools(),
-                ))
+                if direct_to_agent {
+                    Box::new(DoubaoRealtimeAdapter::for_agent(key))
+                } else {
+                    Box::new(DoubaoRealtimeAdapter::new(
+                        DoubaoConfig::new(key).with_task_tools(),
+                    ))
+                }
+            } else if direct_to_agent {
+                audio.stop();
+                return Err(agent_doctor_live::doubao::ERR_KEY.into());
             } else {
                 Box::new(LoopbackAdapter::new(region))
             }
         }
         LiveRegion::Overseas => {
             if let Some(key) = load_live_api_key(VENDOR_GEMINI) {
-                Box::new(GeminiDuplexAdapter::new(
-                    GeminiConfig::new(key, aec_active).with_task_tools(),
-                ))
+                if direct_to_agent {
+                    Box::new(GeminiDuplexAdapter::for_agent(key, aec_active))
+                } else {
+                    Box::new(GeminiDuplexAdapter::new(
+                        GeminiConfig::new(key, aec_active).with_task_tools(),
+                    ))
+                }
+            } else if direct_to_agent {
+                audio.stop();
+                return Err(agent_doctor_live::gemini::ERR_KEY.into());
             } else {
                 Box::new(LoopbackAdapter::new(region))
             }
@@ -235,9 +271,7 @@ fn open(
         .with_model_led_turns(adapter.model_led_turns())
         .with_metered(adapter.metered())
         .with_idle_timeout_secs(prefs.idle_timeout_secs);
-    for event in adapter.poll() {
-        let _ = session.on_server_event(event);
-    }
+    // The session loop must handle even the first batch: it may contain work.
     if let Some(task) = open_task() {
         session.set_task(task);
     }
@@ -266,6 +300,11 @@ fn open(
             while audio.rx.try_recv().is_ok() {}
             let mut last_mic = Instant::now();
             let mut covered = Instant::now();
+            let agent_voice =
+                adapter.id() == "gemini-live-agent" || adapter.id() == "doubao-live-agent";
+            let mut ack_watch: Option<(Instant, String)> = None;
+            let mut reply_before_turn = String::new();
+            let mut heard_user = String::new();
 
             while session.is_active() {
                 while let Ok(cmd) = ctrl_rx.try_recv() {
@@ -284,8 +323,12 @@ fn open(
                             apply_effects(&effects, adapter.as_mut(), &audio);
                         }
                         ControlCmd::Task(task) => session.set_task(task),
-                        ControlCmd::Notice { pcm16, sample_rate } => {
-                            session.queue_notice(pcm16, sample_rate);
+                        ControlCmd::Notice {
+                            pcm16,
+                            sample_rate,
+                            text,
+                        } => {
+                            session.queue_spoken_notice(pcm16, sample_rate, text);
                         }
                         ControlCmd::Stop => {
                             let effects = session.stop();
@@ -298,11 +341,54 @@ fn open(
                 }
 
                 for event in adapter.poll() {
+                    if agent_voice {
+                        if let LiveServerEvent::UserTranscript { text, .. } = &event {
+                            let text = text.trim();
+                            if !text.is_empty()
+                                && (heard_user.is_empty() || !text.starts_with(&heard_user))
+                            {
+                                reply_before_turn = session.snapshot().assistant_transcript;
+                            }
+                            if !text.is_empty() {
+                                heard_user = text.to_string();
+                            }
+                        }
+                        if let LiveServerEvent::ToolCall { name, .. } = &event {
+                            if name == agent_doctor_live::tasks::TOOL_START
+                                || name == agent_doctor_live::tasks::TOOL_SPEAK
+                            {
+                                let snap = session.snapshot();
+                                let already_replied = snap.phase == LivePhase::Speaking
+                                    || (!snap.assistant_transcript.is_empty()
+                                        && snap.assistant_transcript != reply_before_turn);
+                                ack_watch = if already_replied {
+                                    None
+                                } else {
+                                    Some((Instant::now(), reply_before_turn.clone()))
+                                };
+                            }
+                        }
+                    }
                     let effects = session.on_server_event(event);
                     apply_effects(&effects, adapter.as_mut(), &audio);
                 }
                 if !session.is_active() {
                     break;
+                }
+                if let Some((since, prior)) = ack_watch.clone() {
+                    let snap = session.snapshot();
+                    let replied = snap.phase == LivePhase::Speaking
+                        || (!snap.assistant_transcript.is_empty()
+                            && snap.assistant_transcript != prior);
+                    if replied || snap.phase == LivePhase::Interrupted {
+                        ack_watch = None;
+                    } else if since.elapsed() >= Duration::from_millis(1600)
+                        && snap.phase == LivePhase::Listening
+                        && !snap.muted
+                    {
+                        ack_watch = None;
+                        speak_live_notice(fallback_ack(&snap.user_transcript));
+                    }
                 }
 
                 let aec_now = audio.aec_active();
@@ -404,11 +490,31 @@ fn apply_effects(
                 let replies = replies.clone();
                 let (call_id, name) = (call_id.clone(), name.clone());
                 let request = agent_doctor_live::tasks::request_text(arguments);
+                let generation = GENERATION.load(Ordering::SeqCst);
+                eprintln!("[live-duplex] dispatch: {} {name}", adapter.id());
                 // The Ask window answers in its own time. The talk goes on.
                 let _ = thread::Builder::new()
                     .name("live-task-call".into())
                     .spawn(move || {
+                        if GENERATION.load(Ordering::SeqCst) != generation {
+                            return;
+                        }
                         let reply = crate::live_tasks::ask_window(&app, &name, &request);
+                        let result = serde_json::from_str::<serde_json::Value>(&reply.output).ok();
+                        let status = result
+                            .as_ref()
+                            .and_then(|value| value["status"].as_str())
+                            .unwrap_or("reply");
+                        eprintln!(
+                            "[live-duplex] {name} status={status} err={}",
+                            reply.is_error
+                        );
+                        if (name == agent_doctor_live::tasks::TOOL_START
+                            || name == agent_doctor_live::tasks::TOOL_SPEAK)
+                            && GENERATION.load(Ordering::SeqCst) == generation
+                        {
+                            let _ = app.emit("live-task-delivery", status);
+                        }
                         let _ = replies.send(ControlCmd::ToolDone { call_id, reply });
                     });
             }
@@ -437,6 +543,21 @@ pub fn report_task(state: LiveTaskState, text: String, speech: String) {
         *guard = Some(task.clone());
     }
     send_control(ControlCmd::Task(task));
+    speak_live_notice(speech);
+}
+
+fn fallback_ack(user_text: &str) -> String {
+    if user_text
+        .chars()
+        .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
+    {
+        "好的。".into()
+    } else {
+        "Okay.".into()
+    }
+}
+
+fn speak_live_notice(speech: String) {
     let speech = speech.trim().to_string();
     if speech.is_empty() || !is_active() {
         return;
@@ -444,7 +565,11 @@ pub fn report_task(state: LiveTaskState, text: String, speech: String) {
     let _ = thread::Builder::new()
         .name("live-task-speech".into())
         .spawn(move || match crate::live_tasks::synthesize(&speech) {
-            Ok((pcm16, sample_rate)) => send_control(ControlCmd::Notice { pcm16, sample_rate }),
+            Ok((pcm16, sample_rate)) => send_control(ControlCmd::Notice {
+                pcm16,
+                sample_rate,
+                text: speech,
+            }),
             Err(err) => eprintln!("[live-tasks] could not speak: {err}"),
         });
 }

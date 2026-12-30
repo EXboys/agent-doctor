@@ -1061,6 +1061,17 @@
                 <div id="chat-assistant-tabs" class="chat-assistant-tabs" role="tablist" aria-label="助手模块">
                   <button
                     type="button"
+                    class="chat-assistant-tab"
+                    role="tab"
+                    aria-selected="false"
+                    data-assistant-tab="live"
+                    hidden
+                  >
+                    <span id="chat-assistant-live-dot" class="chat-assistant-tab-dot" hidden aria-hidden="true"></span>
+                    <span data-i18n="chat.assistantTabLive">实时</span>
+                  </button>
+                  <button
+                    type="button"
                     class="chat-assistant-tab is-on"
                     role="tab"
                     aria-selected="true"
@@ -1120,38 +1131,126 @@
                   </div>
                 </div>
                 <div class="chat-autonomy-actions">
-                  <button
-                    type="button"
-                    id="chat-autonomy-voice-btn"
-                    class="chat-autonomy-voice-btn"
-                    aria-pressed="false"
-                    data-i18n-title="chat.autonomyVoiceStart"
-                    title="语音对话"
-                  >
-                    <svg class="chat-autonomy-voice-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                      <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                    </svg>
-                    <span id="chat-autonomy-voice-label" data-i18n="chat.autonomyVoiceStart">语音对话</span>
-                  </button>
                   <button type="button" id="chat-autonomy-toggle" class="chat-autonomy-switch" role="switch" aria-checked="false" aria-label="开启主动助手">
                     <span class="chat-autonomy-switch-thumb" aria-hidden="true"></span>
                   </button>
                 </div>
               </div>
-              <div id="chat-autonomy-voice-status" class="chat-autonomy-voice-panel" data-phase="listening" hidden>
+              <div id="chat-autonomy-voice-mini" class="chat-autonomy-voice-mini" data-phase="listening" hidden>
                 <div class="chat-autonomy-voice-bars" aria-hidden="true">
                   <span></span><span></span><span></span><span></span><span></span>
                 </div>
-                <div class="chat-autonomy-voice-body">
-                  <div class="chat-autonomy-voice-head">
-                    <span id="chat-autonomy-voice-phase" class="chat-autonomy-voice-phase"></span>
-                    <span id="chat-autonomy-voice-meta" class="chat-autonomy-voice-meta"></span>
-                  </div>
-                  <p id="chat-autonomy-voice-caption" class="chat-autonomy-voice-caption"></p>
+                <div class="chat-autonomy-voice-mini-copy">
+                  <span id="chat-autonomy-voice-mini-phase" class="chat-autonomy-voice-phase"></span>
+                  <span id="chat-autonomy-voice-mini-task" class="chat-autonomy-voice-mini-task" hidden></span>
+                  <p id="chat-autonomy-voice-mini-text" class="chat-autonomy-voice-mini-text"></p>
                 </div>
-                <button type="button" id="chat-autonomy-voice-mute" class="chat-autonomy-voice-mute" aria-pressed="false"></button>
+                <div class="chat-autonomy-voice-mini-actions">
+                  <button type="button" id="chat-autonomy-voice-mini-open" class="chat-autonomy-voice-ctrl" data-i18n="chat.liveTabReturn">回到实时</button>
+                  <button type="button" id="chat-autonomy-voice-mini-mute" class="chat-autonomy-voice-ctrl" aria-pressed="false" hidden>静音</button>
+                  <button type="button" id="chat-autonomy-voice-mini-end" class="chat-autonomy-voice-ctrl" data-i18n="chat.autonomyVoiceStop">结束通话</button>
+                </div>
               </div>
             </section>
+            </div>
+            <div id="chat-assistant-live-pane" class="chat-assistant-live-pane" data-phase="off" hidden>
+              <div id="chat-live-idle" class="chat-live-idle">
+                <div class="chat-live-hero">
+                  <button type="button" id="chat-live-ring-btn" class="chat-live-ring" aria-label="开始语音对话" data-i18n-aria-label="chat.liveTabHeroAction">
+                    <div class="chat-live-ring-bars" aria-hidden="true">
+                      <span></span><span></span><span></span><span></span><span></span>
+                    </div>
+                  </button>
+                  <h3 class="chat-live-hero-title" data-i18n="chat.liveTabHeroTitle">实时语音助手</h3>
+                  <p class="chat-live-hero-desc" data-i18n="chat.liveTabHeroDesc">直接开口说想做的事，我会边听边派发执行，过程和结果实时同步给你。</p>
+                  <button type="button" id="chat-live-hero-start" class="chat-live-hero-start">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                    </svg>
+                    <span data-i18n="chat.liveTabHeroAction">开始语音对话</span>
+                  </button>
+                </div>
+                <div class="chat-live-starters">
+                  <button type="button" class="chat-live-starter" data-live-starter="1">
+                    <span class="chat-live-starter-icon" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"/>
+                        <path d="M12 7v5l3 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                      </svg>
+                    </span>
+                    <span class="chat-live-starter-title" data-i18n="chat.liveTabHint1Title">今日项目巡检</span>
+                    <span class="chat-live-starter-sub" data-i18n="chat.liveTabHint1">看看项目今天有哪些需要处理的事</span>
+                  </button>
+                  <button type="button" class="chat-live-starter" data-live-starter="2">
+                    <span class="chat-live-starter-icon" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke="currentColor" stroke-width="2"/>
+                        <path d="M14 2v6h6M9 14l2 2 4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                      </svg>
+                    </span>
+                    <span class="chat-live-starter-title" data-i18n="chat.liveTabHint2Title">检查最近改动</span>
+                    <span class="chat-live-starter-sub" data-i18n="chat.liveTabHint2">帮我看看刚才改的文件有没有隐患</span>
+                  </button>
+                  <button type="button" class="chat-live-starter" data-live-starter="3">
+                    <span class="chat-live-starter-icon" aria-hidden="true">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
+                        <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                      </svg>
+                    </span>
+                    <span class="chat-live-starter-title" data-i18n="chat.liveTabHint3Title">整理对话要点</span>
+                    <span class="chat-live-starter-sub" data-i18n="chat.liveTabHint3">把最近的对话总结成清晰的待办</span>
+                  </button>
+                </div>
+                <div id="chat-live-recent" class="chat-live-recent" hidden>
+                  <div class="chat-live-recent-head">
+                    <span data-i18n="chat.liveTabRecentTasks">最近通话生成的任务</span>
+                  </div>
+                  <div id="chat-live-recent-list" class="chat-live-tasks-body"></div>
+                </div>
+              </div>
+              <div id="chat-live-studio" class="chat-live-studio" hidden>
+                <div class="chat-live-stage">
+                  <div class="chat-live-stage-head">
+                    <div class="chat-live-stage-status">
+                      <span id="chat-live-stage-phase" class="chat-autonomy-voice-phase"></span>
+                      <span id="chat-live-stage-meta" class="chat-autonomy-voice-meta"></span>
+                    </div>
+                    <button type="button" id="chat-live-rail-toggle" class="chat-live-rail-toggle" aria-pressed="false">
+                      <span data-i18n="chat.liveTabTasksToggle">任务</span>
+                      <span id="chat-live-rail-toggle-count" class="chat-autonomy-voice-col-count" hidden></span>
+                    </button>
+                  </div>
+                  <p id="chat-live-delivery-notice" class="chat-live-delivery-notice" role="status" hidden></p>
+                  <div id="chat-live-transcript" class="chat-live-stage-transcript" role="log" aria-live="polite"></div>
+                  <div class="chat-live-dock-wrap">
+                    <div class="chat-live-dock">
+                      <div class="chat-live-dock-bars" aria-hidden="true">
+                        <span></span><span></span><span></span><span></span><span></span>
+                      </div>
+                      <button type="button" id="chat-live-dock-mute" class="chat-live-dock-mute" aria-pressed="false" hidden>
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                          <rect x="9" y="3" width="6" height="11" rx="3" stroke="currentColor" stroke-width="2"/>
+                          <path d="M5 11a7 7 0 0 0 14 0M12 18v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                        </svg>
+                        <span id="chat-live-dock-mute-label">静音</span>
+                      </button>
+                      <button type="button" id="chat-live-dock-end" class="chat-live-dock-end">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                          <path d="M18 6 6 18M6 6l12 12" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+                        </svg>
+                        <span data-i18n="chat.autonomyVoiceStop">结束通话</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <aside id="chat-live-tasks-panel" class="chat-live-tasks-panel" aria-label="本次通话任务" hidden>
+                  <div class="chat-live-tasks-head">
+                    <span class="chat-live-tasks-title" data-i18n="chat.autonomyVoiceTasksTitle">本次通话任务</span>
+                    <span id="chat-live-tasks-count" class="chat-autonomy-voice-col-count" hidden></span>
+                  </div>
+                  <div id="chat-live-tasks-list" class="chat-live-tasks-body"></div>
+                </aside>
+              </div>
             </div>
             <div id="chat-assistant-roles-pane" class="chat-assistant-roles-pane" hidden>
               <div id="chat-roles-subtabs" class="chat-roles-subtabs" role="tablist" aria-label="角色分类">

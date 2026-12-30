@@ -78,9 +78,7 @@ export function isSchedulePageOpen(): boolean {
 
 export function syncWorkspaceModeTabs(): void {
   const planOn = isSchedulePageOpen();
-  const otherOverlay =
-    isKnowledgePageOpen() || isChatSettingsPageOpen() || isResourcesMainPageOpen();
-  const chatOn = !planOn && !otherOverlay;
+  const chatOn = !planOn;
 
   const chatBtn = document.querySelector<HTMLButtonElement>("#chat-mode-chat");
   if (chatBtn) {

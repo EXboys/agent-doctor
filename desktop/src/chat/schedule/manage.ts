@@ -286,18 +286,19 @@ export function paintSchedules(): void {
     return;
   }
 
+  const onTasksTab = scheduleState.assistantTab === "tasks";
   if (scheduledTotal === 0) {
     list.hidden = true;
     empty.hidden = formOpen;
     if (emptyText) emptyText.textContent = t("chat.schedulesEmpty");
     if (emptyCta) emptyCta.hidden = formOpen;
-    if (createBtn) createBtn.hidden = runningTotal === 0 ? true : formOpen;
+    if (createBtn) createBtn.hidden = !onTasksTab || runningTotal === 0 || formOpen;
     paintFlowSections();
     return;
   }
 
   empty.hidden = true;
-  if (createBtn) createBtn.hidden = formOpen;
+  if (createBtn) createBtn.hidden = !onTasksTab || formOpen;
   list.hidden = false;
   const ordered = sortSchedulesForFlow(scheduledOnly, () => false);
   for (const schedule of ordered) list.append(scheduleRow(schedule));

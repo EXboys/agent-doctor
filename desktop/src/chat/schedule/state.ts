@@ -1,5 +1,6 @@
 import type { WorkspaceDoc } from "../../ask-resources";
 import type { BrainConfig, ProjectSubagent, TeamupsComputer, TeamupsSchedule } from "../../ipc";
+import type { LiveTaskView } from "../live-tasks";
 import type { DailyPlan, TaskPermission, TaskProposal } from "../proactive/types";
 import type { ChatSession } from "../types";
 
@@ -10,6 +11,9 @@ export type Deps = {
   switchSession: (id: string) => void;
   fillPrompt: (text: string) => void;
   setStatus: (text: string, tone?: "ok" | "warn" | "muted" | "error") => void;
+  liveTasks?: () => LiveTaskView[];
+  onLiveTasksChange?: (fn: () => void) => () => void;
+  stopLiveTask?: (sessionId: string) => Promise<void>;
   defaultModelPick?: () => {
     runtime: string;
     providerId: string | null;
@@ -111,7 +115,7 @@ export const scheduleState = {
   projectSubagents: [] as ProjectSubagent[],
   projectSubagentsFor: "",
   selectedRoleProject: "",
-  assistantTab: "tasks" as "tasks" | "roles",
+  assistantTab: "tasks" as "live" | "tasks" | "roles",
   rolesSubTab: "brain" as "brain" | "specialists",
   roleEditorOpen: false,
   editingRoleId: null as string | null,

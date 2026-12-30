@@ -58,7 +58,7 @@ const INPUT_CHUNK_BYTES: usize = 100 * INPUT_BYTES_PER_MS;
 const INPUT_GAP_MS: u64 = 200;
 const INPUT_MAX_FILL_MS: u64 = 500;
 
-const INSTRUCTIONS: &str = "You are Agent Doctor's live voice companion. \
+const INSTRUCTIONS: &str = "You are the live voice assistant inside Agent Doctor, a desktop AI workspace app (not a medical doctor). \
 Greet the user in Chinese as soon as the call starts, in one short sentence, then wait. \
 After that, speak the language the user is speaking. \
 Keep every spoken reply to one or two short, everyday sentences. \
@@ -97,6 +97,71 @@ impl GeminiConfig {
 enum Inbound {
     Audio(Vec<u8>),
     Event(LiveServerEvent),
+    UserStart(String),
+    UserEnd(String, String),
+}
+
+/// Only the explicit voice-task mode forwards speech. Gemini can split one
+/// utterance across caption streams. Wait for their stops and a short pause,
+/// never for a model acknowledgement (which may not include a tool call).
+#[derive(Default)]
+struct AgentTurns {
+    active: Vec<String>,
+    finished: VecDeque<String>,
+    pending: String,
+    stopped: Option<Instant>,
+    muted: bool,
+}
+
+impl AgentTurns {
+    fn start(&mut self, id: String) {
+        if !self.muted
+            && !id.is_empty()
+            && !self.active.contains(&id)
+            && !self.finished.contains(&id)
+        {
+            self.active.push(id);
+        }
+    }
+
+    fn end(&mut self, id: String, text: String, now: Instant) {
+        let Some(index) = self.active.iter().position(|key| key == &id) else {
+            return;
+        };
+        self.active.remove(index);
+        self.finished.push_back(id);
+        if self.finished.len() > 128 {
+            self.finished.pop_front();
+        }
+        let piece = crate::tasks::tidy_spoken_request(&text);
+        if !piece.is_empty() {
+            if !self.pending.is_empty() {
+                self.pending.push(' ');
+            }
+            self.pending.push_str(&piece);
+            self.pending = crate::tasks::tidy_spoken_request(&self.pending);
+            self.stopped = Some(now);
+        }
+    }
+
+    fn discard(&mut self) {
+        self.active.clear();
+        self.pending.clear();
+        self.stopped = None;
+    }
+
+    fn take_request(&mut self, now: Instant) -> Option<LiveServerEvent> {
+        if !self.active.is_empty() || now.duration_since(self.stopped?) < Duration::from_millis(900)
+        {
+            return None;
+        }
+        self.stopped = None;
+        Some(LiveServerEvent::ToolCall {
+            call_id: uuid::Uuid::new_v4().to_string(),
+            name: crate::tasks::TOOL_SPEAK.into(),
+            arguments: json!({ "request": crate::tasks::tidy_spoken_request(&std::mem::take(&mut self.pending)) }),
+        })
+    }
 }
 
 type Inbox = Arc<Mutex<VecDeque<Inbound>>>;
@@ -108,6 +173,7 @@ pub struct GeminiDuplexAdapter {
     playout: Playout,
     started: Instant,
     tool_names: HashMap<String, String>,
+    agent_turns: Option<AgentTurns>,
 }
 
 impl GeminiDuplexAdapter {
@@ -119,13 +185,36 @@ impl GeminiDuplexAdapter {
             playout: Playout::new(GEMINI_OUTPUT_SAMPLE_RATE),
             started: Instant::now(),
             tool_names: HashMap::new(),
+            agent_turns: None,
         }
+    }
+
+    /// Gemini answers out loud. The desktop agent still receives the finished
+    /// sentence itself, so a skipped tool call cannot leave the work undone.
+    pub fn for_agent(api_key: String, aec_active: bool) -> Self {
+        let mut config = GeminiConfig::new(api_key, aec_active);
+        config.instructions = "You are the live voice of Agent Doctor, a desktop AI workspace (not a medical doctor). \
+Greet the user in Chinese in one short sentence when the call starts, then wait. \
+Speak the language the user is speaking. \
+As soon as the user finishes a sentence, reply immediately in one short everyday sentence: greet them back, or say you heard the request and are starting it. \
+Never say the work is already done. Never describe steps or claim you opened an app. \
+After that one sentence, stay quiet and wait. The computer itself says the real result when the work finishes. \
+If the user speaks again, answer once more in one short sentence. \
+Never read file paths or raw errors."
+            .into();
+        let mut adapter = Self::new(config);
+        adapter.agent_turns = Some(AgentTurns::default());
+        adapter
     }
 }
 
 impl LiveAdapter for GeminiDuplexAdapter {
     fn id(&self) -> &'static str {
-        "gemini-live-duplex"
+        if self.agent_turns.is_some() {
+            "gemini-live-agent"
+        } else {
+            "gemini-live-duplex"
+        }
     }
 
     fn region(&self) -> LiveRegion {
@@ -160,6 +249,19 @@ impl LiveAdapter for GeminiDuplexAdapter {
     }
 
     fn send(&mut self, event: LiveClientEvent) -> Result<()> {
+        if let Some(turns) = &mut self.agent_turns {
+            match &event {
+                // Local handoffs have no corresponding Gemini function_call.
+                LiveClientEvent::ToolResult { .. } => return Ok(()),
+                LiveClientEvent::MuteChanged { muted } => {
+                    turns.muted = *muted;
+                    if *muted {
+                        turns.discard();
+                    }
+                }
+                _ => {}
+            }
+        }
         let outbound = match event {
             LiveClientEvent::AudioFrame {
                 pcm16_16k,
@@ -214,14 +316,40 @@ impl LiveAdapter for GeminiDuplexAdapter {
         let mut out = Vec::new();
         for item in incoming {
             match item {
+                Inbound::UserStart(id) => {
+                    if let Some(turns) = &mut self.agent_turns {
+                        turns.start(id);
+                    }
+                }
+                Inbound::UserEnd(id, text) => {
+                    if let Some(turns) = &mut self.agent_turns {
+                        turns.end(id, text, Instant::now());
+                    }
+                }
+                // The finished sentence is handed over locally. A late Gemini
+                // tool call would start the same job twice.
+                Inbound::Event(LiveServerEvent::ToolCall { .. }) if self.agent_turns.is_some() => {
+                    continue
+                }
                 Inbound::Audio(pcm16) => self.playout.push(&pcm16),
                 Inbound::Event(event) => {
+                    if matches!(
+                        event,
+                        LiveServerEvent::Reconnecting | LiveServerEvent::Error { .. }
+                    ) {
+                        if let Some(turns) = &mut self.agent_turns {
+                            turns.discard();
+                        }
+                    }
                     if let LiveServerEvent::ToolCall { call_id, name, .. } = &event {
                         self.tool_names.insert(call_id.clone(), name.clone());
                     }
                     out.push(event);
                 }
             }
+        }
+        if let Some(turns) = &mut self.agent_turns {
+            out.extend(turns.take_request(Instant::now()));
         }
         let step = self.playout.poll(self.started.elapsed().as_millis() as u64);
         if !step.pcm16.is_empty() {
@@ -250,6 +378,11 @@ pub fn build_create_body(config: &GeminiConfig) -> Value {
     if !config.tools.is_empty() {
         body["tools"] = Value::Array(config.tools.clone());
     }
+    eprintln!(
+        "[live-gemini] create_body model={} tools={}",
+        GEMINI_DUPLEX_MODEL,
+        config.tools.len()
+    );
     body
 }
 
@@ -661,10 +794,12 @@ impl Decoder {
             ),
             "output.transcript.start" => {
                 let from_user = text("source") == "user";
-                self.transcripts.insert(
-                    text("transcript_id").to_string(),
-                    (from_user, String::new()),
-                );
+                let id = text("transcript_id").to_string();
+                self.transcripts
+                    .insert(id.clone(), (from_user, String::new()));
+                if from_user {
+                    return Some(Decoded::Item(Inbound::UserStart(id)));
+                }
                 return None;
             }
             "output.transcript.delta" => {
@@ -695,13 +830,26 @@ impl Decoder {
                         self.said.pop_front();
                     }
                 }
+                if from_user {
+                    return Some(Decoded::Item(Inbound::UserEnd(
+                        text("transcript_id").to_string(),
+                        line,
+                    )));
+                }
                 return None;
             }
-            "function_call" => Inbound::Event(LiveServerEvent::ToolCall {
-                call_id: text("call_id").to_string(),
-                name: text("name").to_string(),
-                arguments: event.get("arguments").cloned().unwrap_or_else(|| json!({})),
-            }),
+            "function_call" => {
+                eprintln!(
+                    "[live-gemini] function_call name={} call_id={}",
+                    text("name"),
+                    text("call_id")
+                );
+                Inbound::Event(LiveServerEvent::ToolCall {
+                    call_id: text("call_id").to_string(),
+                    name: text("name").to_string(),
+                    arguments: event.get("arguments").cloned().unwrap_or_else(|| json!({})),
+                })
+            }
             "interaction.requires_reconnection" => return Some(Decoded::Reconnect),
             "interaction.completed" | "interaction.cancelled" | "interaction.canceled" => {
                 return Some(Decoded::Ended)
@@ -718,7 +866,15 @@ impl Decoder {
                 eprintln!("[live-gemini] server error: {detail}");
                 return Some(Decoded::Failed(classify(0, &detail)));
             }
-            _ => return None,
+            other => {
+                if !other.is_empty()
+                    && !other.starts_with("output.audio")
+                    && !other.starts_with("output.transcript")
+                {
+                    eprintln!("[live-gemini] unhandled event_type={other}");
+                }
+                return None;
+            }
         };
         Some(Decoded::Item(item))
     }
@@ -832,6 +988,115 @@ mod tests {
                 Decoded::Reconnect,
             ] if pcm == &[1, 2]
         ));
+    }
+
+    #[test]
+    fn voice_task_hands_final_user_words_to_the_agent_once_without_a_function_call() {
+        let mut decoder = Decoder::default();
+        let mut adapter = GeminiDuplexAdapter::for_agent("k".into(), false);
+        assert!(adapter.config.tools.is_empty());
+        let mut session = crate::LiveSession::new(adapter.region(), adapter.id(), false);
+        let batch = json!({"events": [
+            {"event_type":"interaction.connected"},
+            {"event_type":"output.transcript.start","source":"user","transcript_id":"u"},
+            {"event_type":"output.transcript.delta","transcript_id":"u","transcription_type":"interim","text":"打开一下别的"},
+            {"event_type":"output.transcript.delta","transcript_id":"u","text":"打开一下"},
+            {"event_type":"output.transcript.start","source":"model","transcript_id":"m"},
+            {"event_type":"output.transcript.delta","transcript_id":"m","text":"正在打开，请稍等"},
+            {"event_type":"output.audio.append","data":"AQI="},
+            {"event_type":"output.transcript.stop","transcript_id":"m"},
+            {"event_type":"output.transcript.delta","transcript_id":"u","text":"计算器"},
+            {"event_type":"output.transcript.stop","transcript_id":"u"},
+            {"event_type":"output.transcript.stop","transcript_id":"u"}
+        ]});
+        for event in decoder.decode(&batch.to_string()) {
+            if let Decoded::Item(item) = event {
+                adapter.inbox.lock().unwrap().push_back(item);
+            }
+        }
+        for event in adapter.poll() {
+            let _ = session.on_server_event(event);
+        }
+        assert_eq!(session.snapshot().user_transcript, "打开一下计算器");
+        assert_eq!(session.snapshot().assistant_transcript, "正在打开，请稍等");
+        adapter.agent_turns.as_mut().unwrap().stopped =
+            Some(Instant::now() - Duration::from_secs(1));
+        let effects: Vec<_> = adapter
+            .poll()
+            .into_iter()
+            .flat_map(|event| session.on_server_event(event))
+            .collect();
+        let handoffs: Vec<_> = effects
+            .iter()
+            .filter(|effect| matches!(effect, crate::LiveEffect::RunTool { .. }))
+            .collect();
+        let [crate::LiveEffect::RunTool {
+            name,
+            arguments,
+            call_id,
+        }] = handoffs.as_slice()
+        else {
+            panic!("expected one local handoff, got {effects:?}");
+        };
+        assert_eq!(name, "speak_task");
+        assert_eq!(crate::tasks::request_text(arguments), "打开一下计算器");
+        let (tx, rx) = mpsc::channel();
+        adapter.outbound = Some(tx);
+        for effect in
+            session.on_tool_finished(call_id.clone(), r#"{"status":"started"}"#.into(), false)
+        {
+            if let crate::LiveEffect::SendClient(event) = effect {
+                adapter.send(event).unwrap();
+            }
+        }
+        assert!(
+            rx.try_recv().is_err(),
+            "local replies are not Gemini function results"
+        );
+        adapter
+            .inbox
+            .lock()
+            .unwrap()
+            .push_back(Inbound::Event(LiveServerEvent::ToolCall {
+                name: "start_task".into(),
+                call_id: "late".into(),
+                arguments: json!({"request":"重复"}),
+            }));
+        assert!(adapter
+            .poll()
+            .iter()
+            .all(|event| !matches!(event, LiveServerEvent::ToolCall { .. })));
+    }
+
+    #[test]
+    fn voice_task_waits_for_the_last_fragment_and_discards_muted_speech() {
+        let now = Instant::now();
+        let mut turns = AgentTurns::default();
+        turns.start("a".into());
+        turns.end("a".into(), "open".into(), now);
+        turns.start("b".into());
+        assert!(turns.take_request(now + Duration::from_secs(2)).is_none());
+        turns.end("b".into(), "it".into(), now + Duration::from_secs(2));
+        let later = now + Duration::from_secs(3);
+        assert!(
+            matches!(turns.take_request(later), Some(LiveServerEvent::ToolCall { arguments, .. }) if arguments["request"] == "open it")
+        );
+        turns.start("b".into());
+        turns.end("b".into(), "it".into(), now);
+        assert!(turns.take_request(later).is_none());
+        turns.start("d".into());
+        turns.end("d".into(), "帮忙 打开 一下 计算器".into(), now);
+        assert!(
+            matches!(turns.take_request(later), Some(LiveServerEvent::ToolCall { arguments, .. }) if arguments["request"] == "帮忙打开一下计算器")
+        );
+        let mut adapter = GeminiDuplexAdapter::for_agent("k".into(), false);
+        adapter
+            .send(LiveClientEvent::MuteChanged { muted: true })
+            .unwrap();
+        let turns = adapter.agent_turns.as_mut().unwrap();
+        turns.start("c".into());
+        turns.end("c".into(), "not sent".into(), now);
+        assert!(turns.take_request(later).is_none());
     }
 
     #[test]

@@ -70,6 +70,19 @@ function setup() {
 
 const tick = () => new Promise((done) => setTimeout(done, 5));
 
+// The speech handoff uses the same Ask send path as a typed message.
+{
+  const { api, sessions, state, end } = setup();
+  const reply = await api.handle({ id: "local-1", action: "start_task", request: "打开一下计算器" });
+  assert.equal(reply.output.status, "started");
+  assert.deepEqual(sessions.a!.messages, [{ role: "user", content: "打开一下计算器" }]);
+  assert.equal(api.list()[0]?.sending, false);
+  assert.equal(state.reports[0]?.speech, "");
+  end("a", "succeeded", "已打开计算器。");
+  assert.equal(api.list()[0]?.result, "已打开计算器。");
+  assert.equal(state.reports.filter((report) => report.speech).length, 1);
+}
+
 {
   const { say, end, last, api } = setup();
   assert.deepEqual((await say("start_task", "数一下发票")).output, { status: "started" });
@@ -180,6 +193,56 @@ const tick = () => new Promise((done) => setTimeout(done, 5));
   endTurn.a!("started");
   await tick();
   assert.deepEqual(last(), { state: "failed", text: "打开计算器", speech: t("live.saidFailed") });
+}
+
+// Multiple tasks in the same session are all preserved, with step timelines and anti-polling check_task.
+{
+  const { say, end, api } = setup();
+  await say("start_task", "打开计算器");
+  api.onChatEvent("a", {
+    type: "tool",
+    session_id: "s",
+    step: { id: "step-1", name: "computer_screenshot", title: "查看屏幕", status: "running" },
+  } as never);
+  api.onChatEvent("a", {
+    type: "tool",
+    session_id: "s",
+    step: { id: "step-2", name: "computer_click", title: "点击 985", status: "running" },
+  } as never);
+
+  const firstCheck = (await say("check_task")).output;
+  assert.equal(firstCheck.status, undefined);
+  assert.equal(typeof firstCheck.note, "string");
+  const repeatCheck = (await say("check_task")).output;
+  assert.equal(repeatCheck.status, "unchanged");
+
+  end("a", "succeeded", "结果是 986。");
+  await say("start_task", "再算 100 加 200");
+  const listed = api.list();
+  assert.equal(listed.length, 2);
+  assert.equal(listed[0]!.request, "再算 100 加 200");
+  assert.equal(listed[0]!.state, "running");
+  assert.equal(listed[1]!.request, "打开计算器");
+  assert.equal(listed[1]!.state, "done");
+  assert.equal(listed[1]!.steps.length, 2);
+  assert.equal(listed[1]!.steps[0]!.status, "done");
+  assert.equal(listed[1]!.steps[1]!.status, "done");
+}
+
+// Direct voice turns start when idle, steer mid-task when running, and fall back to start if the job just ended.
+{
+  const { say, state, running, end } = setup();
+  assert.equal((await say("speak_task", "打开计算器")).output.status, "started");
+  assert.equal((await say("speak_task", "别打开了，改成打开备忘录")).output.status, "changed");
+  assert.deepEqual(state.steered, ["a:别打开了，改成打开备忘录"]);
+  assert.deepEqual(state.queued, []);
+
+  state.steer = "idle";
+  state.duringSteer = () => {
+    running.delete("a");
+  };
+  assert.equal((await say("speak_task", "再查一下天气")).output.status, "started");
+  end("a", "succeeded", "今天晴。");
 }
 
 console.log("live tasks: ok");

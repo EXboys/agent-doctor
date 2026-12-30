@@ -1010,6 +1010,7 @@ export function bindComputerSettings(openControlSettings?: () => void): void {
         const input = liveKeyEl();
         if (input) input.value = "";
         renderLiveKeys(keys);
+        window.dispatchEvent(new CustomEvent("live-duplex-availability-changed"));
       })
       .catch(() => showLiveStatus(t("chat.liveDuplexKeySaveFailed"), "warn"));
   });
@@ -1021,7 +1022,10 @@ export function bindComputerSettings(openControlSettings?: () => void): void {
   liveKeyClearEl()?.addEventListener("click", () => {
     if (!currentLiveKeys[liveVendor()]) return;
     void liveDuplexSaveKey(liveVendor(), "")
-      .then(renderLiveKeys)
+      .then((keys) => {
+        renderLiveKeys(keys);
+        window.dispatchEvent(new CustomEvent("live-duplex-availability-changed"));
+      })
       .catch(() => showLiveStatus(t("chat.liveDuplexKeyClearFailed"), "warn"));
   });
 

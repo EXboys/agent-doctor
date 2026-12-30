@@ -1663,8 +1663,8 @@ export function liveDuplexState(): Promise<LiveSnapshot> {
   return invoke("live_duplex_state");
 }
 
-export function liveDuplexStart(region?: LiveRegion): Promise<LiveSnapshot> {
-  return invoke("live_duplex_start", { region: region ?? null });
+export function liveDuplexStart(region?: LiveRegion, directToAgent = false): Promise<LiveSnapshot> {
+  return invoke("live_duplex_start", { region: region ?? null, directToAgent });
 }
 
 export function liveDuplexStop(): Promise<LiveSnapshot> {
