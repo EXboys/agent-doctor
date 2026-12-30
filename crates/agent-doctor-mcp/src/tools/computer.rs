@@ -292,6 +292,39 @@ fn tool_definitions() -> Vec<ToolDefinition> {
                 "required": ["path"]
             }),
         },
+        ToolDefinition {
+            name: "screen_batch".into(),
+            description: "Run 2 to 4 deterministic steps in one turn without intermediate screenshots (e.g. click an input, type text, press Enter). Stops early automatically if a modal dialog opens or the front app changes unexpectedly.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "app": { "type": "string" },
+                    "steps": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 4,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "action": { "type": "string", "enum": ["click", "type", "press", "set", "wait_ms"] },
+                                "ref": { "type": "string" },
+                                "label": { "type": "string" },
+                                "x": { "type": "number" },
+                                "y": { "type": "number" },
+                                "text": { "type": "string" },
+                                "key": { "type": "string" },
+                                "app": { "type": "string" },
+                                "ms": { "type": "integer", "minimum": 50, "maximum": 2000 }
+                            },
+                            "required": ["action"]
+                        }
+                    },
+                    "stop_on_modal": { "type": "boolean" },
+                    "stop_on_app_change": { "type": "boolean" }
+                },
+                "required": ["steps"]
+            }),
+        },
     ];
     for tool in &mut tools {
         if is_computer_action(&tool.name) {
@@ -394,6 +427,7 @@ fn execute(name: &str, args: &Value) -> Result<Value> {
         ),
         "screen_set" => screen_set(args),
         "screen_menu" => screen_menu(args),
+        "screen_batch" => screen_batch(args),
         _ => bail!("Unknown tool: {name}"),
     }
 }
@@ -836,11 +870,13 @@ fn nearest_label(x: f64, y: f64) -> Option<String> {
 }
 
 fn finish_ref_click(mut response: Value, refer: &str, label: &str) -> Value {
-    if response.get("dry_run").and_then(Value::as_bool) == Some(true) {
-        if let Some(obj) = response.as_object_mut() {
+    if let Some(obj) = response.as_object_mut() {
+        if obj.get("dry_run").and_then(Value::as_bool) != Some(true) {
+            obj.insert("clicked".into(), json!(refer));
+        } else {
             obj.insert("ref".into(), json!(refer));
-            obj.insert("label".into(), json!(label));
         }
+        obj.insert("label".into(), json!(label));
         return response;
     }
     json!({ "clicked": refer, "label": label })
@@ -969,6 +1005,189 @@ fn screen_press(key: &str) -> Result<Value> {
         bail!("key is empty");
     }
     ask_hand("screen_press", &json!({ "key": key }))
+}
+
+const MAX_BATCH_STEPS: usize = 4;
+
+fn screen_batch(args: &Value) -> Result<Value> {
+    let steps = args
+        .get("steps")
+        .and_then(Value::as_array)
+        .filter(|arr| !arr.is_empty())
+        .context("steps must be a non-empty array of 1..=4 actions")?;
+    if steps.len() > MAX_BATCH_STEPS {
+        bail!("screen_batch supports at most {MAX_BATCH_STEPS} steps per call");
+    }
+    let default_app = args
+        .get("app")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    let stop_on_modal = args
+        .get("stop_on_modal")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let stop_on_app_change = args
+        .get("stop_on_app_change")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+
+    let mut results = Vec::with_capacity(steps.len());
+    let mut completed = 0usize;
+    let mut stopped_early = false;
+    let mut stop_reason: Option<String> = None;
+
+    for (idx, step) in steps.iter().enumerate() {
+        let action = step
+            .get("action")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let mut step_args = step.clone();
+        if !default_app.is_empty() {
+            let step_has_app = step_args
+                .get("app")
+                .and_then(Value::as_str)
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            if !step_has_app {
+                if let Some(obj) = step_args.as_object_mut() {
+                    obj.insert("app".into(), json!(default_app));
+                }
+            }
+        }
+        let outcome = match action {
+            "click" => screen_click(&step_args),
+            "type" => screen_type(&step_args),
+            "press" => screen_press(step_args.get("key").and_then(Value::as_str).unwrap_or("")),
+            "set" => screen_set(&step_args),
+            "wait_ms" => {
+                let ms = step_args
+                    .get("ms")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(200)
+                    .clamp(50, 2000);
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+                Ok(json!({ "waited_ms": ms }))
+            }
+            other => bail!("unsupported batch action at step {}: {other}", idx + 1),
+        };
+        match outcome {
+            Ok(res) => {
+                completed += 1;
+                let has_more = idx + 1 < steps.len();
+                let diff = res.get("semantic_diff");
+                let modal_opened = diff.and_then(|d| d.get("modal_opened")).is_some();
+                let app_changed = diff.and_then(|d| d.get("app_changed")).is_some();
+                results.push(json!({ "step": idx + 1, "action": action, "result": res }));
+                if has_more && stop_on_modal && modal_opened {
+                    stopped_early = true;
+                    stop_reason = Some("检测到弹出对话框，已自动熔断后续微批步骤。".to_string());
+                    break;
+                }
+                if has_more && stop_on_app_change && app_changed {
+                    stopped_early = true;
+                    stop_reason = Some("前台窗口发生切换，已自动熔断后续微批步骤。".to_string());
+                    break;
+                }
+            }
+            Err(err) => {
+                stopped_early = true;
+                stop_reason = Some(format!("第 {} 步（{action}）失败：{err:#}", idx + 1));
+                break;
+            }
+        }
+    }
+
+    let mut reply = json!({
+        "batch": true,
+        "completed": completed,
+        "total": steps.len(),
+        "stopped_early": stopped_early,
+        "results": results,
+    });
+    if let Some(reason) = stop_reason {
+        if let Some(obj) = reply.as_object_mut() {
+            obj.insert("stop_reason".into(), json!(reason));
+        }
+    }
+    Ok(reply)
+}
+
+/// Best-effort visual preview on the desktop overlay while a confirmation card
+/// is waiting for the user's decision, highlighting the exact control or point
+/// about to be clicked/filled. Never fails or blocks confirmation.
+pub fn preview_computer_confirm_target(tool: &str, args: &Value, hint: &str) {
+    let target = if tool == "screen_batch" {
+        args.get("steps")
+            .and_then(Value::as_array)
+            .and_then(|steps| {
+                steps.iter().find(|step| {
+                    step.get("ref").and_then(Value::as_str).is_some()
+                        || (step.get("x").and_then(Value::as_f64).is_some()
+                            && step.get("y").and_then(Value::as_f64).is_some())
+                        || step.get("label").and_then(Value::as_str).is_some()
+                })
+            })
+            .unwrap_or(args)
+    } else {
+        args
+    };
+
+    if let Some(refer) = target
+        .get("ref")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if let Ok((x, y, label, _)) = lookup(refer) {
+            let shown = if hint.trim().is_empty() {
+                if label.is_empty() {
+                    "待你确认".to_string()
+                } else {
+                    format!("待你确认：{label}")
+                }
+            } else {
+                hint.to_string()
+            };
+            let _ = ask_hand(
+                "screen_preview_confirm",
+                &json!({ "x": x, "y": y, "hint": shown, "duration_sec": 15.0 }),
+            );
+            return;
+        }
+    }
+    if let (Some(x), Some(y)) = (
+        target.get("x").and_then(Value::as_f64),
+        target.get("y").and_then(Value::as_f64),
+    ) {
+        let _ = ask_hand(
+            "screen_preview_confirm",
+            &json!({ "x": x, "y": y, "hint": hint, "duration_sec": 15.0 }),
+        );
+        return;
+    }
+    if let Some(label) = target
+        .get("label")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let app = target
+            .get("app")
+            .and_then(Value::as_str)
+            .or_else(|| args.get("app").and_then(Value::as_str))
+            .unwrap_or("");
+        let shown = if hint.trim().is_empty() {
+            format!("待你确认：{label}")
+        } else {
+            hint.to_string()
+        };
+        let _ = ask_hand(
+            "screen_preview_confirm",
+            &json!({ "app": app, "label": label, "hint": shown, "duration_sec": 15.0 }),
+        );
+    }
 }
 
 /// Return the last target app name seen by computer tools, for pre-execution

@@ -275,6 +275,88 @@ pub(crate) trait Hand {
     fn picture_origin(&self) -> (f64, f64) {
         (0.0, 0.0)
     }
+    /// Lightweight local UI snapshot (front app, window title, focused role,
+    /// modal presence) used to compute zero-latency semantic diffs around
+    /// mutating actions without an extra screenshot or LLM call.
+    fn ui_snapshot(&self) -> UiSnapshot {
+        UiSnapshot::default()
+    }
+}
+
+/// Compact local UI state captured before and after an action.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UiSnapshot {
+    pub front_app: String,
+    pub window_title: String,
+    pub focused_role: String,
+    pub focused_label: String,
+    pub has_modal: bool,
+    pub modal_title: String,
+}
+
+/// Compute a concise semantic diff between two local UI snapshots.
+/// Returns `None` when nothing semantically meaningful changed.
+pub fn diff_ui_snapshot(before: &UiSnapshot, after: &UiSnapshot) -> Option<Value> {
+    if before == after {
+        return None;
+    }
+    let mut map = serde_json::Map::new();
+    let mut summary = Vec::new();
+
+    if !after.front_app.is_empty() && before.front_app != after.front_app {
+        map.insert(
+            "app_changed".into(),
+            json!({ "from": before.front_app, "to": after.front_app }),
+        );
+        summary.push(format!("前台切换到「{}」", after.front_app));
+    }
+    if !after.window_title.is_empty() && before.window_title != after.window_title {
+        map.insert(
+            "window_changed".into(),
+            json!({ "from": before.window_title, "to": after.window_title }),
+        );
+        summary.push(format!("窗口变为「{}」", after.window_title));
+    }
+    if !before.has_modal && after.has_modal {
+        let title = if after.modal_title.is_empty() {
+            "dialog".to_string()
+        } else {
+            after.modal_title.clone()
+        };
+        map.insert("modal_opened".into(), json!(title));
+        summary.push(format!("弹出对话框「{title}」"));
+    } else if before.has_modal && !after.has_modal {
+        map.insert("modal_closed".into(), json!(true));
+        summary.push("对话框已关闭".to_string());
+    }
+    if (!after.focused_role.is_empty() || !after.focused_label.is_empty())
+        && (before.focused_role != after.focused_role
+            || before.focused_label != after.focused_label)
+    {
+        let to_desc = if after.focused_label.is_empty() {
+            after.focused_role.clone()
+        } else if after.focused_role.is_empty() {
+            after.focused_label.clone()
+        } else {
+            format!("{}: {}", after.focused_role, after.focused_label)
+        };
+        map.insert(
+            "focus_changed".into(),
+            json!({
+                "role": after.focused_role,
+                "label": after.focused_label,
+            }),
+        );
+        summary.push(format!("焦点移至 {to_desc}"));
+    }
+
+    if map.is_empty() {
+        return None;
+    }
+    if !summary.is_empty() {
+        map.insert("summary".into(), json!(summary.join("；")));
+    }
+    Some(Value::Object(map))
 }
 
 /// True when a hand tool only observes or guides without injecting input.
@@ -282,6 +364,7 @@ fn is_read_or_guide_tool(tool: &str) -> bool {
     matches!(
         tool,
         "screen_point"
+            | "screen_preview_confirm"
             | "screen_look"
             | "screen_zoom"
             | "screen_snapshot"
@@ -558,7 +641,40 @@ fn dispatch_line(
         }
     }
 
+    if tool == "screen_preview_confirm" {
+        let hint = args
+            .get("hint")
+            .and_then(Value::as_str)
+            .unwrap_or("待你确认");
+        let duration_sec = args
+            .get("duration_sec")
+            .and_then(Value::as_f64)
+            .unwrap_or(15.0)
+            .clamp(3.0, 30.0);
+        if let (Some(x), Some(y)) = (
+            args.get("x").and_then(Value::as_f64),
+            args.get("y").and_then(Value::as_f64),
+        ) {
+            hand.show_status_at("confirm", x, y, hint, duration_sec);
+            return Ok(json!({ "previewed": true, "x": x, "y": y }));
+        }
+        let app = args.get("app").and_then(Value::as_str).unwrap_or("");
+        let label = args
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        if !label.is_empty() {
+            if let Some((gx, gy)) = locate_control_global(hand, app, label) {
+                show_status("confirm", gx, gy, hint, duration_sec);
+                return Ok(json!({ "previewed": true, "label": label, "x": gx, "y": gy }));
+            }
+        }
+        return Ok(json!({ "previewed": false }));
+    }
+
     before_tool(tool, args)?;
+    let ui_before = (!is_read_or_guide_tool(tool)).then(|| hand.ui_snapshot());
     let mut guard = AfterToolGuard {
         tool: tool.to_string(),
         ok: false,
@@ -739,7 +855,18 @@ fn dispatch_line(
         }
     })();
     guard.ok = result.is_ok();
-    result
+    match (result, ui_before) {
+        (Ok(mut value), Some(before)) => {
+            let after = hand.ui_snapshot();
+            if let Some(diff) = diff_ui_snapshot(&before, &after) {
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("semantic_diff".into(), diff);
+                }
+            }
+            Ok(value)
+        }
+        (other, _) => other,
+    }
 }
 
 /// Tools the CUA gateway answers without touching accessibility. `None`
@@ -1282,5 +1409,43 @@ mod tests {
         assert_eq!(val["crop_offset_x"], 120);
         assert_eq!(val["crop_offset_y"], 80);
         assert_eq!(val["is_crop"], true);
+    }
+
+    #[test]
+    fn semantic_diff_reports_app_modal_and_focus_changes() {
+        let base = super::UiSnapshot {
+            front_app: "Safari".into(),
+            window_title: "Inbox".into(),
+            focused_role: "AXTextField".into(),
+            focused_label: "Search".into(),
+            has_modal: false,
+            modal_title: String::new(),
+        };
+        assert!(super::diff_ui_snapshot(&base, &base).is_none());
+
+        let after_modal = super::UiSnapshot {
+            has_modal: true,
+            modal_title: "确认删除".into(),
+            ..base.clone()
+        };
+        let diff = super::diff_ui_snapshot(&base, &after_modal).expect("modal diff");
+        assert_eq!(diff["modal_opened"], "确认删除");
+        assert!(diff["summary"]
+            .as_str()
+            .unwrap_or("")
+            .contains("弹出对话框"));
+
+        let after_switch = super::UiSnapshot {
+            front_app: "WeChat".into(),
+            window_title: "WeChat".into(),
+            focused_role: "AXTextArea".into(),
+            focused_label: "输入框".into(),
+            has_modal: false,
+            modal_title: String::new(),
+        };
+        let diff2 = super::diff_ui_snapshot(&after_modal, &after_switch).expect("switch diff");
+        assert_eq!(diff2["app_changed"]["to"], "WeChat");
+        assert_eq!(diff2["modal_closed"], true);
+        assert_eq!(diff2["focus_changed"]["label"], "输入框");
     }
 }

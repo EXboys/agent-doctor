@@ -204,6 +204,72 @@ pub fn window_print(app: &str) -> String {
     with_budget(|| unsafe { Ok::<String, String>(window_fingerprint(app)) }).unwrap_or_default()
 }
 
+/// Capture a lightweight local UI snapshot (front app, window title, focused
+/// role/label, modal presence) for zero-latency semantic diffing. Never leaks
+/// titles of privacy-excluded apps or labels of password fields.
+pub fn front_ui_snapshot() -> crate::common::UiSnapshot {
+    with_budget(|| unsafe { Ok::<crate::common::UiSnapshot, String>(front_ui_snapshot_inner()) })
+        .unwrap_or_default()
+}
+
+unsafe fn front_ui_snapshot_inner() -> crate::common::UiSnapshot {
+    let mut snap = crate::common::UiSnapshot::default();
+    let Some(app) = front_app() else {
+        return snap;
+    };
+    let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
+    let app_name = app.string("AXTitle").unwrap_or_default();
+    if !app_name.is_empty() && privacy.is_app_excluded(&app_name) {
+        return snap;
+    }
+    snap.front_app = app_name.chars().take(60).collect();
+
+    if let Some(win) = app.copy("AXFocusedWindow") {
+        let title = win.string("AXTitle").unwrap_or_default();
+        snap.window_title = title.chars().take(80).collect();
+        let role = win.string("AXRole").unwrap_or_default();
+        let subrole = win.string("AXSubrole").unwrap_or_default();
+        if role == "AXSheet"
+            || matches!(subrole.as_str(), "AXDialog" | "AXSystemDialog" | "AXSheet")
+        {
+            snap.has_modal = true;
+            snap.modal_title = snap.window_title.clone();
+        } else if let Some(sheets) = win.copy("AXSheets") {
+            let count = CFArrayGetCount(sheets.ptr());
+            if count > 0 {
+                snap.has_modal = true;
+                if let Some(first) = array_at(&sheets, 0) {
+                    snap.modal_title = first
+                        .string("AXTitle")
+                        .unwrap_or_default()
+                        .chars()
+                        .take(80)
+                        .collect();
+                }
+            }
+        }
+    }
+
+    if let Some(focused) = app.copy("AXFocusedUIElement") {
+        let role = focused.string("AXRole").unwrap_or_default();
+        if is_secure_field(&focused, &role) {
+            snap.focused_role = "password_field".to_string();
+        } else {
+            snap.focused_role = role.chars().take(40).collect();
+            if let Some(label) = label_of(&focused) {
+                snap.focused_label = label
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(60)
+                    .collect();
+            }
+        }
+    }
+    snap
+}
+
 /// Unhide and unminimize that app's windows. Does not raise them or steal focus.
 pub fn reveal_windows_in_background(app: &str) -> Result<(), String> {
     with_budget(|| unsafe { reveal_windows_inner(app) })

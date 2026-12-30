@@ -715,36 +715,10 @@ pub fn run_official_agent_turn(
             let screen_outside = parsed.computer.as_ref().is_some_and(|computer| {
                 screen_action_outside(&screen_task.allowed, &computer.arguments)
             });
-            let screen_risk = parsed.computer.as_ref().and_then(|computer| {
-                let mut base = computer.arguments.clone();
-                let missing_app = base
-                    .get("app")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .unwrap_or("")
-                    .is_empty();
-                if missing_app {
-                    if let Some(last_app) = agent_doctor_mcp::last_computer_app() {
-                        if let Some(obj) = base.as_object_mut() {
-                            obj.insert("app".to_string(), Value::String(last_app));
-                        }
-                    }
-                }
-                // Always resolve `@eN` refs even when a benign `label` was also
-                // supplied, so a decoy label cannot mask a high-risk target.
-                if let Some(refer) = base.get("ref").and_then(Value::as_str) {
-                    if let Some(resolved) = agent_doctor_mcp::lookup_computer_target_label(refer) {
-                        let mut by_ref = base.clone();
-                        if let Some(obj) = by_ref.as_object_mut() {
-                            obj.insert("label".to_string(), Value::String(resolved));
-                        }
-                        if let Some(risk) = assess_screen_action(&computer.tool, &by_ref) {
-                            return Some(risk);
-                        }
-                    }
-                }
-                assess_screen_action(&computer.tool, &base)
+            let screen_risk_hit = parsed.computer.as_ref().and_then(|computer| {
+                assess_computer_risk_with_context(&computer.tool, &computer.arguments)
             });
+            let screen_risk = screen_risk_hit.as_ref().map(|(risk, _)| risk);
             let mode = agent_doctor_core::computer_prefs::effective_computer_mode();
             let mode_executes = matches!(
                 mode,
@@ -803,6 +777,32 @@ pub fn run_official_agent_turn(
                         parsed.command.as_deref(),
                     ),
                 };
+                if let Some(computer) = parsed.computer.as_ref() {
+                    let preview_hint = if let Some(risk) = screen_risk {
+                        if zh {
+                            format!("待确认：{}", risk.reason_zh)
+                        } else {
+                            format!("Confirm: {}", risk.reason_en)
+                        }
+                    } else if zh {
+                        "待你确认".to_string()
+                    } else {
+                        "Awaiting your confirmation".to_string()
+                    };
+                    if let Some((_, risk_args)) = screen_risk_hit.as_ref() {
+                        agent_doctor_mcp::preview_computer_confirm_target(
+                            &computer.tool,
+                            risk_args,
+                            &preview_hint,
+                        );
+                    } else {
+                        agent_doctor_mcp::preview_computer_confirm_target(
+                            &computer.tool,
+                            &computer.arguments,
+                            &preview_hint,
+                        );
+                    }
+                }
                 on_event(OfficialAgentEvent::Confirmation {
                     request_id: request_id.clone(),
                     tool: call.name.clone(),
@@ -1113,6 +1113,83 @@ fn window_is_seen_later(later: &[String]) -> bool {
         .any(|name| name == "screen_snapshot" || agent_doctor_mcp::is_computer_action(name))
 }
 
+fn assess_single_screen_risk(tool: &str, arguments: &Value) -> Option<RiskFinding> {
+    let mut base = arguments.clone();
+    let missing_app = base
+        .get("app")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .is_empty();
+    if missing_app {
+        if let Some(last_app) = agent_doctor_mcp::last_computer_app() {
+            if let Some(obj) = base.as_object_mut() {
+                obj.insert("app".to_string(), Value::String(last_app));
+            }
+        }
+    }
+    // Always resolve `@eN` refs even when a benign `label` was also
+    // supplied, so a decoy label cannot mask a high-risk target.
+    if let Some(refer) = base.get("ref").and_then(Value::as_str) {
+        if let Some(resolved) = agent_doctor_mcp::lookup_computer_target_label(refer) {
+            let mut by_ref = base.clone();
+            if let Some(obj) = by_ref.as_object_mut() {
+                obj.insert("label".to_string(), Value::String(resolved));
+            }
+            if let Some(risk) = assess_screen_action(tool, &by_ref) {
+                return Some(risk);
+            }
+        }
+    }
+    assess_screen_action(tool, &base)
+}
+
+fn assess_computer_risk_with_context(
+    tool: &str,
+    arguments: &Value,
+) -> Option<(RiskFinding, Value)> {
+    if tool == "screen_batch" {
+        let top_app = arguments
+            .get("app")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        let steps = arguments.get("steps").and_then(Value::as_array)?;
+        for step in steps {
+            let action = step
+                .get("action")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            let mapped_tool = match action {
+                "click" => "screen_click",
+                "type" => "screen_type",
+                "press" => "screen_press",
+                "set" => "screen_set",
+                _ => continue,
+            };
+            let mut step_args = step.clone();
+            if !top_app.is_empty()
+                && step_args
+                    .get("app")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .is_empty()
+            {
+                if let Some(obj) = step_args.as_object_mut() {
+                    obj.insert("app".to_string(), Value::String(top_app.to_string()));
+                }
+            }
+            if let Some(risk) = assess_single_screen_risk(mapped_tool, &step_args) {
+                return Some((risk, step_args));
+            }
+        }
+        return None;
+    }
+    assess_single_screen_risk(tool, arguments).map(|risk| (risk, arguments.clone()))
+}
+
 /// A later click asks again when it opens an app, or types words, that the
 /// person has not already allowed.
 fn screen_action_outside(allowed: &str, arguments: &serde_json::Value) -> bool {
@@ -1133,6 +1210,14 @@ fn screen_action_outside(allowed: &str, arguments: &serde_json::Value) -> bool {
             return true;
         }
     }
+    if let Some(steps) = arguments.get("steps").and_then(serde_json::Value::as_array) {
+        if steps
+            .iter()
+            .any(|step| screen_action_outside(allowed, step))
+        {
+            return true;
+        }
+    }
     false
 }
 
@@ -1147,6 +1232,11 @@ fn remember_screen_args(allowed: &mut String, arguments: &serde_json::Value) {
         }
         allowed.push(' ');
         allowed.push_str(value);
+    }
+    if let Some(steps) = arguments.get("steps").and_then(serde_json::Value::as_array) {
+        for step in steps {
+            remember_screen_args(allowed, step);
+        }
     }
 }
 
@@ -1520,7 +1610,7 @@ fn system_prompt(
         let mode = agent_doctor_core::computer_prefs::effective_computer_mode();
         if zh {
             prompt.push_str(
-                "\n- 你可以操作这台电脑上的软件（用户已打开「操作这台电脑」开关）。只有这句话要打开、查看、点击或发送到另一个软件时才用这些工具。问问题、看附件、改文件、写代码都不要截屏，也不要动鼠标键盘。用户已经附上的图就在这条消息里，不要为了看它去截当前屏幕。一件事只问一次：打开、点击、输入、发送都算同一件事。换了软件或换了要输入的内容，才再问。screen_open 用软件全名打开或切换（微信不是微信开发者工具；不要点 Dock、Spotlight、启动台）。screen_snapshot 会返回当前窗口截图和编号好的控件（@e1、@e2…，含按钮、输入框、列表行），点击和输入前必须先看。打开、点击、填写等操作的结果里已经带了操作后的截图和新编号，直接接着做，不要再截一次。后一步用不到前一步的新画面时（比如连着填几个输入框），可以在一次回复里连着发。优先用 @eN 或控件名点击，只有清单里没列出的自绘控件才按截图坐标点。如果用户问「某个按钮在哪」「怎么开」「指给我看」，先用 screen_point 在屏幕上圈出来并附一句简短提示，不要直接替他点。给某人发消息时，用这个软件的搜索对上对方名字，核对截图里已经切到对方聊天框后再输入并发送。只看窗口用 screen_snapshot / screen_state / screen_apps / screen_windows，不要为了看而点击。",
+                "\n- 你可以操作这台电脑上的软件（用户已打开「操作这台电脑」开关）。只有这句话要打开、查看、点击或发送到另一个软件时才用这些工具。问问题、看附件、改文件、写代码都不要截屏，也不要动鼠标键盘。用户已经附上的图就在这条消息里，不要为了看它去截当前屏幕。一件事只问一次：打开、点击、输入、发送都算同一件事。换了软件或换了要输入的内容，才再问。screen_open 用软件全名打开或切换（微信不是微信开发者工具；不要点 Dock、Spotlight、启动台）。screen_snapshot 会返回当前窗口截图和编号好的控件（@e1、@e2…，含按钮、输入框、列表行），点击和输入前必须先看。打开、点击、填写等操作的结果里已经带了操作后的截图和新编号，直接接着做，不要再截一次。后一步用不到前一步的新画面时（比如点输入框→输入文字→按回车，或连着填几个字段），优先用 screen_batch 一次发 2–4 步（遇到弹窗或前台切换会自动熔断停下）。优先用 @eN 或控件名点击，只有清单里没列出的自绘控件才按截图坐标点。如果用户问「某个按钮在哪」「怎么开」「指给我看」，先用 screen_point 在屏幕上圈出来并附一句简短提示，不要直接替他点。给某人发消息时，用这个软件的搜索对上对方名字，核对截图里已经切到对方聊天框后再输入并发送。只看窗口用 screen_snapshot / screen_state / screen_apps / screen_windows，不要为了看而点击。",
             );
             match mode {
                 agent_doctor_core::computer_prefs::ComputerMode::Background => prompt.push_str(
@@ -1536,7 +1626,7 @@ fn system_prompt(
             }
         } else {
             prompt.push_str(
-                "\n- You can operate apps on this computer (the person turned Use this computer on). Use these tools only when this request needs another app: open it, look at it, click, type, or send. Do not screenshot or move the mouse for a question, an attached picture, a file, or code. An attached picture is already in this message; do not capture the screen to look at it. One task asks once: opening, clicking, typing, and sending are the same task. Ask again only for a different app or different words. screen_open uses the app's exact name (WeChat is not WeChat DevTools; never the Dock, Spotlight, or Launchpad). screen_snapshot returns the window screenshot plus numbered controls (@e1, @e2…, including buttons, fields, and rows); look before clicking or typing. The result of opening, clicking, or filling already includes the window afterwards with fresh refs, so carry on from it instead of taking another screenshot. When the next step does not depend on what the last one showed (such as filling several fields), send those steps together in one reply. Prefer @eN or control name; use screenshot x,y only for custom controls not listed. When the person asks where a button or setting is or asks you to show them how, call screen_point to circle it on screen with a short hint instead of clicking for them. To message someone, search and match their name, confirm in the screenshot that their chat is active, then type and send. Looking uses screen_snapshot / screen_state / screen_apps / screen_windows and does not click.",
+                "\n- You can operate apps on this computer (the person turned Use this computer on). Use these tools only when this request needs another app: open it, look at it, click, type, or send. Do not screenshot or move the mouse for a question, an attached picture, a file, or code. An attached picture is already in this message; do not capture the screen to look at it. One task asks once: opening, clicking, typing, and sending are the same task. Ask again only for a different app or different words. screen_open uses the app's exact name (WeChat is not WeChat DevTools; never the Dock, Spotlight, or Launchpad). screen_snapshot returns the window screenshot plus numbered controls (@e1, @e2…, including buttons, fields, and rows); look before clicking or typing. The result of opening, clicking, or filling already includes the window afterwards with fresh refs, so carry on from it instead of taking another screenshot. When the next step does not depend on what the last one showed (such as clicking an input, typing, and pressing Enter, or filling several fields), prefer screen_batch for 2–4 deterministic steps in one turn (it automatically stops early if a modal dialog opens or the front app changes). Prefer @eN or control name; use screenshot x,y only for custom controls not listed. When the person asks where a button or setting is or asks you to show them how, call screen_point to circle it on screen with a short hint instead of clicking for them. To message someone, search and match their name, confirm in the screenshot that their chat is active, then type and send. Looking uses screen_snapshot / screen_state / screen_apps / screen_windows and does not click.",
             );
             match mode {
                 agent_doctor_core::computer_prefs::ComputerMode::Background => prompt.push_str(
@@ -1994,10 +2084,30 @@ mod tests {
         assert!(!screen_tool_needs_approval("screen_state"));
         assert!(!screen_tool_needs_approval("screen_point"));
         assert!(screen_tool_needs_approval("screen_click"));
+        assert!(screen_tool_needs_approval("screen_batch"));
         assert!(screen_tool_needs_approval("screen_open"));
         assert!(screen_tool_needs_approval("screen_type"));
         assert!(screen_tool_needs_approval("screen_press"));
         assert!(screen_tool_needs_approval("screen_menu"));
+    }
+
+    #[test]
+    fn screen_batch_assesses_risk_per_step_and_checks_scope() {
+        let batch = json!({
+            "app": "微信",
+            "steps": [
+                { "action": "click", "label": "输入框" },
+                { "action": "type", "text": "在干嘛" },
+                { "action": "press", "key": "Enter" }
+            ]
+        });
+        let (risk, risky_args) =
+            assess_computer_risk_with_context("screen_batch", &batch).expect("chat enter risk");
+        assert_eq!(risk.category, RiskCategory::Send);
+        assert_eq!(risky_args["key"], "Enter");
+
+        assert!(screen_action_outside("打开微信", &batch));
+        assert!(!screen_action_outside("打开微信发在干嘛", &batch));
     }
 
     #[test]

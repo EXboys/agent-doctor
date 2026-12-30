@@ -268,6 +268,17 @@ impl proto::Hand for MacHand {
     fn picture_origin(&self) -> (f64, f64) {
         last_origin()
     }
+
+    fn ui_snapshot(&self) -> proto::UiSnapshot {
+        #[cfg(target_os = "macos")]
+        {
+            crate::contrl::front_ui_snapshot()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            proto::UiSnapshot::default()
+        }
+    }
 }
 
 static ASKED_SYSTEM: AtomicBool = AtomicBool::new(false);

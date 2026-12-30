@@ -337,6 +337,46 @@ impl proto::Hand for WinHand {
     fn picture_origin(&self) -> (f64, f64) {
         picture_origin()
     }
+
+    fn ui_snapshot(&self) -> proto::UiSnapshot {
+        front_ui_snapshot()
+    }
+}
+
+fn front_ui_snapshot() -> proto::UiSnapshot {
+    let mut snap = proto::UiSnapshot::default();
+    let Some(hwnd) = window_for("") else {
+        return snap;
+    };
+    let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
+    let app_name = process_name(hwnd).unwrap_or_default();
+    if !app_name.is_empty() && privacy.is_app_excluded(&app_name) {
+        return snap;
+    }
+    snap.front_app = app_name.chars().take(60).collect();
+    snap.window_title = window_title(hwnd).chars().take(80).collect();
+    if let Ok(ui) = automation() {
+        if let Ok(focused) = unsafe { ui.GetFocusedElement() } {
+            if is_password_element(&focused) {
+                snap.focused_role = "password_field".to_string();
+            } else {
+                let kind = control_type(&focused);
+                if let Some(role) = control_role(kind) {
+                    snap.focused_role = role.to_string();
+                }
+                if let Some(label) = element_name(&focused) {
+                    snap.focused_label = label
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                        .chars()
+                        .take(60)
+                        .collect();
+                }
+            }
+        }
+    }
+    snap
 }
 
 #[derive(Clone)]

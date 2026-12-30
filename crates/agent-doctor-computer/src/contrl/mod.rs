@@ -20,7 +20,7 @@ mod windows;
 pub use apps::{bring_to_front, list_apps, open_app_in_background as apps_open_background};
 pub use keys::{hotkey, press};
 #[cfg(target_os = "macos")]
-pub use mac::{named_app_pid, reveal_windows_in_background, window_print};
+pub use mac::{front_ui_snapshot, named_app_pid, reveal_windows_in_background, window_print};
 pub use menu::invoke as invoke_menu;
 pub use pointer::{click_control, click_cursor, click_point, scroll_cursor, scroll_point};
 pub use text::{set_value, type_text};

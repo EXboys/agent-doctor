@@ -124,7 +124,7 @@ impl OverlayState {
             "idle" => Self::Idle,
             "working" => Self::Working,
             "done" => Self::Done,
-            "paused" => Self::Paused,
+            "paused" | "confirm" => Self::Paused,
             "error" => Self::Error,
             "listening" => Self::Listening,
             "thinking" => Self::Thinking,
