@@ -581,7 +581,7 @@ fn screen_look(app: &str) -> Result<LookResult> {
     let mut desk = hwnd.map(monitor_of).unwrap_or_else(primary_monitor);
     let mut shot = capture_png(&desk)?;
     if privacy.has_any_exclusion() {
-        mask_excluded_windows(&shot, &desk, &privacy);
+        mask_excluded_windows(&shot, &desk, &privacy)?;
     }
     let mut body = String::new();
     let mut cropped = false;
@@ -708,6 +708,9 @@ fn screen_zoom(args: &Value) -> Result<Value> {
         scale,
     };
     let zoom_shot = capture_png_with_scale(&zoom_desk, false)?;
+    if privacy.has_any_exclusion() {
+        mask_excluded_windows(&zoom_shot, &zoom_desk, &privacy)?;
+    }
     let boxes = agent_doctor_ocr::recognize_boxes(std::path::Path::new(&zoom_shot.path));
     let mut body = format!(
         "Zoomed crop around ({}, {}) offset=({}, {}) size {}x{} pt. Coordinates below are in the original snapshot space so you can click their @eN directly.\n",
@@ -1586,13 +1589,14 @@ fn mask_excluded_windows(
     shot: &proto::Shot,
     desk: &Desktop,
     privacy: &agent_doctor_core::computer_prefs::ComputerPrivacy,
-) {
+) -> Result<()> {
     let rects = excluded_window_rects(privacy);
     if rects.is_empty() {
-        return;
+        return Ok(());
     }
     let Ok(img) = image::open(&shot.path) else {
-        return;
+        let _ = std::fs::remove_file(&shot.path);
+        bail!("屏幕里有隐私保护名单中的应用，遮挡失败，已取消发送截图。");
     };
     let mut rgba = img.to_rgba8();
     let pic = crate::geom::Picture {
@@ -1615,9 +1619,11 @@ fn mask_excluded_windows(
             painted = true;
         }
     }
-    if painted {
-        let _ = rgba.save(&shot.path);
+    if painted && rgba.save(&shot.path).is_err() {
+        let _ = std::fs::remove_file(&shot.path);
+        bail!("屏幕里有隐私保护名单中的应用，遮挡保存失败，已取消发送截图。");
     }
+    Ok(())
 }
 
 fn crop_to_window(
@@ -1926,8 +1932,16 @@ fn click_label(app: &str, label: &str) -> Result<Value> {
     let desk = saved_screen()?;
     let (x, y) =
         named_center(hwnd, &desk, label).ok_or_else(|| anyhow::anyhow!("没有找到「{label}」。"))?;
-    click_at(x, y)?;
-    Ok(json!({ "clicked": label }))
+    let changed = click_at(x, y)?;
+    if changed {
+        Ok(json!({ "clicked": label }))
+    } else {
+        Ok(json!({
+            "clicked": label,
+            "visual_changed": false,
+            "note": "点击已发出，但画面暂未见明显变化（例如点中了输入框聚焦或当前已选中的项）。请结合最新截图判断，不要盲目重复点击。"
+        }))
+    }
 }
 
 /// Click inside that window. The person's pointer stays where they left it.

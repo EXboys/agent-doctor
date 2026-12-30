@@ -224,6 +224,11 @@ pub fn computer_clear_app_notes(app: Option<String>) -> Result<AppNotesConfig, S
 }
 
 #[tauri::command]
+pub fn computer_clear_app_hints() {
+    agent_doctor_computer::clear_app_hints();
+}
+
+#[tauri::command]
 pub fn computer_set_app_notes_enabled(enabled: bool) -> Result<AppNotesConfig, String> {
     let mut cfg = load_app_notes();
     cfg.enabled = enabled;

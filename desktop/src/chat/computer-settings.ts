@@ -3,6 +3,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { getLocale, t } from "../i18n";
 import {
   computerAddAppNote,
+  computerClearAppHints,
   computerGetAppNotes,
   computerGetCompanion,
   computerGetMode,
@@ -59,6 +60,8 @@ const noteTextEl = () => document.querySelector<HTMLInputElement>("#chat-setting
 const noteSaveEl = () => document.querySelector<HTMLButtonElement>("#chat-settings-note-save");
 const noteFeedbackEl = () => document.querySelector<HTMLElement>("#chat-settings-note-feedback");
 const notesListEl = () => document.querySelector<HTMLElement>("#chat-settings-notes-list");
+const hintsClearEl = () => document.querySelector<HTMLButtonElement>("#chat-settings-hints-clear");
+const hintsFeedbackEl = () => document.querySelector<HTMLElement>("#chat-settings-hints-feedback");
 const voiceTtsEl = () => document.querySelector<HTMLInputElement>("#chat-settings-voice-tts");
 const liveEnabledEl = () =>
   document.querySelector<HTMLInputElement>("#chat-settings-live-enabled");
@@ -946,6 +949,22 @@ export function bindComputerSettings(openControlSettings?: () => void): void {
       event.preventDefault();
       saveNote();
     }
+  });
+
+  hintsClearEl()?.addEventListener("click", () => {
+    const btn = hintsClearEl();
+    if (btn) btn.disabled = true;
+    showFeedback(hintsFeedbackEl(), null);
+    void computerClearAppHints()
+      .then(() => {
+        showFeedback(hintsFeedbackEl(), t("chat.computerHintsCleared"));
+      })
+      .catch(() => {
+        showFeedback(hintsFeedbackEl(), t("chat.computerHintsClearFailed"));
+      })
+      .finally(() => {
+        if (btn) btn.disabled = false;
+      });
   });
 
   voiceTtsEl()?.addEventListener("change", () => {

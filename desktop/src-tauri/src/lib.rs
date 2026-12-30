@@ -1324,6 +1324,7 @@ pub fn run() {
             computer_add_app_note,
             computer_remove_app_note,
             computer_clear_app_notes,
+            computer_clear_app_hints,
             computer_set_app_notes_enabled,
             computer_get_whisper_local,
             computer_set_whisper_local,

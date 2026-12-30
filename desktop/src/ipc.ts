@@ -1705,6 +1705,10 @@ export function computerRemoveAppNote(app: string, index: number): Promise<AppNo
   return invoke("computer_remove_app_note", { app, index });
 }
 
+export function computerClearAppHints(): Promise<void> {
+  return invoke("computer_clear_app_hints");
+}
+
 export type WhisperLocalConfig = {
   enabled: boolean;
   base_url: string;
