@@ -331,6 +331,7 @@ for raw in sys.stdin:
             browser_tools_enabled: None,
             computer_use_enabled: None,
             resume_fallback: None,
+            fast_turn: None,
         };
         let first = CursorAskBackend
             .run(

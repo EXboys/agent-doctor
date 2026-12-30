@@ -182,6 +182,23 @@ pub(crate) trait Hand {
     fn click_menu(&self, app: &str, names: Vec<String>) -> Result<Value>;
     /// The screen picture and its clickable rows.
     fn look(&self, app: &str) -> Result<Value>;
+    /// Change-driven `screen_look`: supports `after_action` (smart settle +
+    /// diff/ROI token savings) and `wait_change_ms` (wait for UI change).
+    fn look_with_options(
+        &self,
+        app: &str,
+        after_action: bool,
+        wait_change_ms: u64,
+    ) -> Result<Value> {
+        let _ = (after_action, wait_change_ms);
+        self.look(app)
+    }
+    /// High-resolution local zoom crop centered on `(x, y)` in the current
+    /// snapshot coordinate space, plus local OCR rows mapped back to that space.
+    fn zoom(&self, args: &Value) -> Result<Value> {
+        let _ = args;
+        bail!("screen_zoom is not supported on this platform")
+    }
     /// Screenshot origin in global points. Click x,y from a snapshot are
     /// relative to this origin.
     fn picture_origin(&self) -> (f64, f64) {
@@ -195,6 +212,7 @@ fn is_read_or_guide_tool(tool: &str) -> bool {
         tool,
         "screen_point"
             | "screen_look"
+            | "screen_zoom"
             | "screen_snapshot"
             | "screen_apps"
             | "screen_windows"
@@ -376,6 +394,7 @@ pub(crate) fn handle_line(hand: &dyn Hand, line: &str) -> Result<Value> {
         if matches!(
             tool,
             "screen_look"
+                | "screen_zoom"
                 | "screen_snapshot"
                 | "screen_state"
                 | "screen_apps"
@@ -497,8 +516,7 @@ fn dispatch_line(
                 }
                 let x = args.get("x").and_then(Value::as_f64).context("missing x")?;
                 let y = args.get("y").and_then(Value::as_f64).context("missing y")?;
-                #[cfg(not(target_os = "macos"))]
-                hand.show_status_at("working", x, y, "正在点击", 1.8);
+                hand.show_status_at("working", x, y, "正在点击", 1.2);
                 match hand.click_at(x, y) {
                     Ok(()) => {
                         hand.show_status_at("done", x, y, "已点击", 0.9);
@@ -513,6 +531,13 @@ fn dispatch_line(
             "screen_press" => {
                 let key = args.get("key").and_then(Value::as_str).unwrap_or("");
                 hand.press_key(key)?;
+                let target_app = args
+                    .get("app")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(last_app);
+                crate::app_hints::record_shortcut(&target_app, key);
                 Ok(json!({ "pressed": key }))
             }
             "screen_scroll" => hand.scroll_view(args),
@@ -528,8 +553,13 @@ fn dispatch_line(
             "screen_apps" => Ok(json!({ "apps": filter_excluded_apps(hand.app_names()?) })),
             "screen_open" => {
                 let app = args.get("app").and_then(Value::as_str).unwrap_or("");
-                let opened = hand.open_named(app)?;
+                let mut opened = hand.open_named(app)?;
                 remember_app(app);
+                if let Some(hint) = crate::app_hints::format_prompt_hint(app) {
+                    if let Some(obj) = opened.as_object_mut() {
+                        obj.insert("hint".into(), json!(hint));
+                    }
+                }
                 Ok(opened)
             }
             "screen_windows" => Ok(filter_excluded_windows(
@@ -546,7 +576,17 @@ fn dispatch_line(
                         show_flight("working", f64::NAN, f64::NAN, gx, gy, 0.0);
                     }
                 }
-                hand.click_label(app, label)
+                let result = hand.click_label(app, label);
+                let hint_app = if app.trim().is_empty() {
+                    last_app()
+                } else {
+                    app.to_string()
+                };
+                match &result {
+                    Ok(_) => crate::app_hints::record_label(&hint_app, label),
+                    Err(_) => crate::app_hints::penalize_label(&hint_app, label),
+                }
+                result
             }
             "screen_set" => {
                 if !last_has_field() {
@@ -565,11 +605,33 @@ fn dispatch_line(
                     args.get("text").and_then(Value::as_str).unwrap_or(""),
                 )
             }
-            "screen_menu" => hand.click_menu(
-                args.get("app").and_then(Value::as_str).unwrap_or(""),
-                string_list(args.get("path")),
-            ),
-            "screen_look" => hand.look(args.get("app").and_then(Value::as_str).unwrap_or("")),
+            "screen_menu" => {
+                let app = args.get("app").and_then(Value::as_str).unwrap_or("");
+                let names = string_list(args.get("path"));
+                let res = hand.click_menu(app, names.clone());
+                if res.is_ok() {
+                    let hint_app = if app.trim().is_empty() {
+                        last_app()
+                    } else {
+                        app.to_string()
+                    };
+                    crate::app_hints::record_menu(&hint_app, &names);
+                }
+                res
+            }
+            "screen_look" => {
+                let app = args.get("app").and_then(Value::as_str).unwrap_or("");
+                let after_action = args
+                    .get("after_action")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let wait_change_ms = args
+                    .get("wait_change_ms")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                hand.look_with_options(app, after_action, wait_change_ms)
+            }
+            "screen_zoom" => hand.zoom(args),
             other => bail!("unknown hand tool: {other}"),
         }
     })();
@@ -678,6 +740,7 @@ fn resolve_target_app(tool: &str, args: &mut Value, mode: ComputerMode) {
     if !matches!(
         tool,
         "screen_look"
+            | "screen_zoom"
             | "screen_snapshot"
             | "screen_state"
             | "screen_windows"

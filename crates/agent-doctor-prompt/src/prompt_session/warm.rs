@@ -763,6 +763,7 @@ mod tests {
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
                     resume_fallback: None,
+                    fast_turn: None,
                 },
                 cancel,
                 None,
@@ -1001,6 +1002,7 @@ for line in sys.stdin:
                 browser_tools_enabled: None,
                 computer_use_enabled: None,
                 resume_fallback: None,
+                fast_turn: None,
             })
             .expect("prewarm");
         let started = Instant::now();

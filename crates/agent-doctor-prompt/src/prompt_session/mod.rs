@@ -221,6 +221,9 @@ pub struct PromptSessionOptions {
     /// A successful resume already has the thread history, so this stays unused.
     #[serde(default)]
     pub resume_fallback: Option<String>,
+    /// Voice-led fast turn: prefer low thinking / low reasoning effort.
+    #[serde(default)]
+    pub fast_turn: Option<bool>,
 }
 
 fn default_timeout_sec() -> u64 {
@@ -867,6 +870,7 @@ mod tests {
                 browser_tools_enabled: None,
                 computer_use_enabled: None,
                 resume_fallback: None,
+                fast_turn: None,
             },
             |_| {},
         )
@@ -890,6 +894,7 @@ mod tests {
                 browser_tools_enabled: None,
                 computer_use_enabled: None,
                 resume_fallback: None,
+                fast_turn: None,
             },
             |_| {},
         )
@@ -965,6 +970,7 @@ time.sleep(30)
                 browser_tools_enabled: None,
                 computer_use_enabled: None,
                 resume_fallback: None,
+                fast_turn: None,
             },
             cancel,
             None,
@@ -1057,6 +1063,7 @@ time.sleep(30)
             browser_tools_enabled: None,
             computer_use_enabled: None,
             resume_fallback: None,
+            fast_turn: None,
         };
         let choice = agent_doctor_core::setup::FailoverSwitch {
             id: "fallback-b".into(),

@@ -489,7 +489,7 @@ export function assignActiveSessionWorkspace(name: string): boolean {
 const PREPARED_RUNTIMES = new Set(["claude-code", "codex", "deepseek-harness", "workbuddy"]);
 
 /** Start this chat's assistant while the folder is already known, before Send. */
-export function prewarmOpenChat(session?: ChatSession): void {
+export function prewarmOpenChat(session?: ChatSession, opts?: { fastTurn?: boolean }): void {
   const current = session ?? activeSession();
   if (!PREPARED_RUNTIMES.has(current.runtime)) return;
   if (isChatRunning(current.id)) return;
@@ -511,6 +511,7 @@ export function prewarmOpenChat(session?: ChatSession): void {
     clientRunId: current.id,
     providerId: current.providerId?.trim() || null,
     model: current.model?.trim() || null,
+    fastTurn: opts?.fastTurn ?? false,
   }).catch(() => {});
 }
 export function clearActiveSession(): void {

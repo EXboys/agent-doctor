@@ -21,6 +21,10 @@ use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
 const OCR_BUDGET: Duration = Duration::from_secs(20);
 
+pub fn recognize_boxes(_path: &Path) -> Vec<crate::TextBox> {
+    Vec::new()
+}
+
 pub fn recognize_text(path: &Path) -> (bool, String) {
     if thread_is_mta() {
         return finish(recognize_inner(path, Instant::now() + OCR_BUDGET));

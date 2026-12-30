@@ -34,6 +34,38 @@ pub struct ImageTextReport {
     pub available: bool,
 }
 
+/// One recognized line of text with its bounding box in normalized top-left
+/// image coordinates (`[0.0, 1.0]`).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct TextBox {
+    pub text: String,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub confidence: f32,
+}
+
+/// Read visible text lines and their normalized top-left bounding boxes from
+/// a local image file. Used for hybrid AX + OCR UI grounding.
+pub fn recognize_boxes(path: &Path) -> Vec<TextBox> {
+    if !path.is_file() || !is_image_path(path) {
+        return Vec::new();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::recognize_boxes(path)
+    }
+    #[cfg(windows)]
+    {
+        windows::recognize_boxes(path)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        unsupported::recognize_boxes(path)
+    }
+}
+
 struct CacheEntry {
     mtime: Option<SystemTime>,
     len: u64,

@@ -557,6 +557,7 @@ mod tests {
             browser_tools_enabled: None,
             computer_use_enabled: None,
             resume_fallback: None,
+            fast_turn: None,
         };
         assert!(wants_browser_mcp(&opts));
         opts.selected_mcps.clear();

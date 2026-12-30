@@ -325,6 +325,7 @@ export function bootChat(): void {
     stopLiveTask: async (sessionId) => {
       await chatState.liveTasks?.stopTask(sessionId);
     },
+    prewarmChat: (opts) => prewarmOpenChat(undefined, opts),
     defaultModelPick: () => {
       const runtime = selectedRuntime();
       const session = activeSession();

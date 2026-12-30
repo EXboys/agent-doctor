@@ -27,9 +27,6 @@ static TARGETS: Mutex<Vec<Target>> = Mutex::new(Vec::new());
 /// The app named by the latest call, for the look that follows an action.
 static LAST_APP: Mutex<String> = Mutex::new(String::new());
 
-/// Menus and pages need a moment to draw before the follow-up look.
-const SETTLE: std::time::Duration = std::time::Duration::from_millis(200);
-
 pub fn run_computer_mcp_server() -> Result<()> {
     let stdin = io::stdin();
     let mut reader = stdin.lock();
@@ -157,12 +154,27 @@ fn tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "screen_snapshot".into(),
-            description: "See the screen. Returns the screenshot inline together with @eN controls and point size; do not call Read on a screenshot file. Click x,y are points: divide image pixels by scale. To re-check text or control values without another screenshot, call screen_state. To open or switch to an app, call screen_open. Do not click the Dock, Spotlight, or Launchpad.".into(),
+            description: "See the screen. Returns the screenshot inline together with @eN controls (AX tree plus local OCR for self-drawn apps), changed region diff, and point size; do not call Read on a screenshot file. Click x,y are points: divide image pixels by scale. Pass wait_change_ms (e.g. 2000) to wait for a loading page or dialog to change before returning. For small text or dense toolbars, call screen_zoom around (x, y) to magnify and get exact @eN targets. To re-check text or control values without another screenshot, call screen_state. To open or switch to an app, call screen_open. Do not click the Dock, Spotlight, or Launchpad.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "app": { "type": "string", "description": "App name. Empty uses the last opened app in background, otherwise the front app." }
+                    "app": { "type": "string", "description": "App name. Empty uses the last opened app in background, otherwise the front app." },
+                    "wait_change_ms": { "type": "number", "description": "Optional max milliseconds (up to 8000) to wait for the screen to change before returning (useful for loading pages or popups)." }
                 }
+            }),
+        },
+        ToolDefinition {
+            name: "screen_zoom".into(),
+            description: "Magnify a small region around (x, y) from the current screen_snapshot at full Retina resolution and run local OCR on it. Returns the zoomed crop plus new @eN targets mapped back to the original snapshot coordinates so you can screen_click them directly.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "x": { "type": "number", "description": "Center x in current screen_snapshot points." },
+                    "y": { "type": "number", "description": "Center y in current screen_snapshot points." },
+                    "width": { "type": "number", "description": "Crop width in points (120-900, default 360)." },
+                    "height": { "type": "number", "description": "Crop height in points (90-700, default 240)." }
+                },
+                "required": ["x", "y"]
             }),
         },
         ToolDefinition {
@@ -328,7 +340,6 @@ pub fn call_computer_tool_with_view(name: &str, args: &Value) -> Result<Value> {
     } else {
         named
     };
-    std::thread::sleep(SETTLE);
     Ok(join_view(done, look_after(&app)))
 }
 
@@ -360,7 +371,13 @@ fn execute(name: &str, args: &Value) -> Result<Value> {
     match name {
         "screen_apps" => screen_apps(),
         "screen_open" => screen_open(args.get("app").and_then(Value::as_str).unwrap_or("")),
-        "screen_snapshot" => screen_snapshot(args.get("app").and_then(Value::as_str).unwrap_or("")),
+        "screen_snapshot" => screen_snapshot(
+            args.get("app").and_then(Value::as_str).unwrap_or(""),
+            args.get("wait_change_ms")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+        ),
+        "screen_zoom" => screen_zoom(args),
         "screen_click" => screen_click(args),
         "screen_point" => screen_point(args),
         "screen_type" => screen_type(args),
@@ -392,18 +409,42 @@ fn screen_open(app: &str) -> Result<Value> {
     ask_hand("screen_open", &json!({ "app": app }))
 }
 
-fn screen_snapshot(app: &str) -> Result<Value> {
-    look(app, false)
+fn screen_snapshot(app: &str, wait_change_ms: u64) -> Result<Value> {
+    look(app, false, false, wait_change_ms)
+}
+
+fn screen_zoom(args: &Value) -> Result<Value> {
+    let mut result = ask_hand("screen_zoom", args)?;
+    let raw = result
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let mut known = TARGETS.lock().unwrap_or_else(|e| e.into_inner());
+    let (text, targets) = number_controls(&raw, known.len());
+    known.extend(targets);
+    drop(known);
+    if let Some(obj) = result.as_object_mut() {
+        obj.insert("text".into(), json!(text));
+    }
+    Ok(result)
 }
 
 /// Numbers go on from the last look. A click already on its way with an older
 /// `@eN` then still means the control the model saw, never a new neighbour.
 fn look_after(app: &str) -> Result<Value> {
-    look(app, true)
+    look(app, true, true, 0)
 }
 
-fn look(app: &str, keep_refs: bool) -> Result<Value> {
-    let mut result = ask_hand("screen_look", &json!({ "app": app }))?;
+fn look(app: &str, keep_refs: bool, after_action: bool, wait_change_ms: u64) -> Result<Value> {
+    let mut result = ask_hand(
+        "screen_look",
+        &json!({
+            "app": app,
+            "after_action": after_action,
+            "wait_change_ms": wait_change_ms,
+        }),
+    )?;
     let raw = result
         .get("text")
         .and_then(Value::as_str)
@@ -468,7 +509,7 @@ fn number_controls(text: &str, offset: usize) -> (String, Vec<Target>) {
     for line in text.lines() {
         let mut parts = line.split('\t');
         let role = parts.next().unwrap_or("").trim();
-        if !matches!(role, "button" | "text field" | "text" | "row") {
+        if !matches!(role, "button" | "text field" | "text" | "row" | "ocr") {
             lines.push(line.to_string());
             continue;
         }
@@ -1134,5 +1175,16 @@ mod tests {
         );
         let drive = plan_click(&json!({ "ref": "@e1" }), false).unwrap();
         assert_eq!(drive, ClickPlan::Point { x: 746.0, y: 70.0 });
+    }
+
+    #[test]
+    fn number_controls_numbers_ocr_targets_alongside_ax_rows() {
+        let raw = "button\t返回\t40\t30\nocr\t文件传输助手\t180\t220\n";
+        let (numbered, targets) = number_controls(raw, 2);
+        assert!(numbered.contains("@e3 button 返回 40 30"));
+        assert!(numbered.contains("@e4 ocr 文件传输助手 180 220"));
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[1].label, "文件传输助手");
+        assert_eq!((targets[1].x, targets[1].y), (180.0, 220.0));
     }
 }

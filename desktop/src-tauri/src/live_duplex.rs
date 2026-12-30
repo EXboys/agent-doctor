@@ -33,6 +33,7 @@ enum ControlCmd {
         reply: TaskReply,
     },
     Task(LiveTask),
+    SpeakText(String),
     Notice {
         pcm16: Vec<u8>,
         sample_rate: u32,
@@ -302,7 +303,11 @@ fn open(
             let mut covered = Instant::now();
             let agent_voice =
                 adapter.id() == "gemini-live-agent" || adapter.id() == "doubao-live-agent";
+            if agent_voice {
+                agent_doctor_computer::warm_watch("");
+            }
             let mut ack_watch: Option<(Instant, String)> = None;
+            let mut speak_fallback: Option<(Instant, String)> = None;
             let mut reply_before_turn = String::new();
             let mut heard_user = String::new();
 
@@ -323,6 +328,11 @@ fn open(
                             apply_effects(&effects, adapter.as_mut(), &audio);
                         }
                         ControlCmd::Task(task) => session.set_task(task),
+                        ControlCmd::SpeakText(text) => {
+                            let effects = session.speak_via_model(text.clone());
+                            apply_effects(&effects, adapter.as_mut(), &audio);
+                            speak_fallback = Some((Instant::now(), text));
+                        }
                         ControlCmd::Notice {
                             pcm16,
                             sample_rate,
@@ -388,6 +398,19 @@ fn open(
                     {
                         ack_watch = None;
                         speak_live_notice(fallback_ack(&snap.user_transcript));
+                    }
+                }
+
+                if let Some((since, pending_text)) = speak_fallback.clone() {
+                    let snap = session.snapshot();
+                    if snap.phase == LivePhase::Speaking || snap.phase == LivePhase::Interrupted {
+                        speak_fallback = None;
+                    } else if since.elapsed() >= Duration::from_millis(1800) {
+                        speak_fallback = None;
+                        eprintln!(
+                            "[live-duplex] native speak stayed silent, falling back to local TTS"
+                        );
+                        speak_local_notice(pending_text);
                     }
                 }
 
@@ -558,6 +581,58 @@ fn fallback_ack(user_text: &str) -> String {
 }
 
 fn speak_live_notice(speech: String) {
+    let speech = speech.trim().to_string();
+    let snap = current_state();
+    if speech.is_empty() || !snap.active {
+        return;
+    }
+    if snap.adapter == "loopback" {
+        speak_local_notice(speech);
+        return;
+    }
+    match snap.region {
+        LiveRegion::Domestic => {
+            send_control(ControlCmd::SpeakText(speech));
+        }
+        LiveRegion::Overseas => {
+            let _ = thread::Builder::new()
+                .name("live-task-speech".into())
+                .spawn(move || {
+                    let synthesized = load_live_api_key(VENDOR_GEMINI)
+                        .filter(|key| !key.trim().is_empty())
+                        .and_then(|key| {
+                            match agent_doctor_live::gemini::synthesize_tts(
+                                &key,
+                                &speech,
+                                agent_doctor_live::gemini::GEMINI_VOICE,
+                            ) {
+                                Ok(audio) => Some(audio),
+                                Err(err) => {
+                                    eprintln!(
+                                        "[live-tasks] gemini tts failed, falling back: {err}"
+                                    );
+                                    None
+                                }
+                            }
+                        });
+                    match synthesized.or_else(|| {
+                        crate::live_tasks::synthesize(&speech)
+                            .map_err(|err| eprintln!("[live-tasks] could not speak: {err}"))
+                            .ok()
+                    }) {
+                        Some((pcm16, sample_rate)) => send_control(ControlCmd::Notice {
+                            pcm16,
+                            sample_rate,
+                            text: speech,
+                        }),
+                        None => {}
+                    }
+                });
+        }
+    }
+}
+
+fn speak_local_notice(speech: String) {
     let speech = speech.trim().to_string();
     if speech.is_empty() || !is_active() {
         return;

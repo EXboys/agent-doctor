@@ -5,6 +5,7 @@
 //! overlay, double-Esc stop latch, and macOS permission prompts) are injected
 //! through [`Hooks`] so this crate stays independent of Tauri.
 
+mod app_hints;
 mod common;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 mod contrl;
@@ -15,6 +16,7 @@ mod hand;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod hand;
+mod watch;
 
 pub use common::{DisplayBox, Hooks};
 pub use geom::BezierArc;
@@ -23,6 +25,13 @@ pub use geom::BezierArc;
 pub fn spawn(hooks: Hooks) {
     common::set_hooks(hooks);
     hand::spawn();
+}
+
+/// Wake the lightweight background change-driven screen ring buffer (auto-sleeps
+/// after 20s of inactivity). Call when a live voice call starts so the newest
+/// frame is already in memory the moment the user finishes speaking.
+pub fn warm_watch(app: &str) {
+    watch::touch(app);
 }
 
 /// Enumerate displays in the platform's capture coordinate space.

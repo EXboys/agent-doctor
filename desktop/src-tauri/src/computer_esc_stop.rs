@@ -611,7 +611,7 @@ pub fn describe_tool_action(
             .filter(|s| !s.is_empty())
     };
     match tool {
-        "screen_look" | "screen_snapshot" => {
+        "screen_look" | "screen_zoom" | "screen_snapshot" => {
             let label = match str_arg("app") {
                 Some(app) if zh => format!("看一眼 {}", trim_snippet(app, 18)),
                 Some(app) => format!("Checking {}", trim_snippet(app, 18)),
@@ -825,7 +825,10 @@ pub fn describe_tool_action(
 }
 
 fn is_screen_capture_tool(tool: &str) -> bool {
-    matches!(tool, "screen_look" | "screen_state" | "screen_snapshot")
+    matches!(
+        tool,
+        "screen_look" | "screen_zoom" | "screen_state" | "screen_snapshot"
+    )
 }
 
 fn clear_screen_indicator(app: &AppHandle) {

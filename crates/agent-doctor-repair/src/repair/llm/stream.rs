@@ -261,6 +261,20 @@ fn openai_feed_data(
     Ok(false)
 }
 
+fn supports_reasoning_effort(api_url: &str, model: &str) -> bool {
+    let url = api_url.to_ascii_lowercase();
+    let m = model.to_ascii_lowercase();
+    url.contains("api.openai.com")
+        || url.contains("generativelanguage.googleapis.com")
+        || url.contains("openrouter.ai")
+        || url.contains("api.x.ai")
+        || m.starts_with("o1")
+        || m.starts_with("o3")
+        || m.starts_with("o4")
+        || m.starts_with("gpt-5")
+        || m.starts_with("gemini-")
+}
+
 fn openai_chat_stream(
     config: &LlmConfig,
     messages: &[Value],
@@ -277,6 +291,9 @@ fn openai_chat_stream(
         // field ignore it, and MiniMax-style ones send usage regardless.
         "stream_options": { "include_usage": true },
     });
+    if config.fast_turn && supports_reasoning_effort(&config.api_url, &config.model) {
+        body["reasoning_effort"] = json!("low");
+    }
     if let Some(tools) = tools {
         body["tools"] = tools.clone();
         body["tool_choice"] = json!("auto");

@@ -131,6 +131,10 @@ pub enum LiveClientEvent {
         output: String,
         is_error: bool,
     },
+    /// Ask the live voice model to speak a fixed notice in its own voice.
+    SpeakText {
+        text: String,
+    },
     CancelResponse,
     Close,
 }

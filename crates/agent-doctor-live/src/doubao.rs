@@ -96,6 +96,7 @@ struct DoubaoAgentTurns {
     speaking: bool,
     pending: String,
     stopped: Option<Instant>,
+    model_replied: bool,
     muted: bool,
 }
 
@@ -118,6 +119,13 @@ impl DoubaoAgentTurns {
         } else if !piece.is_empty() {
             self.speaking = true;
             self.stopped = None;
+            self.model_replied = false;
+        }
+    }
+
+    fn note_model_reply(&mut self) {
+        if !self.speaking && !self.pending.is_empty() {
+            self.model_replied = true;
         }
     }
 
@@ -125,13 +133,17 @@ impl DoubaoAgentTurns {
         self.speaking = false;
         self.pending.clear();
         self.stopped = None;
+        self.model_replied = false;
     }
 
     fn take_request(&mut self, now: Instant) -> Option<LiveServerEvent> {
-        if self.speaking || now.duration_since(self.stopped?) < Duration::from_millis(650) {
+        let ready =
+            self.model_replied || now.duration_since(self.stopped?) >= Duration::from_millis(300);
+        if self.speaking || !ready {
             return None;
         }
         self.stopped = None;
+        self.model_replied = false;
         let request = crate::tasks::tidy_spoken_request(&std::mem::take(&mut self.pending));
         if request.is_empty() {
             return None;
@@ -221,13 +233,29 @@ impl LiveAdapter for DoubaoRealtimeAdapter {
                 _ => {}
             }
         }
-        let outbound = match event {
-            LiveClientEvent::AudioFrame { pcm16_16k, .. } => Outbound::Audio(pcm16_16k),
-            LiveClientEvent::Close => Outbound::Close,
-            event => Outbound::Event(encode_client_event(&event)),
-        };
-        if let Some(tx) = &self.outbound {
-            let _ = tx.send(outbound);
+        match event {
+            LiveClientEvent::SpeakText { text } => {
+                if let Some(tx) = &self.outbound {
+                    let _ = tx.send(Outbound::Event(speech_text_append_event(&text)));
+                    let _ = tx.send(Outbound::Event(speech_text_commit_event()));
+                }
+                return Ok(());
+            }
+            LiveClientEvent::AudioFrame { pcm16_16k, .. } => {
+                if let Some(tx) = &self.outbound {
+                    let _ = tx.send(Outbound::Audio(pcm16_16k));
+                }
+            }
+            LiveClientEvent::Close => {
+                if let Some(tx) = &self.outbound {
+                    let _ = tx.send(Outbound::Close);
+                }
+            }
+            event => {
+                if let Some(tx) = &self.outbound {
+                    let _ = tx.send(Outbound::Event(encode_client_event(&event)));
+                }
+            }
         }
         Ok(())
     }
@@ -250,6 +278,9 @@ impl LiveAdapter for DoubaoRealtimeAdapter {
                 }
                 LiveServerEvent::UserTranscript { text, is_final } => {
                     turns.on_transcript(text, *is_final, now);
+                }
+                LiveServerEvent::ResponseStarted => {
+                    turns.note_model_reply();
                 }
                 _ => {}
             }
@@ -556,6 +587,21 @@ fn audio_event(pcm16: &[u8]) -> Value {
     })
 }
 
+fn speech_text_append_event(text: &str) -> Value {
+    json!({
+        "type": "speech_text_buffer.replacement.append",
+        "event_id": Uuid::new_v4().to_string(),
+        "text": text,
+    })
+}
+
+fn speech_text_commit_event() -> Value {
+    json!({
+        "type": "speech_text_buffer.replacement.commit",
+        "event_id": Uuid::new_v4().to_string(),
+    })
+}
+
 pub fn encode_client_event(event: &LiveClientEvent) -> Value {
     let event_id = Uuid::new_v4().to_string();
     match event {
@@ -581,6 +627,7 @@ pub fn encode_client_event(event: &LiveClientEvent) -> Value {
                 }]
             }]
         }),
+        LiveClientEvent::SpeakText { text } => speech_text_append_event(text),
         LiveClientEvent::CancelResponse => json!({
             "type": "response.cancel",
             "event_id": event_id,
@@ -941,25 +988,19 @@ mod tests {
             });
             inbox.push_back(LiveServerEvent::ResponseDone);
         }
-        for event in adapter.poll() {
-            let _ = session.on_server_event(event);
-        }
-        assert_eq!(session.snapshot().assistant_transcript, "好的，马上打开。");
-
-        adapter.agent_turns.as_mut().unwrap().stopped =
-            Some(Instant::now() - Duration::from_secs(1));
         let effects: Vec<_> = adapter
             .poll()
             .into_iter()
             .flat_map(|event| session.on_server_event(event))
             .collect();
+        assert_eq!(session.snapshot().assistant_transcript, "好的，马上打开。");
         let [crate::LiveEffect::RunTool {
             name,
             arguments,
             call_id,
         }] = effects.as_slice()
         else {
-            panic!("expected one local handoff, got {effects:?}");
+            panic!("expected immediate local handoff once model replied, got {effects:?}");
         };
         assert_eq!(name, "speak_task");
         assert_eq!(crate::tasks::request_text(arguments), "帮忙打开一下计算器");
@@ -993,6 +1034,17 @@ mod tests {
         adapter.agent_turns.as_mut().unwrap().stopped =
             Some(Instant::now() - Duration::from_secs(1));
         assert!(adapter.poll().is_empty());
+    }
+
+    #[test]
+    fn speak_text_encodes_replacement_append_and_commit() {
+        let encoded = encode_client_event(&LiveClientEvent::SpeakText {
+            text: "已经关好了。".into(),
+        });
+        assert_eq!(encoded["type"], "speech_text_buffer.replacement.append");
+        assert_eq!(encoded["text"], "已经关好了。");
+        let commit = speech_text_commit_event();
+        assert_eq!(commit["type"], "speech_text_buffer.replacement.commit");
     }
 
     /// Talks to Volcengine with a key that cannot work. Run by hand:

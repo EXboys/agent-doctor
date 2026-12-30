@@ -181,18 +181,22 @@ where
         phase: "requesting".into(),
         message: "正在请求模型…".into(),
     });
+    let mut params = json!({
+        "threadId": thread_id,
+        "input": turn_input(&state.prompt, &state.images),
+        "cwd": state.cwd,
+        "approvalPolicy": state.approval_policy,
+        // SandboxPolicy.type uses camelCase (unlike thread `sandbox` SandboxMode kebab-case).
+        "sandboxPolicy": turn_sandbox_policy(&state.cwd, &state.sandbox_roots)
+    });
+    if state.fast_turn {
+        params["effort"] = json!("low");
+    }
     control.write_line(
         &json!({
             "method": "turn/start",
             "id": turn_id,
-            "params": {
-                "threadId": thread_id,
-                "input": turn_input(&state.prompt, &state.images),
-                "cwd": state.cwd,
-                "approvalPolicy": state.approval_policy,
-                // SandboxPolicy.type uses camelCase (unlike thread `sandbox` SandboxMode kebab-case).
-                "sandboxPolicy": turn_sandbox_policy(&state.cwd, &state.sandbox_roots)
-            }
+            "params": params
         })
         .to_string(),
     )
@@ -1112,6 +1116,7 @@ mod tests {
             resumed: false,
             model_update_rpc: None,
             last_turn_error: None,
+            fast_turn: false,
         }
     }
 

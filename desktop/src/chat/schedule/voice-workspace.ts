@@ -788,6 +788,7 @@ export function bindVoiceWorkspace(): void {
           openChatSettings("voice", "live");
           return;
         }
+        scheduleState.deps.prewarmChat?.({ fastTurn: true });
         const snap = await liveDuplexStart(prefs.region, true);
         if (!startingCall) return;
         paint(snap);

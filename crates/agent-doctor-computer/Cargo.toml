@@ -8,7 +8,9 @@ authors.workspace = true
 
 [dependencies]
 agent-doctor-core.workspace = true
+agent-doctor-ocr = { path = "../agent-doctor-ocr" }
 anyhow.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

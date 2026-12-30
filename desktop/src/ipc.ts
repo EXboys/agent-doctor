@@ -154,6 +154,8 @@ export type StartPromptSessionArgs = {
    * cannot be resumed and the new turn has not started.
    */
   resumeFallback?: string | null;
+  /** Voice-led fast turn: prefer low thinking / low reasoning effort. */
+  fastTurn?: boolean | null;
 };
 
 export function runSync(): Promise<SyncReport> {

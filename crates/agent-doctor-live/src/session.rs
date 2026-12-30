@@ -28,7 +28,7 @@ const TASK_HOLD_MS: u64 = 10 * 60 * 1000;
 
 /// Our own sentence waits for this much quiet, so it does not land on top of
 /// the person or of the reply they are about to get.
-const QUIET_BEFORE_NOTICE_MS: u64 = 1500;
+const QUIET_BEFORE_NOTICE_MS: u64 = 450;
 
 /// Longer than an "uh-huh", so the person really wants the floor.
 const TALKING_OVER_MS: u64 = 700;
@@ -235,6 +235,20 @@ impl LiveSession {
                 text,
             });
         }
+    }
+
+    /// Ask the connected live voice model to speak `text` in its own native
+    /// voice, unlocking the idle-chatter guard for this one announcement.
+    pub fn speak_via_model(&mut self, text: String) -> Vec<LiveEffect> {
+        let text = text.trim().to_string();
+        if !self.active || text.is_empty() {
+            return Vec::new();
+        }
+        self.idle_ms = 0;
+        self.replied_since_user_spoke = false;
+        self.suppressing_reply = false;
+        self.assistant_transcript = text.clone();
+        vec![LiveEffect::SendClient(LiveClientEvent::SpeakText { text })]
     }
 
     pub fn set_muted(&mut self, muted: bool) -> Vec<LiveEffect> {
@@ -775,8 +789,8 @@ mod tests {
         let mut session = listening(LiveRegion::Overseas).with_model_led_turns(true);
         session.queue_notice(vec![0; 48_000], 24_000);
         assert!(frames(&mut session, 3_000, 0.1).is_empty(), "talking");
-        assert!(frames(&mut session, 1_000, 0.001).is_empty(), "too soon");
-        let played = frames(&mut session, 600, 0.001);
+        assert!(frames(&mut session, 300, 0.001).is_empty(), "too soon");
+        let played = frames(&mut session, 300, 0.001);
         assert!(matches!(&played[..], [LiveEffect::PlayAudio { .. }]));
         assert_eq!(session.phase(), LivePhase::Speaking);
         frames(&mut session, 1_100, 0.001);
@@ -810,11 +824,11 @@ mod tests {
     fn a_model_reply_goes_first_and_our_sentence_is_said_again() {
         let mut session = listening(LiveRegion::Domestic);
         session.queue_notice(vec![0; 48_000], 24_000);
-        frames(&mut session, 1_600, 0.001);
+        frames(&mut session, 600, 0.001);
         let effects = session.on_server_event(LiveServerEvent::ResponseStarted);
         assert!(matches!(&effects[..], [LiveEffect::FlushPlayback]));
         session.on_server_event(LiveServerEvent::ResponseDone);
-        let again = frames(&mut session, 1_600, 0.001);
+        let again = frames(&mut session, 600, 0.001);
         assert!(matches!(&again[..], [LiveEffect::PlayAudio { .. }]));
     }
 
@@ -1050,6 +1064,40 @@ mod tests {
             sample_rate: 24_000,
         });
         assert!(reply_audio
+            .iter()
+            .any(|eff| matches!(eff, LiveEffect::PlayAudio { .. })));
+    }
+
+    #[test]
+    fn speak_via_model_unlocks_idle_guard_for_task_announcement() {
+        let mut session = LiveSession::new(LiveRegion::Domestic, "doubao-live-agent", true)
+            .with_model_led_turns(true);
+        session.on_server_event(LiveServerEvent::SessionReady {
+            session_id: "s".into(),
+        });
+        session.on_server_event(LiveServerEvent::ResponseStarted);
+        session.on_server_event(LiveServerEvent::AudioOut {
+            pcm16: vec![1u8; 960],
+            sample_rate: 24_000,
+        });
+        session.on_server_event(LiveServerEvent::ResponseDone);
+
+        // Model already replied once; now a background task finishes and asks
+        // the live model to announce the result in its own voice.
+        let effects = session.speak_via_model("已经关好了。".into());
+        assert!(effects.iter().any(|eff| matches!(
+            eff,
+            LiveEffect::SendClient(LiveClientEvent::SpeakText { text }) if text == "已经关好了。"
+        )));
+        let started = session.on_server_event(LiveServerEvent::ResponseStarted);
+        assert!(started
+            .iter()
+            .all(|eff| !matches!(eff, LiveEffect::SendClient(LiveClientEvent::CancelResponse))));
+        let audio = session.on_server_event(LiveServerEvent::AudioOut {
+            pcm16: vec![2u8; 960],
+            sample_rate: 24_000,
+        });
+        assert!(audio
             .iter()
             .any(|eff| matches!(eff, LiveEffect::PlayAudio { .. })));
     }

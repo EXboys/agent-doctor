@@ -385,7 +385,7 @@ pub fn capture_screen_region(
         height: (height * scale).round().max(1.0) as i32,
         scale,
     };
-    let shot = capture_png(&desk).map_err(|err| err.to_string())?;
+    let shot = capture_png_with_scale(&desk, false).map_err(|err| err.to_string())?;
     Ok(shot.path)
 }
 
@@ -457,7 +457,18 @@ fn screen_look(app: &str) -> Result<Value> {
         proto::remember_print(print);
     }
     *LAST_SCREEN.lock().unwrap_or_else(|err| err.into_inner()) = Some(desk);
-    let body = format!("{}{}", window_header(hwnd), body);
+    let mut body = format!("{}{}", window_header(hwnd), body);
+    let hint_app = if !want.is_empty() {
+        want.to_string()
+    } else {
+        hwnd.and_then(process_name).unwrap_or_default()
+    };
+    if let Some(hint) = crate::app_hints::format_prompt_hint(&hint_app) {
+        if !body.is_empty() && !body.ends_with('\n') {
+            body.push('\n');
+        }
+        body.push_str(&hint);
+    }
     let text = proto::look_text(&shot, cropped, &body);
     Ok(proto::look_value(text, &shot))
 }
@@ -486,12 +497,27 @@ fn look_app_window(want: &str, hwnd: Option<HWND>) -> Result<Value> {
         proto::remember_print(print);
     }
     *LAST_SCREEN.lock().unwrap_or_else(|err| err.into_inner()) = Some(desk);
-    let body = format!("{}{}", window_header(Some(hwnd)), body);
+    let mut body = format!("{}{}", window_header(Some(hwnd)), body);
+    let hint_app = if !want.is_empty() {
+        want.to_string()
+    } else {
+        process_name(hwnd).unwrap_or_default()
+    };
+    if let Some(hint) = crate::app_hints::format_prompt_hint(&hint_app) {
+        if !body.is_empty() && !body.ends_with('\n') {
+            body.push('\n');
+        }
+        body.push_str(&hint);
+    }
     let text = proto::look_text(&shot, true, &body);
     Ok(proto::look_value(text, &shot))
 }
 
 fn capture_png(desk: &Desktop) -> Result<proto::Shot> {
+    capture_png_with_scale(desk, true)
+}
+
+fn capture_png_with_scale(desk: &Desktop, nominal_1x: bool) -> Result<proto::Shot> {
     let hdc = unsafe { GetDC(HWND::default()) };
     if hdc.is_invalid() {
         bail!("could not capture the screen");
@@ -540,7 +566,7 @@ fn capture_png(desk: &Desktop) -> Result<proto::Shot> {
         let Some(bgra) = pixels else {
             bail!("could not capture the screen");
         };
-        shot_from_bgra(desk, bgra)
+        shot_from_bgra(desk, bgra, nominal_1x)
     })();
     unsafe {
         ReleaseDC(HWND::default(), hdc);
@@ -548,7 +574,7 @@ fn capture_png(desk: &Desktop) -> Result<proto::Shot> {
     shot
 }
 
-fn shot_from_bgra(desk: &Desktop, mut bgra: Vec<u8>) -> Result<proto::Shot> {
+fn shot_from_bgra(desk: &Desktop, mut bgra: Vec<u8>, nominal_1x: bool) -> Result<proto::Shot> {
     for px in bgra.chunks_exact_mut(4) {
         px.swap(0, 2);
     }
@@ -557,6 +583,35 @@ fn shot_from_bgra(desk: &Desktop, mut bgra: Vec<u8>) -> Result<proto::Shot> {
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let path = std::env::temp_dir().join(format!("agent-doctor-screen-{stamp}.png"));
+    let point_w = point_of(desk.origin_x + desk.width, desk.origin_x, desk.scale).max(1);
+    let point_h = point_of(desk.origin_y + desk.height, desk.origin_y, desk.scale).max(1);
+
+    // Match macOS `kCGWindowImageNominalResolution`: for Agent snapshots on
+    // high-DPI Windows displays (150%/200%), downscale to 1x logical points
+    // before PNG encoding (4x smaller & faster) while keeping manual region
+    // captures at native DPI.
+    if nominal_1x && desk.scale > 1.05 {
+        if let Some(rgba) =
+            image::RgbaImage::from_raw(desk.width as u32, desk.height as u32, bgra.clone())
+        {
+            let resized = image::imageops::resize(
+                &rgba,
+                point_w as u32,
+                point_h as u32,
+                image::imageops::FilterType::Triangle,
+            );
+            resized
+                .save(&path)
+                .context("could not capture the screen")?;
+            return Ok(proto::Shot {
+                path: path.display().to_string(),
+                pixels: (point_w, point_h),
+                points: (point_w, point_h),
+                scale: 1.0,
+            });
+        }
+    }
+
     image::save_buffer(
         &path,
         &bgra,
@@ -565,8 +620,6 @@ fn shot_from_bgra(desk: &Desktop, mut bgra: Vec<u8>) -> Result<proto::Shot> {
         image::ColorType::Rgba8,
     )
     .context("could not capture the screen")?;
-    let point_w = point_of(desk.origin_x + desk.width, desk.origin_x, desk.scale).max(1);
-    let point_h = point_of(desk.origin_y + desk.height, desk.origin_y, desk.scale).max(1);
     Ok(proto::Shot {
         path: path.display().to_string(),
         pixels: (desk.width as i64, desk.height as i64),
@@ -638,7 +691,7 @@ fn capture_app_window(hwnd: HWND) -> Option<proto::Shot> {
             let _ = DeleteObject(HGDIOBJ::from(bitmap));
             let _ = DeleteDC(mem);
         }
-        pixels.and_then(|bgra| shot_from_bgra(&desk, bgra).ok())
+        pixels.and_then(|bgra| shot_from_bgra(&desk, bgra, true).ok())
     })();
     unsafe {
         ReleaseDC(HWND::default(), hdc);
@@ -1415,8 +1468,73 @@ fn open_named(app: &str) -> Result<Value> {
     Ok(json!({ "opened": app }))
 }
 
+/// 5-minute in-memory Start Menu shortcut index so `screen_open("微信")` or
+/// `screen_open("飞书")` resolves installed Windows apps without repeated scans.
+static WIN_APP_CACHE: std::sync::OnceLock<Mutex<(std::time::Instant, Vec<(String, String)>)>> =
+    std::sync::OnceLock::new();
+
+fn lookup_start_menu_shortcut(query: &str) -> Option<String> {
+    let want = query.trim().to_lowercase();
+    if want.is_empty() {
+        return None;
+    }
+    let cache = WIN_APP_CACHE.get_or_init(|| {
+        Mutex::new((
+            std::time::Instant::now() - std::time::Duration::from_secs(600),
+            Vec::new(),
+        ))
+    });
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.0.elapsed() > std::time::Duration::from_secs(300) {
+        let mut entries = Vec::new();
+        for env_key in ["ProgramData", "APPDATA"] {
+            if let Ok(base) = std::env::var(env_key) {
+                let root = std::path::PathBuf::from(base)
+                    .join("Microsoft")
+                    .join("Windows")
+                    .join("Start Menu")
+                    .join("Programs");
+                collect_lnk_shortcuts(&root, 0, &mut entries);
+            }
+        }
+        guard.0 = std::time::Instant::now();
+        guard.1 = entries;
+    }
+    guard
+        .1
+        .iter()
+        .find(|(name, _)| name == &want)
+        .or_else(|| guard.1.iter().find(|(name, _)| name.contains(&want)))
+        .map(|(_, path)| path.clone())
+}
+
+fn collect_lnk_shortcuts(dir: &std::path::Path, depth: u8, out: &mut Vec<(String, String)>) {
+    if depth > 4 || out.len() >= 512 {
+        return;
+    }
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in read.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_lnk_shortcuts(&path, depth + 1, out);
+        } else if path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|e| e.eq_ignore_ascii_case("lnk"))
+            .unwrap_or(false)
+        {
+            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                out.push((stem.trim().to_lowercase(), path.display().to_string()));
+            }
+        }
+    }
+}
+
 fn launch_target(app: &str) -> (String, String) {
-    match app.trim().to_lowercase().as_str() {
+    let trimmed = app.trim();
+    match trimmed.to_lowercase().as_str() {
         "计算器" | "calculator" | "calc" | "calc.exe" => ("calc.exe".into(), String::new()),
         "计算机" | "此电脑" | "我的电脑" | "this pc" | "my computer" => {
             ("explorer.exe".into(), "shell:MyComputerFolder".into())
@@ -1427,7 +1545,16 @@ fn launch_target(app: &str) -> (String, String) {
             ("explorer.exe".into(), String::new())
         }
         "设置" | "settings" => ("ms-settings:".into(), String::new()),
-        _ => (app.trim().to_string(), String::new()),
+        "谷歌浏览器" | "chrome" | "google chrome" => ("chrome.exe".into(), String::new()),
+        "edge" | "microsoft edge" => ("msedge.exe".into(), String::new()),
+        "vscode" | "visual studio code" | "code" => ("code".into(), String::new()),
+        other => {
+            if let Some(shortcut) = lookup_start_menu_shortcut(other) {
+                (shortcut, String::new())
+            } else {
+                (trimmed.to_string(), String::new())
+            }
+        }
     }
 }
 

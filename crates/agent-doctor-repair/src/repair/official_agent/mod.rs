@@ -1507,6 +1507,7 @@ mod tests {
             model: "test".into(),
             protocol: agent_doctor_core::repair_types::LlmProtocol::OpenAi,
             turn_id: None,
+            fast_turn: false,
         };
         let server = std::thread::spawn(move || {
             let mut seen = Vec::new();

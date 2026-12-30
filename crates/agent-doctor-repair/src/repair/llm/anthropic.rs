@@ -130,9 +130,14 @@ fn build_request_body(config: &LlmConfig, messages: &[Value], tools: Option<&Val
         merged.push(message);
     }
 
+    let max_tokens = if config.fast_turn {
+        MAX_TOKENS.min(1024)
+    } else {
+        MAX_TOKENS
+    };
     let mut body = json!({
         "model": config.model,
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": max_tokens,
         "temperature": 0.1,
         "messages": merged,
     });

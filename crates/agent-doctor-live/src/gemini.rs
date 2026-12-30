@@ -33,10 +33,16 @@ use crate::playout::Playout;
 use crate::types::{LiveClientEvent, LiveRegion, LiveServerEvent};
 
 pub const GEMINI_DUPLEX_MODEL: &str = "gemini-live-duplex-1";
+pub const GEMINI_TTS_MODEL: &str = "gemini-2.5-flash-preview-tts";
+/// Shared prebuilt voice supported by both `gemini-live-duplex-1` and
+/// `gemini-2.5-flash-preview-tts`, keeping live talk and task notices in one voice.
+pub const GEMINI_VOICE: &str = "Kore";
 pub const GEMINI_OUTPUT_SAMPLE_RATE: u32 = 24_000;
 const CREATE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/interactions";
+const TTS_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent";
 const LIVE_URL: &str = "wss://generativelanguage.googleapis.com/v1beta/interactions/live";
 const API_REVISION: &str = "2026-05-20";
+const TTS_TIMEOUT: Duration = Duration::from_secs(8);
 
 // Stable error codes. The UI turns them into plain sentences.
 pub const ERR_KEY: &str = "gemini_key_rejected";
@@ -70,6 +76,7 @@ and yield right away when the user changes direction.";
 pub struct GeminiConfig {
     pub api_key: String,
     pub instructions: String,
+    pub voice: String,
     pub tools: Vec<Value>,
     /// Without echo cancellation our own voice looks like user speech, so the
     /// skip-ahead in [`Playout`] stays off.
@@ -81,6 +88,7 @@ impl GeminiConfig {
         Self {
             api_key: api_key.into(),
             instructions: INSTRUCTIONS.to_string(),
+            voice: GEMINI_VOICE.to_string(),
             tools: Vec::new(),
             aec_active,
         }
@@ -110,6 +118,7 @@ struct AgentTurns {
     finished: VecDeque<String>,
     pending: String,
     stopped: Option<Instant>,
+    model_replied: bool,
     muted: bool,
 }
 
@@ -121,6 +130,7 @@ impl AgentTurns {
             && !self.finished.contains(&id)
         {
             self.active.push(id);
+            self.model_replied = false;
         }
     }
 
@@ -144,18 +154,27 @@ impl AgentTurns {
         }
     }
 
+    fn note_model_reply(&mut self) {
+        if self.active.is_empty() && !self.pending.is_empty() {
+            self.model_replied = true;
+        }
+    }
+
     fn discard(&mut self) {
         self.active.clear();
         self.pending.clear();
         self.stopped = None;
+        self.model_replied = false;
     }
 
     fn take_request(&mut self, now: Instant) -> Option<LiveServerEvent> {
-        if !self.active.is_empty() || now.duration_since(self.stopped?) < Duration::from_millis(900)
-        {
+        let ready =
+            self.model_replied || now.duration_since(self.stopped?) >= Duration::from_millis(350);
+        if !self.active.is_empty() || !ready {
             return None;
         }
         self.stopped = None;
+        self.model_replied = false;
         Some(LiveServerEvent::ToolCall {
             call_id: uuid::Uuid::new_v4().to_string(),
             name: crate::tasks::TOOL_SPEAK.into(),
@@ -298,6 +317,9 @@ impl LiveAdapter for GeminiDuplexAdapter {
                 self.playout.skip();
                 return Ok(());
             }
+            // `gemini-live-duplex-1` does not accept mid-session discrete text
+            // turns; notices are synthesized with `synthesize_tts` in the same voice.
+            LiveClientEvent::SpeakText { .. } => return Ok(()),
             // The uplink fills the gap with silence.
             LiveClientEvent::MuteChanged { .. } => return Ok(()),
             LiveClientEvent::Close => Outbound::Close,
@@ -331,8 +353,18 @@ impl LiveAdapter for GeminiDuplexAdapter {
                 Inbound::Event(LiveServerEvent::ToolCall { .. }) if self.agent_turns.is_some() => {
                     continue
                 }
-                Inbound::Audio(pcm16) => self.playout.push(&pcm16),
+                Inbound::Audio(pcm16) => {
+                    if let Some(turns) = &mut self.agent_turns {
+                        turns.note_model_reply();
+                    }
+                    self.playout.push(&pcm16);
+                }
                 Inbound::Event(event) => {
+                    if matches!(event, LiveServerEvent::AssistantTranscript { .. }) {
+                        if let Some(turns) = &mut self.agent_turns {
+                            turns.note_model_reply();
+                        }
+                    }
                     if matches!(
                         event,
                         LiveServerEvent::Reconnecting | LiveServerEvent::Error { .. }
@@ -366,24 +398,121 @@ impl LiveAdapter for GeminiDuplexAdapter {
 }
 
 pub fn build_create_body(config: &GeminiConfig) -> Value {
+    let mut generation_config = json!({
+        "thinking_level": "low",
+        "audio_config": { "input_stream": "audio/pcm;rate=16000" },
+    });
+    if !config.voice.trim().is_empty() {
+        generation_config["speech_config"] = json!([{ "voice": config.voice.trim() }]);
+    }
     let mut body = json!({
         "model": GEMINI_DUPLEX_MODEL,
         "store": false,
         "system_instruction": config.instructions,
-        "generation_config": {
-            "thinking_level": "low",
-            "audio_config": { "input_stream": "audio/pcm;rate=16000" },
-        },
+        "generation_config": generation_config,
     });
     if !config.tools.is_empty() {
         body["tools"] = Value::Array(config.tools.clone());
     }
     eprintln!(
-        "[live-gemini] create_body model={} tools={}",
+        "[live-gemini] create_body model={} voice={} tools={}",
         GEMINI_DUPLEX_MODEL,
+        config.voice,
         config.tools.len()
     );
     body
+}
+
+/// Synthesize a short spoken notice using Gemini TTS in the same prebuilt voice
+/// as the live call. Returns raw 24 kHz mono 16-bit little-endian PCM.
+pub fn synthesize_tts(api_key: &str, text: &str, voice: &str) -> Result<(Vec<u8>, u32)> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(anyhow!("empty text"));
+    }
+    let key = api_key.trim();
+    if key.is_empty() {
+        return Err(anyhow!(ERR_KEY));
+    }
+    let voice = if voice.trim().is_empty() {
+        GEMINI_VOICE
+    } else {
+        voice.trim()
+    };
+    let mut builder = reqwest::blocking::Client::builder().timeout(TTS_TIMEOUT);
+    builder = match https_proxy() {
+        Some(proxy) => builder
+            .proxy(reqwest::Proxy::https(&proxy).map_err(|err| log_failure(ERR_NETWORK, err))?),
+        None => builder.no_proxy(),
+    };
+    let client = builder
+        .build()
+        .map_err(|err| log_failure(ERR_NETWORK, err))?;
+    let body = build_tts_body(text, voice);
+    let response = client
+        .post(TTS_URL)
+        .header("x-goog-api-key", key)
+        .json(&body)
+        .send()
+        .map_err(|err| log_failure(ERR_NETWORK, err))?;
+    let status = response.status().as_u16();
+    let payload = response.text().unwrap_or_default();
+    if !(200..300).contains(&status) {
+        let preview: String = payload.chars().take(160).collect();
+        return Err(log_failure(
+            ERR_SERVICE,
+            format!("tts HTTP {status}: {preview}"),
+        ));
+    }
+    let parsed: Value =
+        serde_json::from_str(&payload).map_err(|err| log_failure(ERR_SERVICE, err))?;
+    let pcm16 = extract_tts_pcm(&parsed).ok_or_else(|| {
+        let preview: String = payload.chars().take(160).collect();
+        log_failure(ERR_SERVICE, format!("tts response had no audio: {preview}"))
+    })?;
+    Ok((pcm16, GEMINI_OUTPUT_SAMPLE_RATE))
+}
+
+pub fn build_tts_body(text: &str, voice: &str) -> Value {
+    json!({
+        "contents": [{
+            "parts": [{ "text": text }]
+        }],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {
+                "voiceConfig": {
+                    "prebuiltVoiceConfig": {
+                        "voiceName": voice
+                    }
+                }
+            }
+        }
+    })
+}
+
+pub fn extract_tts_pcm(payload: &Value) -> Option<Vec<u8>> {
+    let parts = payload
+        .get("candidates")?
+        .as_array()?
+        .first()?
+        .get("content")?
+        .get("parts")?
+        .as_array()?;
+    let mut pcm = Vec::new();
+    for part in parts {
+        let Some(data) = part
+            .get("inlineData")
+            .and_then(|v| v.get("data"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        if let Ok(bytes) = STANDARD.decode(data) {
+            pcm.extend_from_slice(&bytes);
+        }
+    }
+    (!pcm.is_empty()).then_some(pcm)
 }
 
 /// Map a server failure to one of the codes above.
@@ -1301,6 +1430,36 @@ mod tests {
         };
         assert_ne!(code, ERR_NETWORK);
         eprintln!("google answered: {code}");
+    }
+
+    #[test]
+    fn create_and_tts_bodies_share_same_prebuilt_voice() {
+        let create = build_create_body(&GeminiConfig::new("k", true));
+        assert_eq!(
+            create["generation_config"]["speech_config"][0]["voice"],
+            GEMINI_VOICE
+        );
+        let tts = build_tts_body("已经关好了。", GEMINI_VOICE);
+        assert_eq!(tts["generationConfig"]["responseModalities"][0], "AUDIO");
+        assert_eq!(
+            tts["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]
+                ["voiceName"],
+            GEMINI_VOICE
+        );
+        let sample = vec![1u8, 2, 3, 4];
+        let payload = json!({
+            "candidates": [{
+                "content": {
+                    "parts": [{
+                        "inlineData": {
+                            "mimeType": "audio/L16;codec=pcm;rate=24000",
+                            "data": STANDARD.encode(&sample),
+                        }
+                    }]
+                }
+            }]
+        });
+        assert_eq!(extract_tts_pcm(&payload), Some(sample));
     }
 
     /// Talks to Google with a key that cannot work. Run by hand:

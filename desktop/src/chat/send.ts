@@ -665,8 +665,8 @@ export function createSendController(deps: SendDeps) {
     const constraint = buildMentionConstraint(mentions);
     const voiceNote = draft.fromVoice
       ? getLocale() === "zh"
-        ? "这是对方用语音说的、再转成文字发过来的，不是键盘打的。请直接回答这句话。不要说你听不到声音，也不要提醒对方只能打字。转写可能少几个字，按能看懂的意思回。\n\n"
-        : "This message was spoken and turned into text. It was not typed. Answer it directly. Do not say you cannot hear them, and do not tell them to type. A few words may be missing; reply to the meaning you can follow.\n\n"
+        ? "这是对方用语音说的、再转成文字发过来的，不是键盘打的。请直接动手并用一两句简短口语回复结果，不要长篇解释。不要说你听不到声音，也不要提醒对方只能打字。转写可能少几个字，按能看懂的意思回。\n\n"
+        : "This message was spoken and turned into text. It was not typed. Act directly and reply in one or two short spoken sentences without long explanations. Do not say you cannot hear them, and do not tell them to type. A few words may be missing; reply to the meaning you can follow.\n\n"
       : "";
     const promptBody = `${voiceNote}${userText}`;
     const promptUserText = constraint ? `${constraint}\n\n${promptBody}` : promptBody;
@@ -845,6 +845,7 @@ export function createSendController(deps: SendDeps) {
         fullAuto: runtimeForTurn === "openclaw" && elevated,
         resumeThreadId,
         resumeFallback: resumeThreadId ? buildResumeFallback(sendSession) : null,
+        fastTurn: Boolean(draft.fromVoice || opts?.fromVoice),
         selectedMcps,
         imagePaths: turn?.sendPaths ?? [],
         clientRunId: chatSessionId,

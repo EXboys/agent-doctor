@@ -655,6 +655,7 @@ mod mac {
     };
 
     static PANEL_PTR: AtomicUsize = AtomicUsize::new(0);
+    static BORDER_PANEL_PTR: AtomicUsize = AtomicUsize::new(0);
     static PANEL_VISIBLE: AtomicBool = AtomicBool::new(false);
     static ANCHOR_X_BITS: AtomicU64 = AtomicU64::new(0);
     static ANCHOR_Y_BITS: AtomicU64 = AtomicU64::new(0);
@@ -850,6 +851,102 @@ mod mac {
         let raw = Retained::into_raw(panel);
         PANEL_PTR.store(raw as usize, Ordering::SeqCst);
         raw
+    }
+
+    fn edge_border_color(state: OverlayState) -> Option<super::Rgba> {
+        match state {
+            OverlayState::Working | OverlayState::Thinking | OverlayState::Listening => {
+                // Crisp cobalt blue while the agent is actively working.
+                Some((0.145, 0.388, 0.922, 0.78))
+            }
+            OverlayState::Paused => {
+                // Warm amber when paused or waiting for user confirmation.
+                Some((0.961, 0.620, 0.043, 0.86))
+            }
+            OverlayState::Error => Some((0.937, 0.267, 0.267, 0.75)),
+            OverlayState::Idle | OverlayState::Done | OverlayState::Point => None,
+        }
+    }
+
+    fn ensure_border_panel(mtm: MainThreadMarker) -> *mut NSPanel {
+        let existing = BORDER_PANEL_PTR.load(Ordering::SeqCst);
+        if existing != 0 {
+            return existing as *mut NSPanel;
+        }
+        let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
+        let rect = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(100.0, 100.0));
+        let panel: Retained<NSPanel> = unsafe {
+            let alloc = objc2::MainThreadOnly::alloc(mtm);
+            msg_send![
+                alloc,
+                initWithContentRect: rect,
+                styleMask: style,
+                backing: 2usize, // NSBackingStoreBuffered
+                defer: false
+            ]
+        };
+        let win: &NSWindow = unsafe { &*(&*panel as *const NSPanel as *const NSWindow) };
+        panel.setFloatingPanel(true);
+        panel.setWorksWhenModal(true);
+        win.setHidesOnDeactivate(false);
+        win.setCanHide(false);
+        win.setOpaque(false);
+        win.setHasShadow(false);
+        win.setMovable(false);
+        win.setIgnoresMouseEvents(true);
+        unsafe {
+            // One level below the companion drop (25) so the drop always sits on top.
+            let _: () = msg_send![win, setLevel: 24isize];
+            let behavior: usize = (1 << 0) | (1 << 4) | (1 << 6) | (1 << 8);
+            let _: () = msg_send![win, setCollectionBehavior: behavior];
+            // NSWindowSharingNone (0) keeps the border invisible to screenshots.
+            let _: () = msg_send![win, setSharingType: 0isize];
+            if let Some(color_cls) = AnyClass::get(c"NSColor") {
+                let clear: *mut AnyObject = msg_send![color_cls, clearColor];
+                let _: () = msg_send![win, setBackgroundColor: clear];
+            }
+        }
+        let raw = Retained::into_raw(panel);
+        BORDER_PANEL_PTR.store(raw as usize, Ordering::SeqCst);
+        raw
+    }
+
+    fn update_edge_border_on_main(
+        mtm: MainThreadMarker,
+        state: OverlayState,
+        screen_w: f64,
+        screen_h: f64,
+    ) {
+        let Some((r, g, b, a)) = edge_border_color(state) else {
+            let existing = BORDER_PANEL_PTR.load(Ordering::SeqCst);
+            if existing != 0 {
+                let win: &NSWindow = unsafe { &*(existing as *const NSWindow) };
+                win.orderOut(None);
+            }
+            return;
+        };
+        let panel_ptr = ensure_border_panel(mtm);
+        if panel_ptr.is_null() {
+            return;
+        }
+        let win: &NSWindow = unsafe { &*(panel_ptr as *const NSWindow) };
+        let frame = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(screen_w, screen_h));
+        let view = NSView::initWithFrame(mtm.alloc::<NSView>(), frame);
+        view.setWantsLayer(true);
+        unsafe {
+            let layer: *mut AnyObject = msg_send![&*view, layer];
+            if !layer.is_null() {
+                let clear = make_color_cg(0.0, 0.0, 0.0, 0.0);
+                let stroke = make_color_cg(r, g, b, a);
+                let _: () = msg_send![layer, setBackgroundColor: clear];
+                let _: () = msg_send![layer, setBorderColor: stroke];
+                let _: () = msg_send![layer, setBorderWidth: 4.0f64];
+                let _: () = msg_send![layer, setCornerRadius: 10.0f64];
+            }
+            win.setContentView(Some(&view));
+            win.setFrame_display(frame, true);
+            win.orderFrontRegardless();
+        }
     }
 
     unsafe fn make_color_cg(r: f64, g: f64, b: f64, a: f64) -> *mut c_void {
@@ -1568,6 +1665,7 @@ mod mac {
         }
 
         let win: &NSWindow = unsafe { &*(panel_ptr as *const NSWindow) };
+        update_edge_border_on_main(mtm, payload.state, screen_w, screen_h);
         let content = build_content_view(mtm, &layout, payload.state);
         win.setContentView(Some(&content));
         let target = cg_rect(&layout.panel);
@@ -2218,6 +2316,11 @@ mod mac {
         if trail_ptr != 0 {
             let trail_win: &NSWindow = unsafe { &*(trail_ptr as *const NSWindow) };
             trail_win.orderOut(None);
+        }
+        let border_ptr = BORDER_PANEL_PTR.load(Ordering::SeqCst);
+        if border_ptr != 0 {
+            let border_win: &NSWindow = unsafe { &*(border_ptr as *const NSWindow) };
+            border_win.orderOut(None);
         }
         let ptr = PANEL_PTR.load(Ordering::SeqCst);
         if ptr == 0 {

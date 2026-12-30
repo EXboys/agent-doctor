@@ -6,12 +6,18 @@
 
 #[cfg(target_os = "macos")]
 use std::cell::Cell;
+#[cfg(target_os = "macos")]
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
+#[cfg(target_os = "macos")]
+use std::path::Path;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+#[cfg(target_os = "macos")]
+use std::sync::OnceLock;
 use std::thread;
 #[cfg(target_os = "macos")]
 use std::time::{Duration, Instant};
@@ -25,6 +31,8 @@ use crate::geom::{crop_pixels, window_has_control};
 use crate::geom::{point_inside, window_has_field};
 
 pub fn spawn() {
+    #[cfg(target_os = "macos")]
+    crate::watch::register_capture(capture_watch_frame);
     proto::spawn(serve);
 }
 
@@ -215,7 +223,20 @@ impl proto::Hand for MacHand {
     }
 
     fn look(&self, app: &str) -> Result<Value> {
-        screen_look(app)
+        screen_look_with_options(app, false, 0)
+    }
+
+    fn look_with_options(
+        &self,
+        app: &str,
+        after_action: bool,
+        wait_change_ms: u64,
+    ) -> Result<Value> {
+        screen_look_with_options(app, after_action, wait_change_ms)
+    }
+
+    fn zoom(&self, args: &Value) -> Result<Value> {
+        screen_zoom(args)
     }
 
     fn picture_origin(&self) -> (f64, f64) {
@@ -295,7 +316,38 @@ struct Look {
     frame: Option<(f64, f64, f64, f64)>,
 }
 
-fn screen_look(app: &str) -> Result<Value> {
+#[cfg(target_os = "macos")]
+fn capture_watch_frame(app: &str) -> Option<crate::watch::RawWatchCapture> {
+    let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
+    let want = app.trim();
+    if !want.is_empty() && privacy.is_app_excluded(want) {
+        return None;
+    }
+    if want.is_empty() {
+        if let Some(front_name) = front_app_title() {
+            if privacy.is_app_excluded(&front_name) {
+                return None;
+            }
+        }
+    }
+    // Never overwrite LAST_ORIGIN from the background watcher thread; read the
+    // origin associated with the captured shot without disturbing active refs.
+    let saved_origin = last_origin();
+    let shot = capture_png(want).ok()?;
+    let origin = last_origin();
+    remember_origin(saved_origin.0, saved_origin.1);
+    if privacy.has_any_exclusion() {
+        mask_excluded_windows(&shot, &privacy);
+    }
+    let fingerprint = proto::shot_fingerprint(&shot.path)?;
+    Some(crate::watch::RawWatchCapture {
+        shot,
+        origin,
+        fingerprint,
+    })
+}
+
+fn screen_look_with_options(app: &str, after_action: bool, wait_change_ms: u64) -> Result<Value> {
     let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
     let want = app.trim();
     if !want.is_empty() && privacy.is_app_excluded(want) {
@@ -318,21 +370,309 @@ fn screen_look(app: &str) -> Result<Value> {
             }
         }
     }
-    // A missing picture must fail the tool. Returning the menu names alone
-    // makes the assistant click without seeing the screen.
-    let shot = capture_png(app)?;
-    #[cfg(target_os = "macos")]
-    if privacy.has_any_exclusion() {
-        mask_excluded_windows(&shot, &privacy);
-    }
-    let look = look_text(app)?;
+
+    crate::watch::touch(want);
+    let prev_print = proto::last_print();
+    let cached = if wait_change_ms > 0 {
+        let since = crate::watch::current_seq();
+        crate::watch::wait_for_change(
+            want,
+            since,
+            Duration::from_millis(wait_change_ms.min(8_000)),
+        )
+    } else if after_action {
+        let since = crate::watch::current_seq();
+        // Wake as soon as the UI actually changes instead of sleeping a fixed delay.
+        crate::watch::wait_for_change(want, since, Duration::from_millis(450))
+    } else {
+        // Zero-wait hit if the background watcher already captured a fresh frame.
+        crate::watch::fresh_frame(want, Duration::from_millis(450))
+    };
+
+    let shot = if let Some(frame) = cached {
+        #[cfg(target_os = "macos")]
+        remember_origin(frame.origin.0, frame.origin.1);
+        frame.to_shot()
+    } else {
+        let shot = capture_png(want)?;
+        #[cfg(target_os = "macos")]
+        if privacy.has_any_exclusion() {
+            mask_excluded_windows(&shot, &privacy);
+        }
+        shot
+    };
+
+    let effective_app = if !want.is_empty() {
+        want.to_string()
+    } else {
+        #[cfg(target_os = "macos")]
+        {
+            front_app_title().unwrap_or_default()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            String::new()
+        }
+    };
+
+    // For apps known to have a sparse AX tree (e.g. WeChat, Feishu, Electron),
+    // overlap local Vision OCR with the AX tree walk to cut snapshot latency.
+    let pre_ocr = crate::app_hints::is_sparse_ax(&effective_app);
+    let shot_path_for_ocr = shot.path.clone();
+    let (look, parallel_ocr_boxes) = if pre_ocr {
+        std::thread::scope(|s| {
+            let ocr_job = s.spawn(|| {
+                agent_doctor_ocr::recognize_boxes(std::path::Path::new(&shot_path_for_ocr))
+            });
+            let ax_res = look_text(want);
+            let boxes = ocr_job.join().unwrap_or_default();
+            (ax_res, Some(boxes))
+        })
+    } else {
+        (look_text(want), None)
+    };
+    let look = look?;
     proto::remember_field(window_has_field(&look.text));
     let (shot, cropped) = fit_window(shot, &look);
-    if let Some(print) = proto::shot_fingerprint(&shot.path) {
+    let curr_print = proto::shot_fingerprint(&shot.path);
+    let diff = curr_print
+        .as_deref()
+        .and_then(|curr| crate::watch::compute_diff_summary(&prev_print, curr));
+    if let Some(print) = curr_print {
         proto::remember_print(print);
     }
-    let text = proto::look_text(&shot, cropped, &look.text);
-    Ok(proto::look_value(text, &shot))
+
+    let existing_ax = parse_existing_controls(&look.text);
+    crate::app_hints::record_ax_density(&effective_app, existing_ax.len(), OCR_SPARSE_AX_THRESHOLD);
+    // Reuse parallel OCR boxes when `fit_window` did not re-crop the image.
+    let precomputed = if !cropped { parallel_ocr_boxes } else { None };
+    let mut body = merge_ocr_controls_with(&look.text, &existing_ax, &shot, precomputed);
+    if let Some(hint) = crate::app_hints::format_prompt_hint(&effective_app) {
+        if !body.is_empty() && !body.ends_with('\n') {
+            body.push('\n');
+        }
+        body.push_str(&hint);
+    }
+    let mut omit_image = false;
+    let mut send_shot = shot;
+
+    if let Some(diff) = diff {
+        if diff.is_unchanged() {
+            body.push_str("\nScreen diff: unchanged since last snapshot.");
+            if after_action {
+                omit_image = true;
+            }
+        } else if diff.is_localized() {
+            if let Some(bbox) = diff.bbox_norm {
+                let rect = crate::watch::diff_rect_points(bbox, send_shot.points, 48.0);
+                let pct = (diff.changed_ratio * 100.0).round().max(1.0) as i64;
+                body.push_str(&format!(
+                    "\nChanged region: x={} y={} w={} h={} pt (~{}% of window).",
+                    rect.0, rect.1, rect.2, rect.3, pct
+                ));
+                if after_action && crate::watch::count_controls_in_rect(&body, rect) > 0 {
+                    if let Some(roi_shot) = crate::watch::crop_shot_to_roi(&send_shot, rect) {
+                        body.push_str(&format!(
+                            "\nImage is cropped to the changed region offset=({}, {}) size={}x{} pt to save tokens; all @eN coordinates remain in full window space.",
+                            rect.0, rect.1, rect.2, rect.3
+                        ));
+                        send_shot = roi_shot;
+                    }
+                }
+            }
+        } else {
+            let pct = (diff.changed_ratio * 100.0).round().max(1.0) as i64;
+            body.push_str(&format!(
+                "\nChanged region: full window (~{}% changed).",
+                pct
+            ));
+        }
+    }
+
+    let text = proto::look_text(&send_shot, cropped, &body);
+    let mut value = proto::look_value(text, &send_shot);
+    if omit_image {
+        if let Some(obj) = value.as_object_mut() {
+            obj.remove("image");
+            obj.insert("unchanged".into(), json!(true));
+        }
+    }
+    Ok(value)
+}
+
+/// Below this many AX controls, the window is likely self-drawn (WeChat,
+/// Electron, Canvas, custom toolbars), so we run fast local Vision OCR to
+/// supply exact `@eN` click targets for visible text labels.
+const OCR_SPARSE_AX_THRESHOLD: usize = 30;
+const OCR_MAX_ROWS: usize = 80;
+const OCR_MIN_CONFIDENCE: f32 = 0.30;
+
+fn parse_existing_controls(body: &str) -> Vec<(String, f64, f64)> {
+    let mut existing = Vec::new();
+    for line in body.lines() {
+        let mut parts = line.split('\t');
+        let role = parts.next().unwrap_or("").trim();
+        if !matches!(role, "button" | "text field" | "text" | "row" | "ocr") {
+            continue;
+        }
+        let label = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+        let x: f64 = parts
+            .next()
+            .unwrap_or("")
+            .trim()
+            .parse()
+            .unwrap_or(f64::NAN);
+        let y: f64 = parts
+            .next()
+            .unwrap_or("")
+            .trim()
+            .parse()
+            .unwrap_or(f64::NAN);
+        if !label.is_empty() && x.is_finite() && y.is_finite() {
+            existing.push((label, x, y));
+        }
+    }
+    existing
+}
+
+fn format_ocr_rows(
+    existing: &[(String, f64, f64)],
+    boxes: &[agent_doctor_ocr::TextBox],
+    origin_offset: (f64, f64),
+    size_points: (f64, f64),
+) -> String {
+    let (ox, oy) = origin_offset;
+    let (w, h) = size_points;
+    if w <= 1.0 || h <= 1.0 {
+        return String::new();
+    }
+    let mut rows = String::new();
+    let mut added = 0usize;
+    for item in boxes {
+        if added >= OCR_MAX_ROWS {
+            break;
+        }
+        if item.confidence < OCR_MIN_CONFIDENCE {
+            continue;
+        }
+        let label = one_line(&item.text);
+        if label.is_empty() {
+            continue;
+        }
+        let cx = ox + (item.x + item.width * 0.5) * w;
+        let cy = oy + (item.y + item.height * 0.5) * h;
+        let norm = label.to_ascii_lowercase();
+        let duplicate = existing.iter().any(|(ex_label, ex_x, ex_y)| {
+            let dist = ((cx - ex_x).powi(2) + (cy - ex_y).powi(2)).sqrt();
+            dist <= 18.0 || (dist <= 48.0 && *ex_label == norm)
+        });
+        if duplicate {
+            continue;
+        }
+        rows.push_str(&format!(
+            "ocr\t{label}\t{}\t{}\n",
+            cx.round() as i64,
+            cy.round() as i64
+        ));
+        added += 1;
+    }
+    rows
+}
+
+fn merge_ocr_controls_with(
+    body: &str,
+    existing: &[(String, f64, f64)],
+    shot: &proto::Shot,
+    precomputed: Option<Vec<agent_doctor_ocr::TextBox>>,
+) -> String {
+    if existing.len() >= OCR_SPARSE_AX_THRESHOLD {
+        return body.to_string();
+    }
+    let boxes = precomputed
+        .unwrap_or_else(|| agent_doctor_ocr::recognize_boxes(std::path::Path::new(&shot.path)));
+    if boxes.is_empty() {
+        return body.to_string();
+    }
+    let extra = format_ocr_rows(
+        existing,
+        &boxes,
+        (0.0, 0.0),
+        (shot.points.0 as f64, shot.points.1 as f64),
+    );
+    if extra.is_empty() {
+        return body.to_string();
+    }
+    let mut merged = body.to_string();
+    if !merged.is_empty() && !merged.ends_with('\n') {
+        merged.push('\n');
+    }
+    merged.push_str(&extra);
+    merged
+}
+
+/// High-resolution local zoom crop around snapshot-local `(x, y)` plus Vision OCR
+/// mapped back into the current snapshot's coordinate space so existing `@eN` refs
+/// stay valid and new `@eN` refs click the exact zoomed target.
+fn screen_zoom(args: &Value) -> Result<Value> {
+    #[cfg(target_os = "macos")]
+    {
+        let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
+        if let Some(front_name) = front_app_title() {
+            if privacy.is_app_excluded(&front_name) {
+                bail!("当前前台是「{front_name}」（隐私保护名单内），不会读取或截图。");
+            }
+        }
+        let x = args
+            .get("x")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| anyhow::anyhow!("请提供放大中心的 x 坐标。"))?;
+        let y = args
+            .get("y")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| anyhow::anyhow!("请提供放大中心的 y 坐标。"))?;
+        let crop_w = args
+            .get("width")
+            .and_then(Value::as_f64)
+            .unwrap_or(360.0)
+            .clamp(120.0, 900.0);
+        let crop_h = args
+            .get("height")
+            .and_then(Value::as_f64)
+            .unwrap_or(240.0)
+            .clamp(90.0, 700.0);
+
+        let (ox, oy) = last_origin();
+        let gx = ox + x;
+        let gy = oy + y;
+        let left = (gx - crop_w * 0.5).max(0.0);
+        let top = (gy - crop_h * 0.5).max(0.0);
+
+        // Full Retina resolution (`nominal = false`) so tiny toolbar labels & icons are crisp.
+        let zoom_shot = capture_rect(left, top, crop_w, crop_h, None, false)?;
+        let boxes = agent_doctor_ocr::recognize_boxes(std::path::Path::new(&zoom_shot.path));
+        let offset = (left - ox, top - oy);
+        let ocr_rows = format_ocr_rows(
+            &[],
+            &boxes,
+            offset,
+            (zoom_shot.points.0 as f64, zoom_shot.points.1 as f64),
+        );
+        let mut body = format!(
+            "Zoomed crop around ({}, {}) size {}x{} pt. Coordinates below are in the original snapshot space so you can click their @eN directly.\n",
+            x.round() as i64,
+            y.round() as i64,
+            zoom_shot.points.0,
+            zoom_shot.points.1
+        );
+        body.push_str(&ocr_rows);
+        let text = proto::look_text(&zoom_shot, true, &body);
+        Ok(proto::look_value(text, &zoom_shot))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = args;
+        bail!("screen_zoom is only supported on macOS");
+    }
 }
 
 fn look_text(app: &str) -> Result<Look> {
@@ -535,8 +875,7 @@ fn try_cua_open(args: &Value) -> Option<Value> {
     }
     #[cfg(target_os = "macos")]
     {
-        let apps = installed_apps(name);
-        let app = pick_named_app(name, &apps)?;
+        let app = resolve_named_app(name)?;
         if agent_doctor_core::computer_prefs::effective_computer_mode()
             == agent_doctor_core::computer_prefs::ComputerMode::Background
         {
@@ -567,6 +906,7 @@ fn app_names() -> Result<Vec<String>> {
     }
 }
 
+#[derive(Clone)]
 struct NamedApp {
     names: Vec<String>,
     path: String,
@@ -608,8 +948,7 @@ fn open_named_app(name: &str) -> Result<Value> {
         if name.contains(['"', '\n', '\r']) {
             bail!("应用名字里不要带引号。");
         }
-        let apps = installed_apps(name);
-        let Some(app) = pick_named_app(name, &apps) else {
+        let Some(app) = resolve_named_app(name) else {
             bail!("没有找到叫「{name}」的应用。");
         };
         let background = agent_doctor_core::computer_prefs::effective_computer_mode()
@@ -640,89 +979,149 @@ fn open_named_app(name: &str) -> Result<Value> {
 }
 
 #[cfg(target_os = "macos")]
-fn installed_apps(query: &str) -> Vec<NamedApp> {
-    let mut apps = Vec::new();
-    let mut push_path = |path: String| {
-        let path = path.trim().trim_end_matches('/').to_string();
-        if !path.ends_with(".app") || apps.iter().any(|app: &NamedApp| app.path == path) {
-            return;
-        }
-        let stem = path
-            .rsplit('/')
-            .next()
-            .unwrap_or("")
-            .trim_end_matches(".app")
-            .to_string();
-        let mut names = vec![stem];
-        if let Some(display) = spotlight_value(&path, "kMDItemDisplayName") {
-            if !names.iter().any(|name| name == &display) {
-                names.push(display);
-            }
-        }
-        let bundle_id = spotlight_value(&path, "kMDItemCFBundleIdentifier");
-        apps.push(NamedApp {
-            names,
-            path,
-            bundle_id,
-        });
-    };
-    for path in spotlight_apps(query) {
-        push_path(path);
-    }
-    for path in running_app_paths() {
-        push_path(path);
-    }
-    apps
+const APP_LOOKUP_TTL: Duration = Duration::from_secs(300);
+
+#[cfg(target_os = "macos")]
+fn app_lookup_cache() -> &'static Mutex<HashMap<String, (Instant, NamedApp)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, NamedApp)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 #[cfg(target_os = "macos")]
-fn spotlight_apps(query: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    let queries = [
-        format!(
-            "kMDItemContentTypeTree == 'com.apple.application-bundle' && kMDItemDisplayName == '{query}'cd"
-        ),
-        format!(
-            "kMDItemContentTypeTree == 'com.apple.application-bundle' && kMDItemFSName == '{query}.app'cd"
-        ),
-    ];
-    for query in queries {
-        // raw-spawn-ok: macOS Spotlight probe, output captured
-        let output = std::process::Command::new("/usr/bin/mdfind")
-            .arg(&query)
-            .output();
-        let Ok(output) = output else {
-            continue;
-        };
-        if !output.status.success() {
-            continue;
-        }
-        for line in String::from_utf8_lossy(&output.stdout).lines() {
-            let line = line.trim();
-            if line.ends_with(".app") {
-                found.push(line.to_string());
+fn resolve_named_app(query: &str) -> Option<NamedApp> {
+    let key = query.trim().to_lowercase();
+    if key.is_empty() {
+        return None;
+    }
+    if let Ok(cache) = app_lookup_cache().lock() {
+        if let Some((at, app)) = cache.get(&key) {
+            if at.elapsed() < APP_LOOKUP_TTL && Path::new(&app.path).exists() {
+                return Some(app.clone());
             }
+        }
+    }
+    let spotlight = inspect_app_bundles(&spotlight_apps(query));
+    let found = pick_named_app(query, &spotlight).cloned().or_else(|| {
+        let running = running_app_paths();
+        let stem_hits: Vec<String> = running
+            .iter()
+            .filter(|path| app_path_stem(path).to_lowercase() == key)
+            .cloned()
+            .collect();
+        if !stem_hits.is_empty() {
+            let apps = inspect_app_bundles(&stem_hits);
+            if let Some(hit) = pick_named_app(query, &apps) {
+                return Some(hit.clone());
+            }
+        }
+        let all_running = inspect_app_bundles(&running);
+        pick_named_app(query, &all_running).cloned()
+    });
+    if let Some(app) = &found {
+        if let Ok(mut cache) = app_lookup_cache().lock() {
+            cache.insert(key, (Instant::now(), app.clone()));
         }
     }
     found
 }
 
 #[cfg(target_os = "macos")]
-fn spotlight_value(path: &str, field: &str) -> Option<String> {
+fn app_path_stem(path: &str) -> String {
+    path.trim()
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(".app")
+        .to_string()
+}
+
+/// Inspect one or more `.app` bundles with a single `/usr/bin/mdls` call.
+#[cfg(target_os = "macos")]
+fn inspect_app_bundles(raw_paths: &[String]) -> Vec<NamedApp> {
+    let mut paths: Vec<String> = Vec::new();
+    for raw in raw_paths {
+        let path = raw.trim().trim_end_matches('/').to_string();
+        if path.ends_with(".app") && !paths.iter().any(|seen| seen == &path) {
+            paths.push(path);
+        }
+    }
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    // `mdls` prints requested fields in alphabetical order per path, separated
+    // by NUL bytes: kMDItemCFBundleIdentifier then kMDItemDisplayName.
     // raw-spawn-ok: macOS Spotlight metadata probe, output captured
-    let output = std::process::Command::new("/usr/bin/mdls")
-        .args(["-name", field, "-raw", path])
+    let values: Vec<Option<String>> = std::process::Command::new("/usr/bin/mdls")
+        .args([
+            "-name",
+            "kMDItemCFBundleIdentifier",
+            "-name",
+            "kMDItemDisplayName",
+            "-raw",
+        ])
+        .args(&paths)
         .output()
-        .ok()?;
+        .ok()
+        .filter(|out| out.status.success())
+        .map(|out| {
+            String::from_utf8_lossy(&out.stdout)
+                .split('\0')
+                .map(|part| {
+                    let text = part.trim();
+                    if text.is_empty() || text == "(null)" {
+                        None
+                    } else {
+                        Some(text.to_string())
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    paths
+        .into_iter()
+        .enumerate()
+        .map(|(index, path)| {
+            let mut names = vec![app_path_stem(&path)];
+            let bundle_id = values.get(index * 2).cloned().flatten();
+            if let Some(display) = values.get(index * 2 + 1).cloned().flatten() {
+                if !names.iter().any(|name| name == &display) {
+                    names.push(display);
+                }
+            }
+            NamedApp {
+                names,
+                path,
+                bundle_id,
+            }
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+fn spotlight_apps(query: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let predicate = format!(
+        "kMDItemContentTypeTree == 'com.apple.application-bundle' && (kMDItemDisplayName == '{query}'cd || kMDItemFSName == '{query}.app'cd)"
+    );
+    // raw-spawn-ok: macOS Spotlight probe, output captured
+    let Ok(output) = std::process::Command::new("/usr/bin/mdfind")
+        .arg(&predicate)
+        .output()
+    else {
+        return found;
+    };
     if !output.status.success() {
-        return None;
+        return found;
     }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if text.is_empty() || text == "(null)" {
-        None
-    } else {
-        Some(text)
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        let line = line.trim();
+        if line.ends_with(".app") {
+            found.push(line.to_string());
+        }
     }
+    found
 }
 
 #[cfg(target_os = "macos")]
@@ -800,6 +1199,7 @@ fn capture_png(app: &str) -> Result<proto::Shot> {
             display.width,
             display.height,
             Some(display.id),
+            true,
         )?;
         remember_origin(display.origin_x, display.origin_y);
         remember_size(display.width, display.height);
@@ -881,6 +1281,7 @@ pub fn capture_screen_region(
             width,
             height,
             Some(display.id),
+            false,
         )
         .map_err(|err| err.to_string())?;
         Ok(shot.path)
@@ -926,7 +1327,7 @@ fn capture_app_window(app: &str) -> Option<proto::Shot> {
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let path = format!("/tmp/agent-doctor-screen-{stamp}.png");
-    if !screencapture_window(window_id, &path) && !capture_window_image(window_id, &path) {
+    if !capture_window_image(window_id, &path) && !screencapture_window(window_id, &path) {
         let _ = fs::remove_file(&path);
         return None;
     }
@@ -969,11 +1370,13 @@ fn screencapture_window(window_id: u32, path: &str) -> bool {
             let _ = child.wait();
             return false;
         }
-        thread::sleep(Duration::from_millis(40));
+        thread::sleep(Duration::from_millis(10));
     }
 }
 
 /// Covered and off-Space windows still have their own pixels.
+/// Uses `kCGWindowImageBoundsIgnoreFraming | kCGWindowImageNominalResolution`
+/// (1 | 16) so agent screenshots skip 2x Retina bloat and encode ~4x faster.
 #[cfg(target_os = "macos")]
 fn capture_window_image(window_id: u32, path: &str) -> bool {
     unsafe {
@@ -990,7 +1393,33 @@ fn capture_window_image(window_id: u32, path: &str) -> bool {
             },
             8,
             window_id,
-            1,
+            1 | 16,
+        );
+        if image.is_null() {
+            return false;
+        }
+        let wrote = write_cgimage_png(image, path);
+        CFRelease(image);
+        wrote
+    }
+}
+
+/// In-process screen rect capture via CoreGraphics (avoids spawning
+/// `/usr/sbin/screencapture`). When `nominal` is true, captures at 1x logical
+/// point resolution for faster agent vision encoding.
+#[cfg(target_os = "macos")]
+fn capture_rect_image(x: f64, y: f64, width: f64, height: f64, path: &str, nominal: bool) -> bool {
+    const ON_SCREEN_ONLY: u32 = 1;
+    let image_option = if nominal { 16 } else { 0 };
+    unsafe {
+        let image = CGWindowListCreateImage(
+            CGRect {
+                origin: CGPoint { x, y },
+                size: CGSize { width, height },
+            },
+            ON_SCREEN_ONLY,
+            0,
+            image_option,
         );
         if image.is_null() {
             return false;
@@ -1130,6 +1559,7 @@ fn capture_rect(
     width: f64,
     height: f64,
     display_id: Option<u32>,
+    nominal: bool,
 ) -> Result<proto::Shot> {
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1138,32 +1568,34 @@ fn capture_rect(
     let path = format!("/tmp/agent-doctor-screen-{stamp}.png");
     let pt_w = width.round().max(1.0);
     let pt_h = height.round().max(1.0);
-    let rect = format!(
-        "{},{},{},{}",
-        x.round() as i64,
-        y.round() as i64,
-        pt_w as i64,
-        pt_h as i64
-    );
-    // raw-spawn-ok: macOS silent screenshot (-x), file output
-    let mut child = std::process::Command::new("/usr/sbin/screencapture")
-        .args(["-x", "-R", &rect, &path])
-        .spawn()
-        .context("could not capture the screen")?;
-    let started = std::time::Instant::now();
-    loop {
-        if let Some(status) = child.try_wait().context("could not capture the screen")? {
-            if !status.success() {
-                bail!("could not capture the screen");
+    if !capture_rect_image(x, y, pt_w, pt_h, &path, nominal) {
+        let rect = format!(
+            "{},{},{},{}",
+            x.round() as i64,
+            y.round() as i64,
+            pt_w as i64,
+            pt_h as i64
+        );
+        // raw-spawn-ok: macOS silent screenshot (-x), file output
+        let mut child = std::process::Command::new("/usr/sbin/screencapture")
+            .args(["-x", "-R", &rect, &path])
+            .spawn()
+            .context("could not capture the screen")?;
+        let started = std::time::Instant::now();
+        loop {
+            if let Some(status) = child.try_wait().context("could not capture the screen")? {
+                if !status.success() {
+                    bail!("could not capture the screen");
+                }
+                break;
             }
-            break;
+            if started.elapsed() > Duration::from_secs(3) {
+                let _ = child.kill();
+                let _ = child.wait();
+                bail!("screenshot took too long");
+            }
+            thread::sleep(Duration::from_millis(10));
         }
-        if started.elapsed() > Duration::from_secs(3) {
-            let _ = child.kill();
-            let _ = child.wait();
-            bail!("screenshot took too long");
-        }
-        thread::sleep(Duration::from_millis(40));
     }
     let (px_w, px_h) = png_size(&path).unwrap_or((0, 0));
     let display_scale = display_id.map(display_scale).unwrap_or(1.0);
@@ -1540,7 +1972,7 @@ fn confirm_click_for(app: &str) -> Result<()> {
         proto::confirm_picture(|| {
             let (origin_x, origin_y) = last_origin();
             let (width, height) = last_size();
-            capture_rect(origin_x, origin_y, width, height, None)
+            capture_rect(origin_x, origin_y, width, height, None, true)
         })
     }
     #[cfg(not(target_os = "macos"))]
@@ -2210,4 +2642,51 @@ extern "C" {
         buffersize: i32,
     ) -> i32;
     fn proc_pidpath(pid: i32, buffer: *mut std::ffi::c_void, buffersize: u32) -> i32;
+}
+
+#[cfg(test)]
+mod ocr_hybrid_tests {
+    use super::*;
+    use agent_doctor_ocr::TextBox;
+
+    #[test]
+    fn ocr_rows_map_centers_with_offset_and_dedupe_against_ax() {
+        let ax_body = "button\t发送\t600\t700\n";
+        let existing = parse_existing_controls(ax_body);
+        let boxes = vec![
+            // Duplicate of existing AX button (within 18pt) -> skipped
+            TextBox {
+                text: "发送".into(),
+                x: 0.58,
+                y: 0.69,
+                width: 0.04,
+                height: 0.02,
+                confidence: 0.98,
+            },
+            // Self-drawn label not in AX tree -> kept
+            TextBox {
+                text: "文件传输助手".into(),
+                x: 0.10,
+                y: 0.20,
+                width: 0.20,
+                height: 0.04,
+                confidence: 0.95,
+            },
+            // Low-confidence noise -> skipped
+            TextBox {
+                text: "|||".into(),
+                x: 0.50,
+                y: 0.50,
+                width: 0.02,
+                height: 0.02,
+                confidence: 0.12,
+            },
+        ];
+        let rows = format_ocr_rows(&existing, &boxes, (0.0, 0.0), (1000.0, 1000.0));
+        assert_eq!(rows, "ocr\t文件传输助手\t200\t220\n");
+
+        // Zoom crop offset maps local OCR box back into snapshot space.
+        let zoom_rows = format_ocr_rows(&[], &boxes[1..2], (100.0, 50.0), (400.0, 200.0));
+        assert_eq!(zoom_rows, "ocr\t文件传输助手\t180\t94\n");
+    }
 }

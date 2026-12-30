@@ -510,6 +510,8 @@ pub struct LlmConfig {
     /// monthly gift once per turn via this id (`x-ad-turn` header); unset for
     /// non-official gateways, which ignore it.
     pub turn_id: Option<String>,
+    /// Voice-led turn: prefer low thinking / fast response over deep reasoning.
+    pub fast_turn: bool,
 }
 
 impl std::fmt::Debug for LlmConfig {
@@ -539,6 +541,7 @@ impl LlmConfig {
             model: model.trim().to_string(),
             protocol: LlmProtocol::OpenAi,
             turn_id: None,
+            fast_turn: false,
         }
     }
 
@@ -551,6 +554,7 @@ impl LlmConfig {
             model: model.trim().to_string(),
             protocol: LlmProtocol::Anthropic,
             turn_id: None,
+            fast_turn: false,
         }
     }
 
@@ -571,6 +575,7 @@ impl LlmConfig {
             model,
             protocol: LlmProtocol::OpenAi,
             turn_id: None,
+            fast_turn: false,
         })
     }
 }

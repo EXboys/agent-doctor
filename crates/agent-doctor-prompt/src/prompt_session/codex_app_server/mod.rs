@@ -453,6 +453,7 @@ fn run_codex_app_server(
             resumed: false,
             model_update_rpc: None,
             last_turn_error: None,
+            fast_turn: options.fast_turn == Some(true),
         };
 
     let fingerprint =
@@ -910,6 +911,7 @@ pub(crate) struct PumpState {
     model_update_rpc: Option<u64>,
     /// Last error already emitted in this turn so `"error"` + `"turn/completed"` do not double-print.
     last_turn_error: Option<String>,
+    pub(crate) fast_turn: bool,
 }
 
 fn codex_config_files(
@@ -1188,6 +1190,7 @@ mod tests {
             resumed: false,
             model_update_rpc: None,
             last_turn_error: None,
+            fast_turn: false,
         };
         let control = PromptSessionControl::new();
         handle_rpc_response(
@@ -1232,6 +1235,7 @@ mod tests {
             resumed: true,
             model_update_rpc: Some(9),
             last_turn_error: None,
+            fast_turn: false,
         };
         let control = PromptSessionControl::new();
         handle_rpc_response(
@@ -1272,6 +1276,7 @@ mod tests {
             resumed: false,
             model_update_rpc: None,
             last_turn_error: None,
+            fast_turn: false,
         };
         let mut events = Vec::new();
         handle_notification(
@@ -1632,6 +1637,7 @@ time.sleep(5)
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
                     resume_fallback: None,
+                    fast_turn: None,
                 },
                 PromptSessionCancel::new(),
                 Some(control),
@@ -1785,6 +1791,7 @@ time.sleep(5)
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
                     resume_fallback: None,
+                    fast_turn: None,
                 },
                 PromptSessionCancel::new(),
                 Some(control),
@@ -1908,6 +1915,7 @@ sys.exit(0)
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
                     resume_fallback: None,
+                    fast_turn: None,
                 },
                 PromptSessionCancel::new(),
                 Some(PromptSessionControl::new()),
@@ -2004,6 +2012,7 @@ sys.exit(0)
                     browser_tools_enabled: None,
                     computer_use_enabled: Some(true),
                     resume_fallback: None,
+                    fast_turn: None,
                 },
                 PromptSessionCancel::new(),
                 Some(control),

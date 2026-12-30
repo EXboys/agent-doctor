@@ -343,6 +343,7 @@ async fn prewarm_prompt_session_command(
     model: Option<String>,
     browser_tools_enabled: Option<bool>,
     computer_use_enabled: Option<bool>,
+    fast_turn: Option<bool>,
 ) -> Result<(), String> {
     if split_linked_workspace(workspace_name.as_deref()).is_some() {
         return Ok(());
@@ -378,6 +379,7 @@ async fn prewarm_prompt_session_command(
         browser_tools_enabled,
         computer_use_enabled,
         resume_fallback: None,
+        fast_turn,
     };
     tauri::async_runtime::spawn_blocking(move || prewarm_prompt_session(&chat_id, &options))
         .await
@@ -409,6 +411,7 @@ async fn start_prompt_session_command(
     browser_tools_enabled: Option<bool>,
     computer_use_enabled: Option<bool>,
     resume_fallback: Option<String>,
+    fast_turn: Option<bool>,
 ) -> Result<PromptSessionReport, String> {
     let owner_label = window.label().to_string();
     // Chat sessions pass their own id so several can run together. Callers
@@ -470,6 +473,7 @@ async fn start_prompt_session_command(
             resume_fallback: resume_fallback
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
+            fast_turn,
         };
 
         let run_result = tauri::async_runtime::spawn_blocking(move || {
@@ -570,6 +574,7 @@ async fn start_prompt_session_command(
         resume_fallback: resume_fallback
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
+        fast_turn,
     };
     let computer_use_active = turn_wants_computer_use(&options);
     state.try_insert(

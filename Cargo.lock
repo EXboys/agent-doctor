@@ -114,8 +114,10 @@ name = "agent-doctor-computer"
 version = "0.1.103-beta.4"
 dependencies = [
  "agent-doctor-core",
+ "agent-doctor-ocr",
  "anyhow",
  "image",
+ "serde",
  "serde_json",
  "windows 0.58.0",
 ]

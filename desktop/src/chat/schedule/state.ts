@@ -14,6 +14,7 @@ export type Deps = {
   liveTasks?: () => LiveTaskView[];
   onLiveTasksChange?: (fn: () => void) => () => void;
   stopLiveTask?: (sessionId: string) => Promise<void>;
+  prewarmChat?: (opts?: { fastTurn?: boolean }) => void;
   defaultModelPick?: () => {
     runtime: string;
     providerId: string | null;
