@@ -582,7 +582,7 @@ fn contract_tools() -> TaskResult {
 
 fn list_mcp_tools() -> Result<String> {
     let exe = cli_bin()?;
-    let mut child = Command::new(exe)
+    let mut child = Command::new(exe) // raw-spawn-ok: piped stdio JSON-RPC probe to our own CLI binary
         .args(["mcp", "computer"])
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
@@ -855,7 +855,7 @@ fn read_editor() -> Result<String, String> {
 
 #[cfg(target_os = "macos")]
 fn run_osascript(script: &str) -> Option<String> {
-    let mut child = Command::new("osascript")
+    let mut child = Command::new("osascript") // raw-spawn-ok: macOS-only AppleScript probe for live eval
         .args(["-e", script])
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())
