@@ -49,7 +49,7 @@ jobs:
         run: cargo build --release -p agent-doctor
 
       - name: Computer-eval offline suite
-        run: cargo run -p agent-doctor --release -- computer-eval --mode offline --json
+        run: cargo run -p agent-doctor --bin agent-doctor --release -- computer-eval --mode offline --json
 
   desktop-cli-bundle:
     name: Desktop bundles agent-doctor-cli
@@ -201,7 +201,7 @@ jobs:
         run: cargo clippy -p agent-doctor-core -p agent-doctor-prompt -p agent-doctor-repair -p agent-doctor --all-targets -- -D warnings
 
       - name: Computer-eval offline suite
-        run: cargo run -p agent-doctor -- computer-eval --mode offline --json
+        run: cargo run -p agent-doctor --bin agent-doctor -- computer-eval --mode offline --json
 
       # custom-protocol (default) requires frontendDist at compile time.
       - name: Placeholder frontend dist for clippy
