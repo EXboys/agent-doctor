@@ -19,7 +19,7 @@ mod hand;
 mod hand;
 mod watch;
 
-pub use common::{diff_ui_snapshot, DisplayBox, Hooks, UiSnapshot};
+pub use common::{diff_ui_snapshot, sanitize_url_for_state, DisplayBox, Hooks, UiSnapshot};
 pub use geom::BezierArc;
 pub use grounder::{register_grounder, GroundAnchor, GroundedBox, VisualGrounder};
 
