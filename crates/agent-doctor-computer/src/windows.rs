@@ -574,17 +574,19 @@ fn look_with_options(app: &str, after_action: bool, wait_change_ms: u64) -> Resu
     crate::watch::touch(want);
     proto::maybe_cleanup_stale_shots();
     let handed = if wait_change_ms > 0 {
-        let since = crate::watch::take_action_since_seq().unwrap_or_else(crate::watch::current_seq);
-        crate::watch::await_change(
+        let since = crate::watch::current_seq();
+        crate::watch::wait_for_change_meta(
             want,
             since,
             std::time::Duration::from_millis(wait_change_ms.min(8_000)),
         )
     } else if after_action {
-        let since = crate::watch::take_action_since_seq().unwrap_or_else(crate::watch::current_seq);
-        crate::watch::await_change(want, since, std::time::Duration::from_millis(450))
+        let since =
+            crate::watch::take_action_since_seq(want).unwrap_or_else(crate::watch::current_seq);
+        crate::watch::wait_for_change_meta(want, since, std::time::Duration::from_millis(450))
+            .or_else(|| crate::watch::fresh_frame_meta(want, std::time::Duration::from_millis(450)))
     } else {
-        crate::watch::latest_fresh_frame(want, std::time::Duration::from_millis(320))
+        crate::watch::fresh_frame_meta(want, std::time::Duration::from_millis(450))
     };
     let watch_meta = handed.as_ref().map(|frame| {
         (
