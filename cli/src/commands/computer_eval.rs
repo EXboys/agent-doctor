@@ -168,9 +168,42 @@ pub fn evaluate(mode: EvalMode) -> Result<EvalReport> {
 
     if mode != EvalMode::Offline {
         let _ = save_computer_prefs(&prefs_at_start);
+        cleanup_eval_artifacts(&token);
     }
 
     Ok(summarize(mode, os, tasks.len(), live_hand, results))
+}
+
+fn cleanup_eval_artifacts(token: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let script = format!(
+            r#"
+tell application "TextEdit"
+  set evalNames to {{"hyb-report.txt", "orders-summary.txt", "calc-recon.txt", "merged.txt", "template-gui.txt", "release-check.txt", "kpi.txt"}}
+  repeat with d in (every document)
+    try
+      if evalNames contains (name of d) then
+        close d saving no
+      end if
+    end try
+  end repeat
+end tell
+tell application "Finder"
+  repeat with w in (every Finder window)
+    try
+      set p to POSIX path of (target of w as alias)
+      if p contains "agent-doctor-eval-{token}" then
+        close w
+      end if
+    end try
+  end repeat
+end tell
+"#
+        );
+        let _ = Command::new("osascript").args(["-e", &script]).status();
+    }
+    let _ = fs::remove_dir_all(eval_tmp_dir(token));
 }
 
 fn run_task(
