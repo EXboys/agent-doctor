@@ -1,4 +1,4 @@
-//! Repair playbooks, the execution loop, deep diagnose, and the LLM planner
+//! Repair playbooks, backup/rollback, deep diagnose, and the repair planner
 //! on top of [`agent_doctor_core`]'s diagnostic vocabulary.
 //!
 //! Registers the runtime dispatch and install follow-ups into core at startup
@@ -14,8 +14,9 @@ pub use repair::{
     complete_plain_text, deep_diagnose_llm_config, default_llm_config_for, diff_probe_checks,
     execute_repair, execute_repair_loop, explain_runtime, list_runtime_backup_ids,
     load_backup_snapshot, official_llm_config, official_llm_config_for, parse_tool_call,
-    restore_backup_snapshot, restore_runtime_backup, run_deep_diagnose_chat, run_deep_repair,
-    AiRepairPlanner, DeepDiagnoseEvent, DeepDiagnoseOptions, DeepDiagnoseReport, DeepDiagnoseTurn,
+    repair_chat_system_guidance, repair_chat_write_scope_policy, restore_backup_snapshot,
+    restore_runtime_backup, run_deep_diagnose_chat, run_deep_repair, AiRepairPlanner,
+    DeepDiagnoseEvent, DeepDiagnoseOptions, DeepDiagnoseReport, DeepDiagnoseTurn,
     DeepRepairSummary, DeterministicPlanner, ExplainInput, HoldBrowserToolsOff, MaskedFileSnippet,
     PlannerOptions, PlannerResult, RepairExecuteOptions, RepairExecuteReport, RepairPlanner,
     RepairToolCall, RepairToolExecutor, RestoreReport, DEEP_DIAGNOSE_CANCELLED,

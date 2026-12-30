@@ -2,12 +2,12 @@ use agent_doctor_core::repair_types::RepairToolResult;
 use agent_doctor_core::repair_types::{LlmConfig, MaskedRepairContext};
 use serde::{Deserialize, Serialize};
 
-use super::llm::{chat_with_tools, max_agent_turns, LlmTurn};
-use super::tools::{parse_tool_call, RepairToolExecutor};
 use super::{RedactionPolicy, Redactor, SuggestedRepair};
 use agent_doctor_core::mask::{load_masked_config_snippets, SecretVault};
 use agent_doctor_core::probe::RuntimeProbeReport;
 use agent_doctor_core::runtime::{adapter_by_id, runtime_allowed_bash_commands};
+use agent_doctor_kernel::llm::{chat_with_tools, max_agent_turns, LlmTurn};
+use agent_doctor_kernel::tools::{parse_tool_call, RepairToolExecutor};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PlannerOptions {

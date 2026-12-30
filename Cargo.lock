@@ -198,6 +198,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-doctor-kernel"
+version = "0.1.103-beta.4"
+dependencies = [
+ "agent-doctor-core",
+ "agent-doctor-mcp",
+ "anyhow",
+ "dirs",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "agent-doctor-live"
 version = "0.1.103-beta.4"
 dependencies = [
@@ -271,7 +287,7 @@ name = "agent-doctor-repair"
 version = "0.1.103-beta.4"
 dependencies = [
  "agent-doctor-core",
- "agent-doctor-mcp",
+ "agent-doctor-kernel",
  "anyhow",
  "dirs",
  "reqwest 0.12.28",
@@ -279,7 +295,6 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "tempfile",
- "toml 0.8.23",
  "toml_edit 0.25.17+spec-1.1.0",
 ]
 

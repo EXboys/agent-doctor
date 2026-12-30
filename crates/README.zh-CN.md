@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-本目录存放 Agent Doctor 的 10 个 Rust workspace crates，供 `cli/` 和 `desktop/src-tauri/` 共同复用。
+本目录存放 Agent Doctor 的 11 个 Rust workspace crates，供 `cli/` 和 `desktop/src-tauri/` 共同复用。
 
 各 crate 的详细说明写在各自的 `src/lib.rs` 顶部 `//!` 文档注释中，避免多份独立 README 与源码脱节。
 
@@ -10,9 +10,10 @@
 
 ```
 cli / desktop (Tauri)
-  ├── agent-doctor-prompt   (→ core, repair, mcp)
-  │     └── agent-doctor-repair   (→ core, mcp)
-  │           └── agent-doctor-mcp   (→ core)
+  ├── agent-doctor-prompt   (→ core, repair, kernel, mcp)
+  │     └── agent-doctor-repair   (→ core, kernel)
+  │           └── agent-doctor-kernel (→ core, mcp)
+  │                 └── agent-doctor-mcp   (→ core)
   ├── agent-doctor-computer (→ core, ocr)
   ├── agent-doctor-live     (→ core, voice)
   └── agent-doctor-cluster  (→ core)
@@ -30,7 +31,8 @@ cli / desktop (Tauri)
 | `agent-doctor-computer` | 桌面端「电脑手」：截屏、变化帧缓存（`watch`）、AX/UIA 控件与 `window_id` 精确目标绑定、输入派发、隐私屏蔽与 `generation` 急停 | 不依赖 Tauri（宿主覆盖层与快捷键经 `Hooks` 注入），不做大模型规划 | `core`, `ocr` |
 | `agent-doctor-live` | 供应商无关的全双工实时语音状态机、AEC 感知打断、屏幕变化帧发送契约、豆包 / Gemini Live 适配器与语音任务转交定义 | 不直接采集麦克风硬件，不持有桌面聊天窗口状态 | `core`, `voice` |
 | `agent-doctor-mcp` | 浏览器与电脑操作 MCP 工具定义与 stdio 服务端、Chrome CDP 会话管理、`@eN` / `window_id` 目标解析及本机 `computer.sock` / pipe 客户端 | 不在自身进程里直接调用系统录屏或键鼠 API（统一交由已运行的桌面端执行） | `core` |
-| `agent-doctor-repair` | 修复 playbook、备份与恢复、深度诊断、`official_agent` 主执行循环、即时本地指令（`instant`）及高危动作 `safety_gate` | 不直接绑定具体前端页面，不绕过备份直接改写 runtime 配置 | `core`, `mcp` |
+| `agent-doctor-kernel` | 通用多执行面 Agent 内核（`official_agent` 主循环、`instant` 即时本地指令、`safety_gate`）、LLM 流式/非流式客户端与工具定义（`llm`）、文件/浏览器/桌面工具执行器（`tools`）及 `browser_tools_gate` | 不包含具体修复 playbook、备份回滚流程或桌面前端视图 | `core`, `mcp` |
+| `agent-doctor-repair` | 修复 playbook、备份与恢复、修复规划器及深度诊断编排（为兼容保留 `official_agent` 等转发） | 不持有通用执行内核实现，不直接绑定前端页面 | `core`, `kernel` |
 | `agent-doctor-prompt` | Ask / 对话会话调度、流式事件、热会话保活、外置 runtime（Claude/Codex 等）与内置 `doctor` 后端、按开关自动接线 MCP | 不在发送前用关键词或分类器裁剪模型工具（遵循 Ask 壳边界） | `core`, `repair`, `mcp` |
 | `agent-doctor-cluster` | 多机局域网 / 本机算力编排（Exo / MLX、LAN 扫描、团队版 `local-cluster` 接入） | 不用于个人版，不负责通用对话编排 | `core` |
 | `agent-doctor-proxy` | 探测并生成子进程 CLI 所需的代理与证书环境变量计划（显式配置 → 继承 → login shell → 系统代理） | 不运行代理服务器，不转发流量，不读取用户 API Key | 无 |

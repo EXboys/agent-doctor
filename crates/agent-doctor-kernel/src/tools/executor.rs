@@ -10,7 +10,7 @@ use super::diff::unified_diff;
 use super::discover::{grep_allowed_files, list_allowed_directory};
 use super::patch::patch_structured_file;
 use super::policy::{allowed_paths_for_runtime, bash_command_allowed, path_is_allowed};
-use crate::repair::browser_tools_allowed;
+use crate::browser_tools_gate::browser_tools_allowed;
 use agent_doctor_core::mask::{is_env_file, mask_config_file, unmask_file_content, SecretVault};
 use agent_doctor_core::repair_types::{RepairToolKind, RepairToolResult};
 use agent_doctor_mcp::{call_browser_tool, call_computer_tool_with_view, SharedBrowser};
@@ -1242,7 +1242,7 @@ mod tests {
     fn browser_calls_respect_the_turn_switch() {
         let dir = TempDir::new().expect("tempdir");
         let mut exec = executor(&dir, true);
-        let _hold = crate::repair::HoldBrowserToolsOff::new();
+        let _hold = crate::browser_tools_gate::HoldBrowserToolsOff::new();
         let result = exec
             .execute(&RepairToolCall {
                 kind: RepairToolKind::BrowserGetText,

@@ -12,13 +12,8 @@ use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::llm::{max_agent_turns, official_llm_config, OFFICIAL_PROVIDER_MISSING};
-use super::official_agent::{
-    run_official_agent_turn, AutoApproveGate, OfficialAgentEvent, OfficialAgentOptions,
-};
 use super::planner::build_masked_repair_context;
 use super::repair_loop::{diff_probe_checks, execute_repair_loop};
-use super::tools::allowed_paths_for_runtime;
 use super::SkippedRepairAction;
 use agent_doctor_core::probe::{probe_runtime, ProbeStatus};
 use agent_doctor_core::repair_types::probe_issue_score;
@@ -26,6 +21,11 @@ use agent_doctor_core::repair_types::probe_issue_score;
 use agent_doctor_core::repair_types::RepairToolKind;
 use agent_doctor_core::repair_types::{CheckChange, RepairLoopOptions};
 use agent_doctor_core::runtime::suggest_runtime_repairs;
+use agent_doctor_kernel::llm::{max_agent_turns, official_llm_config, OFFICIAL_PROVIDER_MISSING};
+use agent_doctor_kernel::official_agent::{
+    run_official_agent_turn, AutoApproveGate, OfficialAgentEvent, OfficialAgentOptions,
+};
+use agent_doctor_kernel::tools::allowed_paths_for_runtime;
 
 /// Error prefixes the desktop maps to plain-language guidance.
 pub const DEEP_DIAGNOSE_NO_PROVIDER: &str = "deep_diagnose_no_provider";
@@ -145,21 +145,17 @@ pub fn run_deep_diagnose_chat(
     let mut prelude = vec![json!({ "role": "system", "content": context_message(&context)? })];
     prelude.extend(history_messages(&options.history));
 
-    let official_options = OfficialAgentOptions {
-        prompt: question.to_string(),
-        locale: options.locale.clone(),
-        workspace: None,
-        read_only: true,
-        apply_writes: false,
-        max_rounds: max_agent_turns(),
-        system_override: Some(system_prompt(&options.runtime_id, zh, repair_offered)),
-        system_extra: None,
-        allowed_paths_override: Some(allowed_paths_for_runtime(&options.runtime_id)),
-        vault: context.take_vault(),
-        prelude_messages: prelude,
-        browser_tools: false,
-        computer_tools: false,
-    };
+    let mut official_options = OfficialAgentOptions::for_read_only(
+        question.to_string(),
+        options.locale.clone(),
+        allowed_paths_for_runtime(&options.runtime_id),
+    );
+    official_options.max_rounds = max_agent_turns();
+    official_options.read_only_denial_message =
+        Some("deep diagnose can only read files".to_string());
+    official_options.system_override = Some(system_prompt(&options.runtime_id, zh, repair_offered));
+    official_options.vault = context.take_vault();
+    official_options.prelude_messages = prelude;
 
     let report = run_official_agent_turn(
         &official_options,
@@ -325,7 +321,7 @@ mod tests {
 
     #[test]
     fn only_read_tools_are_offered() {
-        let tools = crate::repair::llm::read_only_tool_definitions();
+        let tools = agent_doctor_kernel::llm::read_only_tool_definitions();
         let names: Vec<&str> = tools
             .as_array()
             .unwrap()

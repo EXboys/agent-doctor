@@ -180,7 +180,7 @@ Bash is **not** a free shell: only Hermes/OpenClaw install/update, `hermes|openc
 
 ## Official built-in agent (`doctor`)
 
-Agent Doctor ships its own resident agent loop (`agent-doctor-repair::official_agent`) as the chat runtime `doctor`. It answers without any external agent installed, and the desktop deep-diagnose Q&A runs the same loop in a read-only profile.
+Agent Doctor ships its own resident agent loop (`agent-doctor-kernel::official_agent`, re-exported via `agent-doctor-repair::official_agent`) as the chat runtime `doctor`. It answers without any external agent installed, and the desktop deep-diagnose Q&A runs the same loop in a read-only profile.
 
 | Surface | Behavior |
 |---------|----------|

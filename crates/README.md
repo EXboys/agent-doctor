@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-This directory contains the 10 Rust workspace crates shared by `cli/` and `desktop/src-tauri/`.
+This directory contains the 11 Rust workspace crates shared by `cli/` and `desktop/src-tauri/`.
 
 Per-crate details live in the top-level `//!` module doc comments of each crate's `src/lib.rs`, so documentation stays next to the code rather than drifting across separate READMEs.
 
@@ -10,9 +10,10 @@ Per-crate details live in the top-level `//!` module doc comments of each crate'
 
 ```
 cli / desktop (Tauri)
-  ├── agent-doctor-prompt   (→ core, repair, mcp)
-  │     └── agent-doctor-repair   (→ core, mcp)
-  │           └── agent-doctor-mcp   (→ core)
+  ├── agent-doctor-prompt   (→ core, repair, kernel, mcp)
+  │     └── agent-doctor-repair   (→ core, kernel)
+  │           └── agent-doctor-kernel (→ core, mcp)
+  │                 └── agent-doctor-mcp   (→ core)
   ├── agent-doctor-computer (→ core, ocr)
   ├── agent-doctor-live     (→ core, voice)
   └── agent-doctor-cluster  (→ core)
@@ -30,7 +31,8 @@ cli / desktop (Tauri)
 | `agent-doctor-computer` | Desktop "computer hand": screenshots, change-driven frame buffer (`watch`), AX/UIA controls & exact `window_id` binding, input dispatch, privacy masking, and `generation`-based stop | Tauri dependency (host overlays and shortcuts are injected via `Hooks`) or LLM planning | `core`, `ocr` |
 | `agent-doctor-live` | Provider-agnostic full-duplex live voice state machine, AEC-aware barge-in, change-driven screen frame contract, Doubao / Gemini Live adapters, and voice task handoff | Raw microphone capture hardware or desktop chat window state | `core`, `voice` |
 | `agent-doctor-mcp` | Browser & computer-use MCP tool definitions and stdio server, Chrome CDP session management, `@eN` / `window_id` target resolution, and local `computer.sock` / pipe client | Direct OS screen recording or keyboard/mouse APIs in its own process (delegated to the running desktop app) | `core` |
-| `agent-doctor-repair` | Repair playbooks, backup & rollback, deep diagnose, `official_agent` execution loop, instant local commands (`instant`), and high-risk `safety_gate` | Specific frontend views or unbacked edits to runtime config | `core`, `mcp` |
+| `agent-doctor-kernel` | Generic multi-surface execution kernel (`official_agent` loop, `instant` local commands, `safety_gate`), LLM client/streaming & tool definitions (`llm`), local/browser/computer tool executor (`tools`), and `browser_tools_gate` | Repair playbooks, backup/rollback workflows, or desktop UI views | `core`, `mcp` |
+| `agent-doctor-repair` | Repair playbooks, backup & rollback, repair planner, and deep diagnose orchestration (re-exports `official_agent` from `kernel` for compatibility) | Generic multi-surface agent loop internals or specific frontend views | `core`, `kernel` |
 | `agent-doctor-prompt` | Ask / chat session orchestration, streaming events, warm sessions, external runtime backends (Claude/Codex/etc.) & built-in `doctor` backend, and switch-driven MCP wiring | Pre-send keyword or classifier gating that hides tools from the model (follows the Ask-as-shell boundary) | `core`, `repair`, `mcp` |
 | `agent-doctor-cluster` | Multi-device local / LAN compute orchestration (Exo / MLX, LAN discovery, Team edition `local-cluster` provider) | Personal edition flows or general chat orchestration | `core` |
 | `agent-doctor-proxy` | Resolves proxy & certificate env vars for child agent CLIs (explicit override → inherited → login shell → OS system proxy) | Running a proxy server, forwarding traffic, or reading user API keys | none |

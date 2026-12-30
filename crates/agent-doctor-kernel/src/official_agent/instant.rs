@@ -254,7 +254,10 @@ pub fn try_run_instant_command<F>(
 where
     F: FnMut(OfficialAgentEvent),
 {
-    if options.read_only || !options.computer_tools || !crate::repair::browser_tools_allowed() {
+    if options.read_only
+        || !options.computer_tools
+        || !crate::browser_tools_gate::browser_tools_allowed()
+    {
         return None;
     }
     let mode = effective_computer_mode();

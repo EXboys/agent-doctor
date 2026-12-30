@@ -263,7 +263,11 @@ fn run_doctor(
     } else {
         Some("en".to_string())
     };
+    let zh_prompt = locale.as_deref() != Some("en");
     let mut agent_options = OfficialAgentOptions::for_chat(user_prompt, locale, Some(cwd.clone()));
+    agent_options.write_scope = agent_doctor_repair::repair_chat_write_scope_policy();
+    agent_options.system_extra =
+        Some(agent_doctor_repair::repair_chat_system_guidance(zh_prompt).to_string());
     agent_options.prelude_messages = prelude;
     // Same switches as 设置 → 对话: each hand rides only when its switch is
     // on. CLI turns that never set the browser switch keep the previous default.
