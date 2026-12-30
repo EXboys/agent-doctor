@@ -4,6 +4,9 @@ import { getLocale, t } from "../i18n";
 import {
   computerAddAppNote,
   computerClearAppHints,
+  computerListSkillDrafts,
+  computerSaveSkillDraft,
+  type ComputerSkillDraftItem,
   computerGetAppNotes,
   computerGetCompanion,
   computerGetMode,
@@ -61,6 +64,7 @@ const noteSaveEl = () => document.querySelector<HTMLButtonElement>("#chat-settin
 const noteFeedbackEl = () => document.querySelector<HTMLElement>("#chat-settings-note-feedback");
 const notesListEl = () => document.querySelector<HTMLElement>("#chat-settings-notes-list");
 const hintsClearEl = () => document.querySelector<HTMLButtonElement>("#chat-settings-hints-clear");
+const hintsDraftsEl = () => document.querySelector<HTMLElement>("#chat-settings-hints-drafts");
 const hintsFeedbackEl = () => document.querySelector<HTMLElement>("#chat-settings-hints-feedback");
 const voiceTtsEl = () => document.querySelector<HTMLInputElement>("#chat-settings-voice-tts");
 const liveEnabledEl = () =>
@@ -678,7 +682,41 @@ export async function syncComputerSettings(): Promise<void> {
     liveDuplexKeyStatus().then(renderLiveKeys).catch(() => {}),
     liveDuplexState().then(renderLiveState).catch(() => {}),
     computerRecentClocks(50).then(renderClocks).catch(() => {}),
+    computerListSkillDrafts().then(renderSkillDrafts).catch(() => {}),
   ]);
+}
+
+function renderSkillDrafts(items: ComputerSkillDraftItem[]): void {
+  const list = hintsDraftsEl();
+  if (!list) return;
+  list.replaceChildren();
+  if (!items.length) return;
+  for (const item of items) {
+    const row = document.createElement("div");
+    row.className = "chat-settings-note-row";
+    const copy = document.createElement("span");
+    copy.className = "chat-settings-note-text";
+    copy.textContent = `${item.app} · ${item.preview}`;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chat-settings-mini-btn";
+    btn.textContent = t("chat.computerHintsSaveSkill");
+    btn.addEventListener("click", () => {
+      btn.disabled = true;
+      void computerSaveSkillDraft(item.app)
+        .then(() => {
+          showFeedback(hintsFeedbackEl(), t("chat.computerHintsSavedSkill", { app: item.app }));
+        })
+        .catch(() => {
+          showFeedback(hintsFeedbackEl(), t("chat.computerHintsSaveSkillFailed"));
+        })
+        .finally(() => {
+          btn.disabled = false;
+        });
+    });
+    row.append(copy, btn);
+    list.append(row);
+  }
 }
 
 type LiveTone = "idle" | "live" | "warn";

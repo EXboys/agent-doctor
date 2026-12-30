@@ -1713,6 +1713,20 @@ export function computerClearAppHints(): Promise<void> {
   return invoke("computer_clear_app_hints");
 }
 
+export type ComputerSkillDraftItem = {
+  app: string;
+  slug: string;
+  preview: string;
+};
+
+export function computerListSkillDrafts(): Promise<ComputerSkillDraftItem[]> {
+  return invoke("computer_list_skill_drafts");
+}
+
+export function computerSaveSkillDraft(app: string): Promise<string> {
+  return invoke("computer_save_skill_draft", { app });
+}
+
 export type WhisperLocalConfig = {
   enabled: boolean;
   base_url: string;

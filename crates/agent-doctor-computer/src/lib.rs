@@ -64,6 +64,12 @@ pub fn suggested_skill_draft(app: &str) -> Option<String> {
     app_hints::suggested_skill_draft(app)
 }
 
+/// List all apps that currently have a learned multi-step workflow ready to
+/// export as a cross-model `SKILL.md`.
+pub fn list_suggested_skill_drafts() -> Vec<(String, String)> {
+    app_hints::list_suggested_skill_drafts()
+}
+
 /// Enumerate displays in the platform's capture coordinate space.
 pub fn capture_screen_displays() -> Vec<DisplayBox> {
     hand::capture_screen_displays()

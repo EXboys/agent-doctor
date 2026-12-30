@@ -491,6 +491,29 @@ pub(crate) fn suggested_skill_draft(app: &str) -> Option<String> {
     build_skill_draft(app.trim(), &learned)
 }
 
+/// List every app that currently has a learned multi-step workflow ready to
+/// save as a reusable cross-model `SKILL.md` file.
+pub(crate) fn list_suggested_skill_drafts() -> Vec<(String, String)> {
+    let entries: Vec<(String, AppHintEntry)> = with_store(|store| {
+        (
+            store
+                .apps
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            false,
+        )
+    });
+    let mut out = Vec::new();
+    for (name, learned) in entries {
+        if let Some(md) = build_skill_draft(&name, &learned) {
+            out.push((name, md));
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
 fn build_skill_draft(name: &str, learned: &AppHintEntry) -> Option<String> {
     let flows: Vec<&str> = learned
         .workflows
@@ -501,7 +524,21 @@ fn build_skill_draft(name: &str, learned: &AppHintEntry) -> Option<String> {
     if flows.is_empty() {
         return None;
     }
-    let mut md = format!("# {name} 常用操作技能\n\n## 已验证的高频步骤\n");
+    let slug: String = name
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .to_string();
+    let skill_name = if slug.is_empty() {
+        "computer-workflow".to_string()
+    } else {
+        format!("computer-{slug}")
+    };
+    let mut md = format!(
+        "---\nname: {skill_name}\ndescription: {name} 的高频桌面操作流程（由本机已验证轨迹自动整理，可跨模型复用）。\n---\n\n# {name} 常用操作技能\n\n## 已验证的高频步骤\n"
+    );
     for flow in flows {
         md.push_str(&format!("- `{flow}`\n"));
     }

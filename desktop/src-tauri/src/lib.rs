@@ -1326,6 +1326,8 @@ pub fn run() {
             computer_remove_app_note,
             computer_clear_app_notes,
             computer_clear_app_hints,
+            computer_list_skill_drafts,
+            computer_save_skill_draft,
             computer_set_app_notes_enabled,
             computer_get_whisper_local,
             computer_set_whisper_local,

@@ -2,7 +2,15 @@
 
 The hand is scored by real state, not by a step saying it finished.
 
-Catalog: [`cli/computer-eval/tasks.json`](../cli/computer-eval/tasks.json) — 48 fixed tasks.
+Catalog: [`cli/computer-eval/tasks.json`](../cli/computer-eval/tasks.json) — 53 tasks + 2 contract checks (55 measured total).
+
+## Latest verified baseline
+
+| Platform | Mode | Passed / Measured | Pass rate | False-done rate | Notes |
+| --- | --- | :---: | :---: | :---: | --- |
+| macOS (live) | `all` (offline + live) | 55 / 55 | **100.0%** | **0.0%** | Includes `screen_drag`, AX read-after-write, continuous perception |
+| Windows / Linux (CI) | `offline` | 27 / 27 | **100.0%** | **0.0%** | Gated on every push in GitHub Actions |
+| Windows (live) | `all` | Pending Windows host | — | — | Open Windows desktop app and run `agent-doctor computer-eval --mode all` |
 
 | Suite | What it checks |
 | --- | --- |

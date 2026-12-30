@@ -22,7 +22,7 @@ use agent_doctor_core::computer_prefs::{effective_computer_mode, ComputerMode};
 use agent_doctor_core::usage::TokenUsage;
 use agent_doctor_mcp::call_computer_tool;
 
-use super::safety_gate::assess_terminal_text;
+use super::safety_gate::{assess_screen_action, assess_terminal_text};
 use super::{ensure_not_cancelled, OfficialAgentEvent, OfficialAgentOptions, OfficialAgentReport};
 
 /// How long "再来" / "再多滚一点" / "a bit more" remembers the last scroll.
@@ -205,6 +205,42 @@ fn store_last_scroll(direction: ScrollDirection, amount: i64) {
     }
 }
 
+fn instant_tool_spec(action: &InstantAction) -> (&'static str, serde_json::Value, String) {
+    match action {
+        InstantAction::Scroll { direction, amount } => (
+            "screen_scroll",
+            json!({
+                "direction": direction.as_str(),
+                "amount": amount,
+                "at_cursor": true,
+            }),
+            direction.as_str().to_string(),
+        ),
+        InstantAction::Press { key, .. } => ("screen_press", json!({ "key": key }), key.clone()),
+        InstantAction::Open { app } => ("screen_open", json!({ "app": app }), app.clone()),
+        InstantAction::ClickCursor => (
+            "screen_click",
+            json!({ "at_cursor": true }),
+            "cursor".to_string(),
+        ),
+        InstantAction::Type { text } => (
+            "screen_type",
+            json!({ "text": text }),
+            format!("{} chars", text.chars().count()),
+        ),
+    }
+}
+
+fn instant_hits_safety_gate(action: &InstantAction, active_app: Option<&str>) -> bool {
+    let (tool, mut args, _) = instant_tool_spec(action);
+    if let Some(app) = active_app.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(obj) = args.as_object_mut() {
+            obj.entry("app").or_insert_with(|| json!(app));
+        }
+    }
+    assess_screen_action(tool, &args).is_some()
+}
+
 /// Try to match and execute a single short local computer-use command.
 ///
 /// Returns `None` when computer use is off, the utterance does not match an
@@ -227,6 +263,10 @@ where
     }
 
     let action = parse_instant(raw_text, load_last_scroll(), Instant::now())?;
+    let active_app = agent_doctor_mcp::last_computer_app();
+    if instant_hits_safety_gate(&action, active_app.as_deref()) {
+        return None;
+    }
     let is_en = options
         .locale
         .as_deref()
@@ -255,29 +295,7 @@ where
 {
     ensure_not_cancelled(cancel)?;
 
-    let (tool, args, target) = match &action {
-        InstantAction::Scroll { direction, amount } => (
-            "screen_scroll",
-            json!({
-                "direction": direction.as_str(),
-                "amount": amount,
-                "at_cursor": true,
-            }),
-            direction.as_str().to_string(),
-        ),
-        InstantAction::Press { key, .. } => ("screen_press", json!({ "key": key }), key.clone()),
-        InstantAction::Open { app } => ("screen_open", json!({ "app": app }), app.clone()),
-        InstantAction::ClickCursor => (
-            "screen_click",
-            json!({ "at_cursor": true }),
-            "cursor".to_string(),
-        ),
-        InstantAction::Type { text } => (
-            "screen_type",
-            json!({ "text": text }),
-            format!("{} chars", text.chars().count()),
-        ),
-    };
+    let (tool, args, target) = instant_tool_spec(&action);
 
     let call_id = "instant-1".to_string();
     on_event(OfficialAgentEvent::Tool {
@@ -312,11 +330,20 @@ where
                 .get("dry_run")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false);
+            let unverified = value.get("verified").and_then(|v| v.as_bool()) == Some(false);
             if !dry_run {
                 if let InstantAction::Scroll { direction, amount } = &action {
                     store_last_scroll(*direction, *amount);
                 }
-                format_done(&action, is_en)
+                if unverified {
+                    if is_en {
+                        "Action sent, but the screen and focus did not change. Please check the target before trying again.".to_string()
+                    } else {
+                        "操作已发出，但画面与焦点未见明显变化，请核对目标状态后再试。".to_string()
+                    }
+                } else {
+                    format_done(&action, is_en)
+                }
             } else if is_en {
                 format!(
                     "Dry-run preview (not executed): {}",
@@ -1340,5 +1367,22 @@ mod tests {
                 "should block destructive chord: {dangerous}"
             );
         }
+    }
+
+    #[test]
+    fn instant_safety_gate_defers_risky_context_to_confirmation() {
+        let enter = InstantAction::Press {
+            key: "return".into(),
+            zh_done: "已按回车。".into(),
+            en_done: "Pressed Return.".into(),
+        };
+        assert!(instant_hits_safety_gate(&enter, Some("微信")));
+        assert!(!instant_hits_safety_gate(&enter, Some("Notes")));
+
+        let scroll = InstantAction::Scroll {
+            direction: ScrollDirection::Down,
+            amount: 4,
+        };
+        assert!(!instant_hits_safety_gate(&scroll, Some("微信")));
     }
 }

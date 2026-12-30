@@ -2,7 +2,15 @@
 
 手的分数看真实状态。步骤回报「做完了」不算通过。
 
-任务目录：[`cli/computer-eval/tasks.json`](../../cli/computer-eval/tasks.json)，固定 48 项。
+任务目录：[`cli/computer-eval/tasks.json`](../../cli/computer-eval/tasks.json)，共 53 项任务 + 2 项合同检查（合计 55 项）。
+
+## 最新实测基线
+
+| 平台 | 模式 | 实测 / 通过 | 通过率 | 误报完成率 | 备注 |
+| --- | --- | :---: | :---: | :---: | --- |
+| macOS（真机） | `all`（离线 + 本机实测） | 55 / 55 | **100.0%** | **0.0%** | 含拖拽风控、AX 写后读回校验、连续感知 |
+| Windows / Linux（CI） | `offline` | 27 / 27 | **100.0%** | **0.0%** | GitHub Actions 每次 push 自动门禁 |
+| Windows（真机） | `all` | 待真机执行 | — | — | 打开 Windows 桌面端后运行 `agent-doctor computer-eval --mode all` |
 
 | 组别 | 查什么 |
 | --- | --- |
