@@ -257,6 +257,23 @@ fn tool_definitions() -> Vec<ToolDefinition> {
             }),
         },
         ToolDefinition {
+            name: "screen_drag".into(),
+            description: "Drag from one point or @eN control to another (e.g. moving a file, slider, or canvas item). Pass from_ref/to_ref from screen_snapshot or explicit from_x, from_y, to_x, to_y points.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "app": { "type": "string" },
+                    "from_ref": { "type": "string", "description": "Start control ref from screen_snapshot, such as @e3." },
+                    "to_ref": { "type": "string", "description": "Target control ref from screen_snapshot, such as @e9." },
+                    "from_x": { "type": "number" },
+                    "from_y": { "type": "number" },
+                    "to_x": { "type": "number" },
+                    "to_y": { "type": "number" },
+                    "duration_ms": { "type": "integer", "minimum": 120, "maximum": 2000 }
+                }
+            }),
+        },
+        ToolDefinition {
             name: "screen_press".into(),
             description: "Press a key inside the current app, such as return, escape, tab, backspace, delete, or command+a. backspace removes the character before the cursor in a text field. delete removes the character after the cursor. Do not use this to open or switch apps; call screen_open.".into(),
             input_schema: json!({
@@ -438,6 +455,7 @@ fn execute(name: &str, args: &Value) -> Result<Value> {
         "screen_type" => screen_type(args),
         "screen_press" => screen_press(args.get("key").and_then(Value::as_str).unwrap_or("")),
         "screen_scroll" => screen_scroll(args),
+        "screen_drag" => screen_drag(args),
         "screen_windows" => ask_hand(
             "screen_windows",
             &json!({ "app": args.get("app").and_then(Value::as_str).unwrap_or("") }),
@@ -1091,6 +1109,56 @@ fn screen_scroll(args: &Value) -> Result<Value> {
     )
 }
 
+fn screen_drag(args: &Value) -> Result<Value> {
+    let (from_x, from_y) = if let Some(refer) = args
+        .get("from_ref")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        let (x, y, _, _) = lookup(refer)?;
+        (x, y)
+    } else {
+        let x = args
+            .get("from_x")
+            .and_then(Value::as_f64)
+            .context("请提供拖拽起点 from_ref 或 from_x / from_y。")?;
+        let y = args
+            .get("from_y")
+            .and_then(Value::as_f64)
+            .context("请提供拖拽起点 from_ref 或 from_x / from_y。")?;
+        (x, y)
+    };
+    let (to_x, to_y) = if let Some(refer) = args
+        .get("to_ref")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        let (x, y, _, _) = lookup(refer)?;
+        (x, y)
+    } else {
+        let x = args
+            .get("to_x")
+            .and_then(Value::as_f64)
+            .context("请提供拖拽终点 to_ref 或 to_x / to_y。")?;
+        let y = args
+            .get("to_y")
+            .and_then(Value::as_f64)
+            .context("请提供拖拽终点 to_ref 或 to_x / to_y。")?;
+        (x, y)
+    };
+    ask_hand(
+        "screen_drag",
+        &json!({
+            "app": args.get("app").and_then(Value::as_str).unwrap_or(""),
+            "from_x": from_x,
+            "from_y": from_y,
+            "to_x": to_x,
+            "to_y": to_y,
+            "duration_ms": args.get("duration_ms").and_then(Value::as_u64)
+        }),
+    )
+}
+
 fn screen_press(key: &str) -> Result<Value> {
     let key = key.trim().to_ascii_lowercase();
     if key.is_empty() {
@@ -1339,6 +1407,26 @@ fn enrich_for_safety_gate(args: &Value) -> Value {
                 if let Ok((_, _, label, _)) = lookup(refer) {
                     if !label.is_empty() {
                         obj.insert("label".into(), json!(label));
+                    }
+                }
+            }
+        }
+        for (ref_key, label_key) in [("from_ref", "from_label"), ("to_ref", "to_label")] {
+            let missing = obj
+                .get(label_key)
+                .and_then(Value::as_str)
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true);
+            if missing {
+                if let Some(refer) = obj
+                    .get(ref_key)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    if let Ok((_, _, label, _)) = lookup(refer) {
+                        if !label.is_empty() {
+                            obj.insert(label_key.into(), json!(label));
+                        }
                     }
                 }
             }

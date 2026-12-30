@@ -388,6 +388,26 @@ pub fn computer_tool_definitions() -> Value {
         {
             "type": "function",
             "function": {
+                "name": "screen_drag",
+                "description": "Drag from one point or @eN control to another (moving a file, slider, or canvas item). Pass from_ref/to_ref or from_x, from_y, to_x, to_y.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "app": { "type": "string" },
+                        "from_ref": { "type": "string" },
+                        "to_ref": { "type": "string" },
+                        "from_x": { "type": "number" },
+                        "from_y": { "type": "number" },
+                        "to_x": { "type": "number" },
+                        "to_y": { "type": "number" },
+                        "duration_ms": { "type": "integer" }
+                    }
+                }
+            }
+        },
+        {
+            "type": "function",
+            "function": {
                 "name": "screen_press",
                 "description": "Press a key inside the current app, such as return, escape, tab, backspace, delete, or command+a.",
                 "parameters": {
@@ -843,6 +863,7 @@ mod tests {
                 "screen_type",
                 "screen_open",
                 "screen_scroll",
+                "screen_drag",
                 "screen_press",
                 "screen_windows",
                 "screen_state",

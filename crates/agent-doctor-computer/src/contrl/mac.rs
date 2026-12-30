@@ -498,6 +498,74 @@ pub fn click_point(x: f64, y: f64) -> Result<(), String> {
     Ok(())
 }
 
+/// Drag with the primary mouse button held from `(from_x, from_y)` to `(to_x, to_y)`.
+/// Uses `kCGEventLeftMouseDragged` (type 6) along a smooth eased trajectory and
+/// always releases the mouse button if emergency stop triggers mid-drag.
+pub fn drag_points(
+    from_x: f64,
+    from_y: f64,
+    to_x: f64,
+    to_y: f64,
+    duration_ms: u64,
+) -> Result<(), String> {
+    let duration = Duration::from_millis(duration_ms.clamp(120, 2000));
+    let steps = ((duration.as_millis() as f64 / 16.0).round() as usize).clamp(10, 48);
+    let start = CGPoint {
+        x: from_x,
+        y: from_y,
+    };
+    let end = CGPoint { x: to_x, y: to_y };
+    unsafe {
+        let source = CGEventSourceCreate(1);
+        if !source.is_null() {
+            CGEventSourceSetLocalEventsSuppressionInterval(source, 0.0);
+        }
+        crate::common::show_flight(
+            "working",
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+            duration.as_secs_f64(),
+        );
+        post_mouse(5, start, source);
+        std::thread::sleep(Duration::from_millis(40));
+        post_mouse(1, start, source);
+        std::thread::sleep(Duration::from_millis(45));
+
+        let started = Instant::now();
+        let mut last_pt = start;
+        let mut aborted = false;
+        for i in 1..=steps {
+            if crate::common::is_stopped() {
+                aborted = true;
+                break;
+            }
+            let frac = i as f64 / steps as f64;
+            let eased = crate::geom::BezierArc::ease_out_cubic(frac);
+            let px = from_x + (to_x - from_x) * eased;
+            let py = from_y + (to_y - from_y) * eased;
+            last_pt = CGPoint { x: px, y: py };
+            // 6 = kCGEventLeftMouseDragged
+            post_mouse(6, last_pt, source);
+            let due = started + duration.mul_f64(frac);
+            if let Some(rem) = due.checked_duration_since(Instant::now()) {
+                std::thread::sleep(rem);
+            }
+        }
+
+        std::thread::sleep(Duration::from_millis(45));
+        post_mouse(2, if aborted { last_pt } else { end }, source);
+        if !source.is_null() {
+            CFRelease(source as *const c_void);
+        }
+        if aborted {
+            return Err("已暂停操作，拖拽已提前松开。".into());
+        }
+    }
+    Ok(())
+}
+
 /// Click at the current pointer location without moving the mouse.
 pub fn click_cursor() -> Result<(), String> {
     let gentle = crate::app_hints::is_human_pace(&crate::common::last_app());

@@ -242,6 +242,8 @@ pub(crate) trait Hand {
     fn press_key(&self, key: &str) -> Result<()>;
     /// The point guard, the wheel event, and the reply.
     fn scroll_view(&self, args: &Value) -> Result<Value>;
+    /// Drag from `(from_x, from_y)` to `(to_x, to_y)` along a smooth trajectory.
+    fn drag_view(&self, args: &Value) -> Result<Value>;
     fn type_text(&self, text: &str) -> Result<()>;
     fn menu_text(&self) -> Result<String>;
     fn app_names(&self) -> Result<Vec<String>>;
@@ -852,6 +854,7 @@ fn dispatch_line(
                 Ok(json!({ "pressed": key }))
             }
             "screen_scroll" => hand.scroll_view(args),
+            "screen_drag" => hand.drag_view(args),
             "screen_type" => {
                 let text = args.get("text").and_then(Value::as_str).unwrap_or("");
                 if text.is_empty() {
@@ -1008,7 +1011,9 @@ fn attach_step_verification(tool: &str, value: &mut Value, diff: Option<Value>) 
     }
     let visual_unchanged = obj.get("visual_changed").and_then(Value::as_bool) == Some(false);
     let verified = match tool {
-        "screen_click" | "screen_click_label" | "screen_menu" => !visual_unchanged || has_semantic,
+        "screen_click" | "screen_click_label" | "screen_menu" | "screen_drag" => {
+            !visual_unchanged || has_semantic
+        }
         "screen_press" => has_semantic,
         "screen_type" | "screen_set" | "screen_open" => true,
         _ => return,

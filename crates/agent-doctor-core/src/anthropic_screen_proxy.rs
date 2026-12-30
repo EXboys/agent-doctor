@@ -404,6 +404,7 @@ pub fn is_screen_action_tool(name: &str) -> bool {
             | "screen_type"
             | "screen_press"
             | "screen_scroll"
+            | "screen_drag"
             | "screen_set"
             | "screen_menu"
             | "screen_batch"

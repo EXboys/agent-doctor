@@ -37,7 +37,7 @@ pub fn list_windows(app: &str) -> Result<Vec<Window>, String> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = app;
-        Err("目前只在 Mac 上。".into())
+        Err("这台电脑暂不支持操作屏幕（目前支持 macOS 与 Windows）。".into())
     }
 }
 
@@ -53,7 +53,7 @@ pub fn window_state_in(app: &str, window_id: Option<u32>) -> Result<WindowState,
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (app, window_id);
-        Err("目前只在 Mac 上。".into())
+        Err("这台电脑暂不支持操作屏幕（目前支持 macOS 与 Windows）。".into())
     }
 }
 

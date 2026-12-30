@@ -714,6 +714,14 @@ pub fn describe_tool_action(
             };
             (label, "working", "working")
         }
+        "screen_drag" => {
+            let label = if zh {
+                "正在拖拽".to_string()
+            } else {
+                "Dragging".to_string()
+            };
+            (label, "working", "working")
+        }
         "screen_scroll" => {
             let dir = str_arg("direction").unwrap_or("").to_ascii_lowercase();
             let dy = args.get("dy").and_then(Value::as_f64).unwrap_or(0.0);
@@ -901,6 +909,7 @@ fn is_input_tool(tool: &str) -> bool {
             | "screen_click_label"
             | "screen_press"
             | "screen_scroll"
+            | "screen_drag"
             | "screen_type"
             | "screen_set"
             | "screen_menu"

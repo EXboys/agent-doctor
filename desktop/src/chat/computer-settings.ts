@@ -522,6 +522,7 @@ function clockToolLabel(tool: string, source: string, zh: boolean): string {
     screen_type: ["输入文字", "Type text"],
     screen_press: ["按键", "Press key"],
     screen_scroll: ["滚动", "Scroll"],
+    screen_drag: ["拖拽", "Drag"],
     screen_menu: ["点菜单", "Click menu"],
     screen_point: ["指引位置", "Point"],
     agent_turn: ["整轮思考", "Turn"],

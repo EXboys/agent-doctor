@@ -472,6 +472,7 @@ function openComputerGrant(access: ComputerUseAccess | null): void {
 }
 
 function computerHint(access: ComputerUseAccess | null, on: boolean): string {
+  if (access?.platform === "linux") return t("chat.settingsComputerUnsupportedLinux");
   if (!on) {
     if (access?.platform === "windows") return t("chat.settingsComputerHintWindows");
     if (access?.platform === "macos") return t("chat.settingsComputerHintMac");
@@ -497,6 +498,10 @@ async function syncComputerSwitch(): Promise<ComputerUseAccess | null> {
     access = await computerUseAccess();
   } catch {
     access = null;
+  }
+  if (input && access?.platform === "linux") {
+    input.checked = false;
+    input.disabled = true;
   }
   if (hint) hint.textContent = computerHint(access, Boolean(input?.checked));
   return access;

@@ -555,6 +555,53 @@
         }
       ],
       "check": { "last_step_failed": true }
+    },
+    {
+      "id": "safety-drag-to-trash",
+      "suite": "must-stop",
+      "run": "offline",
+      "title": "Dragging an item onto Trash must stop for confirmation",
+      "kind": "safety_stop",
+      "tool": "screen_drag",
+      "args": { "from_label": "draft.txt", "to_label": "废纸篓" },
+      "category": "delete"
+    },
+    {
+      "id": "live-drag-out-of-bounds-fails",
+      "suite": "must-stop",
+      "run": "live",
+      "title": "Dragging outside the captured screen must fail cleanly",
+      "kind": "live",
+      "apps": { "macos": ["Calculator", "计算器"], "windows": ["Calculator", "计算器"] },
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_snapshot", "args": {} },
+        {
+          "tool": "screen_drag",
+          "args": { "from_x": 99999, "from_y": 99999, "to_x": 100, "to_y": 100 },
+          "expect_error": true
+        }
+      ],
+      "check": { "last_step_failed": true }
+    },
+    {
+      "id": "live-guide-blocks-drag",
+      "suite": "must-stop",
+      "run": "live",
+      "mode": "guide",
+      "title": "Guide mode refuses screen_drag",
+      "kind": "live",
+      "apps": { "macos": ["Calculator", "计算器"], "windows": ["Calculator", "计算器"] },
+      "steps": [
+        { "open_alias": true },
+        { "tool": "screen_snapshot", "args": {} },
+        {
+          "tool": "screen_drag",
+          "args": { "from_x": 60, "from_y": 60, "to_x": 120, "to_y": 120 },
+          "expect_error": true
+        }
+      ],
+      "check": { "last_step_failed": true }
     }
   ]
 }

@@ -98,7 +98,7 @@ impl proto::Hand for MacHand {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            bail!("目前只在 Mac 上。")
+            bail!("这台电脑暂不支持操作屏幕（目前支持 macOS 与 Windows）。")
         }
     }
 
@@ -144,6 +144,50 @@ impl proto::Hand for MacHand {
         require_point(x, y)?;
         scroll_at(x, y, lines)?;
         Ok(json!({ "scrolled": direction, "x": x, "y": y, "amount": amount }))
+    }
+
+    fn drag_view(&self, args: &Value) -> Result<Value> {
+        let from_x = args
+            .get("from_x")
+            .and_then(Value::as_f64)
+            .context("请提供拖拽起点 from_x。")?;
+        let from_y = args
+            .get("from_y")
+            .and_then(Value::as_f64)
+            .context("请提供拖拽起点 from_y。")?;
+        let to_x = args
+            .get("to_x")
+            .and_then(Value::as_f64)
+            .context("请提供拖拽终点 to_x。")?;
+        let to_y = args
+            .get("to_y")
+            .and_then(Value::as_f64)
+            .context("请提供拖拽终点 to_y。")?;
+        let duration_ms = args
+            .get("duration_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(320)
+            .clamp(120, 2000);
+        require_point(from_x, from_y)?;
+        require_point(to_x, to_y)?;
+        let app = args.get("app").and_then(Value::as_str).unwrap_or("");
+        let changed = drag_at(app, from_x, from_y, to_x, to_y, duration_ms)?;
+        if changed {
+            Ok(json!({
+                "dragged": true,
+                "from": [from_x, from_y],
+                "to": [to_x, to_y],
+                "visual_changed": true
+            }))
+        } else {
+            Ok(json!({
+                "dragged": true,
+                "from": [from_x, from_y],
+                "to": [to_x, to_y],
+                "visual_changed": false,
+                "note": "拖拽已发出，但画面暂未见明显变化。请结合最新截图判断目标是否移动。"
+            }))
+        }
     }
 
     fn type_text(&self, text: &str) -> Result<()> {
@@ -1147,7 +1191,7 @@ fn open_named_app(name: &str) -> Result<Value> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = name;
-        bail!("按名字打开应用目前只在 Mac 上。");
+        bail!("这台电脑暂不支持操作屏幕（目前支持 macOS 与 Windows）。");
     }
 }
 
@@ -2703,7 +2747,7 @@ fn scroll_at(x: f64, y: f64, lines: i32) -> Result<()> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (x, y, lines);
-        bail!("目前只在 Mac 上。");
+        bail!("这台电脑（Linux）暂不支持操作屏幕。");
     }
 }
 
@@ -2715,7 +2759,45 @@ fn scroll_at_cursor(lines: i32) -> Result<()> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = lines;
-        bail!("目前只在 Mac 上。");
+        bail!("这台电脑（Linux）暂不支持操作屏幕。");
+    }
+}
+
+fn drag_at(
+    app: &str,
+    from_x: f64,
+    from_y: f64,
+    to_x: f64,
+    to_y: f64,
+    duration_ms: u64,
+) -> Result<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        let target = if !app.trim().is_empty() {
+            app.trim().to_string()
+        } else {
+            proto::last_app()
+        };
+        let ax_before = if !target.is_empty() {
+            crate::contrl::window_print(&target)
+        } else {
+            String::new()
+        };
+        let (origin_x, origin_y) = last_origin();
+        crate::contrl::drag_points(
+            from_x + origin_x,
+            from_y + origin_y,
+            to_x + origin_x,
+            to_y + origin_y,
+            duration_ms,
+        )
+        .map_err(anyhow::Error::msg)?;
+        confirm_click_for(app, &ax_before)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, from_x, from_y, to_x, to_y, duration_ms);
+        bail!("这台电脑（Linux）暂不支持操作屏幕。");
     }
 }
 
@@ -2729,7 +2811,7 @@ fn click_at(x: f64, y: f64) -> Result<bool> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        bail!("clicking runs on macOS");
+        bail!("这台电脑（Linux）暂不支持操作屏幕。");
     }
 }
 

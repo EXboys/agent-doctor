@@ -637,6 +637,7 @@ const TOOL_ALIASES: Record<string, MessageKey> = {
   screen_type: "chat.alias.screenType",
   screen_press: "chat.alias.screenPress",
   screen_scroll: "chat.alias.screenScroll",
+  screen_drag: "chat.alias.screenDrag",
   screen_windows: "chat.alias.screenWindows",
   screen_state: "chat.alias.screenState",
   screen_set: "chat.alias.screenSet",
@@ -963,6 +964,8 @@ function actionLine(leaf: string, subject: string, output: string): string {
     case "screen_scroll":
     case "browser_scroll":
       return named ? t("chat.line.scroll", { name: scrollPhrase(named) }) : t("chat.line.scrollAny");
+    case "screen_drag":
+      return t("chat.line.drag");
     case "screen_windows":
       return seenQuoted ? t("chat.line.windows", { name: seenQuoted }) : t("chat.line.windowsAny");
     case "screen_state":

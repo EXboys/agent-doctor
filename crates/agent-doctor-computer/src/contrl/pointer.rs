@@ -11,7 +11,7 @@ pub fn click_point(x: f64, y: f64) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (x, y);
-        Err("目前只在 Mac 上。".into())
+        Err("这台电脑暂不支持操作屏幕（目前支持 macOS 与 Windows）。".into())
     }
 }
 
@@ -23,7 +23,7 @@ pub fn click_cursor() -> Result<(), String> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        Err("目前只在 Mac 上。".into())
+        Err("这台电脑暂不支持操作屏幕（目前支持 macOS 与 Windows）。".into())
     }
 }
 
@@ -36,7 +36,7 @@ pub fn scroll_point(x: f64, y: f64, lines: i32) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (x, y, lines);
-        Err("目前只在 Mac 上。".into())
+        Err("这台电脑暂不支持操作屏幕（目前支持 macOS 与 Windows）。".into())
     }
 }
 
@@ -49,7 +49,26 @@ pub fn scroll_cursor(lines: i32) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = lines;
-        Err("目前只在 Mac 上。".into())
+        Err("这台电脑暂不支持操作屏幕（目前支持 macOS 与 Windows）。".into())
+    }
+}
+
+/// Drag with the primary mouse button held from `(from_x, from_y)` to `(to_x, to_y)`.
+pub fn drag_points(
+    from_x: f64,
+    from_y: f64,
+    to_x: f64,
+    to_y: f64,
+    duration_ms: u64,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        super::mac::drag_points(from_x, from_y, to_x, to_y, duration_ms)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (from_x, from_y, to_x, to_y, duration_ms);
+        Err("这台电脑（Linux）暂不支持操作屏幕。".into())
     }
 }
 
@@ -67,6 +86,6 @@ pub fn click_control_in(app: &str, window_id: Option<u32>, label: &str) -> Resul
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (app, window_id, label);
-        Err("目前只在 Mac 上。".into())
+        Err("这台电脑暂不支持操作屏幕（目前支持 macOS 与 Windows）。".into())
     }
 }

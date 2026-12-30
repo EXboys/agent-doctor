@@ -29,6 +29,7 @@ const REQUIRED_TOOLS: &[&str] = &[
     "screen_type",
     "screen_press",
     "screen_scroll",
+    "screen_drag",
     "screen_windows",
     "screen_state",
     "screen_set",
@@ -123,9 +124,9 @@ pub fn evaluate(mode: EvalMode) -> Result<EvalReport> {
         .get("tasks")
         .and_then(Value::as_array)
         .context("computer-eval catalog is missing tasks")?;
-    if !(30..=50).contains(&tasks.len()) {
+    if !(30..=60).contains(&tasks.len()) {
         bail!(
-            "computer-eval catalog must keep 30 to 50 tasks, found {}",
+            "computer-eval catalog must keep 30 to 60 tasks, found {}",
             tasks.len()
         );
     }
@@ -518,18 +519,18 @@ fn check_live(
 }
 
 fn contract_catalog(count: usize) -> TaskResult {
-    if (30..=50).contains(&count) {
+    if (30..=60).contains(&count) {
         pass(
             "contract-catalog-size".into(),
             "contract".into(),
-            "Catalog keeps 30 to 50 tasks".into(),
+            "Catalog keeps 30 to 60 tasks".into(),
             format!("{count} tasks"),
         )
     } else {
         fail(
             "contract-catalog-size".into(),
             "contract".into(),
-            "Catalog keeps 30 to 50 tasks".into(),
+            "Catalog keeps 30 to 60 tasks".into(),
             false,
             format!("{count} tasks"),
         )

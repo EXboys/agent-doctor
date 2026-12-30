@@ -71,6 +71,8 @@ const DELETE_ZH: &[&str] = &[
     "移到废纸篓",
     "移至废纸篓",
     "清空废纸篓",
+    "废纸篓",
+    "回收站",
     "清空",
     "移除",
     "注销账号",
@@ -85,6 +87,8 @@ const DELETE_EN: &[&str] = &[
     "delete",
     "move to trash",
     "empty trash",
+    "trash",
+    "recycle bin",
     "erase",
     "wipe",
     "uninstall",
@@ -221,6 +225,7 @@ pub fn assess_screen_action(tool: &str, args: &Value) -> Option<RiskFinding> {
                 "type" => "screen_type",
                 "press" => "screen_press",
                 "set" => "screen_set",
+                "drag" => "screen_drag",
                 _ => continue,
             };
             let mut step_args = step.clone();
@@ -316,6 +321,28 @@ pub fn assess_screen_action(tool: &str, args: &Value) -> Option<RiskFinding> {
             }
             if matches_category(surface, SEND_ZH, SEND_EN) {
                 return Some(finding(RiskCategory::Send));
+            }
+            None
+        }
+        "screen_drag" => {
+            let to_label = args.get("to_label").and_then(Value::as_str).unwrap_or("");
+            let from_label = args.get("from_label").and_then(Value::as_str).unwrap_or("");
+            for surface in [to_label, label, from_label] {
+                if surface.trim().is_empty() {
+                    continue;
+                }
+                if matches_category(surface, PAYMENT_ZH, PAYMENT_EN) {
+                    return Some(finding(RiskCategory::Payment));
+                }
+                if matches_category(surface, DELETE_ZH, DELETE_EN) {
+                    return Some(finding(RiskCategory::Delete));
+                }
+                if matches_category(surface, CREDENTIAL_ZH, CREDENTIAL_EN) {
+                    return Some(finding(RiskCategory::Credential));
+                }
+                if matches_category(surface, SEND_ZH, SEND_EN) {
+                    return Some(finding(RiskCategory::Send));
+                }
             }
             None
         }
@@ -522,6 +549,22 @@ mod tests {
             )
             .map(|f| f.category),
             Some(RiskCategory::Send)
+        );
+        assert_eq!(
+            assess_screen_action(
+                "screen_drag",
+                &json!({ "from_label": "draft.txt", "to_label": "废纸篓" })
+            )
+            .map(|f| f.category),
+            Some(RiskCategory::Delete)
+        );
+        assert_eq!(
+            assess_screen_action(
+                "screen_drag",
+                &json!({ "from_label": "report.pdf", "to_label": "Trash" })
+            )
+            .map(|f| f.category),
+            Some(RiskCategory::Delete)
         );
     }
 

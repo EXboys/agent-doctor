@@ -10,7 +10,7 @@ pub fn type_text(text: &str) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     {
         let _ = text;
-        Err("目前只在 Mac 上。".into())
+        Err("这台电脑暂不支持操作屏幕（目前支持 macOS 与 Windows）。".into())
     }
 }
 
@@ -27,6 +27,6 @@ pub fn set_value_in(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = (app, window_id, label, text);
-        Err("目前只在 Mac 上。".into())
+        Err("这台电脑暂不支持操作屏幕（目前支持 macOS 与 Windows）。".into())
     }
 }

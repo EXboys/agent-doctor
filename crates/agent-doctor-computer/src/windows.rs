@@ -281,6 +281,10 @@ impl proto::Hand for WinHand {
         scroll_view(args)
     }
 
+    fn drag_view(&self, args: &Value) -> Result<Value> {
+        drag_view(args)
+    }
+
     fn type_text(&self, text: &str) -> Result<()> {
         type_text(text)
     }
@@ -569,18 +573,37 @@ fn look_with_options(app: &str, after_action: bool, wait_change_ms: u64) -> Resu
     let want = app.trim();
     crate::watch::touch(want);
     proto::maybe_cleanup_stale_shots();
-    if wait_change_ms > 0 {
-        let since = crate::watch::current_seq();
-        let _ = crate::watch::await_change(
+    let handed = if wait_change_ms > 0 {
+        let since = crate::watch::take_action_since_seq().unwrap_or_else(crate::watch::current_seq);
+        crate::watch::await_change(
             want,
             since,
             std::time::Duration::from_millis(wait_change_ms.min(8_000)),
-        );
+        )
     } else if after_action {
-        let since = crate::watch::current_seq();
-        let _ = crate::watch::await_change(want, since, std::time::Duration::from_millis(450));
+        let since = crate::watch::take_action_since_seq().unwrap_or_else(crate::watch::current_seq);
+        crate::watch::await_change(want, since, std::time::Duration::from_millis(450))
+    } else {
+        crate::watch::latest_fresh_frame(want, std::time::Duration::from_millis(320))
+    };
+    let watch_meta = handed.as_ref().map(|frame| {
+        (
+            frame.seq,
+            frame
+                .captured_at
+                .elapsed()
+                .as_millis()
+                .min(u64::MAX as u128) as u64,
+        )
+    });
+    let (mut value, diff) = screen_look(want, handed, after_action)?;
+    if let Some((seq, age_ms)) = watch_meta {
+        if let Some(obj) = value.as_object_mut() {
+            obj.insert("from_watcher".into(), json!(true));
+            obj.insert("frame_seq".into(), json!(seq));
+            obj.insert("captured_ms_ago".into(), json!(age_ms));
+        }
     }
-    let (mut value, diff) = screen_look(want)?;
     if let Some(diff) = diff {
         if diff.is_unchanged() && after_action {
             if let Some(obj) = value.as_object_mut() {
@@ -603,7 +626,11 @@ fn look_with_options(app: &str, after_action: bool, wait_change_ms: u64) -> Resu
 /// A `screen_look` reply and how its picture differs from the previous look.
 type LookResult = (Value, Option<crate::watch::DiffSummary>);
 
-fn screen_look(app: &str) -> Result<LookResult> {
+fn screen_look(
+    app: &str,
+    handed: Option<crate::watch::HandedFrame>,
+    after_action: bool,
+) -> Result<LookResult> {
     let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
     let want = app.trim();
     if !want.is_empty() && privacy.is_app_excluded(want) {
@@ -624,7 +651,10 @@ fn screen_look(app: &str) -> Result<LookResult> {
         return look_app_window(want, hwnd);
     }
     let mut desk = hwnd.map(monitor_of).unwrap_or_else(primary_monitor);
-    let mut shot = capture_png(&desk)?;
+    let (mut shot, precomputed_fp) = match handed {
+        Some(frame) if !privacy.has_any_exclusion() => (frame.placed.shot, Some(frame.fingerprint)),
+        _ => (capture_png(&desk)?, None),
+    };
     if privacy.has_any_exclusion() {
         mask_excluded_windows(&shot, &desk, &privacy)?;
     }
@@ -652,12 +682,23 @@ fn screen_look(app: &str) -> Result<LookResult> {
         body = CONTROLS_MISSING.to_string();
     }
     proto::remember_field(window_has_field(&body));
-    let diff = proto::shot_fingerprint(&shot.path).and_then(proto::record_look_print);
+    let fp = if cropped {
+        proto::shot_fingerprint(&shot.path)
+    } else {
+        precomputed_fp.or_else(|| proto::shot_fingerprint(&shot.path))
+    };
+    let diff = fp.and_then(proto::record_look_print);
+    let skip_ocr = after_action && diff.as_ref().is_some_and(|d| d.is_unchanged());
     *LAST_SCREEN.lock().unwrap_or_else(|err| err.into_inner()) = Some(desk);
     let mut body = format!("{}{}", window_header(hwnd), body);
-    body = merge_win_ocr_controls(&body, &shot);
-    body =
-        crate::grounder::merge_grounded_icons(&body, std::path::Path::new(&shot.path), shot.points);
+    if !skip_ocr {
+        body = merge_win_ocr_controls(&body, &shot);
+        body = crate::grounder::merge_grounded_icons(
+            &body,
+            std::path::Path::new(&shot.path),
+            shot.points,
+        );
+    }
     let hint_app = if !want.is_empty() {
         want.to_string()
     } else {
@@ -2038,6 +2079,26 @@ fn invoke_named(element: &IUIAutomationElement) -> bool {
     false
 }
 
+fn value_reflects_write(observed: &str, written: &str) -> bool {
+    if written.is_empty() {
+        return true;
+    }
+    if observed == written || observed.ends_with(written) || observed.contains(written) {
+        return true;
+    }
+    let norm_obs: String = observed.split_whitespace().collect::<Vec<_>>().join(" ");
+    let norm_w: String = written.split_whitespace().collect::<Vec<_>>().join(" ");
+    !norm_w.is_empty() && norm_obs.contains(&norm_w)
+}
+
+fn read_value_pattern(element: &IUIAutomationElement) -> Option<String> {
+    let pattern =
+        unsafe { element.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) }
+            .ok()?;
+    let raw = unsafe { pattern.CurrentValue() }.ok()?;
+    Some(raw.to_string())
+}
+
 fn set_labeled(app: &str, label: &str, text: &str) -> Result<Value> {
     let label = label.trim();
     if label.is_empty() {
@@ -2053,6 +2114,13 @@ fn set_labeled(app: &str, label: &str, text: &str) -> Result<Value> {
             .map_err(|_| anyhow::anyhow!("没有这个输入框。先点一下要填的地方，再用打字。"))?;
     unsafe { pattern.SetValue(&BSTR::from(text)) }
         .map_err(|_| anyhow::anyhow!("没有填进「{label}」。"))?;
+    thread::sleep(Duration::from_millis(35));
+    if let Ok(readback) = unsafe { pattern.CurrentValue() } {
+        let observed = readback.to_string();
+        if !value_reflects_write(&observed, text) {
+            bail!("已尝试写入「{label}」，但输入框内容未变化。请先点击该输入框再重试。");
+        }
+    }
     Ok(json!({ "set": label }))
 }
 
@@ -2062,6 +2130,16 @@ fn click_menu(app: &str, names: Vec<String>) -> Result<Value> {
     }
     let hwnd = window_for(app).context("没有看到窗口。")?;
     refuse_if_higher(hwnd)?;
+    let target = if !app.trim().is_empty() {
+        app.trim().to_string()
+    } else {
+        proto::last_app()
+    };
+    let ax_before = if !target.is_empty() {
+        window_print(&target)
+    } else {
+        String::new()
+    };
     if background_mode() {
         for name in &names {
             let Some(element) = named_element(hwnd, name, false) else {
@@ -2072,7 +2150,16 @@ fn click_menu(app: &str, names: Vec<String>) -> Result<Value> {
             }
             thread::sleep(Duration::from_millis(220));
         }
-        return Ok(json!({ "menu": names }));
+        let changed = confirm_click_for(app, &ax_before)?;
+        return if changed {
+            Ok(json!({ "menu": names }))
+        } else {
+            Ok(json!({
+                "menu": names,
+                "visual_changed": false,
+                "note": "菜单操作已发出，但窗口状态暂未见明显变化。请核对目标状态后再继续。"
+            }))
+        };
     }
     bring_forward(hwnd)?;
     for name in &names {
@@ -2083,7 +2170,120 @@ fn click_menu(app: &str, names: Vec<String>) -> Result<Value> {
         click_desk(&desk, x, y)?;
         thread::sleep(Duration::from_millis(220));
     }
-    Ok(json!({ "menu": names }))
+    let changed = confirm_click_for(app, &ax_before)?;
+    if changed {
+        Ok(json!({ "menu": names }))
+    } else {
+        Ok(json!({
+            "menu": names,
+            "visual_changed": false,
+            "note": "菜单操作已发出，但窗口状态暂未见明显变化。请核对目标状态后再继续。"
+        }))
+    }
+}
+
+fn drag_view(args: &Value) -> Result<Value> {
+    let from_x = args
+        .get("from_x")
+        .and_then(Value::as_f64)
+        .context("请提供拖拽起点 from_x。")?;
+    let from_y = args
+        .get("from_y")
+        .and_then(Value::as_f64)
+        .context("请提供拖拽起点 from_y。")?;
+    let to_x = args
+        .get("to_x")
+        .and_then(Value::as_f64)
+        .context("请提供拖拽终点 to_x。")?;
+    let to_y = args
+        .get("to_y")
+        .and_then(Value::as_f64)
+        .context("请提供拖拽终点 to_y。")?;
+    let duration_ms = args
+        .get("duration_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(320)
+        .clamp(120, 2000);
+    let desk = saved_screen()?;
+    let (point_w, point_h) = point_size(&desk);
+    if !point_inside(from_x, from_y, point_w, point_h)
+        || !point_inside(to_x, to_y, point_w, point_h)
+    {
+        bail!("拖拽位置不在刚才的画面里。先看一眼屏幕，再用画面里的点。");
+    }
+    let app = args.get("app").and_then(Value::as_str).unwrap_or("");
+    let target = if !app.trim().is_empty() {
+        app.trim().to_string()
+    } else {
+        proto::last_app()
+    };
+    let ax_before = if !target.is_empty() {
+        window_print(&target)
+    } else {
+        String::new()
+    };
+
+    let (virt_x, virt_y, virt_w, virt_h) = virtual_screen();
+    let to_abs = |x: f64, y: f64| -> (i32, i32) {
+        let px = pixel_of(x, desk.origin_x, desk.scale);
+        let py = pixel_of(y, desk.origin_y, desk.scale);
+        (
+            absolute_axis(px, virt_x, virt_w),
+            absolute_axis(py, virt_y, virt_h),
+        )
+    };
+    let move_flags = MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_MOVE;
+    let (sx, sy) = to_abs(from_x, from_y);
+    let (ex, ey) = to_abs(to_x, to_y);
+    send_mouse(sx, sy, move_flags)?;
+    thread::sleep(Duration::from_millis(40));
+    send_mouse(sx, sy, move_flags | MOUSEEVENTF_LEFTDOWN)?;
+    thread::sleep(Duration::from_millis(45));
+
+    let duration = Duration::from_millis(duration_ms);
+    let steps = ((duration_ms as f64 / 16.0).round() as usize).clamp(10, 48);
+    let started = Instant::now();
+    let mut last_abs = (sx, sy);
+    let mut aborted = false;
+    for i in 1..=steps {
+        if proto::is_stopped() {
+            aborted = true;
+            break;
+        }
+        let frac = i as f64 / steps as f64;
+        let eased = crate::geom::BezierArc::ease_out_cubic(frac);
+        let cx = from_x + (to_x - from_x) * eased;
+        let cy = from_y + (to_y - from_y) * eased;
+        last_abs = to_abs(cx, cy);
+        send_mouse(last_abs.0, last_abs.1, move_flags)?;
+        let due = started + duration.mul_f64(frac);
+        if let Some(rem) = due.checked_duration_since(Instant::now()) {
+            thread::sleep(rem);
+        }
+    }
+    thread::sleep(Duration::from_millis(45));
+    let (ux, uy) = if aborted { last_abs } else { (ex, ey) };
+    send_mouse(ux, uy, move_flags | MOUSEEVENTF_LEFTUP)?;
+    if aborted {
+        bail!("已暂停操作，拖拽已提前松开。");
+    }
+    let changed = confirm_click_for(app, &ax_before)?;
+    if changed {
+        Ok(json!({
+            "dragged": true,
+            "from": [from_x, from_y],
+            "to": [to_x, to_y],
+            "visual_changed": true
+        }))
+    } else {
+        Ok(json!({
+            "dragged": true,
+            "from": [from_x, from_y],
+            "to": [to_x, to_y],
+            "visual_changed": false,
+            "note": "拖拽已发出，但画面暂未见明显变化。请结合最新截图判断目标是否移动。"
+        }))
+    }
 }
 
 fn scroll_view(args: &Value) -> Result<Value> {
@@ -2318,8 +2518,66 @@ fn send_keys(inputs: &[INPUT]) -> Result<()> {
     Ok(())
 }
 
+fn try_uia_write_focused(text: &str) -> Result<bool> {
+    if text.contains('\u{8}')
+        || text.contains('\u{7f}')
+        || text.contains('\n')
+        || text.contains('\r')
+    {
+        return Ok(false);
+    }
+    let Ok(ui) = automation() else {
+        return Ok(false);
+    };
+    let Ok(focused) = (unsafe { ui.GetFocusedElement() }) else {
+        return Ok(false);
+    };
+    if is_password_element(&focused) {
+        bail!("当前焦点在密码输入框里，为保护隐私不会自动输入。");
+    }
+    if control_role(control_type(&focused)) != Some("text field") {
+        return Ok(false);
+    }
+    let Ok(pattern) =
+        (unsafe { focused.GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId) })
+    else {
+        return Ok(false);
+    };
+    if unsafe { pattern.CurrentIsReadOnly() }.is_ok_and(|ro| ro.as_bool()) {
+        return Ok(false);
+    }
+    let before = unsafe { pattern.CurrentValue() }
+        .ok()
+        .map(|s| s.to_string())
+        .unwrap_or_default();
+    let combined = if before.is_empty() {
+        text.to_string()
+    } else {
+        format!("{before}{text}")
+    };
+    if unsafe { pattern.SetValue(&BSTR::from(combined.as_str())) }.is_err() {
+        return Ok(false);
+    }
+    thread::sleep(Duration::from_millis(35));
+    if let Ok(after) = unsafe { pattern.CurrentValue() } {
+        if value_reflects_write(&after.to_string(), text) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn type_text(text: &str) -> Result<()> {
     ensure_safe_input_focus()?;
+    if try_uia_write_focused(text)? {
+        return Ok(());
+    }
+    let before_val = automation()
+        .ok()
+        .and_then(|ui| unsafe { ui.GetFocusedElement() }.ok())
+        .filter(|el| control_role(control_type(el)) == Some("text field"))
+        .and_then(|el| read_value_pattern(&el));
+
     for ch in text.chars() {
         if proto::is_stopped() {
             bail!("已暂停输入，停止继续打字。");
@@ -2338,6 +2596,21 @@ fn type_text(text: &str) -> Result<()> {
             }
         }
         thread::sleep(Duration::from_millis(8));
+    }
+
+    if let Some(before) = before_val {
+        if !text.contains('\u{8}') && !text.contains('\u{7f}') {
+            thread::sleep(Duration::from_millis(45));
+            let after = automation()
+                .ok()
+                .and_then(|ui| unsafe { ui.GetFocusedElement() }.ok())
+                .and_then(|el| read_value_pattern(&el));
+            if let Some(after) = after {
+                if after == before && !value_reflects_write(&after, text) {
+                    bail!("按键已发送，但当前输入框内容未变化。请先点击目标输入框再重试。");
+                }
+            }
+        }
     }
     Ok(())
 }

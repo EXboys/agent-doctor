@@ -53,6 +53,7 @@ fn computer_mcp_lists_the_screen_tools() {
         "screen_type",
         "screen_press",
         "screen_scroll",
+        "screen_drag",
         "screen_windows",
         "screen_state",
         "screen_set",
