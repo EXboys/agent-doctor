@@ -10,6 +10,7 @@ mod common;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 mod contrl;
 mod geom;
+pub mod grounder;
 #[cfg(unix)]
 #[path = "macos.rs"]
 mod hand;
@@ -18,8 +19,9 @@ mod hand;
 mod hand;
 mod watch;
 
-pub use common::{DisplayBox, Hooks};
+pub use common::{diff_ui_snapshot, DisplayBox, Hooks, UiSnapshot};
 pub use geom::BezierArc;
+pub use grounder::{register_grounder, GroundAnchor, GroundedBox, VisualGrounder};
 
 /// Register host callbacks and start the background computer-hand listener.
 pub fn spawn(hooks: Hooks) {

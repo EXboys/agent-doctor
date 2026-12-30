@@ -306,6 +306,228 @@ fn encode_jpeg(rgb: &image::RgbImage, quality: u8) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// One Set-of-Mark icon tag in snapshot logical point coordinates.
+#[derive(Debug, Clone)]
+pub struct SomMark {
+    /// Short label drawn inside the corner badge (e.g. `"e12"`).
+    pub tag: String,
+    /// Center x in snapshot logical points (same space as click targets).
+    pub x: f64,
+    /// Center y in snapshot logical points (same space as click targets).
+    pub y: f64,
+}
+
+const MAX_SOM_MARKS: usize = 16;
+
+/// Draw compact, high-contrast Set-of-Mark badges onto a copy of `src_path`
+/// for icon-only targets so vision models can pick `@eN` by sight without
+/// guessing raw pixel coordinates.
+///
+/// - Never mutates `src_path` (original capture stays clean for OCR/replay).
+/// - Caps at 16 badges to avoid visual clutter.
+/// - Scales `(x, y)` using `image_pixels / point_size` so the drawn badge
+///   center and click target are guaranteed co-located (< 1 px).
+/// - Writes the annotated copy next to `src_path` with an
+///   `agent-doctor-screen-*` prefix so the private shots folder and 15-minute
+///   TTL cleanup apply automatically.
+pub fn render_icon_som_copy(
+    src_path: &Path,
+    point_size: (f64, f64),
+    marks: &[SomMark],
+) -> Option<PathBuf> {
+    if marks.is_empty()
+        || !point_size.0.is_finite()
+        || !point_size.1.is_finite()
+        || point_size.0 <= 0.0
+        || point_size.1 <= 0.0
+    {
+        return None;
+    }
+    let img = image::open(src_path).ok()?;
+    let mut rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    if w < 16 || h < 16 {
+        return None;
+    }
+    let sx = w as f64 / point_size.0;
+    let sy = h as f64 / point_size.1;
+    let stroke = (sx.round() as i32).clamp(1, 2);
+    let glyph_scale = (sx.round() as i32).clamp(1, 2);
+    let half_box_x = (12.0 * sx).round() as i32;
+    let half_box_y = (12.0 * sy).round() as i32;
+
+    let accent = image::Rgba([255, 88, 36, 255]);
+    let badge_bg = image::Rgba([20, 20, 24, 235]);
+    let badge_fg = image::Rgba([255, 255, 255, 255]);
+
+    for mark in marks.iter().take(MAX_SOM_MARKS) {
+        if !mark.x.is_finite() || !mark.y.is_finite() {
+            continue;
+        }
+        let cx = (mark.x * sx).round() as i32;
+        let cy = (mark.y * sy).round() as i32;
+        let x0 = (cx - half_box_x).clamp(0, w as i32 - 1);
+        let y0 = (cy - half_box_y).clamp(0, h as i32 - 1);
+        let x1 = (cx + half_box_x).clamp(0, w as i32 - 1);
+        let y1 = (cy + half_box_y).clamp(0, h as i32 - 1);
+
+        // Crisp hollow bounding box around the icon candidate.
+        draw_rect_outline(&mut rgba, x0, y0, x1, y1, stroke, accent);
+
+        // Compact pill badge tucked above the top-left corner (or below if at top edge).
+        let tag: String = mark
+            .tag
+            .chars()
+            .filter(|c| c.is_ascii_digit() || *c == 'e' || *c == 'E')
+            .take(5)
+            .collect();
+        if tag.is_empty() {
+            continue;
+        }
+        let pad = 2 * glyph_scale;
+        let char_w = 5 * glyph_scale;
+        let char_gap = glyph_scale;
+        let char_h = 7 * glyph_scale;
+        let text_w = tag.len() as i32 * char_w + (tag.len() as i32 - 1).max(0) * char_gap;
+        let pill_w = text_w + pad * 2;
+        let pill_h = char_h + pad * 2;
+
+        let bx0 = x0.min((w as i32 - pill_w).max(0)).max(0);
+        let by0 = if y0 > pill_h {
+            y0 - pill_h - 1
+        } else {
+            (y1 + 1).min((h as i32 - pill_h).max(0)).max(0)
+        };
+        fill_rect(
+            &mut rgba,
+            bx0,
+            by0,
+            bx0 + pill_w - 1,
+            by0 + pill_h - 1,
+            badge_bg,
+        );
+        draw_rect_outline(
+            &mut rgba,
+            bx0,
+            by0,
+            bx0 + pill_w - 1,
+            by0 + pill_h - 1,
+            1,
+            accent,
+        );
+
+        let mut tx = bx0 + pad;
+        let ty = by0 + pad;
+        for ch in tag.chars() {
+            draw_glyph_5x7(&mut rgba, ch, tx, ty, glyph_scale, badge_fg);
+            tx += char_w + char_gap;
+        }
+    }
+
+    let parent = src_path.parent()?;
+    let stem = src_path.file_stem()?.to_str()?;
+    let file_name = if stem.starts_with("agent-doctor-screen-") {
+        format!("{stem}-som.png")
+    } else {
+        format!("agent-doctor-screen-{stem}-som.png")
+    };
+    let out_path = parent.join(file_name);
+    rgba.save(&out_path).ok()?;
+    Some(out_path)
+}
+
+fn fill_rect(
+    img: &mut image::RgbaImage,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    color: image::Rgba<u8>,
+) {
+    let (w, h) = (img.width() as i32, img.height() as i32);
+    let lx = x0.max(0);
+    let rx = x1.min(w - 1);
+    let ty = y0.max(0);
+    let by = y1.min(h - 1);
+    for y in ty..=by {
+        for x in lx..=rx {
+            img.put_pixel(x as u32, y as u32, color);
+        }
+    }
+}
+
+fn draw_rect_outline(
+    img: &mut image::RgbaImage,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    thickness: i32,
+    color: image::Rgba<u8>,
+) {
+    let t = thickness.max(1);
+    fill_rect(img, x0, y0, x1, y0 + t - 1, color);
+    fill_rect(img, x0, y1 - t + 1, x1, y1, color);
+    fill_rect(img, x0, y0, x0 + t - 1, y1, color);
+    fill_rect(img, x1 - t + 1, y0, x1, y1, color);
+}
+
+fn draw_glyph_5x7(
+    img: &mut image::RgbaImage,
+    ch: char,
+    x0: i32,
+    y0: i32,
+    scale: i32,
+    color: image::Rgba<u8>,
+) {
+    let rows: [u8; 7] = match ch {
+        'e' | 'E' => [
+            0b00000, 0b00000, 0b01110, 0b10001, 0b11111, 0b10000, 0b01110,
+        ],
+        '0' => [
+            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
+        ],
+        '1' => [
+            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        '2' => [
+            0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111,
+        ],
+        '3' => [
+            0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+        '4' => [
+            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
+        ],
+        '5' => [
+            0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110,
+        ],
+        '6' => [
+            0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        '7' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+        ],
+        '8' => [
+            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
+        ],
+        '9' => [
+            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110,
+        ],
+        _ => return,
+    };
+    let s = scale.max(1);
+    for (ry, bits) in rows.iter().enumerate() {
+        for rx in 0..5 {
+            if (bits >> (4 - rx)) & 1 == 1 {
+                let px = x0 + rx * s;
+                let py = y0 + ry as i32 * s;
+                fill_rect(img, px, py, px + s - 1, py + s - 1, color);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,5 +611,39 @@ mod tests {
         assert!(text.contains("Image pixels: 1600x1000"));
         assert!(text.contains(&format!("Scale: {aligned}")));
         assert!(text.contains("points (1440x900)"));
+    }
+
+    #[test]
+    fn som_copy_draws_colocated_badges_without_mutating_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("agent-doctor-screen-123.png");
+        // Retina 2x image: 400x200 px for 200x100 pt.
+        let base = image::RgbaImage::from_pixel(400, 200, image::Rgba([240, 240, 240, 255]));
+        base.save(&src).unwrap();
+        let orig_bytes = std::fs::read(&src).unwrap();
+
+        let marks = vec![SomMark {
+            tag: "e12".into(),
+            x: 100.0,
+            y: 50.0,
+        }];
+        let out = render_icon_som_copy(&src, (200.0, 100.0), &marks).expect("som copy");
+        assert_ne!(out, src);
+        assert!(out
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("agent-doctor-screen-"));
+        // Original image must be completely untouched.
+        assert_eq!(std::fs::read(&src).unwrap(), orig_bytes);
+
+        // Box around (100, 50) pt at 2x scale sits centered at (200, 100) px,
+        // with half-width 24 px → top edge at y=76, x=200 must be accent color.
+        let annotated = image::open(&out).unwrap().to_rgba8();
+        assert_eq!(
+            *annotated.get_pixel(200, 76),
+            image::Rgba([255, 88, 36, 255])
+        );
     }
 }

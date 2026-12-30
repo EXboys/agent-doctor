@@ -13,7 +13,9 @@ use std::sync::Mutex;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-use agent_doctor_core::send_image::{align_screen_shot_for_send, encode_screen_image};
+use agent_doctor_core::send_image::{
+    align_screen_shot_for_send, encode_screen_image, render_icon_som_copy, SomMark,
+};
 
 use crate::mcp::{HandleResult, McpRequest, McpResponse, ToolDefinition};
 
@@ -22,6 +24,7 @@ struct Target {
     y: f64,
     label: String,
     is_ocr: bool,
+    is_icon: bool,
 }
 
 static TARGETS: Mutex<Vec<Target>> = Mutex::new(Vec::new());
@@ -489,9 +492,35 @@ fn look(app: &str, keep_refs: bool, after_action: bool, wait_change_ms: u64) -> 
     if !keep_refs {
         known.clear();
     }
-    let (text, targets) = number_controls(&raw, known.len());
+    let base_offset = known.len();
+    let (text, targets) = number_controls(&raw, base_offset);
+    let icon_marks: Vec<SomMark> = targets
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.is_icon)
+        .map(|(idx, t)| SomMark {
+            tag: format!("e{}", base_offset + idx + 1),
+            x: t.x,
+            y: t.y,
+        })
+        .collect();
     known.extend(targets);
     drop(known);
+    if !icon_marks.is_empty() {
+        if let (Some(img_path), Some(pt_w), Some(pt_h)) = (
+            result.get("image").and_then(Value::as_str),
+            result.get("point_width").and_then(Value::as_f64),
+            result.get("point_height").and_then(Value::as_f64),
+        ) {
+            if let Some(som_path) =
+                render_icon_som_copy(std::path::Path::new(img_path), (pt_w, pt_h), &icon_marks)
+            {
+                if let Some(obj) = result.as_object_mut() {
+                    obj.insert("image".into(), json!(som_path.to_string_lossy()));
+                }
+            }
+        }
+    }
     if let Some(obj) = result.as_object_mut() {
         obj.insert("text".into(), json!(text));
     }
@@ -544,7 +573,10 @@ fn number_controls(text: &str, offset: usize) -> (String, Vec<Target>) {
     for line in text.lines() {
         let mut parts = line.split('\t');
         let role = parts.next().unwrap_or("").trim();
-        if !matches!(role, "button" | "text field" | "text" | "row" | "ocr") {
+        if !matches!(
+            role,
+            "button" | "text field" | "text" | "row" | "ocr" | "icon"
+        ) {
             lines.push(line.to_string());
             continue;
         }
@@ -569,7 +601,8 @@ fn number_controls(text: &str, offset: usize) -> (String, Vec<Target>) {
             x,
             y,
             label: label.clone(),
-            is_ocr: role == "ocr",
+            is_ocr: matches!(role, "ocr" | "icon"),
+            is_icon: role == "icon",
         });
         lines.push(format!(
             "@e{} {role} {label} {x} {y}",
@@ -1411,6 +1444,7 @@ mod tests {
             y: 70.0,
             label: "智能搜索栏".into(),
             is_ocr: false,
+            is_icon: false,
         }];
         let plan = plan_click(
             &json!({ "ref": "@e1", "app": "Safari", "x": 746.0, "y": 70.0 }),

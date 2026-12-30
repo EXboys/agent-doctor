@@ -344,14 +344,19 @@ impl proto::Hand for WinHand {
 }
 
 fn front_ui_snapshot() -> proto::UiSnapshot {
-    let mut snap = proto::UiSnapshot::default();
+    let mut snap = proto::UiSnapshot {
+        clipboard_change_count: unsafe {
+            windows::Win32::System::DataExchange::GetClipboardSequenceNumber() as i64
+        },
+        ..Default::default()
+    };
     let Some(hwnd) = window_for("") else {
         return snap;
     };
     let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
     let app_name = process_name(hwnd).unwrap_or_default();
     if !app_name.is_empty() && privacy.is_app_excluded(&app_name) {
-        return snap;
+        return proto::UiSnapshot::default();
     }
     snap.front_app = app_name.chars().take(60).collect();
     snap.window_title = window_title(hwnd).chars().take(80).collect();
@@ -651,6 +656,8 @@ fn screen_look(app: &str) -> Result<LookResult> {
     *LAST_SCREEN.lock().unwrap_or_else(|err| err.into_inner()) = Some(desk);
     let mut body = format!("{}{}", window_header(hwnd), body);
     body = merge_win_ocr_controls(&body, &shot);
+    body =
+        crate::grounder::merge_grounded_icons(&body, std::path::Path::new(&shot.path), shot.points);
     let hint_app = if !want.is_empty() {
         want.to_string()
     } else {

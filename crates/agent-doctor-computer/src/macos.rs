@@ -479,6 +479,7 @@ fn screen_look_with_options(app: &str, after_action: bool, wait_change_ms: u64) 
     // Reuse parallel OCR boxes when `fit_window` did not re-crop the image.
     let precomputed = if !cropped { parallel_ocr_boxes } else { None };
     let mut body = merge_ocr_controls_with(&look.text, &existing_ax, &shot, precomputed);
+    body = crate::grounder::merge_grounded_icons(&body, Path::new(&shot.path), shot.points);
     if let Some(hint) = crate::app_hints::format_prompt_hint(&effective_app) {
         if !body.is_empty() && !body.ends_with('\n') {
             body.push('\n');

@@ -213,14 +213,17 @@ pub fn front_ui_snapshot() -> crate::common::UiSnapshot {
 }
 
 unsafe fn front_ui_snapshot_inner() -> crate::common::UiSnapshot {
-    let mut snap = crate::common::UiSnapshot::default();
+    let mut snap = crate::common::UiSnapshot {
+        clipboard_change_count: clipboard_change_count(),
+        ..Default::default()
+    };
     let Some(app) = front_app() else {
         return snap;
     };
     let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
     let app_name = app.string("AXTitle").unwrap_or_default();
     if !app_name.is_empty() && privacy.is_app_excluded(&app_name) {
-        return snap;
+        return crate::common::UiSnapshot::default();
     }
     snap.front_app = app_name.chars().take(60).collect();
 
@@ -248,6 +251,18 @@ unsafe fn front_ui_snapshot_inner() -> crate::common::UiSnapshot {
                 }
             }
         }
+        if let Some(doc) = win.string("AXDocument") {
+            let clean_url = crate::common::sanitize_url_for_state(&doc);
+            if !clean_url.is_empty() {
+                snap.browser_url = clean_url;
+            } else if snap.has_modal && doc.starts_with("file://") {
+                snap.dialog_path = doc
+                    .trim_start_matches("file://")
+                    .chars()
+                    .take(120)
+                    .collect();
+            }
+        }
     }
 
     if let Some(focused) = app.copy("AXFocusedUIElement") {
@@ -265,9 +280,49 @@ unsafe fn front_ui_snapshot_inner() -> crate::common::UiSnapshot {
                     .take(60)
                     .collect();
             }
+            if snap.browser_url.is_empty() {
+                if let Some(val) = focused.string("AXValue") {
+                    let clean_url = crate::common::sanitize_url_for_state(&val);
+                    if !clean_url.is_empty() {
+                        snap.browser_url = clean_url;
+                    }
+                }
+            }
+            if let Some(sel) = focused.string("AXSelectedText") {
+                let compact = sel.split_whitespace().collect::<Vec<_>>().join(" ");
+                if !compact.is_empty() {
+                    snap.selected_text = compact.chars().take(120).collect();
+                }
+            }
         }
     }
     snap
+}
+
+/// Read `NSPasteboard.generalPasteboard.changeCount` without touching clipboard
+/// plaintext. Returns `0` if unavailable.
+unsafe fn clipboard_change_count() -> i64 {
+    #[link(name = "objc")]
+    extern "C" {
+        fn objc_getClass(name: *const std::os::raw::c_char) -> *mut c_void;
+        fn sel_registerName(name: *const std::os::raw::c_char) -> *mut c_void;
+        fn objc_msgSend();
+    }
+    let cls = objc_getClass(c"NSPasteboard".as_ptr());
+    if cls.is_null() {
+        return 0;
+    }
+    let sel_general = sel_registerName(c"generalPasteboard".as_ptr());
+    let sel_count = sel_registerName(c"changeCount".as_ptr());
+    let get_pb: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+        std::mem::transmute(objc_msgSend as *const ());
+    let pb = get_pb(cls, sel_general);
+    if pb.is_null() {
+        return 0;
+    }
+    let get_count: unsafe extern "C" fn(*mut c_void, *mut c_void) -> isize =
+        std::mem::transmute(objc_msgSend as *const ());
+    get_count(pb, sel_count) as i64
 }
 
 /// Unhide and unminimize that app's windows. Does not raise them or steal focus.

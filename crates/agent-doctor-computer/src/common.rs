@@ -292,6 +292,31 @@ pub struct UiSnapshot {
     pub focused_label: String,
     pub has_modal: bool,
     pub modal_title: String,
+    /// Current browser or document URL (sanitized: query/fragment stripped so
+    /// access tokens in URLs never leak).
+    pub browser_url: String,
+    /// Currently selected text in a non-password focused element (truncated).
+    pub selected_text: String,
+    /// Monotonic OS clipboard change counter (`0` when unavailable). Never
+    /// reads clipboard plaintext — only tells whether a copy action succeeded.
+    pub clipboard_change_count: i64,
+    /// Active file open/save dialog directory or document path when a modal is open.
+    pub dialog_path: String,
+}
+
+/// Strip query string and fragment from an HTTP(S) URL so tokens/secrets in
+/// query parameters never enter prompts or logs.
+pub fn sanitize_url_for_state(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return String::new();
+    }
+    let clean = trimmed
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(trimmed)
+        .trim_end_matches('/');
+    clean.chars().take(120).collect()
 }
 
 /// Compute a concise semantic diff between two local UI snapshots.
@@ -317,6 +342,13 @@ pub fn diff_ui_snapshot(before: &UiSnapshot, after: &UiSnapshot) -> Option<Value
         );
         summary.push(format!("窗口变为「{}」", after.window_title));
     }
+    if !after.browser_url.is_empty() && before.browser_url != after.browser_url {
+        map.insert(
+            "url_changed".into(),
+            json!({ "from": before.browser_url, "to": after.browser_url }),
+        );
+        summary.push(format!("页面跳转到 {}", after.browser_url));
+    }
     if !before.has_modal && after.has_modal {
         let title = if after.modal_title.is_empty() {
             "dialog".to_string()
@@ -328,6 +360,10 @@ pub fn diff_ui_snapshot(before: &UiSnapshot, after: &UiSnapshot) -> Option<Value
     } else if before.has_modal && !after.has_modal {
         map.insert("modal_closed".into(), json!(true));
         summary.push("对话框已关闭".to_string());
+    }
+    if !after.dialog_path.is_empty() && before.dialog_path != after.dialog_path {
+        map.insert("dialog_path_changed".into(), json!(after.dialog_path));
+        summary.push(format!("文件对话框路径：{}", after.dialog_path));
     }
     if (!after.focused_role.is_empty() || !after.focused_label.is_empty())
         && (before.focused_role != after.focused_role
@@ -348,6 +384,17 @@ pub fn diff_ui_snapshot(before: &UiSnapshot, after: &UiSnapshot) -> Option<Value
             }),
         );
         summary.push(format!("焦点移至 {to_desc}"));
+    }
+    if !after.selected_text.is_empty() && before.selected_text != after.selected_text {
+        map.insert("selection_changed".into(), json!(after.selected_text));
+        summary.push("选中文本已变化".to_string());
+    }
+    if before.clipboard_change_count > 0
+        && after.clipboard_change_count > 0
+        && before.clipboard_change_count != after.clipboard_change_count
+    {
+        map.insert("clipboard_changed".into(), json!(true));
+        summary.push("剪贴板内容已更新".to_string());
     }
 
     if map.is_empty() {
@@ -707,6 +754,7 @@ fn dispatch_line(
                 hand.show_status_at("working", x, y, "正在点击", 1.2);
                 match hand.click_at(x, y) {
                     Ok(changed) => {
+                        crate::grounder::note_last_click_unchanged(!changed);
                         hand.show_status_at("done", x, y, "已点击", 0.9);
                         if changed {
                             Ok(json!({ "clicked": "point", "x": x, "y": y }))
@@ -1420,20 +1468,32 @@ mod tests {
             focused_label: "Search".into(),
             has_modal: false,
             modal_title: String::new(),
+            browser_url: "https://mail.example.com/inbox".into(),
+            selected_text: String::new(),
+            clipboard_change_count: 10,
+            dialog_path: String::new(),
         };
         assert!(super::diff_ui_snapshot(&base, &base).is_none());
+        assert_eq!(
+            super::sanitize_url_for_state("https://app.example.com/pay?token=secret#frag"),
+            "https://app.example.com/pay"
+        );
 
         let after_modal = super::UiSnapshot {
             has_modal: true,
             modal_title: "确认删除".into(),
+            dialog_path: "/Users/me/Desktop".into(),
+            clipboard_change_count: 11,
             ..base.clone()
         };
         let diff = super::diff_ui_snapshot(&base, &after_modal).expect("modal diff");
         assert_eq!(diff["modal_opened"], "确认删除");
+        assert_eq!(diff["clipboard_changed"], true);
+        assert_eq!(diff["dialog_path_changed"], "/Users/me/Desktop");
         assert!(diff["summary"]
             .as_str()
             .unwrap_or("")
-            .contains("弹出对话框"));
+            .contains("剪贴板内容已更新"));
 
         let after_switch = super::UiSnapshot {
             front_app: "WeChat".into(),
@@ -1442,10 +1502,15 @@ mod tests {
             focused_label: "输入框".into(),
             has_modal: false,
             modal_title: String::new(),
+            browser_url: String::new(),
+            selected_text: "明天上午十点".into(),
+            clipboard_change_count: 11,
+            dialog_path: String::new(),
         };
         let diff2 = super::diff_ui_snapshot(&after_modal, &after_switch).expect("switch diff");
         assert_eq!(diff2["app_changed"]["to"], "WeChat");
         assert_eq!(diff2["modal_closed"], true);
         assert_eq!(diff2["focus_changed"]["label"], "输入框");
+        assert_eq!(diff2["selection_changed"], "明天上午十点");
     }
 }
