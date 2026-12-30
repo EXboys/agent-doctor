@@ -612,17 +612,16 @@ fn speak_live_notice(speech: String) {
                                 }
                             }
                         });
-                    match synthesized.or_else(|| {
+                    if let Some((pcm16, sample_rate)) = synthesized.or_else(|| {
                         crate::live_tasks::synthesize(&speech)
                             .map_err(|err| eprintln!("[live-tasks] could not speak: {err}"))
                             .ok()
                     }) {
-                        Some((pcm16, sample_rate)) => send_control(ControlCmd::Notice {
+                        send_control(ControlCmd::Notice {
                             pcm16,
                             sample_rate,
                             text: speech,
-                        }),
-                        None => {}
+                        });
                     }
                 });
         }
