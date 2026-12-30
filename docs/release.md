@@ -19,7 +19,7 @@ What this enforces:
 
 1. **Every commit** that touches Rust runs `./scripts/check.sh lint` (`fmt --check` + clippy `-D warnings`) via **pre-commit**.
 2. **Every push** (branch or tag) runs the same lint via **pre-push**.
-3. `./scripts/check.sh release-preflight` runs lint + tests (+ desktop clippy on macOS) and writes `.git/agent-doctor-preflight.sha`.
+3. `./scripts/check.sh release-preflight` runs lint + tests + offline computer-eval (+ desktop clippy on macOS) and writes `.git/agent-doctor-preflight.sha`. Live computer-eval (`agent-doctor computer-eval --mode live`) needs Agent Doctor open on a real desktop; record that report before a stable tag when the hand changed.
 4. Pushing `refs/tags/v*` additionally requires that stamp (or runs preflight again).
 5. Emergency only:
    - `AGENT_DOCTOR_SKIP_LINT=1 git push …`

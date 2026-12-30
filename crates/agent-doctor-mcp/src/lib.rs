@@ -1,3 +1,9 @@
+//! Browser and computer-use MCP server & tool client.
+//!
+//! Exposes `browser_*` (via Chrome CDP) and `screen_*` (proxied over the local
+//! `computer.sock` / Windows named pipe to the running desktop hand) with `@eN`
+//! target refs and optional `window_id` window locking.
+
 pub mod backend;
 pub mod browser;
 pub mod config;

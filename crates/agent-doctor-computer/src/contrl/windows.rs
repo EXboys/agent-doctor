@@ -3,9 +3,10 @@
 //! Reference: trycua/cua `platform-macos` `list_windows.rs`, `get_window_state.rs`,
 //! and `ax/tree.rs`.
 
-/// One window title.
+/// One window title (and native window id when available).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Window {
+    pub id: Option<u32>,
     pub title: String,
     pub app: String,
 }
@@ -19,9 +20,10 @@ pub struct Control {
     pub y: f64,
 }
 
-/// The front window and the controls in it.
+/// The target window and the controls in it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowState {
+    pub window_id: Option<u32>,
     pub app: String,
     pub title: String,
     pub controls: Vec<Control>,
@@ -40,13 +42,17 @@ pub fn list_windows(app: &str) -> Result<Vec<Window>, String> {
 }
 
 pub fn window_state(app: &str) -> Result<WindowState, String> {
+    window_state_in(app, None)
+}
+
+pub fn window_state_in(app: &str, window_id: Option<u32>) -> Result<WindowState, String> {
     #[cfg(target_os = "macos")]
     {
-        super::mac::window_state(app)
+        super::mac::window_state_in(app, window_id)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = app;
+        let _ = (app, window_id);
         Err("目前只在 Mac 上。".into())
     }
 }

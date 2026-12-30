@@ -53,20 +53,20 @@ pub fn scroll_cursor(lines: i32) -> Result<(), String> {
     }
 }
 
-pub fn click_control(app: &str, label: &str) -> Result<(), String> {
+pub fn click_control_in(app: &str, window_id: Option<u32>, label: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         if agent_doctor_core::computer_prefs::effective_computer_mode()
             == agent_doctor_core::computer_prefs::ComputerMode::Background
         {
-            super::mac::click_control_ax(app, label)
+            super::mac::click_control_ax_in(app, window_id, label)
         } else {
-            super::mac::click_control(app, label)
+            super::mac::click_control_in(app, window_id, label)
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (app, label);
+        let _ = (app, window_id, label);
         Err("目前只在 Mac 上。".into())
     }
 }

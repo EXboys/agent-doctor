@@ -163,6 +163,7 @@ fn tool_definitions() -> Vec<ToolDefinition> {
                 "type": "object",
                 "properties": {
                     "app": { "type": "string", "description": "App name. Empty uses the last opened app in background, otherwise the front app." },
+                    "window_id": { "type": "integer", "description": "Optional exact window_id from screen_windows to target one specific window." },
                     "wait_change_ms": { "type": "number", "description": "Optional max milliseconds (up to 8000) to wait for the screen to change before returning (useful for loading pages or popups)." }
                 }
             }),
@@ -190,6 +191,7 @@ fn tool_definitions() -> Vec<ToolDefinition> {
                     "ref": { "type": "string", "description": "@eN from screen_snapshot" },
                     "label": { "type": "string", "description": "Control name from screen_state" },
                     "app": { "type": "string" },
+                    "window_id": { "type": "integer", "description": "Optional exact window_id from screen_windows to lock label clicks onto one specific window." },
                     "x": { "type": "number" },
                     "y": { "type": "number" }
                 }
@@ -264,10 +266,13 @@ fn tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "screen_state".into(),
-            description: "Read the front window's buttons and text fields, with screen points.".into(),
+            description: "Read a window's buttons and text fields, with screen points and window_id.".into(),
             input_schema: json!({
                 "type": "object",
-                "properties": { "app": { "type": "string" } }
+                "properties": {
+                    "app": { "type": "string" },
+                    "window_id": { "type": "integer", "description": "Optional exact window_id from screen_windows." }
+                }
             }),
         },
         ToolDefinition {
@@ -277,6 +282,7 @@ fn tool_definitions() -> Vec<ToolDefinition> {
                 "type": "object",
                 "properties": {
                     "app": { "type": "string" },
+                    "window_id": { "type": "integer", "description": "Optional exact window_id from screen_windows." },
                     "label": { "type": "string" },
                     "text": { "type": "string" }
                 },
@@ -410,6 +416,9 @@ fn execute(name: &str, args: &Value) -> Result<Value> {
         "screen_open" => screen_open(args.get("app").and_then(Value::as_str).unwrap_or("")),
         "screen_snapshot" => screen_snapshot(
             args.get("app").and_then(Value::as_str).unwrap_or(""),
+            args.get("window_id")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok()),
             args.get("wait_change_ms")
                 .and_then(Value::as_u64)
                 .unwrap_or(0),
@@ -424,10 +433,18 @@ fn execute(name: &str, args: &Value) -> Result<Value> {
             "screen_windows",
             &json!({ "app": args.get("app").and_then(Value::as_str).unwrap_or("") }),
         ),
-        "screen_state" => ask_hand(
-            "screen_state",
-            &json!({ "app": args.get("app").and_then(Value::as_str).unwrap_or("") }),
-        ),
+        "screen_state" => {
+            let mut payload =
+                json!({ "app": args.get("app").and_then(Value::as_str).unwrap_or("") });
+            if let Some(wid) = args
+                .get("window_id")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok())
+            {
+                payload["window_id"] = json!(wid);
+            }
+            ask_hand("screen_state", &payload)
+        }
         "screen_set" => screen_set(args),
         "screen_menu" => screen_menu(args),
         "screen_batch" => screen_batch(args),
@@ -447,8 +464,8 @@ fn screen_open(app: &str) -> Result<Value> {
     ask_hand("screen_open", &json!({ "app": app }))
 }
 
-fn screen_snapshot(app: &str, wait_change_ms: u64) -> Result<Value> {
-    look(app, false, false, wait_change_ms)
+fn screen_snapshot(app: &str, window_id: Option<u32>, wait_change_ms: u64) -> Result<Value> {
+    look_in(app, window_id, false, false, wait_change_ms)
 }
 
 fn screen_zoom(args: &Value) -> Result<Value> {
@@ -475,14 +492,25 @@ fn look_after(app: &str) -> Result<Value> {
 }
 
 fn look(app: &str, keep_refs: bool, after_action: bool, wait_change_ms: u64) -> Result<Value> {
-    let mut result = ask_hand(
-        "screen_look",
-        &json!({
-            "app": app,
-            "after_action": after_action,
-            "wait_change_ms": wait_change_ms,
-        }),
-    )?;
+    look_in(app, None, keep_refs, after_action, wait_change_ms)
+}
+
+fn look_in(
+    app: &str,
+    window_id: Option<u32>,
+    keep_refs: bool,
+    after_action: bool,
+    wait_change_ms: u64,
+) -> Result<Value> {
+    let mut payload = json!({
+        "app": app,
+        "after_action": after_action,
+        "wait_change_ms": wait_change_ms,
+    });
+    if let Some(wid) = window_id {
+        payload["window_id"] = json!(wid);
+    }
+    let mut result = ask_hand("screen_look", &payload)?;
     let raw = result
         .get("text")
         .and_then(Value::as_str)
@@ -793,7 +821,15 @@ fn screen_click(args: &Value) -> Result<Value> {
         ClickPlan::Cursor => ask_hand("screen_click", &json!({ "at_cursor": true })),
         ClickPlan::Point { x, y } => ask_hand("screen_click", &json!({ "x": x, "y": y })),
         ClickPlan::Label { app, label, refer } => {
-            let response = ask_hand("screen_click_label", &json!({ "app": app, "label": label }))?;
+            let mut payload = json!({ "app": app, "label": label });
+            if let Some(wid) = args
+                .get("window_id")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok())
+            {
+                payload["window_id"] = json!(wid);
+            }
+            let response = ask_hand("screen_click_label", &payload)?;
             if let Some(refer) = refer {
                 Ok(finish_ref_click(response, &refer, &label))
             } else {
@@ -962,7 +998,16 @@ fn screen_type(args: &Value) -> Result<Value> {
     {
         screen_click(&json!({ "ref": refer }))?;
     }
-    ask_hand("screen_type", &json!({ "text": text }))
+    let mut payload = json!({ "text": text });
+    if let Some(app) = args
+        .get("app")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        payload["app"] = json!(app);
+    }
+    ask_hand("screen_type", &payload)
 }
 
 fn screen_set(args: &Value) -> Result<Value> {
@@ -975,14 +1020,19 @@ fn screen_set(args: &Value) -> Result<Value> {
     if label.is_empty() {
         bail!("说一下要填的名字。");
     }
-    ask_hand(
-        "screen_set",
-        &json!({
-            "app": args.get("app").and_then(Value::as_str).unwrap_or(""),
-            "label": label,
-            "text": text
-        }),
-    )
+    let mut payload = json!({
+        "app": args.get("app").and_then(Value::as_str).unwrap_or(""),
+        "label": label,
+        "text": text
+    });
+    if let Some(wid) = args
+        .get("window_id")
+        .and_then(Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+    {
+        payload["window_id"] = json!(wid);
+    }
+    ask_hand("screen_set", &payload)
 }
 
 fn screen_menu(args: &Value) -> Result<Value> {

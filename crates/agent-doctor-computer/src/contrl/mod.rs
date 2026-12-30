@@ -22,9 +22,9 @@ pub use keys::{hotkey, press};
 #[cfg(target_os = "macos")]
 pub use mac::{front_ui_snapshot, named_app_pid, reveal_windows_in_background, window_print};
 pub use menu::invoke as invoke_menu;
-pub use pointer::{click_control, click_cursor, click_point, scroll_cursor, scroll_point};
-pub use text::{set_value, type_text};
-pub use windows::{list_windows, window_state};
+pub use pointer::{click_control_in, click_cursor, click_point, scroll_cursor, scroll_point};
+pub use text::{set_value_in, type_text};
+pub use windows::{list_windows, window_state, window_state_in};
 
 #[cfg(test)]
 mod tests {

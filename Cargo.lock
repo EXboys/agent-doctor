@@ -91,6 +91,7 @@ dependencies = [
  "anyhow",
  "clap",
  "ctrlc",
+ "serde",
  "serde_json",
 ]
 

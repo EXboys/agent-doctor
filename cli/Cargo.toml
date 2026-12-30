@@ -22,4 +22,5 @@ agent-doctor-repair.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 ctrlc = "3.4"
+serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

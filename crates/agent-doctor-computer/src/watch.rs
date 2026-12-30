@@ -335,6 +335,42 @@ pub(crate) fn fresh_frame(app: &str, max_age: Duration) -> Option<PlacedShot> {
     latest.copy_out()
 }
 
+/// Return the newest changed frame (`seq > since_seq`) as a downscaled JPEG
+/// ready to stream into a live voice model. Returns `None` when nothing changed
+/// since `since_seq` or no recent frame is available.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) fn latest_jpeg(since_seq: u64, max_dim: u32) -> Option<(u64, Vec<u8>, u32, u32)> {
+    let (seq, png_bytes) = {
+        let guard = hub().state.lock().unwrap_or_else(|e| e.into_inner());
+        let latest = guard.frames.back()?;
+        if latest.seq <= since_seq || latest.captured_at.elapsed() > Duration::from_secs(6) {
+            return None;
+        }
+        let bytes = std::fs::read(&latest.path).ok()?;
+        (latest.seq, bytes)
+    };
+    let img = image::load_from_memory(&png_bytes).ok()?;
+    let max_dim = max_dim.clamp(256, 1280);
+    let resized = if img.width().max(img.height()) > max_dim {
+        img.resize(max_dim, max_dim, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+    let rgb = resized.to_rgb8();
+    let (w, h) = (rgb.width(), rgb.height());
+    let mut out = Vec::with_capacity(32 * 1024);
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 65);
+    encoder
+        .encode(&rgb, w, h, image::ExtendedColorType::Rgb8)
+        .ok()?;
+    Some((seq, out, w, h))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub(crate) fn latest_jpeg(_since_seq: u64, _max_dim: u32) -> Option<(u64, Vec<u8>, u32, u32)> {
+    None
+}
+
 /// Wait until a changed frame with `seq > since_seq` arrives for `app`, or
 /// until `max_wait` elapses. Returns a private copy of that frame.
 pub(crate) fn wait_for_change(app: &str, since_seq: u64, max_wait: Duration) -> Option<PlacedShot> {

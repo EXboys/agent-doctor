@@ -57,6 +57,9 @@ fn computer_mcp_lists_the_screen_tools() {
         "screen_state",
         "screen_set",
         "screen_menu",
+        "screen_zoom",
+        "screen_point",
+        "screen_batch",
     ] {
         assert!(
             listed.contains(name),

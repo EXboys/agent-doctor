@@ -69,6 +69,21 @@ Each probe is paired with a rule that knows the fix, and the rules are catalogue
 
 ---
 
+## Roadmap
+
+Agent Doctor is built toward one general interaction layer on this computer, combining six pillars under the same shell:
+
+1. **Continuous perception** — feed change-driven recent frames with timestamps and accessibility refs while talking or acting, instead of waiting for one-off request-and-screenshot loops.
+2. **Bounded actions** — switches grant permission, background mode is the default, costly actions ask first, and batched steps stop on unexpected dialogs or focus changes.
+3. **Post-step verification** — check the real state of the target app after each step so a silent drop never reports done, tracked on every release by the fixed 48-task local acceptance suite (`agent-doctor computer-eval`, [docs/computer-eval.md](docs/computer-eval.md)).
+4. **Interruptible conversation** — chat, screen actions, files, web pages, and other local assistants share one conversation; the person can interrupt, pause, or take over at any time, with common actions moving to a local fast path.
+5. **Project memory** — keep each project's memory, knowledge base, tools, and skills separate, and turn repeated working steps into reusable local skills.
+6. **Self-repair** — detect broken local runtimes, configs, keys, and gateways; back up first, apply typed fixes, re-probe, and roll back cleanly.
+
+Detailed milestones: [docs/ROADMAP.md](docs/ROADMAP.md).
+
+---
+
 ## Why Agent Doctor?
 
 One computer often runs **several** agents:
@@ -132,6 +147,8 @@ agent-doctor ask hermes "网关为什么连不上？"
 agent-doctor workspace status
 agent-doctor setup --url ... --key ...           # 把模型服务写到本机
 ```
+
+**路线图**：围绕**连续感知、有边界的动作、步后核验、可打断的对话、项目记忆、坏了能修**六件事，把本机对话、操作屏幕、项目隔离与故障修复收进同一套壳（详见 [docs/zh-CN/README.md](docs/zh-CN/README.md#路线图)）。
 
 团队版说明见 [docs/enterprise.md](docs/enterprise.md)。完整中文说明：[docs/zh-CN/README.md](docs/zh-CN/README.md)。
 

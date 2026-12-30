@@ -1,4 +1,5 @@
 pub mod ask;
+pub mod computer_eval;
 pub mod config;
 pub mod doctor;
 pub mod install;

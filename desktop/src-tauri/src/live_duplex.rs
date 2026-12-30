@@ -307,6 +307,9 @@ fn open(
             let mut speak_fallback: Option<(Instant, String)> = None;
             let mut reply_before_turn = String::new();
             let mut heard_user = String::new();
+            let screen_stream_allowed = adapter.id() != "local-loopback";
+            let mut last_screen_poll = Instant::now() - Duration::from_secs(1);
+            let mut last_screen_seq = 0u64;
 
             while session.is_active() {
                 while let Ok(cmd) = ctrl_rx.try_recv() {
@@ -448,6 +451,23 @@ fn open(
                 }
 
                 let snap = session.snapshot();
+                if screen_stream_allowed
+                    && last_screen_poll.elapsed() >= Duration::from_millis(1000)
+                    && matches!(
+                        snap.phase,
+                        LivePhase::Listening | LivePhase::Speaking | LivePhase::Interrupted
+                    )
+                {
+                    last_screen_poll = Instant::now();
+                    agent_doctor_computer::warm_watch("");
+                    if let Some((seq, jpeg, width, height)) =
+                        agent_doctor_computer::latest_watch_jpeg(last_screen_seq, 768)
+                    {
+                        last_screen_seq = seq;
+                        let effects = session.on_screen_frame(jpeg, width, height, seq);
+                        apply_effects(&effects, adapter.as_mut(), &audio);
+                    }
+                }
                 let changed = snap.phase != last_phase
                     || snap.elapsed_secs != last_elapsed
                     || snap.barge_count != last_barge
@@ -511,6 +531,12 @@ fn apply_effects(
                 let (call_id, name) = (call_id.clone(), name.clone());
                 let request = agent_doctor_live::tasks::request_text(arguments);
                 let generation = GENERATION.load(Ordering::SeqCst);
+                if name == agent_doctor_live::tasks::TOOL_STOP {
+                    agent_doctor_computer::bump_action_generation();
+                    crate::computer_esc_stop::stop_computer_runs();
+                } else if name == agent_doctor_live::tasks::TOOL_CHANGE {
+                    agent_doctor_computer::bump_action_generation();
+                }
                 eprintln!("[live-duplex] dispatch: {} {name}", adapter.id());
                 // The Ask window answers in its own time. The talk goes on.
                 let _ = thread::Builder::new()

@@ -36,6 +36,23 @@ pub fn warm_watch(app: &str) {
     watch::touch(app);
 }
 
+/// Read the newest changed watch frame (`seq > since_seq`) as a downscaled JPEG
+/// for live voice sessions. Returns `None` when the screen has not changed.
+pub fn latest_watch_jpeg(since_seq: u64, max_dim: u32) -> Option<(u64, Vec<u8>, u32, u32)> {
+    watch::latest_jpeg(since_seq, max_dim)
+}
+
+/// Current monotonic cancellation generation for computer-use actions.
+pub fn current_action_generation() -> u64 {
+    common::current_action_generation()
+}
+
+/// Advance the cancellation generation so any queued or in-flight action from an
+/// earlier generation is refused before touching the desktop.
+pub fn bump_action_generation() -> u64 {
+    common::bump_action_generation()
+}
+
 /// Clear all learned per-app computer-use hints (`app-hints.json`).
 pub fn clear_app_hints() {
     app_hints::clear_all();

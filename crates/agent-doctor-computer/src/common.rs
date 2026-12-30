@@ -248,8 +248,26 @@ pub(crate) trait Hand {
     fn open_named(&self, app: &str) -> Result<Value>;
     fn list_windows(&self, app: &str) -> Result<Value>;
     fn window_state(&self, app: &str) -> Result<Value>;
+    fn window_state_in(&self, app: &str, window_id: Option<u32>) -> Result<Value> {
+        let _ = window_id;
+        self.window_state(app)
+    }
     fn click_label(&self, app: &str, label: &str) -> Result<Value>;
+    fn click_label_in(&self, app: &str, window_id: Option<u32>, label: &str) -> Result<Value> {
+        let _ = window_id;
+        self.click_label(app, label)
+    }
     fn set_label(&self, app: &str, label: &str, text: &str) -> Result<Value>;
+    fn set_label_in(
+        &self,
+        app: &str,
+        window_id: Option<u32>,
+        label: &str,
+        text: &str,
+    ) -> Result<Value> {
+        let _ = window_id;
+        self.set_label(app, label, text)
+    }
     fn click_menu(&self, app: &str, names: Vec<String>) -> Result<Value>;
     /// The screen picture and its clickable rows.
     fn look(&self, app: &str) -> Result<Value>;
@@ -263,6 +281,16 @@ pub(crate) trait Hand {
     ) -> Result<Value> {
         let _ = (after_action, wait_change_ms);
         self.look(app)
+    }
+    fn look_in(
+        &self,
+        app: &str,
+        window_id: Option<u32>,
+        after_action: bool,
+        wait_change_ms: u64,
+    ) -> Result<Value> {
+        let _ = window_id;
+        self.look_with_options(app, after_action, wait_change_ms)
     }
     /// High-resolution local zoom crop centered on `(x, y)` in the current
     /// snapshot coordinate space, plus local OCR rows mapped back to that space.
@@ -571,14 +599,36 @@ fn locate_control_global(hand: &dyn Hand, app: &str, want_label: &str) -> Option
 /// report a miss even when a later step had already changed the window.
 static HAND_LOCK: Mutex<()> = Mutex::new(());
 
+/// Monotonic generation counter for instant cancellation across voice barge-in,
+/// double-Esc, mouse takeover, and task steering. Any non-read action that
+/// waited across a generation bump (or carries an older `generation` field) is
+/// dropped before it can touch the desktop.
+static ACTION_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub(crate) fn current_action_generation() -> u64 {
+    ACTION_GENERATION.load(Ordering::SeqCst)
+}
+
+pub(crate) fn bump_action_generation() -> u64 {
+    ACTION_GENERATION.fetch_add(1, Ordering::SeqCst) + 1
+}
+
 /// One request line, dispatched. This is the whole tool contract.
 pub(crate) fn handle_line(hand: &dyn Hand, line: &str) -> Result<Value> {
+    let entry_gen = current_action_generation();
     let _guard = HAND_LOCK.lock().unwrap_or_else(|err| err.into_inner());
     let started = Instant::now();
     let req: Value = serde_json::from_str(line).context("bad request")?;
     verify_hand_token(&req)?;
     let tool = req.get("tool").and_then(Value::as_str).unwrap_or("");
     let mut args = req.get("args").cloned().unwrap_or(json!({}));
+    if !is_read_or_guide_tool(tool) {
+        let now_gen = current_action_generation();
+        let req_gen = req.get("generation").and_then(Value::as_u64);
+        if now_gen != entry_gen || req_gen.is_some_and(|g| g != now_gen) {
+            bail!("操作已被打断或目标已变更，旧动作已取消。");
+        }
+    }
     let mode = effective_computer_mode();
     resolve_target_app(tool, &mut args, mode);
     let outcome = dispatch_line(hand, tool, &args, mode, started);
@@ -823,17 +873,28 @@ fn dispatch_line(
                 hand.list_windows(args.get("app").and_then(Value::as_str).unwrap_or(""))?,
             )),
             "screen_state" => {
-                hand.window_state(args.get("app").and_then(Value::as_str).unwrap_or(""))
+                let window_id = args
+                    .get("window_id")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok());
+                hand.window_state_in(
+                    args.get("app").and_then(Value::as_str).unwrap_or(""),
+                    window_id,
+                )
             }
             "screen_click_label" => {
                 let app = args.get("app").and_then(Value::as_str).unwrap_or("");
                 let label = args.get("label").and_then(Value::as_str).unwrap_or("");
+                let window_id = args
+                    .get("window_id")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok());
                 if mode == ComputerMode::Background {
                     if let Some((gx, gy)) = locate_control_global(hand, app, label) {
                         show_flight("working", f64::NAN, f64::NAN, gx, gy, 0.0);
                     }
                 }
-                let result = hand.click_label(app, label);
+                let result = hand.click_label_in(app, window_id, label);
                 let hint_app = if app.trim().is_empty() {
                     last_app()
                 } else {
@@ -857,13 +918,18 @@ fn dispatch_line(
                 }
                 let app = args.get("app").and_then(Value::as_str).unwrap_or("");
                 let label = args.get("label").and_then(Value::as_str).unwrap_or("");
+                let window_id = args
+                    .get("window_id")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok());
                 if mode == ComputerMode::Background {
                     if let Some((gx, gy)) = locate_control_global(hand, app, label) {
                         show_flight("working", f64::NAN, f64::NAN, gx, gy, 0.0);
                     }
                 }
-                hand.set_label(
+                hand.set_label_in(
                     app,
+                    window_id,
                     label,
                     args.get("text").and_then(Value::as_str).unwrap_or(""),
                 )
@@ -888,6 +954,10 @@ fn dispatch_line(
             }
             "screen_look" => {
                 let app = args.get("app").and_then(Value::as_str).unwrap_or("");
+                let window_id = args
+                    .get("window_id")
+                    .and_then(Value::as_u64)
+                    .and_then(|v| u32::try_from(v).ok());
                 let after_action = args
                     .get("after_action")
                     .and_then(Value::as_bool)
@@ -896,7 +966,7 @@ fn dispatch_line(
                     .get("wait_change_ms")
                     .and_then(Value::as_u64)
                     .unwrap_or(0);
-                hand.look_with_options(app, after_action, wait_change_ms)
+                hand.look_in(app, window_id, after_action, wait_change_ms)
             }
             "screen_zoom" => hand.zoom(args),
             other => bail!("unknown hand tool: {other}"),
@@ -1512,5 +1582,15 @@ mod tests {
         assert_eq!(diff2["modal_closed"], true);
         assert_eq!(diff2["focus_changed"]["label"], "输入框");
         assert_eq!(diff2["selection_changed"], "明天上午十点");
+    }
+
+    #[test]
+    fn action_generation_is_monotonic() {
+        let g1 = super::current_action_generation();
+        let g2 = super::bump_action_generation();
+        let g3 = super::bump_action_generation();
+        assert!(g2 > g1);
+        assert_eq!(g3, g2 + 1);
+        assert_eq!(super::current_action_generation(), g3);
     }
 }

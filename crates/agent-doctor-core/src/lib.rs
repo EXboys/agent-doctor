@@ -1,3 +1,10 @@
+//! Shared domain core for Agent Doctor: runtime discovery, doctor checks,
+//! workspace isolation, provider/secret storage, computer-use preferences &
+//! timing ledger, and edition gates.
+//!
+//! Concrete repair playbooks live in `agent-doctor-repair`, Ask sessions in
+//! `agent-doctor-prompt`, and OS input/capture in `agent-doctor-computer`.
+
 pub mod adapter;
 pub mod adapters;
 /// Loopback HTTP/1.1 proxy that prunes older `screen_snapshot` images for

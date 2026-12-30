@@ -608,6 +608,35 @@ impl LiveSession {
         })]
     }
 
+    /// Forward one change-driven JPEG screen frame to the live voice model while
+    /// the session is connected. Ignored before connection, when stopped, or on
+    /// empty frames.
+    pub fn on_screen_frame(
+        &mut self,
+        jpeg: Vec<u8>,
+        width: u32,
+        height: u32,
+        frame_id: u64,
+    ) -> Vec<LiveEffect> {
+        if !self.active
+            || jpeg.is_empty()
+            || width == 0
+            || height == 0
+            || matches!(
+                self.phase,
+                LivePhase::Off | LivePhase::Connecting | LivePhase::Reconnecting | LivePhase::Error
+            )
+        {
+            return Vec::new();
+        }
+        vec![LiveEffect::SendClient(LiveClientEvent::ScreenFrame {
+            jpeg,
+            width,
+            height,
+            frame_id,
+        })]
+    }
+
     pub fn stop(&mut self) -> Vec<LiveEffect> {
         if !self.active {
             return Vec::new();
@@ -1100,5 +1129,39 @@ mod tests {
         assert!(audio
             .iter()
             .any(|eff| matches!(eff, LiveEffect::PlayAudio { .. })));
+    }
+
+    #[test]
+    fn screen_frame_sends_only_when_connected_and_non_empty() {
+        let mut session = LiveSession::new(LiveRegion::default(), "doubao-live-agent", true);
+        // Connecting phase must not emit screen frames.
+        assert!(session
+            .on_screen_frame(vec![0xff, 0xd8], 640, 360, 1)
+            .is_empty());
+
+        session.on_server_event(LiveServerEvent::SessionReady {
+            session_id: "s1".into(),
+        });
+        assert!(session.on_screen_frame(Vec::new(), 640, 360, 2).is_empty());
+        assert!(session
+            .on_screen_frame(vec![0xff, 0xd8], 0, 360, 3)
+            .is_empty());
+
+        let effects = session.on_screen_frame(vec![0xff, 0xd8], 640, 360, 4);
+        assert_eq!(effects.len(), 1);
+        assert!(matches!(
+            &effects[0],
+            LiveEffect::SendClient(LiveClientEvent::ScreenFrame {
+                width: 640,
+                height: 360,
+                frame_id: 4,
+                ..
+            })
+        ));
+
+        session.stop();
+        assert!(session
+            .on_screen_frame(vec![0xff, 0xd8], 640, 360, 5)
+            .is_empty());
     }
 }

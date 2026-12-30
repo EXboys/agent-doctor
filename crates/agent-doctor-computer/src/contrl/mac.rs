@@ -174,7 +174,10 @@ pub fn list_apps() -> Result<Vec<String>, String> {
         0
     };
     for pid in pids.into_iter().take(count) {
-        if pid <= 0 || names.len() >= 40 {
+        // Real macOS sessions commonly exceed 40 unique `.app` bundles (menu-bar
+        // helpers, CoreServices, XPC-hosting apps). Since `proc_listpids` lists
+        // newer PIDs first, a tight cap truncates early-boot apps like Finder.
+        if pid <= 0 || names.len() >= 256 {
             continue;
         }
         let Some(name) = app_stem(pid) else {
@@ -195,13 +198,14 @@ pub fn list_windows(app: &str) -> Result<Vec<Window>, String> {
     with_budget(|| unsafe { list_windows_inner(app) })
 }
 
-pub fn window_state(app: &str) -> Result<WindowState, String> {
-    with_budget(|| unsafe { window_state_inner(app) })
+pub fn window_state_in(app: &str, window_id: Option<u32>) -> Result<WindowState, String> {
+    with_budget(|| unsafe { window_state_inner(app, window_id) })
 }
 
 /// Labels currently showing in that app's window. Empty when no window is readable.
 pub fn window_print(app: &str) -> String {
-    with_budget(|| unsafe { Ok::<String, String>(window_fingerprint(app)) }).unwrap_or_default()
+    with_budget(|| unsafe { Ok::<String, String>(window_fingerprint(app, None)) })
+        .unwrap_or_default()
 }
 
 /// Capture a lightweight local UI snapshot (front app, window title, focused
@@ -523,21 +527,28 @@ pub fn click_cursor() -> Result<(), String> {
     Ok(())
 }
 
-pub fn click_control(app: &str, label: &str) -> Result<(), String> {
-    click_control_with(app, label, false)
+pub fn click_control_in(app: &str, window_id: Option<u32>, label: &str) -> Result<(), String> {
+    click_control_with(app, window_id, label, false)
 }
 
 /// Press the named control. The real pointer stays where the person left it.
-pub fn click_control_ax(app: &str, label: &str) -> Result<(), String> {
-    click_control_with(app, label, true)
+pub fn click_control_ax_in(app: &str, window_id: Option<u32>, label: &str) -> Result<(), String> {
+    click_control_with(app, window_id, label, true)
 }
 
-fn click_control_with(app: &str, label: &str, ax_only: bool) -> Result<(), String> {
+fn click_control_with(
+    app: &str,
+    window_id: Option<u32>,
+    label: &str,
+    ax_only: bool,
+) -> Result<(), String> {
     let label = label.trim();
     if label.is_empty() {
         return Err("说一下要点的名字。".into());
     }
-    with_budget_ms(2500, || unsafe { click_control_inner(app, label, ax_only) })
+    with_budget_ms(2500, || unsafe {
+        click_control_inner(app, window_id, label, ax_only)
+    })
 }
 
 /// Verify the currently focused app/control is safe for synthesized keyboard
@@ -568,6 +579,23 @@ pub fn ensure_safe_input_focus() -> Result<(), String> {
 
 pub fn type_text(text: &str) -> Result<(), String> {
     ensure_safe_input_focus()?;
+    let focused = unsafe { focused_editable_element() };
+    let before = focused
+        .as_ref()
+        .and_then(|el| unsafe { el.string("AXValue") });
+    let selected = focused
+        .as_ref()
+        .and_then(|el| unsafe { el.string("AXSelectedText") });
+
+    // Prefer Accessibility writing for native editable controls (AXTextField /
+    // AXTextArea / AXSearchField / AXComboBox). It does not depend on IME state
+    // or CGEvent focus routing, and verifies the written value right away.
+    if let Some(el) = focused.as_ref() {
+        if unsafe { try_ax_write_focused(el, before.as_deref(), selected.as_deref(), text) } {
+            return Ok(());
+        }
+    }
+
     let gentle = crate::app_hints::is_human_pace(&crate::common::last_app());
     let char_count = text.chars().count();
     // Keep total typing duration comfortably within channel timeouts even for
@@ -579,13 +607,22 @@ pub fn type_text(text: &str) -> Result<(), String> {
     } else {
         (10, 22, false)
     };
+    let source = unsafe {
+        let src = CGEventSourceCreate(1);
+        if !src.is_null() {
+            CGEventSourceSetLocalEventsSuppressionInterval(src, 0.0);
+        }
+        src
+    };
+    let mut stopped = false;
     for ch in text.chars() {
         if crate::common::is_stopped() {
-            return Err("已暂停输入，停止继续打字。".into());
+            stopped = true;
+            break;
         }
         let mut buf = [0u16; 2];
         for unit in ch.encode_utf16(&mut buf) {
-            unsafe { post_unicode(*unit) };
+            unsafe { post_unicode(source, *unit) };
         }
         std::thread::sleep(jitter_ms(min_ms, max_ms));
         if pause_punct
@@ -607,20 +644,122 @@ pub fn type_text(text: &str) -> Result<(), String> {
             )
         {
             if crate::common::is_stopped() {
-                return Err("已暂停输入，停止继续打字。".into());
+                stopped = true;
+                break;
             }
             std::thread::sleep(jitter_ms(12, 28));
+        }
+    }
+    if !source.is_null() {
+        unsafe { CFRelease(source as *const c_void) };
+    }
+    if stopped {
+        return Err("已暂停输入，停止继续打字。".into());
+    }
+
+    // Read-after-write verification: when the focused control exposes AXValue,
+    // never report success if the text did not actually land.
+    if let (Some(el), Some(prev)) = (focused.as_ref(), before.as_deref()) {
+        std::thread::sleep(Duration::from_millis(60));
+        let after = unsafe { el.string("AXValue") };
+        if !value_reflects_write(Some(prev), after.as_deref(), selected.as_deref(), text) {
+            if can_replace_full_value(Some(prev), selected.as_deref())
+                && unsafe { el.set_string("AXValue", text) }
+            {
+                std::thread::sleep(Duration::from_millis(25));
+                let retried = unsafe { el.string("AXValue") };
+                if value_reflects_write(Some(prev), retried.as_deref(), selected.as_deref(), text) {
+                    return Ok(());
+                }
+            }
+            return Err("已发送输入，但输入框内容没有变化。请确认焦点在目标输入框内。".into());
         }
     }
     Ok(())
 }
 
-pub fn set_value(app: &str, label: &str, text: &str) -> Result<(), String> {
+unsafe fn focused_editable_element() -> Option<El> {
+    let focused = El::own(AXUIElementCreateSystemWide() as *const c_void)
+        .and_then(|system| system.copy("AXFocusedUIElement"))
+        .or_else(|| front_app().and_then(|app| app.copy("AXFocusedUIElement")))?;
+    let role = focused.string("AXRole").unwrap_or_default();
+    if is_secure_field(&focused, &role) {
+        return None;
+    }
+    if matches!(
+        role.as_str(),
+        "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"
+    ) {
+        Some(focused)
+    } else {
+        None
+    }
+}
+
+unsafe fn try_ax_write_focused(
+    focused: &El,
+    before: Option<&str>,
+    selected: Option<&str>,
+    text: &str,
+) -> bool {
+    if focused.set_string("AXSelectedText", text) {
+        std::thread::sleep(Duration::from_millis(20));
+        let after = focused.string("AXValue");
+        if value_reflects_write(before, after.as_deref(), selected, text) {
+            return true;
+        }
+    }
+    if can_replace_full_value(before, selected) && focused.set_string("AXValue", text) {
+        std::thread::sleep(Duration::from_millis(20));
+        let after = focused.string("AXValue");
+        if value_reflects_write(before, after.as_deref(), selected, text) {
+            return true;
+        }
+    }
+    false
+}
+
+fn can_replace_full_value(before: Option<&str>, selected: Option<&str>) -> bool {
+    match before {
+        Some("") => true,
+        Some(prev) => selected == Some(prev),
+        None => false,
+    }
+}
+
+fn value_reflects_write(
+    before: Option<&str>,
+    after: Option<&str>,
+    selected: Option<&str>,
+    text: &str,
+) -> bool {
+    let Some(after) = after else {
+        return false;
+    };
+    let norm_after = after.replace("\r\n", "\n");
+    let norm_text = text.replace("\r\n", "\n");
+    if !norm_after.contains(&norm_text) {
+        return false;
+    }
+    match before {
+        Some(prev) if prev.replace("\r\n", "\n") == norm_after => {
+            selected.map(|s| s.replace("\r\n", "\n")).as_deref() == Some(norm_text.as_str())
+        }
+        _ => true,
+    }
+}
+
+pub fn set_value_in(
+    app: &str,
+    window_id: Option<u32>,
+    label: &str,
+    text: &str,
+) -> Result<(), String> {
     let label = label.trim();
     if label.is_empty() {
         return Err("说一下要填的名字。".into());
     }
-    with_budget(|| unsafe { set_value_inner(app, label, text) })
+    with_budget(|| unsafe { set_value_inner(app, window_id, label, text) })
 }
 
 pub fn post_key(code: u16, flags: u64) -> Result<(), String> {
@@ -653,6 +792,59 @@ pub fn invoke_menu(app: &str, names: &[String]) -> Result<(), String> {
     with_budget(|| unsafe { invoke_menu_inner(app, names) })
 }
 
+fn ax_get_window_fn() -> Option<unsafe extern "C" fn(*const c_void, *mut u32) -> i32> {
+    static GET_WIN: std::sync::OnceLock<
+        Option<unsafe extern "C" fn(*const c_void, *mut u32) -> i32>,
+    > = std::sync::OnceLock::new();
+    *GET_WIN.get_or_init(|| unsafe {
+        let path =
+            b"/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices\0";
+        let handle = dlopen(path.as_ptr() as *const c_char, 2);
+        let symbol = if handle.is_null() {
+            std::ptr::null_mut()
+        } else {
+            dlsym(handle, b"_AXUIElementGetWindow\0".as_ptr() as *const c_char)
+        };
+        if symbol.is_null() {
+            None
+        } else {
+            Some(std::mem::transmute::<
+                *mut c_void,
+                unsafe extern "C" fn(*const c_void, *mut u32) -> i32,
+            >(symbol))
+        }
+    })
+}
+
+unsafe fn ax_window_id(window: &El) -> Option<u32> {
+    let get_win = ax_get_window_fn()?;
+    let mut id: u32 = 0;
+    if get_win(window.ptr(), &mut id) == 0 && id > 0 {
+        Some(id)
+    } else {
+        None
+    }
+}
+
+unsafe fn select_target_window(app: &El, window_id: Option<u32>) -> Result<El, String> {
+    let windows = ax_windows_of(app);
+    if let Some(want_id) = window_id {
+        windows
+            .into_iter()
+            .find(|w| ax_window_id(w) == Some(want_id))
+            .ok_or_else(|| {
+                format!(
+                    "目标窗口已关闭或不存在（window_id={want_id}），已停止操作以防误改其他窗口。"
+                )
+            })
+    } else {
+        windows
+            .into_iter()
+            .next()
+            .ok_or_else(|| "没有看到窗口。".into())
+    }
+}
+
 unsafe fn list_windows_inner(app: &str) -> Result<Vec<Window>, String> {
     let element = app_element(app)?;
     let app_name = element
@@ -660,12 +852,14 @@ unsafe fn list_windows_inner(app: &str) -> Result<Vec<Window>, String> {
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| app.to_string());
     let mut out = Vec::new();
-    for window in ax_windows_of(&element).into_iter().take(8) {
+    for window in ax_windows_of(&element).into_iter().take(16) {
+        let id = ax_window_id(&window);
         let title = window
             .string("AXTitle")
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| app_name.clone());
         out.push(Window {
+            id,
             title,
             app: app_name.clone(),
         });
@@ -673,19 +867,19 @@ unsafe fn list_windows_inner(app: &str) -> Result<Vec<Window>, String> {
     Ok(out)
 }
 
-unsafe fn window_state_inner(app: &str) -> Result<WindowState, String> {
+unsafe fn window_state_inner(app: &str, window_id: Option<u32>) -> Result<WindowState, String> {
     let element = app_element(app)?;
     let app_name = element
         .string("AXTitle")
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| app.to_string());
-    let Some(window) = ax_windows_of(&element).into_iter().next() else {
-        return Err("没有看到窗口。".into());
-    };
+    let window = select_target_window(&element, window_id)?;
+    let resolved_id = ax_window_id(&window).or(window_id);
     let title = window.string("AXTitle").unwrap_or_default();
     let mut controls = Vec::new();
     collect_controls(&window, 0, &mut controls);
     Ok(WindowState {
+        window_id: resolved_id,
         app: app_name,
         title,
         controls,
@@ -756,8 +950,8 @@ unsafe fn find_labeled_in_app(app: &El, want: &str) -> Option<El> {
     None
 }
 
-unsafe fn window_fingerprint(app: &str) -> String {
-    match window_state_inner(app) {
+unsafe fn window_fingerprint(app: &str, window_id: Option<u32>) -> String {
+    match window_state_inner(app, window_id) {
         Ok(state) => {
             let mut out = state.title;
             for control in state.controls {
@@ -770,20 +964,29 @@ unsafe fn window_fingerprint(app: &str) -> String {
     }
 }
 
-unsafe fn click_control_inner(app: &str, label: &str, ax_only: bool) -> Result<(), String> {
+unsafe fn click_control_inner(
+    app: &str,
+    window_id: Option<u32>,
+    label: &str,
+    ax_only: bool,
+) -> Result<(), String> {
     let element = app_element(app)?;
-    let Some(control) = find_labeled_in_app(&element, label) else {
-        return Err(format!("没有找到「{label}」。"));
+    let control = if let Some(wid) = window_id {
+        let window = select_target_window(&element, Some(wid))?;
+        find_labeled(&window, label, 0)
+            .ok_or_else(|| format!("在目标窗口（window_id={wid}）里没有找到「{label}」。"))?
+    } else {
+        find_labeled_in_app(&element, label).ok_or_else(|| format!("没有找到「{label}」。"))?
     };
     if ax_only {
         if press_control(&control) {
             return Ok(());
         }
-        let before = window_fingerprint(app);
+        let before = window_fingerprint(app, window_id);
         if let (Some((x, y)), Some(pid)) = (center(&control), control.pid()) {
             click_pid(pid, x, y);
             std::thread::sleep(Duration::from_millis(280));
-            if window_fingerprint(app) != before {
+            if window_fingerprint(app, window_id) != before {
                 return Ok(());
             }
         }
@@ -877,16 +1080,34 @@ fn sl_event_post_to_pid() -> Option<unsafe extern "C" fn(i32, *mut c_void)> {
     })
 }
 
-unsafe fn set_value_inner(app: &str, label: &str, text: &str) -> Result<(), String> {
+unsafe fn set_value_inner(
+    app: &str,
+    window_id: Option<u32>,
+    label: &str,
+    text: &str,
+) -> Result<(), String> {
     let element = app_element(app)?;
-    let Some(control) = find_labeled_in_app(&element, label) else {
-        return Err(format!("没有找到「{label}」。"));
-    };
-    if control.set_string("AXValue", text) {
-        Ok(())
+    let control = if let Some(wid) = window_id {
+        let window = select_target_window(&element, Some(wid))?;
+        find_labeled(&window, label, 0)
+            .ok_or_else(|| format!("在目标窗口（window_id={wid}）里没有找到「{label}」。"))?
     } else {
-        Err(format!("没有填进「{label}」。"))
+        find_labeled_in_app(&element, label).ok_or_else(|| format!("没有找到「{label}」。"))?
+    };
+    if !control.set_string("AXValue", text) {
+        return Err(format!("没有填进「{label}」。"));
     }
+    if !text.is_empty() {
+        std::thread::sleep(Duration::from_millis(25));
+        if let Some(after) = control.string("AXValue") {
+            let norm_after = after.replace("\r\n", "\n");
+            let norm_text = text.replace("\r\n", "\n");
+            if !norm_after.contains(&norm_text) {
+                return Err(format!("已尝试填入「{label}」，但输入框内容没有变化。"));
+            }
+        }
+    }
+    Ok(())
 }
 
 unsafe fn invoke_menu_inner(app: &str, names: &[String]) -> Result<(), String> {
@@ -1321,9 +1542,9 @@ unsafe fn post_mouse(kind: u32, point: CGPoint, source: *mut c_void) {
     }
 }
 
-unsafe fn post_unicode(ch: u16) {
-    let down = CGEventCreateKeyboardEvent(std::ptr::null_mut(), 0, true);
-    let up = CGEventCreateKeyboardEvent(std::ptr::null_mut(), 0, false);
+unsafe fn post_unicode(source: *mut c_void, ch: u16) {
+    let down = CGEventCreateKeyboardEvent(source, 0, true);
+    let up = CGEventCreateKeyboardEvent(source, 0, false);
     if !down.is_null() {
         CGEventKeyboardSetUnicodeString(down, 1, &ch);
         CGEventPost(0, down);
@@ -1447,7 +1668,46 @@ extern "C" {
 
 #[cfg(test)]
 mod tests {
-    use super::{app_match_rank, app_name_matches, nested_helper};
+    use super::{
+        app_match_rank, app_name_matches, can_replace_full_value, nested_helper,
+        value_reflects_write,
+    };
+
+    #[test]
+    fn write_verification_catches_silent_drops() {
+        // Empty field -> written token passes
+        assert!(value_reflects_write(Some(""), Some("tok-1"), None, "tok-1"));
+        // Empty field -> still empty fails (silent drop / false done)
+        assert!(!value_reflects_write(Some(""), Some(""), None, "tok-1"));
+        // Appending duplicate text must actually change value
+        assert!(value_reflects_write(Some("7"), Some("77"), None, "7"));
+        assert!(!value_reflects_write(Some("7"), Some("7"), None, "7"));
+        // Replacing selected identical text is allowed
+        assert!(value_reflects_write(
+            Some("abc"),
+            Some("abc"),
+            Some("abc"),
+            "abc"
+        ));
+        // Replacing selected old text with new text
+        assert!(value_reflects_write(
+            Some("old"),
+            Some("new"),
+            Some("old"),
+            "new"
+        ));
+        assert!(!value_reflects_write(
+            Some("old"),
+            Some("old"),
+            Some("old"),
+            "new"
+        ));
+        // Full-value fallback only allowed when empty or all-selected
+        assert!(can_replace_full_value(Some(""), None));
+        assert!(can_replace_full_value(Some("old"), Some("old")));
+        assert!(!can_replace_full_value(Some("keep"), None));
+        assert!(!can_replace_full_value(Some("keep"), Some("ke")));
+    }
 
     #[test]
     fn safari_helpers_are_not_the_app() {

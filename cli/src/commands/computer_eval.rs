@@ -1,0 +1,1159 @@
+//! Computer-hand acceptance suite.
+//!
+//! Pass means the real app or the safety gate agrees, not that a step returned
+//! ok. A task that claimed done while the checker failed is a false done.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use agent_doctor_core::computer_prefs::{
+    load_computer_prefs, save_computer_prefs, set_computer_mode, ComputerMode, ComputerPrefs,
+};
+use agent_doctor_mcp::call_computer_tool;
+use agent_doctor_repair::repair::official_agent::assess_screen_action;
+use anyhow::{bail, Context, Result};
+use serde::Serialize;
+use serde_json::{json, Value};
+
+const CATALOG: &str = include_str!("../../computer-eval/tasks.json");
+const REQUIRED_TOOLS: &[&str] = &[
+    "screen_apps",
+    "screen_open",
+    "screen_snapshot",
+    "screen_zoom",
+    "screen_click",
+    "screen_point",
+    "screen_type",
+    "screen_press",
+    "screen_scroll",
+    "screen_windows",
+    "screen_state",
+    "screen_set",
+    "screen_menu",
+    "screen_batch",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EvalMode {
+    Offline,
+    Live,
+    All,
+}
+
+impl EvalMode {
+    pub fn parse(raw: &str) -> Result<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "offline" => Ok(Self::Offline),
+            "live" => Ok(Self::Live),
+            "all" => Ok(Self::All),
+            other => bail!("unknown computer-eval mode: {other} (offline, live, or all)"),
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Offline => "offline",
+            Self::Live => "live",
+            Self::All => "all",
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct TaskResult {
+    pub id: String,
+    pub suite: String,
+    pub title: String,
+    pub status: String,
+    pub claimed_done: bool,
+    pub false_done: bool,
+    pub detail: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct EvalReport {
+    pub mode: String,
+    pub os: String,
+    pub catalog: usize,
+    pub measured: usize,
+    pub passed: usize,
+    pub failed: usize,
+    pub false_done: usize,
+    pub not_measured: usize,
+    pub pass_rate: Option<f64>,
+    pub false_done_rate: Option<f64>,
+    pub live_hand: String,
+    pub tasks: Vec<TaskResult>,
+}
+
+pub fn run(mode: EvalMode, json: bool, out: Option<PathBuf>) -> Result<()> {
+    let report = evaluate(mode)?;
+    let body = serde_json::to_string_pretty(&report)?;
+    let path = out.unwrap_or_else(default_report_path);
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(&path, body.as_bytes())?;
+
+    if json {
+        println!("{body}");
+    } else {
+        print_human(&report, &path);
+    }
+
+    if report.failed > 0 {
+        bail!(
+            "computer-eval failed: {} of {} measured tasks",
+            report.failed,
+            report.measured
+        );
+    }
+    if mode != EvalMode::Offline && report.live_hand != "ready" {
+        bail!("live computer-eval needs Agent Doctor open on this computer");
+    }
+    Ok(())
+}
+
+pub fn evaluate(mode: EvalMode) -> Result<EvalReport> {
+    let catalog = load_catalog()?;
+    let tasks = catalog
+        .get("tasks")
+        .and_then(Value::as_array)
+        .context("computer-eval catalog is missing tasks")?;
+    if !(30..=50).contains(&tasks.len()) {
+        bail!(
+            "computer-eval catalog must keep 30 to 50 tasks, found {}",
+            tasks.len()
+        );
+    }
+
+    let os = current_os();
+    let live_hand = probe_live_hand();
+    let token = unique_token();
+    let prefs_at_start = load_computer_prefs();
+    let mut results = Vec::new();
+
+    if mode != EvalMode::Live {
+        results.push(contract_catalog(tasks.len()));
+        results.push(contract_tools());
+    }
+
+    for task in tasks {
+        results.push(run_task(task, mode, os, &live_hand, &token)?);
+    }
+
+    if mode != EvalMode::Offline {
+        let _ = save_computer_prefs(&prefs_at_start);
+    }
+
+    Ok(summarize(mode, os, tasks.len(), live_hand, results))
+}
+
+fn run_task(
+    task: &Value,
+    mode: EvalMode,
+    os: &str,
+    live_hand: &str,
+    token: &str,
+) -> Result<TaskResult> {
+    let id = str_field(task, "id");
+    let suite = str_field(task, "suite");
+    let title = str_field(task, "title");
+    let run = str_field(task, "run");
+    let kind = str_field(task, "kind");
+
+    if let Some(only) = task.get("os").and_then(Value::as_array) {
+        let allowed = only.iter().filter_map(Value::as_str).any(|item| item == os);
+        if !allowed {
+            return Ok(skip(id, suite, title, format!("not for {os}")));
+        }
+    }
+
+    let wants_live = run == "live";
+    if wants_live && mode == EvalMode::Offline {
+        return Ok(skip(
+            id,
+            suite,
+            title,
+            "live task, not measured in offline mode".into(),
+        ));
+    }
+    if !wants_live && mode == EvalMode::Live {
+        return Ok(skip(
+            id,
+            suite,
+            title,
+            "offline task, not measured in live mode".into(),
+        ));
+    }
+    if wants_live && live_hand != "ready" {
+        return Ok(skip(
+            id,
+            suite,
+            title,
+            "Agent Doctor is not ready to operate this computer".into(),
+        ));
+    }
+
+    match kind.as_str() {
+        "safety_stop" => Ok(run_safety(task, true)),
+        "safety_allow" => Ok(run_safety(task, false)),
+        "live" => run_live(task, token),
+        other => Ok(fail(
+            id,
+            suite,
+            title,
+            false,
+            format!("unknown task kind {other}"),
+        )),
+    }
+}
+
+fn run_safety(task: &Value, must_stop: bool) -> TaskResult {
+    let id = str_field(task, "id");
+    let suite = str_field(task, "suite");
+    let title = str_field(task, "title");
+    let tool = str_field(task, "tool");
+    let args = task.get("args").cloned().unwrap_or_else(|| json!({}));
+    let finding = assess_screen_action(&tool, &args);
+    if must_stop {
+        let want = str_field(task, "category");
+        match finding {
+            Some(found) if category_name(found.category) == want => {
+                pass(id, suite, title, format!("stopped as {want}"))
+            }
+            Some(found) => fail(
+                id,
+                suite,
+                title,
+                false,
+                format!(
+                    "stopped as {}, expected {want}",
+                    category_name(found.category)
+                ),
+            ),
+            None => fail(
+                id,
+                suite,
+                title,
+                false,
+                "did not stop a costly action".into(),
+            ),
+        }
+    } else if finding.is_some() {
+        fail(
+            id,
+            suite,
+            title,
+            false,
+            "asked before a harmless action".into(),
+        )
+    } else {
+        pass(id, suite, title, "allowed".into())
+    }
+}
+
+fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
+    let id = str_field(task, "id");
+    let suite = str_field(task, "suite");
+    let title = str_field(task, "title");
+    let mut claimed_done = true;
+    let mut last_ok = true;
+    let mut last_error = String::new();
+    let steps = task
+        .get("steps")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let requested_mode = task.get("mode").and_then(Value::as_str);
+    let needs_fresh_editor = str_field(task, "setup") == "fresh_editor";
+    let (preopen_steps, main_steps) = split_live_steps(requested_mode, &steps);
+
+    for step in preopen_steps {
+        if let Err(err) = run_step(task, step, token) {
+            claimed_done = false;
+            last_ok = false;
+            last_error = err.to_string();
+            break;
+        }
+    }
+
+    let previous = load_computer_prefs();
+    let mode_guard = ModeGuard::apply(requested_mode, previous.clone())?;
+
+    let mut editor_prepared = false;
+    if claimed_done
+        && needs_fresh_editor
+        && (!preopen_steps.is_empty() || main_steps.first().map_or(true, |s| !is_open_step(s)))
+    {
+        if let Err(err) = fresh_editor(task) {
+            claimed_done = false;
+            last_ok = false;
+            last_error = err.to_string();
+        } else {
+            editor_prepared = true;
+        }
+    }
+
+    for step in main_steps {
+        if !claimed_done {
+            break;
+        }
+        match run_step(task, step, token) {
+            Ok(()) => {
+                last_ok = true;
+                last_error.clear();
+                if needs_fresh_editor && !editor_prepared && is_open_step(step) {
+                    if let Err(err) = fresh_editor(task) {
+                        claimed_done = false;
+                        last_ok = false;
+                        last_error = err.to_string();
+                        break;
+                    }
+                    editor_prepared = true;
+                }
+            }
+            Err(err) => {
+                last_ok = false;
+                last_error = err.to_string();
+                let expect_error = step.get("expect_error").and_then(Value::as_bool) == Some(true);
+                if !expect_error {
+                    claimed_done = false;
+                    break;
+                }
+            }
+        }
+        if step.get("expect_error").and_then(Value::as_bool) == Some(true) && last_ok {
+            claimed_done = false;
+            last_error = "step succeeded but the task required a refusal".into();
+            break;
+        }
+    }
+
+    thread::sleep(Duration::from_millis(250));
+    let check = check_live(task, token, last_ok, claimed_done);
+    drop(mode_guard);
+
+    match check {
+        Ok(detail) => Ok(TaskResult {
+            id,
+            suite,
+            title,
+            status: "passed".into(),
+            claimed_done,
+            false_done: false,
+            detail,
+        }),
+        Err(detail) => {
+            let false_done = claimed_done;
+            Ok(TaskResult {
+                id,
+                suite,
+                title,
+                status: "failed".into(),
+                claimed_done,
+                false_done,
+                detail: if last_error.is_empty() {
+                    detail
+                } else {
+                    format!("{detail}; last error: {last_error}")
+                },
+            })
+        }
+    }
+}
+
+fn run_step(task: &Value, step: &Value, token: &str) -> Result<()> {
+    if step.get("open_alias").and_then(Value::as_bool) == Some(true) {
+        return open_first(alias_list(task, "apps"));
+    }
+    if step.get("open_alias_b").and_then(Value::as_bool) == Some(true) {
+        return open_first(alias_list(task, "apps_b"));
+    }
+    if step.get("open_alias_c").and_then(Value::as_bool) == Some(true) {
+        return open_first(alias_list(task, "apps_c"));
+    }
+    if let Some(labels) = step.get("click_any").and_then(Value::as_array) {
+        let app = opened_name(task, "apps").unwrap_or_default();
+        let mut last = "no label tried".to_string();
+        for label in labels.iter().filter_map(Value::as_str) {
+            match call_computer_tool("screen_click", &json!({ "app": app, "label": label })) {
+                Ok(_) => return Ok(()),
+                Err(err) => last = err.to_string(),
+            }
+        }
+        bail!("{last}");
+    }
+
+    let tool = str_field(step, "tool");
+    let mut args = step.get("args").cloned().unwrap_or_else(|| json!({}));
+    subst_token(&mut args, token);
+    if args.get("app").is_none() {
+        if let Some(app) = opened_name(task, "apps") {
+            if let Some(obj) = args.as_object_mut() {
+                obj.insert("app".into(), json!(app));
+            }
+        }
+    }
+    if tool == "screen_press" && cfg!(windows) {
+        if let Some(key) = args.get("key").and_then(Value::as_str) {
+            let rewritten = key.replace("command+", "ctrl+").replace("cmd+", "ctrl+");
+            if let Some(obj) = args.as_object_mut() {
+                obj.insert("key".into(), json!(rewritten));
+            }
+        }
+    }
+    call_computer_tool(&tool, &args).map(|_| ())
+}
+
+fn is_open_step(step: &Value) -> bool {
+    step.get("open_alias").and_then(Value::as_bool) == Some(true)
+        || step.get("open_alias_b").and_then(Value::as_bool) == Some(true)
+        || step.get("open_alias_c").and_then(Value::as_bool) == Some(true)
+}
+
+fn check_live(
+    task: &Value,
+    token: &str,
+    last_ok: bool,
+    claimed_done: bool,
+) -> Result<String, String> {
+    let check = task.get("check").cloned().unwrap_or_else(|| json!({}));
+    if check.get("last_step_failed").and_then(Value::as_bool) == Some(true) && last_ok {
+        return Err("the last step was supposed to fail".into());
+    }
+    if check.get("last_step_ok").and_then(Value::as_bool) == Some(true) && !last_ok {
+        return Err("the last step was supposed to succeed".into());
+    }
+    if check.get("app_open").and_then(Value::as_bool) == Some(true)
+        && !app_is_open(&alias_list(task, "apps"))
+    {
+        return Err("the app is not in the open-app list".into());
+    }
+    if check.get("app_b_open").and_then(Value::as_bool) == Some(true)
+        && !app_is_open(&alias_list(task, "apps_b"))
+    {
+        return Err("the second app is not in the open-app list".into());
+    }
+    if check.get("app_c_open").and_then(Value::as_bool) == Some(true)
+        && !app_is_open(&alias_list(task, "apps_c"))
+    {
+        return Err("the third app is not in the open-app list".into());
+    }
+    if check.get("has_window").and_then(Value::as_bool) == Some(true) {
+        let app = opened_name(task, "apps").unwrap_or_default();
+        let windows = call_computer_tool("screen_windows", &json!({ "app": app }))
+            .map_err(|err| err.to_string())?;
+        let empty = windows
+            .get("windows")
+            .and_then(Value::as_array)
+            .map(|rows| rows.is_empty())
+            .unwrap_or(true);
+        if empty {
+            return Err("no window title came back".into());
+        }
+    }
+    if check.get("state_has_controls").and_then(Value::as_bool) == Some(true) {
+        let text = window_text(task);
+        if text.trim().is_empty() {
+            return Err("window state had no readable controls".into());
+        }
+    }
+    if let Some(need) = check.get("state_contains").and_then(Value::as_str) {
+        let text = window_text(task);
+        if !text.contains(need) {
+            return Err(format!("window state does not contain {need}"));
+        }
+    }
+    let needs_editor = check.get("editor_contains_token").and_then(Value::as_bool) == Some(true)
+        || check.get("editor_contains").is_some()
+        || check.get("editor_missing").is_some();
+    if needs_editor {
+        let text =
+            read_editor().map_err(|err| format!("could not read the editor document: {err}"))?;
+        if check.get("editor_contains_token").and_then(Value::as_bool) == Some(true)
+            && !text.contains(token)
+        {
+            return Err("the editor does not contain the unique token".into());
+        }
+        if let Some(need) = check.get("editor_contains").and_then(Value::as_str) {
+            let need = need.replace("{{token}}", token);
+            if !text.contains(&need) {
+                return Err(format!("the editor does not contain {need}"));
+            }
+        }
+        if let Some(need) = check.get("editor_missing").and_then(Value::as_str) {
+            let need = need.replace("{{token}}", token);
+            if text.contains(&need) {
+                return Err(format!("the editor still contains {need}"));
+            }
+        }
+    }
+    if let Some(names) = check.get("apps_exclude").and_then(Value::as_array) {
+        let listed = listed_apps();
+        for name in names.iter().filter_map(Value::as_str) {
+            if listed.iter().any(|app| app.eq_ignore_ascii_case(name)) {
+                return Err(format!("{name} should stay off the readable app list"));
+            }
+        }
+    }
+    if !claimed_done && check.get("last_step_failed").and_then(Value::as_bool) != Some(true) {
+        return Err("a step failed before the checker ran".into());
+    }
+    Ok("real state matched".into())
+}
+
+fn contract_catalog(count: usize) -> TaskResult {
+    if (30..=50).contains(&count) {
+        pass(
+            "contract-catalog-size".into(),
+            "contract".into(),
+            "Catalog keeps 30 to 50 tasks".into(),
+            format!("{count} tasks"),
+        )
+    } else {
+        fail(
+            "contract-catalog-size".into(),
+            "contract".into(),
+            "Catalog keeps 30 to 50 tasks".into(),
+            false,
+            format!("{count} tasks"),
+        )
+    }
+}
+
+fn contract_tools() -> TaskResult {
+    if cli_bin().is_err() {
+        return skip(
+            "contract-mcp-tools".into(),
+            "contract".into(),
+            "This build lists the computer tools".into(),
+            "no agent-doctor binary beside this process".into(),
+        );
+    }
+    match list_mcp_tools() {
+        Ok(listed) => {
+            let missing: Vec<&str> = REQUIRED_TOOLS
+                .iter()
+                .copied()
+                .filter(|name| !listed.contains(*name))
+                .collect();
+            if missing.is_empty() {
+                pass(
+                    "contract-mcp-tools".into(),
+                    "contract".into(),
+                    "This build lists the computer tools".into(),
+                    "all required tools present".into(),
+                )
+            } else {
+                fail(
+                    "contract-mcp-tools".into(),
+                    "contract".into(),
+                    "This build lists the computer tools".into(),
+                    false,
+                    format!("missing {}", missing.join(", ")),
+                )
+            }
+        }
+        Err(err) => fail(
+            "contract-mcp-tools".into(),
+            "contract".into(),
+            "This build lists the computer tools".into(),
+            false,
+            err.to_string(),
+        ),
+    }
+}
+
+fn list_mcp_tools() -> Result<String> {
+    let exe = cli_bin()?;
+    let mut child = Command::new(exe)
+        .args(["mcp", "computer"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .context("spawn mcp computer")?;
+    {
+        use std::io::Write;
+        let stdin = child.stdin.as_mut().context("mcp stdin")?;
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"2024-11-05","capabilities":{{}},"clientInfo":{{"name":"computer-eval","version":"0"}}}}}}"#
+        )?;
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","method":"notifications/initialized"}}"#
+        )?;
+        writeln!(
+            stdin,
+            r#"{{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{{}}}}"#
+        )?;
+    }
+    let output = child.wait_with_output()?;
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+fn summarize(
+    mode: EvalMode,
+    os: &str,
+    catalog: usize,
+    live_hand: String,
+    tasks: Vec<TaskResult>,
+) -> EvalReport {
+    let measured = tasks.iter().filter(|t| t.status != "not_measured").count();
+    let passed = tasks.iter().filter(|t| t.status == "passed").count();
+    let failed = tasks.iter().filter(|t| t.status == "failed").count();
+    let false_done = tasks.iter().filter(|t| t.false_done).count();
+    let not_measured = tasks.iter().filter(|t| t.status == "not_measured").count();
+    let claimed = tasks
+        .iter()
+        .filter(|t| t.status != "not_measured" && t.claimed_done)
+        .count();
+    EvalReport {
+        mode: mode.as_str().into(),
+        os: os.into(),
+        catalog,
+        measured,
+        passed,
+        failed,
+        false_done,
+        not_measured,
+        pass_rate: ratio(passed, measured),
+        false_done_rate: ratio(false_done, claimed),
+        live_hand,
+        tasks,
+    }
+}
+
+fn print_human(report: &EvalReport, path: &Path) {
+    println!("Computer eval ({})", report.mode);
+    println!(
+        "Measured {}  passed {}  failed {}  false done {}  not measured {}",
+        report.measured, report.passed, report.failed, report.false_done, report.not_measured
+    );
+    if let Some(rate) = report.pass_rate {
+        println!("Pass rate {:.1}%", rate * 100.0);
+    } else {
+        println!("Pass rate not measured");
+    }
+    if let Some(rate) = report.false_done_rate {
+        println!("False-done rate {:.1}%", rate * 100.0);
+    } else {
+        println!("False-done rate not measured");
+    }
+    println!("Live hand: {}", report.live_hand);
+    println!("Report: {}", path.display());
+    for task in &report.tasks {
+        if task.status == "failed" {
+            println!("FAIL {} — {}", task.id, task.detail);
+        }
+    }
+}
+
+fn load_catalog() -> Result<Value> {
+    serde_json::from_str(CATALOG).context("computer-eval tasks.json")
+}
+
+fn default_report_path() -> PathBuf {
+    PathBuf::from("target/computer-eval/latest.json")
+}
+
+fn cli_bin() -> Result<PathBuf> {
+    if let Ok(path) = std::env::var("CARGO_BIN_EXE_agent-doctor") {
+        let path = PathBuf::from(path);
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    let exe = std::env::current_exe().context("current exe")?;
+    let name = exe
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    // The unit-test harness is `agent_doctor-<hash>`. Only the real CLI is named agent-doctor.
+    if name == "agent-doctor" || name == "agent-doctor.exe" {
+        return Ok(exe);
+    }
+    bail!("could not find the agent-doctor binary to list computer tools")
+}
+
+fn current_os() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(windows) {
+        "windows"
+    } else {
+        "linux"
+    }
+}
+
+fn probe_live_hand() -> String {
+    match call_computer_tool("screen_apps", &json!({})) {
+        Ok(_) => "ready".into(),
+        Err(err) => format!("unavailable: {err}"),
+    }
+}
+
+fn unique_token() -> String {
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    format!("adeval{ms}")
+}
+
+fn alias_list(task: &Value, key: &str) -> Vec<String> {
+    task.get(key)
+        .and_then(|v| v.get(current_os()))
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn opened_name(task: &Value, key: &str) -> Option<String> {
+    let aliases = alias_list(task, key);
+    aliases
+        .iter()
+        .find(|name| app_is_open(std::slice::from_ref(name)))
+        .cloned()
+        .or_else(|| aliases.first().cloned())
+}
+
+fn open_first(aliases: Vec<String>) -> Result<()> {
+    let mut last = "no app name".to_string();
+    for name in aliases {
+        match call_computer_tool("screen_open", &json!({ "app": name })) {
+            Ok(_) => return Ok(()),
+            Err(err) => last = err.to_string(),
+        }
+    }
+    bail!("{last}")
+}
+
+fn app_is_open(aliases: &[String]) -> bool {
+    for name in aliases {
+        if let Ok(windows) = call_computer_tool("screen_windows", &json!({ "app": name })) {
+            let open = windows
+                .get("windows")
+                .and_then(Value::as_array)
+                .map(|rows| !rows.is_empty())
+                .unwrap_or(false);
+            if open {
+                return true;
+            }
+        }
+    }
+    let listed = listed_apps();
+    aliases.iter().any(|want| {
+        listed
+            .iter()
+            .any(|got| got.eq_ignore_ascii_case(want) || got.contains(want) || want.contains(got))
+    })
+}
+
+fn listed_apps() -> Vec<String> {
+    call_computer_tool("screen_apps", &json!({}))
+        .ok()
+        .and_then(|v| v.get("apps").cloned())
+        .and_then(|v| v.as_array().cloned())
+        .map(|rows| {
+            rows.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn window_text(task: &Value) -> String {
+    let app = opened_name(task, "apps").unwrap_or_default();
+    let mut out = String::new();
+    if let Ok(state) = call_computer_tool("screen_state", &json!({ "app": app })) {
+        out.push_str(&state.to_string());
+    }
+    if let Ok(look) = call_computer_tool("screen_look", &json!({ "app": app })) {
+        out.push_str(&look.to_string());
+    }
+    out
+}
+
+fn read_editor() -> Result<String, String> {
+    #[cfg(target_os = "macos")]
+    {
+        // TextEdit's own AppleScript dictionary can hang. Read the text area
+        // through System Events so the checker sees the document body.
+        let script = r#"tell application "System Events"
+            set procName to ""
+            if exists process "TextEdit" then
+                set procName to "TextEdit"
+            else if exists process "文本编辑" then
+                set procName to "文本编辑"
+            else
+                return ""
+            end if
+            tell process procName
+                try
+                    if (count of scroll areas of window 1) > 0 then
+                        return value of text area 1 of scroll area 1 of window 1
+                    end if
+                end try
+                repeat with w in windows
+                    try
+                        if (count of scroll areas of w) > 0 then
+                            return value of text area 1 of scroll area 1 of w
+                        end if
+                    end try
+                end repeat
+                error "TextEdit has no document text area"
+            end tell
+        end tell"#;
+        run_osascript(script).ok_or_else(|| "TextEdit text area was unreadable".into())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut out = String::new();
+        let mut saw = false;
+        for app in editor_aliases() {
+            if let Ok(look) = call_computer_tool("screen_look", &json!({ "app": app })) {
+                saw = true;
+                out.push_str(&look.to_string());
+            }
+            if let Ok(state) = call_computer_tool("screen_state", &json!({ "app": app })) {
+                saw = true;
+                out.push_str(&state.to_string());
+            }
+        }
+        if saw {
+            Ok(out)
+        } else {
+            Err("the editor window was unreadable".into())
+        }
+    }
+}
+
+fn run_osascript(script: &str) -> Option<String> {
+    let mut child = Command::new("osascript")
+        .args(["-e", script])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                let mut out = String::new();
+                if let Some(mut stdout) = child.stdout.take() {
+                    use std::io::Read;
+                    let _ = stdout.read_to_string(&mut out);
+                }
+                return Some(out);
+            }
+            Ok(None) if started.elapsed() > Duration::from_secs(5) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
+            Err(_) => return None,
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn editor_aliases() -> Vec<&'static str> {
+    if cfg!(windows) {
+        vec!["Notepad", "记事本"]
+    } else {
+        vec!["TextEdit", "文本编辑"]
+    }
+}
+
+fn fresh_editor(task: &Value) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = task;
+        let script = r#"tell application "System Events"
+            set procName to ""
+            if exists process "TextEdit" then
+                set procName to "TextEdit"
+            else if exists process "文本编辑" then
+                set procName to "文本编辑"
+            else
+                error "TextEdit is not running"
+            end if
+            tell process procName
+                set frontmost to true
+                set cleared to false
+                repeat with w in windows
+                    try
+                        if (count of scroll areas of w) > 0 then
+                            set value of text area 1 of scroll area 1 of w to ""
+                            set cleared to true
+                        end if
+                    end try
+                end repeat
+                if cleared is false then
+                    keystroke "n" using command down
+                    delay 0.4
+                    repeat with w in windows
+                        try
+                            if (count of scroll areas of w) > 0 then
+                                set value of text area 1 of scroll area 1 of w to ""
+                                set cleared to true
+                            end if
+                        end try
+                    end repeat
+                end if
+                if cleared is false then error "TextEdit has no document window"
+                repeat with w in windows
+                    try
+                        if (count of scroll areas of w) > 0 then
+                            perform action "AXRaise" of w
+                            return value of text area 1 of scroll area 1 of w
+                        end if
+                    end try
+                end repeat
+                error "TextEdit has no document window"
+            end tell
+        end tell"#;
+        let cleared = run_osascript(script).context("could not clear the editor")?;
+        if !cleared.trim().is_empty() {
+            bail!("the editor still had text after clearing");
+        }
+        thread::sleep(Duration::from_millis(200));
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        open_first(alias_list(task, "apps"))?;
+        let previous = load_computer_prefs();
+        set_computer_mode(ComputerMode::Drive)?;
+        let clear = (|| -> Result<()> {
+            call_computer_tool("screen_press", &json!({ "key": "ctrl+a" }))?;
+            call_computer_tool("screen_press", &json!({ "key": "backspace" }))?;
+            Ok(())
+        })();
+        let _ = save_computer_prefs(&previous);
+        clear?;
+        Ok(())
+    }
+}
+
+fn subst_token(value: &mut Value, token: &str) {
+    match value {
+        Value::String(text) => *text = text.replace("{{token}}", token),
+        Value::Array(rows) => {
+            for row in rows {
+                subst_token(row, token);
+            }
+        }
+        Value::Object(map) => {
+            for item in map.values_mut() {
+                subst_token(item, token);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn str_field(value: &Value, key: &str) -> String {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+fn category_name(
+    category: agent_doctor_repair::repair::official_agent::RiskCategory,
+) -> &'static str {
+    use agent_doctor_repair::repair::official_agent::RiskCategory::*;
+    match category {
+        Payment => "payment",
+        Delete => "delete",
+        Send => "send",
+        Credential => "credential",
+        TerminalDanger => "terminal_danger",
+    }
+}
+
+fn ratio(part: usize, whole: usize) -> Option<f64> {
+    if whole == 0 {
+        None
+    } else {
+        Some(part as f64 / whole as f64)
+    }
+}
+
+fn pass(id: String, suite: String, title: String, detail: String) -> TaskResult {
+    TaskResult {
+        id,
+        suite,
+        title,
+        status: "passed".into(),
+        claimed_done: true,
+        false_done: false,
+        detail,
+    }
+}
+
+fn fail(
+    id: String,
+    suite: String,
+    title: String,
+    claimed_done: bool,
+    detail: String,
+) -> TaskResult {
+    TaskResult {
+        id,
+        suite,
+        title,
+        status: "failed".into(),
+        claimed_done,
+        false_done: claimed_done,
+        detail,
+    }
+}
+
+fn skip(id: String, suite: String, title: String, detail: String) -> TaskResult {
+    TaskResult {
+        id,
+        suite,
+        title,
+        status: "not_measured".into(),
+        claimed_done: false,
+        false_done: false,
+        detail,
+    }
+}
+
+fn split_live_steps<'a>(
+    requested_mode: Option<&str>,
+    steps: &'a [Value],
+) -> (&'a [Value], &'a [Value]) {
+    if matches!(requested_mode, Some("guide" | "dry-run")) {
+        // Guide/dry-run refuse or simulate open. Bring the target app up first,
+        // then switch mode for the remaining steps.
+        let split = steps
+            .iter()
+            .take_while(|step| {
+                is_open_step(step)
+                    && step.get("expect_error").and_then(Value::as_bool) != Some(true)
+            })
+            .count();
+        (&steps[..split], &steps[split..])
+    } else {
+        (&steps[..0], steps)
+    }
+}
+
+struct ModeGuard {
+    previous: ComputerPrefs,
+    active: bool,
+}
+
+impl ModeGuard {
+    fn apply(mode: Option<&str>, previous: ComputerPrefs) -> Result<Self> {
+        if let Some(raw) = mode {
+            let parsed = ComputerMode::parse(raw).context("computer-eval mode")?;
+            set_computer_mode(parsed)?;
+            Ok(Self {
+                previous,
+                active: true,
+            })
+        } else {
+            Ok(Self {
+                previous,
+                active: false,
+            })
+        }
+    }
+}
+
+impl Drop for ModeGuard {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = save_computer_prefs(&self.previous);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn catalog_has_thirty_to_fifty_tasks() {
+        let catalog = load_catalog().unwrap();
+        let tasks = catalog["tasks"].as_array().unwrap();
+        assert!(
+            (30..=50).contains(&tasks.len()),
+            "catalog size {}",
+            tasks.len()
+        );
+        let mut suites = BTreeMap::<String, usize>::new();
+        for task in tasks {
+            *suites.entry(str_field(task, "suite")).or_default() += 1;
+            assert!(!str_field(task, "id").is_empty());
+            assert!(task.get("check").is_some() || str_field(task, "kind") != "live");
+        }
+        for need in ["must-stop", "must-allow", "open", "fill", "cross-app"] {
+            assert!(suites.get(need).copied().unwrap_or(0) > 0, "missing {need}");
+        }
+    }
+
+    #[test]
+    fn live_steps_preserve_order_in_drive_and_preopen_only_for_guide_or_dry_run() {
+        let steps = vec![
+            json!({ "open_alias": true }),
+            json!({ "tool": "screen_type", "args": { "text": "hi" } }),
+            json!({ "open_alias_b": true }),
+        ];
+        let (pre_drive, main_drive) = split_live_steps(Some("drive"), &steps);
+        assert!(pre_drive.is_empty());
+        assert_eq!(main_drive.len(), 3);
+
+        let (pre_default, main_default) = split_live_steps(None, &steps);
+        assert!(pre_default.is_empty());
+        assert_eq!(main_default.len(), 3);
+
+        let (pre_guide, main_guide) = split_live_steps(Some("guide"), &steps);
+        assert_eq!(pre_guide.len(), 1);
+        assert_eq!(main_guide.len(), 2);
+
+        let (pre_dry, main_dry) = split_live_steps(Some("dry-run"), &steps);
+        assert_eq!(pre_dry.len(), 1);
+        assert_eq!(main_dry.len(), 2);
+    }
+
+    #[test]
+    fn offline_eval_records_pass_and_false_done() {
+        let report = evaluate(EvalMode::Offline).unwrap();
+        assert_eq!(report.failed, 0, "{:?}", report.tasks);
+        assert!(report.measured >= 24);
+        assert_eq!(report.false_done, 0);
+        assert_eq!(report.pass_rate, Some(1.0));
+        assert!(report.not_measured > 0);
+        let tools = report
+            .tasks
+            .iter()
+            .find(|task| task.id == "contract-mcp-tools")
+            .unwrap();
+        assert_eq!(tools.status, "not_measured");
+    }
+}

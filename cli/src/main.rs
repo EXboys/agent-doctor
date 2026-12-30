@@ -110,6 +110,18 @@ enum Commands {
         #[command(subcommand)]
         action: McpAction,
     },
+    /// Run the computer-hand acceptance suite and record pass / false-done rates
+    ComputerEval {
+        /// offline (CI / release gate), live (needs Agent Doctor open), or all
+        #[arg(long, default_value = "offline")]
+        mode: String,
+        /// Write the JSON report here (default: target/computer-eval/latest.json)
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+        /// Emit JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Pull skills from the configured source (default TeamUps; optional custom)
     Sync {
         /// Show planned actions without downloading
@@ -687,6 +699,10 @@ fn main() -> Result<()> {
             full_auto,
             json,
         )?,
+        Commands::ComputerEval { mode, out, json } => {
+            let mode = commands::computer_eval::EvalMode::parse(&mode)?;
+            commands::computer_eval::run(mode, json, out)?
+        }
         Commands::Mcp { action } => match action {
             McpAction::Computer => commands::mcp::run_computer()?,
             McpAction::Browser {

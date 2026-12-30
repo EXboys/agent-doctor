@@ -24,7 +24,8 @@ Commands:
   cli             fmt-check + clippy-cli + test-cli + build-cli
   desktop         clippy-desktop
   release-preflight
-                  fmt-check + clippy-cli + test-cli (+ desktop clippy when available)
+                  fmt-check + clippy-cli + test-cli + offline computer-eval
+                  (+ desktop clippy when available)
                   Writes a stamp; required before pushing v* tags (see scripts/release.sh).
   all             cli + frontend + site; desktop rust on macOS or AGENT_DOCTOR_CHECK_DESKTOP=1
   help            Show this message
@@ -91,10 +92,17 @@ run_cli_suite() {
   run_build_cli
 }
 
+run_computer_eval_offline() {
+  echo "==> computer-eval: offline acceptance suite (must-stop / must-allow / tool list)"
+  cargo build -p agent-doctor
+  "$ROOT/target/debug/agent-doctor" computer-eval --mode offline
+}
+
 run_release_preflight() {
   echo "==> release-preflight: fmt + clippy + tests (must pass before tagging v*)"
   run_lint
   run_test_cli
+  run_computer_eval_offline
   if should_check_desktop; then
     run_desktop_rust
   else
@@ -127,6 +135,7 @@ case "$command" in
   clippy-desktop) run_clippy_desktop ;;
   lint) run_lint ;;
   test-cli) run_test_cli ;;
+  computer-eval) run_computer_eval_offline ;;
   build-cli) run_build_cli ;;
   frontend) run_frontend ;;
   site) run_site ;;

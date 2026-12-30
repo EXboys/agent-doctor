@@ -1200,6 +1200,9 @@ pub fn stop_computer_runs() -> usize {
 }
 
 fn trigger_stop(reason: StopReason) {
+    // Advance the shared cancellation generation first so any queued computer
+    // actions waiting on HAND_LOCK are refused immediately.
+    agent_doctor_computer::bump_action_generation();
     STOP_REASON.store(reason as u8, Ordering::SeqCst);
     STOPPED.store(true, Ordering::SeqCst);
     if reason == StopReason::UserTakeover {

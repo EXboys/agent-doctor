@@ -33,6 +33,13 @@ make check
 # or
 ./scripts/check.sh cli && ./scripts/check.sh frontend
 
+# Computer-hand acceptance suite
+# offline: safety stops, decoys, tool list. Runs in CI and release-preflight.
+./scripts/check.sh computer-eval
+# live: open / fill / cross-app / guide / dry-run. Needs Agent Doctor open.
+# cargo build -p agent-doctor && ./target/debug/agent-doctor computer-eval --mode live
+# Report: target/computer-eval/latest.json (pass rate, false-done rate).
+
 # Marketing site static checks (asset stamps, links, redirects, JS syntax)
 ./scripts/check.sh site
 # or

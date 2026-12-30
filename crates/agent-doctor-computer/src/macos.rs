@@ -167,13 +167,23 @@ impl proto::Hand for MacHand {
         Ok(json!({
             "windows": windows
                 .into_iter()
-                .map(|window| json!({ "app": window.app, "title": window.title }))
+                .map(|window| {
+                    let mut row = json!({ "app": window.app, "title": window.title });
+                    if let Some(id) = window.id {
+                        row["window_id"] = json!(id);
+                    }
+                    row
+                })
                 .collect::<Vec<_>>()
         }))
     }
 
     fn window_state(&self, app: &str) -> Result<Value> {
-        let state = crate::contrl::window_state(app).map_err(anyhow::Error::msg)?;
+        self.window_state_in(app, None)
+    }
+
+    fn window_state_in(&self, app: &str, window_id: Option<u32>) -> Result<Value> {
+        let state = crate::contrl::window_state_in(app, window_id).map_err(anyhow::Error::msg)?;
         let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
         if privacy.is_app_excluded(&state.app) {
             bail!("「{}」在隐私保护名单里，不会读取它的内容。", state.app);
@@ -184,7 +194,7 @@ impl proto::Hand for MacHand {
                 .iter()
                 .any(|control| control.role == "text field"),
         );
-        Ok(json!({
+        let mut out = json!({
             "app": state.app,
             "window": state.title,
             "controls": state
@@ -197,10 +207,18 @@ impl proto::Hand for MacHand {
                     "y": control.y
                 }))
                 .collect::<Vec<_>>()
-        }))
+        });
+        if let Some(id) = state.window_id {
+            out["window_id"] = json!(id);
+        }
+        Ok(out)
     }
 
     fn click_label(&self, app: &str, label: &str) -> Result<Value> {
+        self.click_label_in(app, None, label)
+    }
+
+    fn click_label_in(&self, app: &str, window_id: Option<u32>, label: &str) -> Result<Value> {
         #[cfg(target_os = "macos")]
         let ax_before = {
             let target = if !app.trim().is_empty() {
@@ -219,7 +237,7 @@ impl proto::Hand for MacHand {
         };
         #[cfg(not(target_os = "macos"))]
         let ax_before = String::new();
-        crate::contrl::click_control(app, label).map_err(anyhow::Error::msg)?;
+        crate::contrl::click_control_in(app, window_id, label).map_err(anyhow::Error::msg)?;
         let changed = confirm_click_for(app, &ax_before)?;
         if changed {
             Ok(json!({ "clicked": label }))
@@ -233,7 +251,17 @@ impl proto::Hand for MacHand {
     }
 
     fn set_label(&self, app: &str, label: &str, text: &str) -> Result<Value> {
-        crate::contrl::set_value(app, label, text).map_err(|err| {
+        self.set_label_in(app, None, label, text)
+    }
+
+    fn set_label_in(
+        &self,
+        app: &str,
+        window_id: Option<u32>,
+        label: &str,
+        text: &str,
+    ) -> Result<Value> {
+        crate::contrl::set_value_in(app, window_id, label, text).map_err(|err| {
             if err.contains("没有找到") {
                 anyhow::anyhow!("没有这个输入框。先点一下要填的地方，再用打字。")
             } else {
@@ -249,7 +277,7 @@ impl proto::Hand for MacHand {
     }
 
     fn look(&self, app: &str) -> Result<Value> {
-        screen_look_with_options(app, false, 0)
+        screen_look_with_options(app, None, false, 0)
     }
 
     fn look_with_options(
@@ -258,7 +286,17 @@ impl proto::Hand for MacHand {
         after_action: bool,
         wait_change_ms: u64,
     ) -> Result<Value> {
-        screen_look_with_options(app, after_action, wait_change_ms)
+        screen_look_with_options(app, None, after_action, wait_change_ms)
+    }
+
+    fn look_in(
+        &self,
+        app: &str,
+        window_id: Option<u32>,
+        after_action: bool,
+        wait_change_ms: u64,
+    ) -> Result<Value> {
+        screen_look_with_options(app, window_id, after_action, wait_change_ms)
     }
 
     fn zoom(&self, args: &Value) -> Result<Value> {
@@ -386,7 +424,12 @@ fn capture_watch_frame(app: &str) -> Option<crate::watch::RawWatchCapture> {
     })
 }
 
-fn screen_look_with_options(app: &str, after_action: bool, wait_change_ms: u64) -> Result<Value> {
+fn screen_look_with_options(
+    app: &str,
+    window_id: Option<u32>,
+    after_action: bool,
+    wait_change_ms: u64,
+) -> Result<Value> {
     let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
     let want = app.trim();
     if !want.is_empty() && privacy.is_app_excluded(want) {
@@ -428,7 +471,23 @@ fn screen_look_with_options(app: &str, after_action: bool, wait_change_ms: u64) 
         crate::watch::fresh_frame(want, Duration::from_millis(450))
     };
 
-    let placed = if let Some(frame) = cached {
+    let placed = if let Some(wid) = window_id {
+        #[cfg(target_os = "macos")]
+        {
+            let placed = capture_app_window_in(want, Some(wid)).ok_or_else(|| {
+                anyhow::anyhow!("目标窗口已关闭或不存在（window_id={wid}），已停止截图。")
+            })?;
+            if privacy.has_any_exclusion() {
+                mask_excluded_windows(&placed.shot, placed.origin, &privacy)?;
+            }
+            placed
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = wid;
+            capture_png(want)?
+        }
+    } else if let Some(frame) = cached {
         frame
     } else {
         let placed = capture_png(want)?;
@@ -1390,7 +1449,12 @@ fn owner_matches(owner: &str, want: &str) -> bool {
 /// have their own picture, so the person's current window stays in front.
 #[cfg(target_os = "macos")]
 fn capture_app_window(app: &str) -> Option<proto::PlacedShot> {
-    let (window_id, x, y, width, height) = window_id_for_app(app)?;
+    capture_app_window_in(app, None)
+}
+
+#[cfg(target_os = "macos")]
+fn capture_app_window_in(app: &str, want_id: Option<u32>) -> Option<proto::PlacedShot> {
+    let (window_id, x, y, width, height) = window_id_for_app_matching(app, want_id)?;
     let path = proto::shot_file_path("screen");
     if !capture_window_image(window_id, &path) && !screencapture_window(window_id, &path) {
         let _ = fs::remove_file(&path);
@@ -1527,6 +1591,14 @@ unsafe fn write_cgimage_png(image: *const std::ffi::c_void, path: &str) -> bool 
 
 #[cfg(target_os = "macos")]
 fn window_id_for_app(app: &str) -> Option<(u32, f64, f64, f64, f64)> {
+    window_id_for_app_matching(app, None)
+}
+
+#[cfg(target_os = "macos")]
+fn window_id_for_app_matching(
+    app: &str,
+    want_id: Option<u32>,
+) -> Option<(u32, f64, f64, f64, f64)> {
     // All windows except desktop chrome, including covered and other Spaces.
     const OPTIONS: u32 = 16;
     unsafe {
@@ -1564,7 +1636,7 @@ fn window_id_for_app(app: &str) -> Option<(u32, f64, f64, f64, f64)> {
             let Some(owner) = cf_string_value(owner_val) else {
                 continue;
             };
-            if !owner_matches(&owner, app) {
+            if !app.trim().is_empty() && !owner_matches(&owner, app) {
                 continue;
             }
             let id_val = CFDictionaryGetValue(dict, id_key);
@@ -1580,6 +1652,11 @@ fn window_id_for_app(app: &str) -> Option<(u32, f64, f64, f64, f64)> {
             ) || window_id <= 0
             {
                 continue;
+            }
+            if let Some(exact) = want_id {
+                if window_id as u32 != exact {
+                    continue;
+                }
             }
             let mut rect = CGRect {
                 origin: CGPoint { x: 0.0, y: 0.0 },
