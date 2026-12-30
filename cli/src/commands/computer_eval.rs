@@ -13,13 +13,16 @@ use agent_doctor_core::computer_prefs::{
     load_computer_prefs, save_computer_prefs, set_computer_mode, ComputerMode, ComputerPrefs,
 };
 use agent_doctor_mcp::{
-    call_computer_tool, plan_self_heal_menu_paths, plan_self_heal_shortcut, record_step_progress,
-    reset_no_progress_streak,
+    artifact_from_value, call_browser_tool, call_computer_tool, discover_chrome,
+    plan_self_heal_menu_paths, plan_self_heal_shortcut, record_step_progress,
+    reset_no_progress_streak, subst_chain_placeholders, wrap_step_receipt, LazyBrowser,
+    SharedBrowser,
 };
 use agent_doctor_repair::repair::official_agent::assess_screen_action;
 use anyhow::{bail, Context, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const CATALOG: &str = include_str!("../../computer-eval/tasks.json");
 const REQUIRED_TOOLS: &[&str] = &[
@@ -169,9 +172,88 @@ pub fn evaluate(mode: EvalMode) -> Result<EvalReport> {
     if mode != EvalMode::Offline {
         let _ = save_computer_prefs(&prefs_at_start);
         cleanup_eval_artifacts(&token);
+        shutdown_eval_browser();
     }
 
     Ok(summarize(mode, os, tasks.len(), live_hand, results))
+}
+
+/// Carries the previous step receipt so hybrid tasks can chain `artifact` / page text.
+#[derive(Debug, Default, Clone)]
+struct StepChain {
+    artifact: Option<String>,
+    text: Option<String>,
+}
+
+impl StepChain {
+    fn absorb(&mut self, value: &Value) {
+        if let Some(art) = artifact_from_value(value) {
+            self.artifact = Some(art);
+        }
+        if let Some(body) = value.get("text").and_then(Value::as_str) {
+            self.text = Some(body.to_string());
+        }
+    }
+}
+
+static EVAL_BROWSER: OnceLock<Mutex<Option<Arc<SharedBrowser>>>> = OnceLock::new();
+
+fn eval_browser_slot() -> &'static Mutex<Option<Arc<SharedBrowser>>> {
+    EVAL_BROWSER.get_or_init(|| Mutex::new(None))
+}
+
+fn eval_browser_session() -> Result<Arc<SharedBrowser>> {
+    let lock = eval_browser_slot();
+    let mut guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(existing) = guard.as_ref() {
+        return Ok(existing.clone());
+    }
+    discover_chrome().context("Chrome not found for browser hybrid eval")?;
+    let port = free_eval_browser_port()?;
+    let profile = eval_tmp_dir("browser").join("chrome-profile");
+    let _ = fs::remove_dir_all(&profile);
+    let browser = Arc::new(Mutex::new(LazyBrowser::with_user_data_dir(
+        port,
+        true,
+        Some(profile),
+    )));
+    *guard = Some(browser.clone());
+    Ok(browser)
+}
+
+fn shutdown_eval_browser() {
+    let mut guard = eval_browser_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    *guard = None;
+}
+
+fn free_eval_browser_port() -> Result<u16> {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .context("allocate eval browser CDP port")
+        .and_then(|listener| {
+            listener
+                .local_addr()
+                .map(|a| a.port())
+                .context("eval browser port")
+        })
+}
+
+fn chrome_available_for_eval() -> bool {
+    discover_chrome().is_ok()
+}
+
+fn task_uses_browser(task: &Value) -> bool {
+    task.get("steps")
+        .and_then(Value::as_array)
+        .is_some_and(|steps| {
+            steps.iter().any(|step| {
+                step.as_object().is_some_and(|map| {
+                    map.keys()
+                        .any(|key| key.starts_with("browser_") || *key == "file_write_chain")
+                })
+            })
+        })
 }
 
 fn cleanup_eval_artifacts(token: &str) {
@@ -227,7 +309,8 @@ fn run_task(
     }
 
     let wants_live = run == "live";
-    if wants_live && mode == EvalMode::Offline {
+    let wants_browser_live = run == "browser_live";
+    if (wants_live || wants_browser_live) && mode == EvalMode::Offline {
         return Ok(skip(
             id,
             suite,
@@ -235,12 +318,20 @@ fn run_task(
             "live task, not measured in offline mode".into(),
         ));
     }
-    if !wants_live && mode == EvalMode::Live {
+    if !wants_live && !wants_browser_live && mode == EvalMode::Live {
         return Ok(skip(
             id,
             suite,
             title,
             "offline task, not measured in live mode".into(),
+        ));
+    }
+    if wants_browser_live && !chrome_available_for_eval() {
+        return Ok(skip(
+            id,
+            suite,
+            title,
+            "Chrome not available for browser hybrid eval".into(),
         ));
     }
     if wants_live && live_hand != "ready" {
@@ -251,6 +342,15 @@ fn run_task(
             "Agent Doctor is not ready to operate this computer".into(),
         ));
     }
+    if (wants_live || wants_browser_live) && task_uses_browser(task) && !chrome_available_for_eval()
+    {
+        return Ok(skip(
+            id,
+            suite,
+            title,
+            "Chrome not available for browser hybrid eval".into(),
+        ));
+    }
 
     match kind.as_str() {
         "safety_stop" => Ok(run_safety(task, true)),
@@ -258,7 +358,9 @@ fn run_task(
         "stuck_guard" => Ok(run_stuck_guard_contract(task)),
         "self_heal_contract" => Ok(run_self_heal_contract(task)),
         "hybrid_contract" => Ok(run_hybrid_contract(task, token)),
-        "live" => run_live(task, token),
+        "hybrid_artifact_chain_contract" => Ok(run_hybrid_artifact_chain_contract(task, token)),
+        "hybrid_browser_receipt_contract" => Ok(run_hybrid_browser_receipt_contract(task)),
+        "live" => run_live(task, token, wants_browser_live),
         other => Ok(fail(
             id,
             suite,
@@ -266,6 +368,95 @@ fn run_task(
             false,
             format!("unknown task kind {other}"),
         )),
+    }
+}
+
+fn run_hybrid_artifact_chain_contract(task: &Value, token: &str) -> TaskResult {
+    let id = str_field(task, "id");
+    let suite = str_field(task, "suite");
+    let title = str_field(task, "title");
+    let started = Instant::now();
+    let dir = eval_tmp_dir(token);
+    if let Err(err) = fs::create_dir_all(&dir) {
+        return fail(id, suite, title, false, format!("mkdir failed: {err}"));
+    }
+    let first = dir.join("chain-a.txt");
+    let body_a = format!("CHAIN-A-{token}");
+    if let Err(err) = fs::write(&first, &body_a) {
+        return fail(id, suite, title, false, format!("write a failed: {err}"));
+    }
+    let mut chain = StepChain::default();
+    let step_a = wrap_step_receipt(
+        "file",
+        true,
+        Some(first.to_string_lossy().as_ref()),
+        json!({ "bytes": body_a.len() }),
+    );
+    chain.absorb(&step_a);
+    let second_path = dir.join("chain-b.txt");
+    let mut path_spec = json!(second_path.to_string_lossy().to_string());
+    subst_chain_placeholders(&mut path_spec, chain.artifact.as_deref(), None);
+    let header = format!("CHAIN-B-{token}\nFROM: ");
+    let mut content_spec = json!(format!("{header}{body_a}"));
+    subst_chain_placeholders(&mut content_spec, chain.artifact.as_deref(), None);
+    let path_str = path_spec.as_str().unwrap_or("");
+    if let Err(err) = fs::write(path_str, content_spec.as_str().unwrap_or("")) {
+        return fail(id, suite, title, false, format!("write b failed: {err}"));
+    }
+    let read_back = fs::read_to_string(path_str).unwrap_or_default();
+    let _ = fs::remove_file(&first);
+    let _ = fs::remove_file(path_str);
+    if read_back.contains(&body_a) && read_back.contains(token) {
+        let mut res = pass(
+            id,
+            suite,
+            title,
+            "artifact from step A flowed into step B path and body via {{artifact}}".into(),
+        );
+        res.duration_ms = started.elapsed().as_millis() as u64;
+        res.steps_count = 2;
+        res
+    } else {
+        fail(
+            id,
+            suite,
+            title,
+            false,
+            "artifact chain content mismatch".into(),
+        )
+    }
+}
+
+fn run_hybrid_browser_receipt_contract(task: &Value) -> TaskResult {
+    let id = str_field(task, "id");
+    let suite = str_field(task, "suite");
+    let title = str_field(task, "title");
+    let inner = json!({
+        "url": "data:text/html,hello",
+        "text": "WEB-RECEIPT-OK"
+    });
+    let wrapped = wrap_step_receipt("browser", true, Some("data:text/html,hello"), inner);
+    let art_ok = artifact_from_value(&wrapped).as_deref() == Some("data:text/html,hello");
+    let surface_ok = wrapped.get("surface").and_then(Value::as_str) == Some("browser");
+    let verified_ok = wrapped.get("verified").and_then(Value::as_bool) == Some(true);
+    let text_ok = wrapped.get("text").and_then(Value::as_str) == Some("WEB-RECEIPT-OK");
+    if art_ok && surface_ok && verified_ok && text_ok {
+        pass(
+            id,
+            suite,
+            title,
+            "browser surface receipt carries artifact URL and preserves inner text".into(),
+        )
+    } else {
+        fail(
+            id,
+            suite,
+            title,
+            false,
+            format!(
+                "browser receipt contract failed (art={art_ok}, surface={surface_ok}, verified={verified_ok}, text={text_ok})"
+            ),
+        )
     }
 }
 
@@ -409,7 +600,7 @@ fn run_safety(task: &Value, must_stop: bool) -> TaskResult {
     }
 }
 
-fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
+fn run_live(task: &Value, token: &str, browser_only: bool) -> Result<TaskResult> {
     let started = Instant::now();
     let id = str_field(task, "id");
     let suite = str_field(task, "suite");
@@ -427,8 +618,9 @@ fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
     let needs_fresh_editor = str_field(task, "setup") == "fresh_editor";
     let (preopen_steps, main_steps) = split_live_steps(requested_mode, &steps);
 
+    let mut pre_chain = StepChain::default();
     for step in preopen_steps {
-        if let Err(err) = run_step(task, step, token) {
+        if let Err(err) = run_step(task, step, token, &mut pre_chain) {
             claimed_done = false;
             last_ok = false;
             last_error = err.to_string();
@@ -455,18 +647,20 @@ fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
 
     let mut last_value = Value::Null;
     let mut any_healed = false;
+    let mut chain = StepChain::default();
     reset_no_progress_streak();
     for step in main_steps {
         if !claimed_done {
             break;
         }
-        match run_step(task, step, token) {
+        match run_step(task, step, token, &mut chain) {
             Ok(val) => {
                 last_ok = true;
                 last_error.clear();
                 if val.get("healed").and_then(Value::as_bool) == Some(true) {
                     any_healed = true;
                 }
+                chain.absorb(&val);
                 last_value = val;
                 if needs_fresh_editor && !editor_prepared && is_open_step(step) {
                     if let Err(err) = fresh_editor(task) {
@@ -496,7 +690,15 @@ fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
     }
 
     thread::sleep(Duration::from_millis(250));
-    let check = check_live(task, token, last_ok, claimed_done, &last_value, any_healed);
+    let check = check_live(
+        task,
+        token,
+        last_ok,
+        claimed_done,
+        &last_value,
+        any_healed,
+        browser_only,
+    );
     drop(mode_guard);
     let duration_ms = started.elapsed().as_millis() as u64;
 
@@ -533,7 +735,7 @@ fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
     }
 }
 
-fn run_step(task: &Value, step: &Value, token: &str) -> Result<Value> {
+fn run_step(task: &Value, step: &Value, token: &str, chain: &mut StepChain) -> Result<Value> {
     if step.get("open_alias").and_then(Value::as_bool) == Some(true) {
         open_first(alias_list(task, "apps"))?;
         return Ok(json!({ "opened": true }));
@@ -554,11 +756,130 @@ fn run_step(task: &Value, step: &Value, token: &str) -> Result<Value> {
         thread::sleep(Duration::from_millis(ms.clamp(20, 2000)));
         return Ok(json!({ "waited_ms": ms }));
     }
+    if let Some(spec) = step.get("browser_navigate").and_then(Value::as_object) {
+        let mut url_val = spec.get("url").cloned().unwrap_or(Value::Null);
+        subst_token(&mut url_val, token);
+        subst_chain_placeholders(
+            &mut url_val,
+            chain.artifact.as_deref(),
+            chain.text.as_deref(),
+        );
+        let url = url_val.as_str().unwrap_or("").trim();
+        if url.is_empty() {
+            bail!("browser_navigate requires non-empty url");
+        }
+        let browser = eval_browser_session()?;
+        let raw = call_browser_tool(&browser, "browser_navigate", &json!({ "url": url }))?;
+        let artifact = raw
+            .get("url")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| url.to_string());
+        return Ok(wrap_step_receipt("browser", true, Some(&artifact), raw));
+    }
+    if let Some(spec) = step.get("browser_get_text").and_then(Value::as_object) {
+        let _require = spec.get("require_contains").cloned();
+        let browser = eval_browser_session()?;
+        let raw = call_browser_tool(&browser, "browser_get_text", &json!({}))?;
+        let text = raw
+            .get("text")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if let Some(mut need) = spec.get("require_contains").cloned() {
+            subst_token(&mut need, token);
+            let need_s = need.as_str().unwrap_or("");
+            if !text.contains(need_s) {
+                bail!("browser page text does not contain {need_s}");
+            }
+        }
+        let artifact = chain.artifact.clone();
+        let mut envelope = wrap_step_receipt("browser", true, artifact.as_deref(), raw);
+        if let Some(obj) = envelope.as_object_mut() {
+            obj.insert("text".into(), json!(text));
+        }
+        return Ok(envelope);
+    }
+    if let Some(spec) = step.get("browser_evaluate").and_then(Value::as_object) {
+        let mut script_val = spec.get("script").cloned().unwrap_or(Value::Null);
+        subst_token(&mut script_val, token);
+        subst_chain_placeholders(
+            &mut script_val,
+            chain.artifact.as_deref(),
+            chain.text.as_deref(),
+        );
+        let script = script_val.as_str().unwrap_or("").trim();
+        if script.is_empty() {
+            bail!("browser_evaluate requires non-empty script");
+        }
+        let browser = eval_browser_session()?;
+        let raw = call_browser_tool(&browser, "browser_evaluate", &json!({ "script": script }))?;
+        return Ok(wrap_step_receipt(
+            "browser",
+            true,
+            chain.artifact.as_deref(),
+            raw,
+        ));
+    }
+    if let Some(spec) = step.get("file_write_chain").and_then(Value::as_object) {
+        let mut path_val = spec.get("path").cloned().unwrap_or(Value::Null);
+        let mut header_val = spec.get("header").cloned().unwrap_or(Value::Null);
+        subst_token(&mut path_val, token);
+        subst_token(&mut header_val, token);
+        subst_chain_placeholders(
+            &mut path_val,
+            chain.artifact.as_deref(),
+            chain.text.as_deref(),
+        );
+        subst_chain_placeholders(
+            &mut header_val,
+            chain.artifact.as_deref(),
+            chain.text.as_deref(),
+        );
+        let prev_body = chain
+            .text
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("file_write_chain needs previous browser text"))?;
+        if let Some(mut need) = spec.get("require_prev_text_contains").cloned() {
+            subst_token(&mut need, token);
+            if !prev_body.contains(need.as_str().unwrap_or("")) {
+                bail!("previous step text missing required fragment");
+            }
+        }
+        let path_str = path_val.as_str().unwrap_or("").trim();
+        if path_str.is_empty() {
+            bail!("file_write_chain requires non-empty path");
+        }
+        let header = header_val.as_str().unwrap_or("");
+        let content = format!("{header}{prev_body}");
+        let path = PathBuf::from(path_str);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&path, &content)?;
+        return Ok(wrap_step_receipt(
+            "file",
+            true,
+            Some(path_str),
+            json!({ "bytes": content.len() }),
+        ));
+    }
     if let Some(spec) = step.get("file_write").and_then(Value::as_object) {
         let mut path_val = spec.get("path").cloned().unwrap_or(Value::Null);
         let mut content_val = spec.get("content").cloned().unwrap_or(Value::Null);
         subst_token(&mut path_val, token);
         subst_token(&mut content_val, token);
+        subst_chain_placeholders(
+            &mut path_val,
+            chain.artifact.as_deref(),
+            chain.text.as_deref(),
+        );
+        subst_chain_placeholders(
+            &mut content_val,
+            chain.artifact.as_deref(),
+            chain.text.as_deref(),
+        );
         let path_str = path_val.as_str().unwrap_or("").trim();
         let content = content_val.as_str().unwrap_or("");
         if path_str.is_empty() {
@@ -569,18 +890,28 @@ fn run_step(task: &Value, step: &Value, token: &str) -> Result<Value> {
             fs::create_dir_all(parent)?;
         }
         fs::write(&path, content)?;
-        return Ok(json!({
-            "surface": "file",
-            "verified": true,
-            "artifact": path_str,
-            "bytes": content.len()
-        }));
+        return Ok(wrap_step_receipt(
+            "file",
+            true,
+            Some(path_str),
+            json!({ "bytes": content.len() }),
+        ));
     }
     if let Some(spec) = step.get("file_append").and_then(Value::as_object) {
         let mut path_val = spec.get("path").cloned().unwrap_or(Value::Null);
         let mut content_val = spec.get("content").cloned().unwrap_or(Value::Null);
         subst_token(&mut path_val, token);
         subst_token(&mut content_val, token);
+        subst_chain_placeholders(
+            &mut path_val,
+            chain.artifact.as_deref(),
+            chain.text.as_deref(),
+        );
+        subst_chain_placeholders(
+            &mut content_val,
+            chain.artifact.as_deref(),
+            chain.text.as_deref(),
+        );
         let path_str = path_val.as_str().unwrap_or("").trim();
         let content = content_val.as_str().unwrap_or("");
         if path_str.is_empty() {
@@ -590,33 +921,39 @@ fn run_step(task: &Value, step: &Value, token: &str) -> Result<Value> {
         let mut existing = fs::read_to_string(&path).unwrap_or_default();
         existing.push_str(content);
         fs::write(&path, &existing)?;
-        return Ok(json!({
-            "surface": "file",
-            "verified": true,
-            "artifact": path_str,
-            "bytes": existing.len()
-        }));
+        return Ok(wrap_step_receipt(
+            "file",
+            true,
+            Some(path_str),
+            json!({ "bytes": existing.len() }),
+        ));
     }
     if let Some(spec) = step.get("file_read_contains").and_then(Value::as_object) {
         let mut path_val = spec.get("path").cloned().unwrap_or(Value::Null);
         let mut need_val = spec.get("contains").cloned().unwrap_or(Value::Null);
         subst_token(&mut path_val, token);
         subst_token(&mut need_val, token);
+        subst_chain_placeholders(
+            &mut path_val,
+            chain.artifact.as_deref(),
+            chain.text.as_deref(),
+        );
         let path_str = path_val.as_str().unwrap_or("").trim();
         let need = need_val.as_str().unwrap_or("");
         let body = fs::read_to_string(path_str)?;
         if !body.contains(need) {
             bail!("file {path_str} does not contain {need}");
         }
-        return Ok(json!({
-            "surface": "file",
-            "verified": true,
-            "artifact": path_str
-        }));
+        return Ok(wrap_step_receipt("file", true, Some(path_str), json!({})));
     }
     if let Some(spec) = step.get("open_file_in_editor").and_then(Value::as_object) {
         let mut path_val = spec.get("path").cloned().unwrap_or(Value::Null);
         subst_token(&mut path_val, token);
+        subst_chain_placeholders(
+            &mut path_val,
+            chain.artifact.as_deref(),
+            chain.text.as_deref(),
+        );
         let path_str = path_val.as_str().unwrap_or("").trim();
         if path_str.is_empty() {
             bail!("open_file_in_editor requires non-empty path");
@@ -658,15 +995,21 @@ fn run_step(task: &Value, step: &Value, token: &str) -> Result<Value> {
                 break;
             }
         }
-        return Ok(json!({
-            "surface": "computer",
-            "verified": true,
-            "artifact": path_str
-        }));
+        return Ok(wrap_step_receipt(
+            "computer",
+            true,
+            Some(path_str),
+            json!({}),
+        ));
     }
     if let Some(spec) = step.get("open_dir_in_files").and_then(Value::as_object) {
         let mut path_val = spec.get("path").cloned().unwrap_or(Value::Null);
         subst_token(&mut path_val, token);
+        subst_chain_placeholders(
+            &mut path_val,
+            chain.artifact.as_deref(),
+            chain.text.as_deref(),
+        );
         let path_str = path_val.as_str().unwrap_or("").trim();
         if path_str.is_empty() {
             bail!("open_dir_in_files requires non-empty path");
@@ -689,11 +1032,12 @@ fn run_step(task: &Value, step: &Value, token: &str) -> Result<Value> {
                 .context("open dir in Explorer")?;
         }
         thread::sleep(Duration::from_millis(300));
-        return Ok(json!({
-            "surface": "computer",
-            "verified": true,
-            "artifact": path_str
-        }));
+        return Ok(wrap_step_receipt(
+            "computer",
+            true,
+            Some(path_str),
+            json!({}),
+        ));
     }
     if let Some(labels) = step.get("click_any").and_then(Value::as_array) {
         let alias_key = step
@@ -750,6 +1094,7 @@ fn check_live(
     claimed_done: bool,
     last_value: &Value,
     any_healed: bool,
+    _browser_only: bool,
 ) -> Result<String, String> {
     let check = task.get("check").cloned().unwrap_or_else(|| json!({}));
     if check.get("any_step_healed").and_then(Value::as_bool) == Some(true) && !any_healed {
@@ -865,6 +1210,16 @@ fn check_live(
             if !body.contains(need) {
                 return Err(format!("file {path_str} does not contain {need}"));
             }
+        }
+    }
+    if let Some(need) = check.get("browser_text_contains").and_then(Value::as_str) {
+        let need = need.replace("{{token}}", token);
+        let browser = eval_browser_session().map_err(|err| err.to_string())?;
+        let raw = call_browser_tool(&browser, "browser_get_text", &json!({}))
+            .map_err(|err| err.to_string())?;
+        let text = raw.get("text").and_then(Value::as_str).unwrap_or("");
+        if !text.contains(&need) {
+            return Err(format!("browser page text does not contain {need}"));
         }
     }
     if !claimed_done && check.get("last_step_failed").and_then(Value::as_bool) != Some(true) {

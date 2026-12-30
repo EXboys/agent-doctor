@@ -1377,6 +1377,20 @@
       "kind": "hybrid_contract"
     },
     {
+      "id": "hyb-01b-artifact-chain-contract",
+      "suite": "hybrid",
+      "run": "offline",
+      "title": "Hybrid contract: step B consumes {{artifact}} path from step A receipt",
+      "kind": "hybrid_artifact_chain_contract"
+    },
+    {
+      "id": "hyb-01c-browser-receipt-contract",
+      "suite": "hybrid",
+      "run": "offline",
+      "title": "Hybrid contract: browser surface receipt preserves artifact URL and page text",
+      "kind": "hybrid_browser_receipt_contract"
+    },
+    {
       "id": "hyb-02-file-generate-and-editor-verify",
       "suite": "hybrid",
       "run": "live",
@@ -1592,6 +1606,144 @@
         "editor_contains_all": ["PIPELINE-{{token}}", "KPI: 98.5%", "SURFACES: file+computer"],
         "file_contains_all": [
           { "path": "{{tmp}}/pipeline/kpi.txt", "contains": "PIPELINE-{{token}}" }
+        ]
+      }
+    },
+    {
+      "id": "hyb-11-browser-scrape-to-file",
+      "suite": "hybrid",
+      "run": "browser_live",
+      "title": "Hybrid: browser get_text then persist via file_write_chain using page text artifact",
+      "kind": "live",
+      "steps": [
+        {
+          "browser_navigate": {
+            "url": "data:text/html,<html><body><p>WEB-PAYLOAD-{{token}}</p><p>SURFACE:browser</p></body></html>"
+          }
+        },
+        {
+          "browser_get_text": { "require_contains": "WEB-PAYLOAD-{{token}}" }
+        },
+        {
+          "file_write_chain": {
+            "path": "{{tmp}}/web-capture.txt",
+            "header": "CAPTURE-{{token}}\n",
+            "require_prev_text_contains": "WEB-PAYLOAD-{{token}}"
+          }
+        },
+        { "file_read_contains": { "path": "{{tmp}}/web-capture.txt", "contains": "SURFACE:browser" } }
+      ],
+      "check": {
+        "file_contains_all": [
+          { "path": "{{tmp}}/web-capture.txt", "contains": "WEB-PAYLOAD-{{token}}" },
+          { "path": "{{tmp}}/web-capture.txt", "contains": "CAPTURE-{{token}}" }
+        ],
+        "browser_text_contains": "WEB-PAYLOAD-{{token}}"
+      }
+    },
+    {
+      "id": "hyb-12-browser-inject-and-audit-file",
+      "suite": "hybrid",
+      "run": "browser_live",
+      "title": "Hybrid: browser_evaluate injects token into DOM, file audit records artifact URL",
+      "kind": "live",
+      "steps": [
+        {
+          "browser_navigate": {
+            "url": "data:text/html,<html><body><pre id='slot'></pre></body></html>"
+          }
+        },
+        {
+          "browser_evaluate": {
+            "script": "document.getElementById('slot').textContent='INJECT-{{token}}'; window.location.href"
+          }
+        },
+        { "browser_get_text": { "require_contains": "INJECT-{{token}}" } },
+        {
+          "file_write": {
+            "path": "{{tmp}}/web-audit.txt",
+            "content": "AUDIT-{{token}}\nSOURCE: {{artifact}}\nBODY: {{prev_text}}\n"
+          }
+        }
+      ],
+      "check": {
+        "file_contains_all": [
+          { "path": "{{tmp}}/web-audit.txt", "contains": "AUDIT-{{token}}" },
+          { "path": "{{tmp}}/web-audit.txt", "contains": "INJECT-{{token}}" },
+          { "path": "{{tmp}}/web-audit.txt", "contains": "data:text/html" }
+        ]
+      }
+    },
+    {
+      "id": "hyb-13-browser-capture-to-editor",
+      "suite": "hybrid",
+      "run": "live",
+      "title": "Hybrid: scrape browser page to disk then open captured file in Editor",
+      "kind": "live",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "steps": [
+        {
+          "browser_navigate": {
+            "url": "data:text/html,<html><body>EDITOR-FEED-{{token}}</body></html>"
+          }
+        },
+        { "browser_get_text": { "require_contains": "EDITOR-FEED-{{token}}" } },
+        {
+          "file_write_chain": {
+            "path": "{{tmp}}/editor-feed.txt",
+            "header": "FROM-WEB-{{token}}\n",
+            "require_prev_text_contains": "EDITOR-FEED-{{token}}"
+          }
+        },
+        { "open_file_in_editor": { "path": "{{tmp}}/editor-feed.txt" } },
+        { "tool": "screen_state", "args": {} }
+      ],
+      "check": {
+        "app_open": true,
+        "editor_contains_all": ["FROM-WEB-{{token}}", "EDITOR-FEED-{{token}}"]
+      }
+    },
+    {
+      "id": "hyb-14-browser-file-computer-pipeline",
+      "suite": "hybrid",
+      "run": "live",
+      "mode": "drive",
+      "title": "Hybrid pipeline: browser capture + file merge + GUI annotation in Editor",
+      "kind": "live",
+      "apps": { "macos": ["TextEdit", "文本编辑"], "windows": ["Notepad", "记事本"] },
+      "steps": [
+        {
+          "browser_navigate": {
+            "url": "data:text/html,<html><body>PIPE-WEB-{{token}}</body></html>"
+          }
+        },
+        { "browser_get_text": { "require_contains": "PIPE-WEB-{{token}}" } },
+        {
+          "file_write_chain": {
+            "path": "{{tmp}}/pipe-web.txt",
+            "header": "SEG-A-{{token}}\n",
+            "require_prev_text_contains": "PIPE-WEB-{{token}}"
+          }
+        },
+        {
+          "file_append": {
+            "path": "{{tmp}}/pipe-web.txt",
+            "content": "SEG-B-{{token}}\nSURFACES:browser+file+computer\n"
+          }
+        },
+        { "open_file_in_editor": { "path": "{{tmp}}/pipe-web.txt" } },
+        { "tool": "screen_press", "args": { "key": "return" } },
+        { "tool": "screen_type", "args": { "text": "SEG-C-GUI-{{token}}" } }
+      ],
+      "check": {
+        "app_open": true,
+        "editor_contains_all": [
+          "PIPE-WEB-{{token}}",
+          "SURFACES:browser+file+computer",
+          "SEG-C-GUI-{{token}}"
+        ],
+        "file_contains_all": [
+          { "path": "{{tmp}}/pipe-web.txt", "contains": "SEG-B-{{token}}" }
         ]
       }
     }

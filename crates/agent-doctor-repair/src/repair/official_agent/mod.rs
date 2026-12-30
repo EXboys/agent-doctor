@@ -1744,7 +1744,7 @@ fn extract_tool_artifact(parsed: &RepairToolCall, inner: Option<&Value>) -> Opti
         }
     }
     if let Some(obj) = inner.and_then(Value::as_object) {
-        for key in ["path", "url", "app"] {
+        for key in ["artifact", "path", "url", "app"] {
             if let Some(v) = obj
                 .get(key)
                 .and_then(Value::as_str)
@@ -2074,6 +2074,34 @@ mod tests {
         assert_eq!(screen_json["artifact"], "WeChat");
         assert_eq!(screen_json["stuck"], true);
         assert_eq!(screen_json["needs_help"], true);
+    }
+
+    #[test]
+    fn serialize_tool_receipt_prefers_inner_artifact_field() {
+        let call = RepairToolCall {
+            kind: RepairToolKind::Read,
+            path: None,
+            content: None,
+            old_string: None,
+            new_string: None,
+            key_path: None,
+            value: None,
+            pattern: None,
+            command: None,
+            browser: None,
+            computer: None,
+        };
+        let res = RepairToolResult {
+            kind: RepairToolKind::Read,
+            success: true,
+            masked_output: r#"{"artifact":"/tmp/carried.txt","text":"hello"}"#.into(),
+            applied: false,
+            preview_diff: None,
+            error: None,
+        };
+        let parsed: Value =
+            serde_json::from_str(&serialize_tool_receipt(&call, &res).unwrap()).unwrap();
+        assert_eq!(parsed["artifact"], "/tmp/carried.txt");
     }
 
     #[test]

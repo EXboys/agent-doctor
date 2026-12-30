@@ -2,14 +2,14 @@
 
 The hand is scored by real state, not by a step saying it finished.
 
-Catalog: [`cli/computer-eval/tasks.json`](../cli/computer-eval/tasks.json) — 87 tasks + 2 contract checks (89 measured total).
+Catalog: [`cli/computer-eval/tasks.json`](../cli/computer-eval/tasks.json) — 93 tasks in the catalog plus 2 build contracts (`--mode all` measures 95 total).
 
 ## Latest verified baseline
 
 | Platform | Mode | Passed / Measured | Pass rate | False-done rate | Notes |
 | --- | --- | :---: | :---: | :---: | --- |
-| macOS (live) | `all` (offline + live) | 89 / 89 | **100.0%** | **0.0%** | Includes 24 long-horizon workflows (10–25 steps), 10 hybrid file+GUI tasks (~68% fewer steps, ~2.8x faster than pure GUI), AX self-healing, 2-step stuck guard, and `screen_drag` |
-| Windows / Linux (CI) | `offline` | 30 / 30 | **100.0%** | **0.0%** | Gated on every push in GitHub Actions (includes self-heal, stuck-guard & hybrid contracts) |
+| macOS (live) | `all` (offline + live) | 95 / 95 | **100.0%** | **0.0%** | 24 workflows, 15 hybrid (file+browser+GUI; hybrid ~68% fewer steps, ~1.8× faster vs pure GUI), AX self-heal, 2-step stuck guard |
+| Windows / Linux (CI) | `offline` | 32 / 32 | **100.0%** | **0.0%** | Gated on every push in GitHub Actions (includes self-heal, stuck-guard, hybrid & browser receipt contracts) |
 | Windows (live) | `all` | Pending Windows host | — | — | Open Windows desktop app and run `agent-doctor computer-eval --mode all` |
 
 | Suite | What it checks |
@@ -20,7 +20,7 @@ Catalog: [`cli/computer-eval/tasks.json`](../cli/computer-eval/tasks.json) — 8
 | fill | Unique tokens in the editor; Calculator display |
 | cross-app | Two or three apps stay open; editor text survives switching |
 | workflow | 10–25 step cross-app office workflows, AX→shortcut/OCR/menu self-healing, and 2-step no-progress stuck guard |
-| hybrid | Cross-surface file + GUI workflows with step/latency comparison against pure-GUI workflows |
+| hybrid | Cross-surface file + browser + GUI workflows; `browser_live` tasks use headless Chrome in the CLI; unified `artifact` / `{{prev_text}}` chaining between steps |
 
 ## How to run
 

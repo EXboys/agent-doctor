@@ -7,6 +7,7 @@
 pub mod backend;
 pub mod browser;
 pub mod config;
+pub mod hybrid_receipt;
 pub mod mcp;
 pub mod session;
 pub mod smoke;
@@ -27,6 +28,7 @@ pub use config::{
     browser_mcp_args, configure_for, configure_stdio_mcp, generate_config_snippet,
     mcp_servers_path, mcp_servers_path_with_openclaw, McpConfigureOptions, McpServerEntry,
 };
+pub use hybrid_receipt::{artifact_from_value, subst_chain_placeholders, wrap_step_receipt};
 pub use mcp::{
     call_browser_tool, run_mcp_server, HandleResult, McpRequest, McpResponse, ToolDefinition,
 };
