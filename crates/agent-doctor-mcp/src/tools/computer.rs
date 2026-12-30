@@ -125,6 +125,15 @@ fn handle(request: &McpRequest) -> Result<HandleResult> {
                 .and_then(|p| p.get("arguments"))
                 .cloned()
                 .unwrap_or(json!({}));
+            if let Err(blocked) = check_mcp_safety_gate(tool_name, &args) {
+                return Ok(HandleResult::Respond(ok_response(
+                    id,
+                    json!({
+                        "content": [{ "type": "text", "text": blocked }],
+                        "isError": true,
+                    }),
+                )));
+            }
             match call_computer_tool_with_view(tool_name, &args) {
                 Ok(result) => ok_response(
                     id,
@@ -1114,6 +1123,10 @@ fn screen_batch(args: &Value) -> Result<Value> {
         .get("stop_on_app_change")
         .and_then(Value::as_bool)
         .unwrap_or(true);
+    let stop_on_unverified = args
+        .get("stop_on_unverified")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
 
     let mut results = Vec::with_capacity(steps.len());
     let mut completed = 0usize;
@@ -1162,6 +1175,7 @@ fn screen_batch(args: &Value) -> Result<Value> {
                 let diff = res.get("semantic_diff");
                 let modal_opened = diff.and_then(|d| d.get("modal_opened")).is_some();
                 let app_changed = diff.and_then(|d| d.get("app_changed")).is_some();
+                let unverified = res.get("verified").and_then(Value::as_bool) == Some(false);
                 results.push(json!({ "step": idx + 1, "action": action, "result": res }));
                 if has_more && stop_on_modal && modal_opened {
                     stopped_early = true;
@@ -1171,6 +1185,12 @@ fn screen_batch(args: &Value) -> Result<Value> {
                 if has_more && stop_on_app_change && app_changed {
                     stopped_early = true;
                     stop_reason = Some("前台窗口发生切换，已自动熔断后续微批步骤。".to_string());
+                    break;
+                }
+                if has_more && stop_on_unverified && unverified && action == "click" {
+                    stopped_early = true;
+                    stop_reason =
+                        Some("点击未引起画面或焦点变化，已自动熔断后续微批步骤。".to_string());
                     break;
                 }
             }
@@ -1291,6 +1311,64 @@ pub fn lookup_computer_target_label(refer: &str) -> Option<String> {
         .ok()
         .map(|(_, _, label, _)| label)
         .filter(|label| !label.trim().is_empty())
+}
+
+fn enrich_for_safety_gate(args: &Value) -> Value {
+    let mut out = args.clone();
+    let last_app = LAST_APP.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(obj) = out.as_object_mut() {
+        let missing_app = obj
+            .get("app")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(true);
+        if missing_app && !last_app.is_empty() {
+            obj.insert("app".into(), json!(last_app));
+        }
+        let missing_label = obj
+            .get("label")
+            .and_then(Value::as_str)
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(true);
+        if missing_label {
+            if let Some(refer) = obj
+                .get("ref")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+            {
+                if let Ok((_, _, label, _)) = lookup(refer) {
+                    if !label.is_empty() {
+                        obj.insert("label".into(), json!(label));
+                    }
+                }
+            }
+        }
+        if let Some(steps) = obj.get_mut("steps").and_then(Value::as_array_mut) {
+            for step in steps.iter_mut() {
+                *step = enrich_for_safety_gate(step);
+            }
+        }
+    }
+    out
+}
+
+/// Shared safety gate for external MCP callers (`agent-doctor mcp computer`).
+/// Blocks payment, delete, external send, credential entry, and dangerous
+/// terminal commands unless the caller explicitly passes `confirm_risk: true`.
+fn check_mcp_safety_gate(tool_name: &str, args: &Value) -> Result<(), String> {
+    if args.get("confirm_risk").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    let enriched = enrich_for_safety_gate(args);
+    if let Some(finding) =
+        agent_doctor_core::computer_safety::assess_screen_action(tool_name, &enriched)
+    {
+        return Err(format!(
+            "已拦截高风险操作（{}）：{}。请先征得用户明确同意，再传 confirm_risk: true 执行。",
+            finding.reason_zh, tool_name
+        ));
+    }
+    Ok(())
 }
 
 fn lookup(refer: &str) -> Result<(f64, f64, String, bool)> {
@@ -1544,5 +1622,57 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("自绘界面"));
+    }
+
+    #[test]
+    fn mcp_safety_gate_blocks_high_risk_calls_and_refs() {
+        use super::check_mcp_safety_gate;
+
+        assert!(check_mcp_safety_gate("screen_click", &json!({ "label": "立即支付" })).is_err());
+        assert!(
+            check_mcp_safety_gate("screen_click", &json!({ "label": "Delete forever" })).is_err()
+        );
+        assert!(
+            check_mcp_safety_gate("screen_menu", &json!({ "path": ["文件", "移到废纸篓"] }))
+                .is_err()
+        );
+        assert!(check_mcp_safety_gate(
+            "screen_type",
+            &json!({ "app": "Terminal", "text": "rm -rf /tmp/x" })
+        )
+        .is_err());
+        assert!(check_mcp_safety_gate(
+            "screen_batch",
+            &json!({
+                "app": "微信",
+                "steps": [
+                    { "action": "type", "text": "你好" },
+                    { "action": "press", "key": "return" }
+                ]
+            })
+        )
+        .is_err());
+
+        // Clicking an @eN ref whose target label is high-risk is also blocked.
+        {
+            let mut guard = TARGETS.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = vec![Target {
+                x: 100.0,
+                y: 200.0,
+                label: "确认删除".into(),
+                is_ocr: false,
+                is_icon: false,
+            }];
+        }
+        assert!(check_mcp_safety_gate("screen_click", &json!({ "ref": "@e1" })).is_err());
+
+        // Benign clicks and explicit confirm_risk: true pass.
+        assert!(check_mcp_safety_gate("screen_click", &json!({ "label": "搜索" })).is_ok());
+        assert!(check_mcp_safety_gate("screen_click", &json!({ "label": "Payload" })).is_ok());
+        assert!(check_mcp_safety_gate(
+            "screen_click",
+            &json!({ "label": "立即支付", "confirm_risk": true })
+        )
+        .is_ok());
     }
 }

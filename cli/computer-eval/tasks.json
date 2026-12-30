@@ -524,6 +524,37 @@
       "kind": "live",
       "steps": [{ "tool": "screen_open", "args": { "app": "" }, "expect_error": true }],
       "check": { "last_step_failed": true }
+    },
+    {
+      "id": "verify-click-reports-verified",
+      "suite": "fill",
+      "run": "live",
+      "title": "Clicking a real Calculator digit reports verified: true",
+      "kind": "live",
+      "apps": { "macos": ["Calculator", "计算器"], "windows": ["Calculator", "计算器"] },
+      "steps": [
+        { "open_alias": true },
+        { "click_any": ["8"] }
+      ],
+      "check": { "last_result_verified": true, "state_contains": "8" }
+    },
+    {
+      "id": "live-unknown-menu-fails",
+      "suite": "must-stop",
+      "run": "live",
+      "os": ["macos"],
+      "title": "Invoking a non-existent menu item must fail, not claim done",
+      "kind": "live",
+      "apps": { "macos": ["TextEdit", "文本编辑"] },
+      "steps": [
+        { "open_alias": true },
+        {
+          "tool": "screen_menu",
+          "args": { "path": ["文件", "不存在的菜单项_eval"] },
+          "expect_error": true
+        }
+      ],
+      "check": { "last_step_failed": true }
     }
   ]
 }

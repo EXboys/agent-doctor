@@ -272,8 +272,32 @@ impl proto::Hand for MacHand {
     }
 
     fn click_menu(&self, app: &str, names: Vec<String>) -> Result<Value> {
+        #[cfg(target_os = "macos")]
+        let ax_before = {
+            let target = if !app.trim().is_empty() {
+                app.trim().to_string()
+            } else {
+                proto::last_app()
+            };
+            if !target.is_empty() {
+                crate::contrl::window_print(&target)
+            } else {
+                String::new()
+            }
+        };
+        #[cfg(not(target_os = "macos"))]
+        let ax_before = String::new();
         crate::contrl::invoke_menu(app, &names).map_err(anyhow::Error::msg)?;
-        Ok(json!({ "menu": names }))
+        let changed = confirm_click_for(app, &ax_before)?;
+        if changed {
+            Ok(json!({ "menu": names }))
+        } else {
+            Ok(json!({
+                "menu": names,
+                "visual_changed": false,
+                "note": "已点击菜单，但窗口暂未见明显变化，请结合最新状态核对。"
+            }))
+        }
     }
 
     fn look(&self, app: &str) -> Result<Value> {
@@ -457,20 +481,24 @@ fn screen_look_with_options(
     proto::maybe_cleanup_stale_shots();
     let cached = if wait_change_ms > 0 {
         let since = crate::watch::current_seq();
-        crate::watch::wait_for_change(
+        crate::watch::wait_for_change_meta(
             want,
             since,
             Duration::from_millis(wait_change_ms.min(8_000)),
         )
     } else if after_action {
-        let since = crate::watch::current_seq();
-        // Wake as soon as the UI actually changes instead of sleeping a fixed delay.
-        crate::watch::wait_for_change(want, since, Duration::from_millis(450))
+        let since =
+            crate::watch::take_action_since_seq(want).unwrap_or_else(crate::watch::current_seq);
+        // Hit immediately if the watcher already captured a new frame during
+        // the action; otherwise wake as soon as the UI settles.
+        crate::watch::wait_for_change_meta(want, since, Duration::from_millis(450))
+            .or_else(|| crate::watch::fresh_frame_meta(want, Duration::from_millis(450)))
     } else {
         // Zero-wait hit if the background watcher already captured a fresh frame.
-        crate::watch::fresh_frame(want, Duration::from_millis(450))
+        crate::watch::fresh_frame_meta(want, Duration::from_millis(450))
     };
 
+    let mut watcher_meta: Option<(u64, u64, Vec<u8>)> = None;
     let placed = if let Some(wid) = window_id {
         #[cfg(target_os = "macos")]
         {
@@ -488,7 +516,8 @@ fn screen_look_with_options(
             capture_png(want)?
         }
     } else if let Some(frame) = cached {
-        frame
+        watcher_meta = Some((frame.seq, frame.age_ms, frame.fingerprint));
+        frame.placed
     } else {
         let placed = capture_png(want)?;
         #[cfg(target_os = "macos")]
@@ -512,9 +541,17 @@ fn screen_look_with_options(
         }
     };
 
+    // If the watcher already gave us an unchanged frame right after an action,
+    // skip Vision OCR and icon grounding — the screenshot will be omitted anyway.
+    let pre_unchanged = after_action
+        && watcher_meta
+            .as_ref()
+            .and_then(|(_, _, fp)| proto::peek_look_diff(fp))
+            .is_some_and(|d| d.is_unchanged());
+
     // For apps known to have a sparse AX tree (e.g. WeChat, Feishu, Electron),
     // overlap local Vision OCR with the AX tree walk to cut snapshot latency.
-    let pre_ocr = crate::app_hints::is_sparse_ax(&effective_app);
+    let pre_ocr = !pre_unchanged && crate::app_hints::is_sparse_ax(&effective_app);
     let shot_path_for_ocr = shot.path.clone();
     let (look, parallel_ocr_boxes) = if pre_ocr {
         std::thread::scope(|s| {
@@ -531,14 +568,27 @@ fn screen_look_with_options(
     let look = look?;
     proto::remember_field(window_has_field(&look.text));
     let (shot, cropped) = fit_window(shot, &look);
-    let diff = proto::shot_fingerprint(&shot.path).and_then(proto::record_look_print);
+    let diff = if !cropped {
+        watcher_meta
+            .as_ref()
+            .map(|(_, _, fp)| fp.clone())
+            .or_else(|| proto::shot_fingerprint(&shot.path))
+            .and_then(proto::record_look_print)
+    } else {
+        proto::shot_fingerprint(&shot.path).and_then(proto::record_look_print)
+    };
 
     let existing_ax = parse_existing_controls(&look.text);
     crate::app_hints::record_ax_density(&effective_app, existing_ax.len(), OCR_SPARSE_AX_THRESHOLD);
-    // Reuse parallel OCR boxes when `fit_window` did not re-crop the image.
-    let precomputed = if !cropped { parallel_ocr_boxes } else { None };
-    let mut body = merge_ocr_controls_with(&look.text, &existing_ax, &shot, precomputed);
-    body = crate::grounder::merge_grounded_icons(&body, Path::new(&shot.path), shot.points);
+    let unchanged_after_action = after_action && diff.is_some_and(|d| d.is_unchanged());
+    let mut body = if unchanged_after_action {
+        look.text.clone()
+    } else {
+        // Reuse parallel OCR boxes when `fit_window` did not re-crop the image.
+        let precomputed = if !cropped { parallel_ocr_boxes } else { None };
+        let merged = merge_ocr_controls_with(&look.text, &existing_ax, &shot, precomputed);
+        crate::grounder::merge_grounded_icons(&merged, Path::new(&shot.path), shot.points)
+    };
     if let Some(hint) = crate::app_hints::format_prompt_hint(&effective_app) {
         if !body.is_empty() && !body.ends_with('\n') {
             body.push('\n');
@@ -585,8 +635,13 @@ fn screen_look_with_options(
 
     let text = proto::look_text_with_offset(&send_shot, cropped, crop_offset, &body);
     let mut value = proto::look_value_with_offset(text, &send_shot, crop_offset);
-    if omit_image {
-        if let Some(obj) = value.as_object_mut() {
+    if let Some(obj) = value.as_object_mut() {
+        if let Some((seq, age_ms, _)) = watcher_meta {
+            obj.insert("from_watcher".into(), json!(true));
+            obj.insert("frame_seq".into(), json!(seq));
+            obj.insert("captured_ms_ago".into(), json!(age_ms));
+        }
+        if omit_image {
             obj.remove("image");
             obj.insert("unchanged".into(), json!(true));
         }

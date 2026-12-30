@@ -19,6 +19,8 @@ pub mod computer_clock;
 /// Shared computer-use mode (`drive` / `background` / `guide` / `dry-run`),
 /// privacy exclusions, whisper-local config, and per-app notes.
 pub mod computer_prefs;
+/// Shared fine-grained safety gate for computer-use actions (built-in Ask + MCP).
+pub mod computer_safety;
 /// Shared JSON config-syntax suggestions and fixes used by every runtime playbook.
 pub mod config_syntax;
 pub mod doctor;

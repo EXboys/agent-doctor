@@ -248,6 +248,25 @@ impl WatchFrame {
             size: self.size,
         })
     }
+
+    fn copy_out_meta(&self) -> Option<HandedFrame> {
+        let placed = self.copy_out()?;
+        Some(HandedFrame {
+            placed,
+            seq: self.seq,
+            age_ms: self.captured_at.elapsed().as_millis().min(u64::MAX as u128) as u64,
+            fingerprint: self.fingerprint.clone(),
+        })
+    }
+}
+
+/// A private frame copy handed out from the watcher ring, together with its
+/// sequence number, freshness, and precomputed 48×48 fingerprint.
+pub(crate) struct HandedFrame {
+    pub(crate) placed: PlacedShot,
+    pub(crate) seq: u64,
+    pub(crate) age_ms: u64,
+    pub(crate) fingerprint: Vec<u8>,
 }
 
 /// Result produced by the platform's fast in-process capture callback.
@@ -265,6 +284,7 @@ struct WatchState {
     frames: VecDeque<WatchFrame>,
     started: bool,
     capture_fn: Option<CaptureFn>,
+    last_action: Option<(String, u64, Instant)>,
 }
 
 struct WatchHub {
@@ -283,6 +303,7 @@ fn hub() -> &'static WatchHub {
             frames: VecDeque::with_capacity(RING_CAPACITY + 1),
             started: false,
             capture_fn: None,
+            last_action: None,
         }),
         changed: Condvar::new(),
     })
@@ -317,22 +338,56 @@ pub(crate) fn touch(app: &str) {
     h.changed.notify_all();
 }
 
+/// Bookmark the pre-action sequence number and wake the background watcher so
+/// a frame captured *during* the action is handed back immediately on the next
+/// `screen_look(after_action=true)` instead of missing the seq and waiting 450ms.
+pub(crate) fn note_action_start(app: &str) {
+    touch(app);
+    let h = hub();
+    let mut guard = h.state.lock().unwrap_or_else(|e| e.into_inner());
+    let seq = guard.seq;
+    guard.last_action = Some((norm_app(app), seq, Instant::now()));
+}
+
+/// Consume the pre-action sequence number recorded by [`note_action_start`] if
+/// it is fresh (< 5s) and matches `app` (or either side is empty).
+pub(crate) fn take_action_since_seq(app: &str) -> Option<u64> {
+    let want = norm_app(app);
+    let mut guard = hub().state.lock().unwrap_or_else(|e| e.into_inner());
+    let (recorded_app, seq, at) = guard.last_action.take()?;
+    if at.elapsed() > Duration::from_secs(5) {
+        return None;
+    }
+    if recorded_app.is_empty() || want.is_empty() || recorded_app == want {
+        Some(seq)
+    } else {
+        None
+    }
+}
+
 /// Current monotonic change sequence number.
 pub(crate) fn current_seq() -> u64 {
     let guard = hub().state.lock().unwrap_or_else(|e| e.into_inner());
     guard.seq
 }
 
-/// Return a private copy of the newest buffered frame for `app` if it is no
-/// older than `max_age` and its PNG still exists on disk.
-pub(crate) fn fresh_frame(app: &str, max_age: Duration) -> Option<PlacedShot> {
+/// Return a private copy of the newest buffered frame for `app` (with metadata)
+/// if it is no older than `max_age` and its PNG still exists on disk.
+pub(crate) fn fresh_frame_meta(app: &str, max_age: Duration) -> Option<HandedFrame> {
     let want = norm_app(app);
     let guard = hub().state.lock().unwrap_or_else(|e| e.into_inner());
     let latest = guard.frames.back()?;
     if latest.app_key != want || latest.captured_at.elapsed() > max_age {
         return None;
     }
-    latest.copy_out()
+    latest.copy_out_meta()
+}
+
+/// Return a private copy of the newest buffered frame for `app` if it is no
+/// older than `max_age` and its PNG still exists on disk.
+#[allow(dead_code)]
+pub(crate) fn fresh_frame(app: &str, max_age: Duration) -> Option<PlacedShot> {
+    fresh_frame_meta(app, max_age).map(|f| f.placed)
 }
 
 /// Return the newest changed frame (`seq > since_seq`) as a downscaled JPEG
@@ -372,9 +427,20 @@ pub(crate) fn latest_jpeg(_since_seq: u64, _max_dim: u32) -> Option<(u64, Vec<u8
 }
 
 /// Wait until a changed frame with `seq > since_seq` arrives for `app`, or
+/// until `max_wait` elapses. Returns a private copy with frame metadata.
+pub(crate) fn wait_for_change_meta(
+    app: &str,
+    since_seq: u64,
+    max_wait: Duration,
+) -> Option<HandedFrame> {
+    on_change(app, since_seq, max_wait, WatchFrame::copy_out_meta).flatten()
+}
+
+/// Wait until a changed frame with `seq > since_seq` arrives for `app`, or
 /// until `max_wait` elapses. Returns a private copy of that frame.
+#[allow(dead_code)]
 pub(crate) fn wait_for_change(app: &str, since_seq: u64, max_wait: Duration) -> Option<PlacedShot> {
-    on_change(app, since_seq, max_wait, WatchFrame::copy_out).flatten()
+    wait_for_change_meta(app, since_seq, max_wait).map(|f| f.placed)
 }
 
 /// Same wait as [`wait_for_change`] for callers that capture on their own.
@@ -524,6 +590,7 @@ mod tests {
             frames: VecDeque::new(),
             started: false,
             capture_fn: None,
+            last_action: None,
         }
     }
 
@@ -612,5 +679,17 @@ mod tests {
     fn count_controls_in_rect_filters_to_changed_box() {
         let body = "button\t取消\t100\t100\nbutton\t确定\t520\t220\nocr\t知道了\t560\t240\n";
         assert_eq!(count_controls_in_rect(body, (460, 160, 200, 150)), 2);
+    }
+
+    #[test]
+    fn action_baseline_records_and_consumes_once() {
+        note_action_start("Calculator");
+        let seq = take_action_since_seq("calculator");
+        assert!(seq.is_some());
+        // Consumed once so stale seq is never reused by a later look
+        assert!(take_action_since_seq("calculator").is_none());
+        // Mismatched app name does not steal another app's baseline
+        note_action_start("TextEdit");
+        assert!(take_action_since_seq("Calculator").is_none());
     }
 }

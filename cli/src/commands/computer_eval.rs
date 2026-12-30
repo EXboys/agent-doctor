@@ -298,14 +298,16 @@ fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
         }
     }
 
+    let mut last_value = Value::Null;
     for step in main_steps {
         if !claimed_done {
             break;
         }
         match run_step(task, step, token) {
-            Ok(()) => {
+            Ok(val) => {
                 last_ok = true;
                 last_error.clear();
+                last_value = val;
                 if needs_fresh_editor && !editor_prepared && is_open_step(step) {
                     if let Err(err) = fresh_editor(task) {
                         claimed_done = false;
@@ -334,7 +336,7 @@ fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
     }
 
     thread::sleep(Duration::from_millis(250));
-    let check = check_live(task, token, last_ok, claimed_done);
+    let check = check_live(task, token, last_ok, claimed_done, &last_value);
     drop(mode_guard);
 
     match check {
@@ -366,22 +368,25 @@ fn run_live(task: &Value, token: &str) -> Result<TaskResult> {
     }
 }
 
-fn run_step(task: &Value, step: &Value, token: &str) -> Result<()> {
+fn run_step(task: &Value, step: &Value, token: &str) -> Result<Value> {
     if step.get("open_alias").and_then(Value::as_bool) == Some(true) {
-        return open_first(alias_list(task, "apps"));
+        open_first(alias_list(task, "apps"))?;
+        return Ok(json!({ "opened": true }));
     }
     if step.get("open_alias_b").and_then(Value::as_bool) == Some(true) {
-        return open_first(alias_list(task, "apps_b"));
+        open_first(alias_list(task, "apps_b"))?;
+        return Ok(json!({ "opened": true }));
     }
     if step.get("open_alias_c").and_then(Value::as_bool) == Some(true) {
-        return open_first(alias_list(task, "apps_c"));
+        open_first(alias_list(task, "apps_c"))?;
+        return Ok(json!({ "opened": true }));
     }
     if let Some(labels) = step.get("click_any").and_then(Value::as_array) {
         let app = opened_name(task, "apps").unwrap_or_default();
         let mut last = "no label tried".to_string();
         for label in labels.iter().filter_map(Value::as_str) {
             match call_computer_tool("screen_click", &json!({ "app": app, "label": label })) {
-                Ok(_) => return Ok(()),
+                Ok(val) => return Ok(val),
                 Err(err) => last = err.to_string(),
             }
         }
@@ -406,7 +411,7 @@ fn run_step(task: &Value, step: &Value, token: &str) -> Result<()> {
             }
         }
     }
-    call_computer_tool(&tool, &args).map(|_| ())
+    call_computer_tool(&tool, &args)
 }
 
 fn is_open_step(step: &Value) -> bool {
@@ -420,6 +425,7 @@ fn check_live(
     token: &str,
     last_ok: bool,
     claimed_done: bool,
+    last_value: &Value,
 ) -> Result<String, String> {
     let check = task.get("check").cloned().unwrap_or_else(|| json!({}));
     if check.get("last_step_failed").and_then(Value::as_bool) == Some(true) && last_ok {
@@ -427,6 +433,11 @@ fn check_live(
     }
     if check.get("last_step_ok").and_then(Value::as_bool) == Some(true) && !last_ok {
         return Err("the last step was supposed to succeed".into());
+    }
+    if check.get("last_result_verified").and_then(Value::as_bool) == Some(true)
+        && last_value.get("verified").and_then(Value::as_bool) != Some(true)
+    {
+        return Err("the last step did not report verified: true".into());
     }
     if check.get("app_open").and_then(Value::as_bool) == Some(true)
         && !app_is_open(&alias_list(task, "apps"))

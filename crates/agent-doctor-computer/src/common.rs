@@ -771,7 +771,18 @@ fn dispatch_line(
     }
 
     before_tool(tool, args)?;
-    let ui_before = (!is_read_or_guide_tool(tool)).then(|| hand.ui_snapshot());
+    let is_action = !is_read_or_guide_tool(tool);
+    if is_action {
+        let watch_app = args
+            .get("app")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(last_app);
+        crate::watch::note_action_start(&watch_app);
+    }
+    let ui_before = is_action.then(|| hand.ui_snapshot());
     let mut guard = AfterToolGuard {
         tool: tool.to_string(),
         ok: false,
@@ -976,14 +987,38 @@ fn dispatch_line(
     match (result, ui_before) {
         (Ok(mut value), Some(before)) => {
             let after = hand.ui_snapshot();
-            if let Some(diff) = diff_ui_snapshot(&before, &after) {
-                if let Some(obj) = value.as_object_mut() {
-                    obj.insert("semantic_diff".into(), diff);
-                }
-            }
+            let diff = diff_ui_snapshot(&before, &after);
+            attach_step_verification(tool, &mut value, diff);
             Ok(value)
         }
         (other, _) => other,
+    }
+}
+
+fn attach_step_verification(tool: &str, value: &mut Value, diff: Option<Value>) {
+    let has_semantic = diff.is_some();
+    if let (Some(diff), Some(obj)) = (diff, value.as_object_mut()) {
+        obj.insert("semantic_diff".into(), diff);
+    }
+    let Some(obj) = value.as_object_mut() else {
+        return;
+    };
+    if obj.get("dry_run").and_then(Value::as_bool) == Some(true) {
+        return;
+    }
+    let visual_unchanged = obj.get("visual_changed").and_then(Value::as_bool) == Some(false);
+    let verified = match tool {
+        "screen_click" | "screen_click_label" | "screen_menu" => !visual_unchanged || has_semantic,
+        "screen_press" => has_semantic,
+        "screen_type" | "screen_set" | "screen_open" => true,
+        _ => return,
+    };
+    obj.insert("verified".into(), json!(verified));
+    if !verified && !obj.contains_key("note") {
+        obj.insert(
+            "note".into(),
+            json!("操作已发出，但窗口与焦点均未见明显变化，请核对目标状态后再继续。"),
+        );
     }
 }
 
@@ -1222,6 +1257,14 @@ fn prints() -> std::sync::MutexGuard<'static, PrintBaselines> {
 /// Remember the fingerprint of a `screen_look` and get its diff summary.
 pub(crate) fn record_look_print(print: Vec<u8>) -> Option<crate::watch::DiffSummary> {
     prints().record_look(print)
+}
+
+/// Non-mutating diff check against the last `screen_look` fingerprint so a
+/// static frame can skip redundant OCR before committing the baseline.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn peek_look_diff(print: &[u8]) -> Option<crate::watch::DiffSummary> {
+    let seen = &prints().seen;
+    crate::watch::compute_diff_summary(seen, print)
 }
 
 #[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
@@ -1592,5 +1635,33 @@ mod tests {
         assert!(g2 > g1);
         assert_eq!(g3, g2 + 1);
         assert_eq!(super::current_action_generation(), g3);
+    }
+
+    #[test]
+    fn step_verification_flags_unchanged_clicks_and_menus() {
+        let mut click = json!({ "clicked": "Submit", "visual_changed": false });
+        super::attach_step_verification("screen_click_label", &mut click, None);
+        assert_eq!(click["verified"], false);
+        assert!(click["note"].as_str().is_some());
+
+        let mut focused_click = json!({ "clicked": "Search", "visual_changed": false });
+        super::attach_step_verification(
+            "screen_click_label",
+            &mut focused_click,
+            Some(json!({ "summary": "焦点移至 AXTextField: Search" })),
+        );
+        assert_eq!(focused_click["verified"], true);
+
+        let mut menu = json!({ "menu": ["文件", "保存"], "visual_changed": false });
+        super::attach_step_verification("screen_menu", &mut menu, None);
+        assert_eq!(menu["verified"], false);
+
+        let mut menu_ok = json!({ "menu": ["文件", "新建"] });
+        super::attach_step_verification("screen_menu", &mut menu_ok, None);
+        assert_eq!(menu_ok["verified"], true);
+
+        let mut dry = json!({ "dry_run": true, "would": "click" });
+        super::attach_step_verification("screen_click", &mut dry, None);
+        assert!(dry.get("verified").is_none());
     }
 }
