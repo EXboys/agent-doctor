@@ -427,7 +427,7 @@ fn capture_watch_frame(app: &str) -> Option<crate::watch::RawWatchCapture> {
     let hwnd = if !want.is_empty() {
         window_for(want)
     } else {
-        front_window()
+        window_for("")
     };
     if let Some(h) = hwnd {
         if let Some(name) = process_name(h) {
@@ -436,7 +436,7 @@ fn capture_watch_frame(app: &str) -> Option<crate::watch::RawWatchCapture> {
             }
         }
     }
-    let desk = hwnd.and_then(window_desk).unwrap_or_else(desktop_rect);
+    let desk = hwnd.and_then(window_desk).unwrap_or_else(fallback_desktop);
     let shot = hwnd
         .and_then(capture_app_window)
         .or_else(|| capture_png(&desk).ok())?;
@@ -666,7 +666,7 @@ fn look_app_window(want: &str, hwnd: Option<HWND>) -> Result<LookResult> {
 
 fn screen_zoom(args: &Value) -> Result<Value> {
     let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
-    if let Some(hwnd) = front_window() {
+    if let Some(hwnd) = window_for("") {
         if let Some(proc_name) = process_name(hwnd) {
             if privacy.is_app_excluded(&proc_name) {
                 bail!("当前前台是「{proc_name}」（隐私保护名单内），不会读取或截图。");
@@ -2168,7 +2168,7 @@ fn send_input(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> Result<(
 
 fn ensure_safe_input_focus() -> Result<()> {
     let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
-    if let Some(hwnd) = front_window() {
+    if let Some(hwnd) = window_for("") {
         if let Some(proc_name) = process_name(hwnd) {
             if privacy.is_app_excluded(&proc_name) {
                 bail!("当前前台是「{proc_name}」（隐私保护名单内），不会向它输入内容。");
