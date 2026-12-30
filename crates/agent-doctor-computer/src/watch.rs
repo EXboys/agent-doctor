@@ -175,8 +175,7 @@ pub(crate) fn crop_shot_to_roi(shot: &Shot, rect: (i64, i64, i64, i64)) -> Optio
         return None;
     }
     let cropped = img.crop_imm(px, py, cw, ch);
-    let stamp = crate::common::unique_shot_stamp();
-    let path = format!("/tmp/agent-doctor-roi-{stamp}.png");
+    let path = crate::common::shot_file_path("roi");
     cropped.save(&path).ok()?;
     Some(Shot {
         path,

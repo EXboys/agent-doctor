@@ -262,7 +262,7 @@ impl proto::Hand for WinHand {
         Some(json!({ "opened": name }))
     }
 
-    fn click_at(&self, x: f64, y: f64) -> Result<()> {
+    fn click_at(&self, x: f64, y: f64) -> Result<bool> {
         click_at(x, y)
     }
 
@@ -812,8 +812,7 @@ fn shot_from_bgra(desk: &Desktop, mut bgra: Vec<u8>, nominal_1x: bool) -> Result
     for px in bgra.chunks_exact_mut(4) {
         px.swap(0, 2);
     }
-    let stamp = proto::unique_shot_stamp();
-    let path = std::env::temp_dir().join(format!("agent-doctor-screen-{stamp}.png"));
+    let path = std::path::PathBuf::from(proto::shot_file_path("screen"));
     let point_w = point_of(desk.origin_x + desk.width, desk.origin_x, desk.scale).max(1);
     let point_h = point_of(desk.origin_y + desk.height, desk.origin_y, desk.scale).max(1);
 
@@ -978,7 +977,7 @@ fn window_print(app: &str) -> String {
     out
 }
 
-fn confirm_click_for(app: &str) -> Result<()> {
+fn confirm_click_for(app: &str, ax_before: &str) -> Result<bool> {
     if background_mode() {
         let named = app.trim();
         let target = if !named.is_empty() {
@@ -987,7 +986,6 @@ fn confirm_click_for(app: &str) -> Result<()> {
             proto::last_app()
         };
         if !target.is_empty() {
-            let before = window_print(&target);
             return proto::confirm_app_click(
                 || {
                     let hwnd = window_for(&target)
@@ -995,7 +993,7 @@ fn confirm_click_for(app: &str) -> Result<()> {
                     capture_app_window(hwnd)
                         .ok_or_else(|| anyhow::anyhow!("没有看到「{target}」的窗口。"))
                 },
-                &before,
+                ax_before,
                 || window_print(&target),
             );
         }
@@ -1483,7 +1481,7 @@ fn token_elevated(process: HANDLE) -> Option<bool> {
     Some(elevation.TokenIsElevated != 0)
 }
 
-fn click_at(x: f64, y: f64) -> Result<()> {
+fn click_at(x: f64, y: f64) -> Result<bool> {
     let desk = saved_screen()?;
     let (point_w, point_h) = point_size(&desk);
     if !point_inside(x, y, point_w, point_h) {
@@ -1901,11 +1899,29 @@ fn click_label(app: &str, label: &str) -> Result<Value> {
         let Some(element) = named_element(hwnd, label, false) else {
             bail!("没有找到「{label}」。");
         };
+        let target = if !app.trim().is_empty() {
+            app.trim().to_string()
+        } else {
+            proto::last_app()
+        };
+        let ax_before = if !target.is_empty() {
+            window_print(&target)
+        } else {
+            String::new()
+        };
         if !invoke_named(&element) && !click_element_in_background(hwnd, &element) {
             bail!("后台点不到「{label}」。可以到设置里改成正常，再用鼠标点。");
         }
-        confirm_click_for(app)?;
-        return Ok(json!({ "clicked": label }));
+        let changed = confirm_click_for(app, &ax_before)?;
+        return if changed {
+            Ok(json!({ "clicked": label }))
+        } else {
+            Ok(json!({
+                "clicked": label,
+                "visual_changed": false,
+                "note": "点击已发出，但画面暂未见明显变化（例如点中了输入框聚焦或当前已选中的项）。请结合最新截图判断，不要盲目重复点击。"
+            }))
+        };
     }
     let desk = saved_screen()?;
     let (x, y) =
@@ -2150,7 +2166,29 @@ fn send_input(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> Result<(
     Ok(())
 }
 
+fn ensure_safe_input_focus() -> Result<()> {
+    let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
+    if let Some(hwnd) = front_window() {
+        if let Some(proc_name) = process_name(hwnd) {
+            if privacy.is_app_excluded(&proc_name) {
+                bail!("当前前台是「{proc_name}」（隐私保护名单内），不会向它输入内容。");
+            }
+        }
+    }
+    if let Ok(ui) = automation() {
+        if let Ok(focused) = unsafe { ui.GetFocusedElement() } {
+            if unsafe { focused.CurrentIsPassword() }.is_ok_and(|b| b.as_bool()) {
+                bail!("当前焦点在密码输入框里，为保护隐私不会自动输入。");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn press_key(key: &str) -> Result<()> {
+    if !key.trim().eq_ignore_ascii_case("escape") && !key.trim().eq_ignore_ascii_case("esc") {
+        ensure_safe_input_focus()?;
+    }
     let press = parse_key(key).map_err(anyhow::Error::msg)?;
     send_key(&press)
 }
@@ -2220,7 +2258,11 @@ fn send_keys(inputs: &[INPUT]) -> Result<()> {
 }
 
 fn type_text(text: &str) -> Result<()> {
+    ensure_safe_input_focus()?;
     for ch in text.chars() {
+        if proto::is_stopped() {
+            bail!("已暂停输入，停止继续打字。");
+        }
         match ch {
             // A Unicode packet for these two is ignored by a text field.
             '\u{8}' => send_key(&parse_key("backspace").map_err(anyhow::Error::msg)?)?,

@@ -303,9 +303,6 @@ fn open(
             let mut covered = Instant::now();
             let agent_voice =
                 adapter.id() == "gemini-live-agent" || adapter.id() == "doubao-live-agent";
-            if agent_voice {
-                agent_doctor_computer::warm_watch("");
-            }
             let mut ack_watch: Option<(Instant, String)> = None;
             let mut speak_fallback: Option<(Instant, String)> = None;
             let mut reply_before_turn = String::new();

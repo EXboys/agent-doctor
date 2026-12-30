@@ -30,7 +30,7 @@ pub use status::{
     browser_mcp_status, browser_mcp_status_with_probe, BrowserMcpStatus, DEFAULT_BROWSER_MCP_PORT,
 };
 pub use tools::computer::{
-    call_computer_tool, call_computer_tool_with_view, is_computer_action,
+    call_computer_tool, call_computer_tool_with_view, is_computer_action, last_computer_app,
     lookup_computer_target_label, run_computer_mcp_server,
 };
 pub use tools::BrowserContext;

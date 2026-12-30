@@ -545,8 +545,31 @@ fn number_controls(text: &str, offset: usize) -> (String, Vec<Target>) {
     (lines.join("\n"), targets)
 }
 
+fn hand_token() -> Option<String> {
+    if let Ok(tok) = std::env::var("AGENT_DOCTOR_COMPUTER_TOKEN") {
+        let trimmed = tok.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    let dir = agent_doctor_core::store::agent_doctor_config_dir()?;
+    let raw = std::fs::read_to_string(dir.join("computer-hand.token")).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
 fn ask_hand(tool: &str, args: &Value) -> Result<Value> {
-    let line = json!({ "tool": tool, "args": args }).to_string();
+    let mut payload = json!({ "tool": tool, "args": args });
+    if let Some(tok) = hand_token() {
+        if let Some(obj) = payload.as_object_mut() {
+            obj.insert("token".into(), json!(tok));
+        }
+    }
+    let line = payload.to_string();
     #[cfg(unix)]
     {
         let reply = ask_hand_unix(&line)?;
@@ -946,6 +969,17 @@ fn screen_press(key: &str) -> Result<Value> {
         bail!("key is empty");
     }
     ask_hand("screen_press", &json!({ "key": key }))
+}
+
+/// Return the last target app name seen by computer tools, for pre-execution
+/// risk checks when a subsequent `screen_type` / `screen_press` omits `app`.
+pub fn last_computer_app() -> Option<String> {
+    let app = LAST_APP.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if app.trim().is_empty() {
+        None
+    } else {
+        Some(app)
+    }
 }
 
 /// Resolve a cached snapshot target ref (e.g. `@e5`) to its human-readable label

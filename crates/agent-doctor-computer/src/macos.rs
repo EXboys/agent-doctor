@@ -87,7 +87,7 @@ impl proto::Hand for MacHand {
         ensure_trusted()
     }
 
-    fn click_at(&self, x: f64, y: f64) -> Result<()> {
+    fn click_at(&self, x: f64, y: f64) -> Result<bool> {
         click_at(x, y)
     }
 
@@ -201,9 +201,35 @@ impl proto::Hand for MacHand {
     }
 
     fn click_label(&self, app: &str, label: &str) -> Result<Value> {
+        #[cfg(target_os = "macos")]
+        let ax_before = {
+            let target = if !app.trim().is_empty() {
+                app.trim().to_string()
+            } else {
+                proto::last_app()
+            };
+            if !target.is_empty()
+                && agent_doctor_core::computer_prefs::effective_computer_mode()
+                    == agent_doctor_core::computer_prefs::ComputerMode::Background
+            {
+                crate::contrl::window_print(&target)
+            } else {
+                String::new()
+            }
+        };
+        #[cfg(not(target_os = "macos"))]
+        let ax_before = String::new();
         crate::contrl::click_control(app, label).map_err(anyhow::Error::msg)?;
-        confirm_click_for(app)?;
-        Ok(json!({ "clicked": label }))
+        let changed = confirm_click_for(app, &ax_before)?;
+        if changed {
+            Ok(json!({ "clicked": label }))
+        } else {
+            Ok(json!({
+                "clicked": label,
+                "visual_changed": false,
+                "note": "点击已发出，但画面暂未见明显变化（例如点中了输入框聚焦或当前已选中的项）。请结合最新截图判断，不要盲目重复点击。"
+            }))
+        }
     }
 
     fn set_label(&self, app: &str, label: &str, text: &str) -> Result<Value> {
@@ -333,8 +359,11 @@ fn capture_watch_frame(app: &str) -> Option<crate::watch::RawWatchCapture> {
     // The watcher runs beside active tools, so it only reads its own
     // capture's placement and never writes the shared click coordinates.
     let placed = capture_png(want).ok()?;
-    if privacy.has_any_exclusion() {
-        mask_excluded_windows(&placed.shot, placed.origin, &privacy);
+    if privacy.has_any_exclusion()
+        && mask_excluded_windows(&placed.shot, placed.origin, &privacy).is_err()
+    {
+        let _ = fs::remove_file(&placed.shot.path);
+        return None;
     }
     let Some(fingerprint) = proto::shot_fingerprint(&placed.shot.path) else {
         let _ = fs::remove_file(&placed.shot.path);
@@ -394,7 +423,7 @@ fn screen_look_with_options(app: &str, after_action: bool, wait_change_ms: u64) 
         let placed = capture_png(want)?;
         #[cfg(target_os = "macos")]
         if privacy.has_any_exclusion() {
-            mask_excluded_windows(&placed.shot, placed.origin, &privacy);
+            mask_excluded_windows(&placed.shot, placed.origin, &privacy)?;
         }
         placed
     };
@@ -658,6 +687,9 @@ fn screen_zoom(args: &Value) -> Result<Value> {
 
         // Full Retina resolution (`nominal = false`) so tiny toolbar labels & icons are crisp.
         let zoom_shot = capture_rect(left, top, actual_w, actual_h, None, false)?;
+        if privacy.has_any_exclusion() {
+            mask_excluded_windows(&zoom_shot, (left, top), &privacy)?;
+        }
         let boxes = agent_doctor_ocr::recognize_boxes(std::path::Path::new(&zoom_shot.path));
         let offset = (left - ox, top - oy);
         let ocr_rows = format_ocr_rows(
@@ -1347,8 +1379,7 @@ fn owner_matches(owner: &str, want: &str) -> bool {
 #[cfg(target_os = "macos")]
 fn capture_app_window(app: &str) -> Option<proto::PlacedShot> {
     let (window_id, x, y, width, height) = window_id_for_app(app)?;
-    let stamp = proto::unique_shot_stamp();
-    let path = format!("/tmp/agent-doctor-screen-{stamp}.png");
+    let path = proto::shot_file_path("screen");
     if !capture_window_image(window_id, &path) && !screencapture_window(window_id, &path) {
         let _ = fs::remove_file(&path);
         return None;
@@ -1585,8 +1616,7 @@ fn capture_rect(
     display_id: Option<u32>,
     nominal: bool,
 ) -> Result<proto::Shot> {
-    let stamp = proto::unique_shot_stamp();
-    let path = format!("/tmp/agent-doctor-screen-{stamp}.png");
+    let path = proto::shot_file_path("screen");
     let pt_w = width.round().max(1.0);
     let pt_h = height.round().max(1.0);
     if !capture_rect_image(x, y, pt_w, pt_h, &path, nominal) {
@@ -1666,13 +1696,14 @@ fn mask_excluded_windows(
     shot: &proto::Shot,
     (origin_x, origin_y): (f64, f64),
     privacy: &agent_doctor_core::computer_prefs::ComputerPrivacy,
-) {
+) -> Result<()> {
     let rects = excluded_window_rects(privacy);
     if rects.is_empty() {
-        return;
+        return Ok(());
     }
     let Ok(img) = image::open(&shot.path) else {
-        return;
+        let _ = fs::remove_file(&shot.path);
+        bail!("屏幕里有隐私保护名单中的应用，遮挡失败，已取消发送截图。");
     };
     let mut rgba = img.to_rgba8();
     let pic = crate::geom::Picture {
@@ -1695,9 +1726,11 @@ fn mask_excluded_windows(
             painted = true;
         }
     }
-    if painted {
-        let _ = rgba.save(&shot.path);
+    if painted && rgba.save(&shot.path).is_err() {
+        let _ = fs::remove_file(&shot.path);
+        bail!("屏幕里有隐私保护名单中的应用，遮挡保存失败，已取消发送截图。");
     }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -1713,9 +1746,12 @@ fn excluded_window_rects(
             return rects;
         }
         let owner_key = cf_string("kCGWindowOwnerName");
+        let pid_key = cf_string("kCGWindowOwnerPID");
         let bounds_key = cf_string("kCGWindowBounds");
         let layer_key = cf_string("kCGWindowLayer");
-        if let (Some(ok), Some(bk), Some(lk)) = (owner_key, bounds_key, layer_key) {
+        if let (Some(ok), Some(pk), Some(bk), Some(lk)) =
+            (owner_key, pid_key, bounds_key, layer_key)
+        {
             let count = CFArrayGetCount(list);
             for i in 0..count {
                 let dict = CFArrayGetValueAtIndex(list, i);
@@ -1729,19 +1765,32 @@ fn excluded_window_rects(
                         layer_val,
                         4,
                         &mut layer as *mut i64 as *mut std::ffi::c_void,
-                    ) && layer != 0
+                    ) && !(0..=100).contains(&layer)
                     {
                         continue;
                     }
                 }
-                let owner_val = CFDictionaryGetValue(dict, ok);
-                if owner_val.is_null() {
-                    continue;
-                }
-                let Some(owner) = cf_string_value(owner_val) else {
-                    continue;
+                let owner_excluded = {
+                    let owner_val = CFDictionaryGetValue(dict, ok);
+                    !owner_val.is_null()
+                        && cf_string_value(owner_val)
+                            .is_some_and(|owner| privacy.is_app_excluded(&owner))
                 };
-                if !privacy.is_app_excluded(&owner) {
+                let pid_excluded = if !owner_excluded {
+                    let pid_val = CFDictionaryGetValue(dict, pk);
+                    let mut pid: i64 = 0;
+                    !pid_val.is_null()
+                        && CFNumberGetValue(
+                            pid_val,
+                            4,
+                            &mut pid as *mut i64 as *mut std::ffi::c_void,
+                        )
+                        && pid > 0
+                        && pid_is_excluded(pid as i32, privacy)
+                } else {
+                    false
+                };
+                if !owner_excluded && !pid_excluded {
                     continue;
                 }
                 let bounds_val = CFDictionaryGetValue(dict, bk);
@@ -1768,12 +1817,61 @@ fn excluded_window_rects(
                 }
             }
             CFRelease(ok);
+            CFRelease(pk);
             CFRelease(bk);
             CFRelease(lk);
         }
         CFRelease(list);
     }
     rects
+}
+
+#[cfg(target_os = "macos")]
+fn pid_is_excluded(pid: i32, privacy: &agent_doctor_core::computer_prefs::ComputerPrivacy) -> bool {
+    let mut buf = vec![0u8; 4096];
+    let n = unsafe {
+        proc_pidpath(
+            pid,
+            buf.as_mut_ptr() as *mut std::ffi::c_void,
+            buf.len() as u32,
+        )
+    };
+    if n <= 0 {
+        return false;
+    }
+    let path = unsafe {
+        std::ffi::CStr::from_ptr(buf.as_ptr() as *const std::ffi::c_char).to_string_lossy()
+    };
+    if let Some(bundle) = path.split(".app/").next() {
+        let app_stem = bundle.rsplit('/').next().unwrap_or("");
+        if !app_stem.is_empty() && privacy.is_app_excluded(app_stem) {
+            return true;
+        }
+        let plist = format!("{bundle}.app/Contents/Info.plist");
+        if let Ok(raw) = fs::read_to_string(&plist) {
+            if let Some(bid) = extract_plist_bundle_id(&raw) {
+                if privacy.is_app_excluded(&bid) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn extract_plist_bundle_id(xml: &str) -> Option<String> {
+    let idx = xml.find("<key>CFBundleIdentifier</key>")?;
+    let rest = &xml[idx..];
+    let start = rest.find("<string>")? + "<string>".len();
+    let tail = &rest[start..];
+    let end = tail.find("</string>")?;
+    let bid = tail[..end].trim();
+    if bid.is_empty() {
+        None
+    } else {
+        Some(bid.to_string())
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -1964,11 +2062,11 @@ fn last_size() -> (f64, f64) {
 }
 
 /// The verification shot after a click: whatever the last picture showed.
-fn confirm_click() -> Result<()> {
-    confirm_click_for("")
+fn confirm_click() -> Result<bool> {
+    confirm_click_for("", "")
 }
 
-fn confirm_click_for(app: &str) -> Result<()> {
+fn confirm_click_for(app: &str, ax_before: &str) -> Result<bool> {
     #[cfg(target_os = "macos")]
     {
         let background = agent_doctor_core::computer_prefs::effective_computer_mode()
@@ -1980,14 +2078,13 @@ fn confirm_click_for(app: &str) -> Result<()> {
             proto::last_app()
         };
         if background && !target.is_empty() {
-            let before = crate::contrl::window_print(&target);
             return proto::confirm_app_click(
                 || {
                     capture_app_window(&target)
                         .map(adopt_shot)
                         .ok_or_else(|| anyhow::anyhow!("没有看到「{target}」的窗口。"))
                 },
-                &before,
+                ax_before,
                 || crate::contrl::window_print(&target),
             );
         }
@@ -1999,8 +2096,8 @@ fn confirm_click_for(app: &str) -> Result<()> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = app;
-        Ok(())
+        let _ = (app, ax_before);
+        Ok(true)
     }
 }
 
@@ -2478,7 +2575,7 @@ fn scroll_at_cursor(lines: i32) -> Result<()> {
     }
 }
 
-fn click_at(x: f64, y: f64) -> Result<()> {
+fn click_at(x: f64, y: f64) -> Result<bool> {
     require_point(x, y)?;
     #[cfg(target_os = "macos")]
     {

@@ -419,7 +419,34 @@ fn click_control_with(app: &str, label: &str, ax_only: bool) -> Result<(), Strin
     with_budget_ms(2500, || unsafe { click_control_inner(app, label, ax_only) })
 }
 
+/// Verify the currently focused app/control is safe for synthesized keyboard
+/// input: never type into privacy-excluded apps or OS password fields.
+pub fn ensure_safe_input_focus() -> Result<(), String> {
+    let privacy = agent_doctor_core::computer_prefs::load_computer_privacy();
+    unsafe {
+        if let Some(app) = front_app() {
+            if let Some(title) = app.string("AXTitle").filter(|s| !s.is_empty()) {
+                if privacy.is_app_excluded(&title) {
+                    return Err(format!(
+                        "当前前台是「{title}」（隐私保护名单内），不会向它输入内容。"
+                    ));
+                }
+            }
+        }
+        if let Some(system) = El::own(AXUIElementCreateSystemWide() as *const c_void) {
+            if let Some(focused) = system.copy("AXFocusedUIElement") {
+                let role = focused.string("AXRole").unwrap_or_default();
+                if is_secure_field(&focused, &role) {
+                    return Err("当前焦点在密码输入框里，为保护隐私不会自动输入。".into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn type_text(text: &str) -> Result<(), String> {
+    ensure_safe_input_focus()?;
     let gentle = crate::app_hints::is_human_pace(&crate::common::last_app());
     let char_count = text.chars().count();
     // Keep total typing duration comfortably within channel timeouts even for
@@ -476,6 +503,10 @@ pub fn set_value(app: &str, label: &str, text: &str) -> Result<(), String> {
 }
 
 pub fn post_key(code: u16, flags: u64) -> Result<(), String> {
+    // Allow Escape (53) even if a secure dialog has focus; block all other keys.
+    if code != 53 {
+        ensure_safe_input_focus()?;
+    }
     unsafe {
         let down = CGEventCreateKeyboardEvent(std::ptr::null_mut(), code, true);
         let up = CGEventCreateKeyboardEvent(std::ptr::null_mut(), code, false);

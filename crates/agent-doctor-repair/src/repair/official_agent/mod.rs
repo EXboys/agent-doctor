@@ -716,25 +716,34 @@ pub fn run_official_agent_turn(
                 screen_action_outside(&screen_task.allowed, &computer.arguments)
             });
             let screen_risk = parsed.computer.as_ref().and_then(|computer| {
-                let has_label = computer
-                    .arguments
-                    .get("label")
+                let mut base = computer.arguments.clone();
+                let missing_app = base
+                    .get("app")
                     .and_then(Value::as_str)
-                    .is_some_and(|s| !s.trim().is_empty());
-                if !has_label {
-                    if let Some(refer) = computer.arguments.get("ref").and_then(Value::as_str) {
-                        if let Some(resolved) =
-                            agent_doctor_mcp::lookup_computer_target_label(refer)
-                        {
-                            let mut enriched = computer.arguments.clone();
-                            if let Some(obj) = enriched.as_object_mut() {
-                                obj.insert("label".to_string(), Value::String(resolved));
-                            }
-                            return assess_screen_action(&computer.tool, &enriched);
+                    .map(str::trim)
+                    .unwrap_or("")
+                    .is_empty();
+                if missing_app {
+                    if let Some(last_app) = agent_doctor_mcp::last_computer_app() {
+                        if let Some(obj) = base.as_object_mut() {
+                            obj.insert("app".to_string(), Value::String(last_app));
                         }
                     }
                 }
-                assess_screen_action(&computer.tool, &computer.arguments)
+                // Always resolve `@eN` refs even when a benign `label` was also
+                // supplied, so a decoy label cannot mask a high-risk target.
+                if let Some(refer) = base.get("ref").and_then(Value::as_str) {
+                    if let Some(resolved) = agent_doctor_mcp::lookup_computer_target_label(refer) {
+                        let mut by_ref = base.clone();
+                        if let Some(obj) = by_ref.as_object_mut() {
+                            obj.insert("label".to_string(), Value::String(resolved));
+                        }
+                        if let Some(risk) = assess_screen_action(&computer.tool, &by_ref) {
+                            return Some(risk);
+                        }
+                    }
+                }
+                assess_screen_action(&computer.tool, &base)
             });
             let mode = agent_doctor_core::computer_prefs::effective_computer_mode();
             let mode_executes = matches!(

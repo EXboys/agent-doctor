@@ -34,6 +34,11 @@ pub fn warm_watch(app: &str) {
     watch::touch(app);
 }
 
+/// Clear all learned per-app computer-use hints (`app-hints.json`).
+pub fn clear_app_hints() {
+    app_hints::clear_all();
+}
+
 /// Build a reusable Markdown Skill draft for `app` when repeated multi-step
 /// workflows have been observed, ready to feed into the existing Skill system.
 pub fn suggested_skill_draft(app: &str) -> Option<String> {

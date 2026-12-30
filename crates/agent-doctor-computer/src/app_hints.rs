@@ -190,9 +190,48 @@ fn evict_lru(store: &mut AppHintsStore) {
     }
 }
 
+/// Reject strings that look like API keys, secrets, emails, or long digit
+/// sequences (phone/card/ID numbers) so sensitive data is never persisted into
+/// `app-hints.json` or fed back into future prompts.
+fn is_sensitive_hint(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("sk-")
+        || lower.contains("ghp_")
+        || lower.contains("aiza")
+        || lower.contains("bearer ")
+        || lower.contains("password")
+        || lower.contains("secret")
+        || lower.contains("token")
+        || lower.contains("密码")
+        || lower.contains("验证码")
+    {
+        return true;
+    }
+    if text.contains('@') && text.contains('.') && !text.starts_with("@e") {
+        return true;
+    }
+    let digit_run = text
+        .split(|c: char| !c.is_ascii_digit())
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    if digit_run >= 8 {
+        return true;
+    }
+    let hex_or_tok_run = text
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-'))
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    if hex_or_tok_run >= 28 {
+        return true;
+    }
+    false
+}
+
 fn bump_hint(list: &mut Vec<ScoredHint>, text: &str, max_len: usize) -> bool {
     let clean = text.trim();
-    if clean.is_empty() || clean.chars().count() > 64 {
+    if clean.is_empty() || clean.chars().count() > 64 || is_sensitive_hint(clean) {
         return false;
     }
     if let Some(item) = list.iter_mut().find(|h| h.text.eq_ignore_ascii_case(clean)) {
@@ -430,6 +469,17 @@ pub(crate) fn record_step(app: &str, step_tag: &str) {
     }
 }
 
+/// Clear all learned per-app hints from memory and disk (`app-hints.json`).
+pub(crate) fn clear_all() {
+    with_store(|store| {
+        if store.apps.is_empty() {
+            return ((), false);
+        }
+        store.apps.clear();
+        ((), true)
+    });
+}
+
 /// Build a reusable Markdown Skill draft for `app` when repeated multi-step
 /// workflows have been observed, ready to feed into the existing Skill system.
 pub(crate) fn suggested_skill_draft(app: &str) -> Option<String> {
@@ -587,6 +637,13 @@ mod tests {
 
         assert!(drop_hint(&mut list, "cmd+f"));
         assert_eq!(list.len(), 1);
+
+        // Sensitive strings must be dropped before persisting.
+        assert!(!bump_hint(&mut list, "sk-1234567890abcdef", MAX_LABELS));
+        assert!(!bump_hint(&mut list, "user@example.com", MAX_LABELS));
+        assert!(!bump_hint(&mut list, "13800138000", MAX_LABELS));
+        assert!(!bump_hint(&mut list, "输入密码", MAX_LABELS));
+        assert!(bump_hint(&mut list, "发送", MAX_LABELS));
     }
 
     #[test]

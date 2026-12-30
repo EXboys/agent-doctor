@@ -24,17 +24,26 @@ pub const MAX_NOTES_PER_APP: usize = 5;
 /// Maximum character length of a single note.
 pub const MAX_NOTE_CHARS: usize = 200;
 
-/// Built-in sensitive apps excluded from screenshots and AX reads by default.
+/// Built-in sensitive apps excluded from screenshots and AX reads by default
+/// (covers display names as well as macOS bundle IDs).
 pub const DEFAULT_EXCLUDED_APPS: &[&str] = &[
     "1Password",
+    "com.1password.1password",
+    "com.agilebits.onepassword7",
     "Bitwarden",
+    "com.bitwarden.desktop",
     "KeePassXC",
+    "org.keepassxc.keepassxc",
     "Dashlane",
+    "com.dashlane.dashlanephonefinal",
     "LastPass",
+    "com.lastpass.LastPass",
     "Keychain Access",
     "钥匙串访问",
+    "com.apple.keychainaccess",
     "Passwords",
     "密码",
+    "com.apple.Passwords",
 ];
 
 /// How desktop computer-use tools interact with the real screen.

@@ -164,6 +164,25 @@ const TERMINAL_APPS: &[&str] = &[
     "终端",
 ];
 
+const CHAT_APPS: &[&str] = &[
+    "wechat",
+    "微信",
+    "wecom",
+    "企业微信",
+    "feishu",
+    "lark",
+    "飞书",
+    "dingtalk",
+    "钉钉",
+    "slack",
+    "discord",
+    "telegram",
+    "qq",
+    "messages",
+    "信息",
+    "短信",
+];
+
 const TERMINAL_DANGER: &[&str] = &[
     "rm -rf",
     "rm -fr",
@@ -208,12 +227,24 @@ pub fn assess_screen_action(tool: &str, args: &Value) -> Option<RiskFinding> {
         .unwrap_or_default();
 
     match tool {
-        "screen_press" => assess_key_chord(key),
+        "screen_press" => {
+            if let Some(f) = assess_key_chord(key) {
+                return Some(f);
+            }
+            let norm = key.trim().to_ascii_lowercase();
+            if is_chat_app(app) && matches!(norm.as_str(), "enter" | "return") {
+                return Some(finding(RiskCategory::Send));
+            }
+            None
+        }
         "screen_type" => {
             if is_terminal_app(app) || looks_like_shell_danger(text) {
                 if let Some(f) = assess_terminal_text(text) {
                     return Some(f);
                 }
+            }
+            if is_chat_app(app) && (text.contains('\n') || text.contains('\r')) {
+                return Some(finding(RiskCategory::Send));
             }
             if matches_category(label, CREDENTIAL_ZH, CREDENTIAL_EN) {
                 return Some(finding(RiskCategory::Credential));
@@ -314,6 +345,15 @@ fn is_terminal_app(app: &str) -> bool {
     !norm.is_empty() && TERMINAL_APPS.contains(&norm.as_str())
 }
 
+fn is_chat_app(app: &str) -> bool {
+    let norm = app
+        .trim()
+        .trim_end_matches(".app")
+        .trim_end_matches(".exe")
+        .to_ascii_lowercase();
+    !norm.is_empty() && CHAT_APPS.contains(&norm.as_str())
+}
+
 fn matches_category(text: &str, zh_list: &[&str], en_list: &[&str]) -> bool {
     let trimmed = text.trim();
     if trimmed.is_empty() {
@@ -405,6 +445,20 @@ mod tests {
             assess_screen_action("screen_press", &json!({ "key": "command+enter" }))
                 .map(|f| f.category),
             Some(RiskCategory::Send)
+        );
+        assert_eq!(
+            assess_screen_action("screen_press", &json!({ "app": "微信", "key": "return" }))
+                .map(|f| f.category),
+            Some(RiskCategory::Send)
+        );
+        assert_eq!(
+            assess_screen_action("screen_type", &json!({ "app": "WeChat", "text": "你好\n" }))
+                .map(|f| f.category),
+            Some(RiskCategory::Send)
+        );
+        assert_eq!(
+            assess_screen_action("screen_press", &json!({ "app": "Notes", "key": "return" })),
+            None
         );
         assert_eq!(
             assess_screen_action("screen_press", &json!({ "key": "cmd+backspace" }))

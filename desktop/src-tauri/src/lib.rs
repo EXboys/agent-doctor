@@ -583,6 +583,9 @@ async fn start_prompt_session_command(
             .with_computer_use(computer_use_active),
     )?;
     computer_esc_stop::on_run_started(computer_use_active);
+    if computer_use_active {
+        agent_doctor_computer::warm_watch("");
+    }
 
     // The window's Allow button writes through this control. DeepSeek always
     // needs it: auto-approve can be turned on after the reply has started.
