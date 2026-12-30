@@ -283,7 +283,9 @@ tell application "Finder"
 end tell
 "#
         );
-        let _ = Command::new("osascript").args(["-e", &script]).status();
+        let _ = Command::new("osascript") // raw-spawn-ok: macOS-only eval cleanup via AppleScript
+            .args(["-e", &script])
+            .status();
     }
     let _ = fs::remove_dir_all(eval_tmp_dir(token));
 }
@@ -960,7 +962,7 @@ fn run_step(task: &Value, step: &Value, token: &str, chain: &mut StepChain) -> R
         }
         #[cfg(target_os = "macos")]
         {
-            let status = Command::new("open")
+            let status = Command::new("open") // raw-spawn-ok: macOS GUI open for live eval
                 .args(["-a", "TextEdit", path_str])
                 .status()
                 .context("open file in TextEdit")?;
@@ -970,7 +972,7 @@ fn run_step(task: &Value, step: &Value, token: &str, chain: &mut StepChain) -> R
         }
         #[cfg(windows)]
         {
-            Command::new("notepad")
+            Command::new("notepad") // raw-spawn-ok: Windows GUI open for live eval
                 .arg(path_str)
                 .spawn()
                 .context("open file in Notepad")?;
@@ -1016,7 +1018,7 @@ fn run_step(task: &Value, step: &Value, token: &str, chain: &mut StepChain) -> R
         }
         #[cfg(target_os = "macos")]
         {
-            let status = Command::new("open")
+            let status = Command::new("open") // raw-spawn-ok: macOS GUI open for live eval
                 .args(["-a", "Finder", path_str])
                 .status()
                 .context("open dir in Finder")?;
@@ -1026,7 +1028,7 @@ fn run_step(task: &Value, step: &Value, token: &str, chain: &mut StepChain) -> R
         }
         #[cfg(windows)]
         {
-            Command::new("explorer")
+            Command::new("explorer") // raw-spawn-ok: Windows GUI open for live eval
                 .arg(path_str)
                 .spawn()
                 .context("open dir in Explorer")?;
