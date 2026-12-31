@@ -30,6 +30,11 @@ export function setAppLocale(locale: string): Promise<void> {
   return invoke("set_app_locale_command", { locale });
 }
 
+/** Match the native toolbox chrome to the shared Light / Dark / System theme. */
+export function setAppTheme(preference: string): Promise<void> {
+  return invoke("set_app_theme_command", { preference });
+}
+
 export function quitPromptPending(): Promise<boolean> {
   return invoke("quit_prompt_pending_command");
 }

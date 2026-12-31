@@ -1,3 +1,6 @@
+/* Light capsule overrides live in dock-light.css (must precede rules). */
+@import "./dock-light.css";
+
 :root {
   --dock-bg: rgb(16, 18, 28);
   --dock-border: rgba(255, 255, 255, 0.11);

@@ -3,6 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      /* Paint the shared theme before first paint so no window flashes. */
+      try {
+        var savedTheme = localStorage.getItem("ad.ask.theme");
+        var darkTheme = savedTheme === "dark" || (savedTheme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = darkTheme ? "dark" : "light";
+        document.documentElement.style.colorScheme = darkTheme ? "dark" : "light";
+      } catch (e) {}
+    </script>
     <title>Agent Doctor — 问答</title>
     <script>
       var ua = navigator.userAgent;

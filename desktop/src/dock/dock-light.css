@@ -1,0 +1,49 @@
+/* Light capsule: used unless the shared theme resolves to dark.
+   The dark capsule keeps the original colors from dock.css. */
+html:not([data-theme="dark"]) {
+  --dock-bg: rgba(255, 255, 255, 0.9);
+  --dock-border: rgba(15, 23, 42, 0.12);
+  --dock-track: rgba(15, 23, 42, 0.12);
+  --dock-ready: #16a34a;
+  --dock-running: #0284c7;
+  --dock-waiting: #d97706;
+  --dock-warning: #ca8a04;
+  --dock-idle: rgba(15, 23, 42, 0.22);
+  --dock-icon-bg: rgba(15, 23, 42, 0.05);
+  --dock-icon-bg-hover: rgba(15, 23, 42, 0.1);
+  --dock-text: rgba(15, 23, 42, 0.9);
+  --dock-muted: rgba(51, 65, 85, 0.75);
+}
+
+html:not([data-theme="dark"]) .dock-capsule {
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14), 0 1px 3px rgba(15, 23, 42, 0.08);
+}
+
+html:not([data-theme="dark"]) .dock-grip-bar {
+  background: rgba(15, 23, 42, 0.22);
+}
+
+html:not([data-theme="dark"]) .dock-grip:hover .dock-grip-bar {
+  background: rgba(15, 23, 42, 0.42);
+}
+
+html:not([data-theme="dark"]) .dock-divider {
+  background: rgba(15, 23, 42, 0.12);
+}
+
+html:not([data-theme="dark"]) .dock-toolbox-btn:hover {
+  background: rgba(15, 23, 42, 0.08);
+}
+
+html:not([data-theme="dark"]) .dock-toolbox-btn.is-active {
+  background: rgba(2, 132, 199, 0.16);
+  color: #0369a1;
+}
+
+html:not([data-theme="dark"]) .dock-agent-btn.is-chat-active {
+  background: rgba(15, 23, 42, 0.1);
+}
+
+html:not([data-theme="dark"]) .dock-agent-btn.is-chat-active::before {
+  background: rgba(15, 23, 42, 0.85);
+}

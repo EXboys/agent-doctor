@@ -1,0 +1,287 @@
+/* Toolbox dark theme. Loaded after the home styles so these overrides win.
+   Neutral layered dark surfaces aligned with Ask & Dock. */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #151618;
+  --bg-accent: rgba(142, 180, 255, 0.06);
+  --shell: rgba(24, 25, 28, 0.96);
+  --surface: #1c1d20;
+  --surface-muted: #222429;
+  --surface-inset: #282a30;
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.12);
+  --text: #ededef;
+  --text-muted: #9b9fa8;
+  --text-soft: #777c87;
+  --primary: #5b8fff;
+  --primary-deep: #8eb4ff;
+  --success: #3ecf8e;
+  --success-bg: rgba(62, 207, 142, 0.12);
+  --warn: #e0a23a;
+  --warn-bg: rgba(224, 162, 58, 0.13);
+  --danger: #f07178;
+  --danger-bg: rgba(240, 113, 120, 0.13);
+  --shadow-shell: 0 20px 52px rgba(0, 0, 0, 0.52), 0 2px 10px rgba(0, 0, 0, 0.32);
+  --shadow-soft: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+/* Shell, toolbar, tabs */
+html[data-theme="dark"] .widget {
+  border-color: rgba(255, 255, 255, 0.07);
+  background: linear-gradient(180deg, #191a1d 0%, var(--bg) 100%);
+}
+
+html[data-theme="dark"] .lang-switch {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="dark"] .btn-scan {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.11);
+  color: #dce4f5;
+}
+
+html[data-theme="dark"] .btn-scan:hover:not(:disabled) {
+  background: rgba(91, 143, 255, 0.14);
+  border-color: rgba(142, 180, 255, 0.32);
+}
+
+html[data-theme="dark"] .main-tabs {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+html[data-theme="dark"] .lang-btn.is-active,
+html[data-theme="dark"] .main-tab.is-active,
+html[data-theme="dark"] .provider-tab.is-active,
+html[data-theme="dark"] .filter-chip.is-active {
+  background: #2d3038;
+  color: #f4f5f7;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+html[data-theme="dark"] .ws-chip {
+  background: rgba(255, 255, 255, 0.035);
+  border-color: rgba(255, 255, 255, 0.065);
+}
+
+/* Health overview card: clean elevated dark card with subtle accent sheen */
+html[data-theme="dark"] .health-card,
+html[data-theme="dark"] .agents-security-overview {
+  background: #1b1d21;
+  border-color: rgba(255, 255, 255, 0.075);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+html[data-theme="dark"] .health-card.is-ok,
+html[data-theme="dark"] .agents-security-overview.is-ok {
+  background: linear-gradient(135deg, rgba(62, 207, 142, 0.08) 0%, #1b1d21 52%);
+  border-color: rgba(62, 207, 142, 0.2);
+}
+
+html[data-theme="dark"] .health-card.is-warn {
+  background: linear-gradient(135deg, rgba(224, 162, 58, 0.09) 0%, #1b1d21 52%);
+  border-color: rgba(224, 162, 58, 0.22);
+}
+
+html[data-theme="dark"] .health-card.is-fail {
+  background: linear-gradient(135deg, rgba(240, 113, 120, 0.1) 0%, #1b1d21 52%);
+  border-color: rgba(240, 113, 120, 0.24);
+}
+
+html[data-theme="dark"] .status-footnote.is-ok,
+html[data-theme="dark"] .cluster-feedback.is-ok {
+  color: #3ecf8e;
+}
+
+html[data-theme="dark"] .status-footnote.is-error {
+  color: #f07178;
+}
+
+html[data-theme="dark"][data-os="windows"] .main-panels::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+/* Runtime tabs and cards */
+html[data-theme="dark"] .runtime-tab:not(.is-active) {
+  border-color: transparent;
+  background: transparent;
+}
+
+html[data-theme="dark"] .runtime-tab:not(.is-active) .runtime-tab-logo {
+  opacity: 0.92;
+  filter: none;
+}
+
+html[data-theme="dark"] .runtime-tab:not(.is-active) .runtime-tab-meta {
+  color: var(--text-muted);
+  opacity: 0.85;
+}
+
+html[data-theme="dark"] .runtime-tab:hover:not(.is-active) {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.07);
+}
+
+html[data-theme="dark"] .runtime-tab.is-active {
+  background: #242731;
+  border-color: rgba(91, 143, 255, 0.58);
+  box-shadow:
+    0 0 0 1px rgba(91, 143, 255, 0.18),
+    0 6px 16px rgba(0, 0, 0, 0.28);
+}
+
+html[data-theme="dark"] .runtime-tab-logo,
+html[data-theme="dark"] .runtime-solo-logo {
+  background: rgba(242, 244, 248, 0.94);
+  color: #111827;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+
+html[data-theme="dark"] .runtime.is-editing {
+  background: rgba(91, 143, 255, 0.12);
+}
+
+html[data-theme="dark"] .meta-input {
+  background: var(--surface-inset);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .badge.preview {
+  color: #c4b5fd;
+}
+
+/* Pickers, menus, dialogs */
+html[data-theme="dark"] .picker-trigger {
+  background: linear-gradient(180deg, #24262c 0%, var(--surface-muted) 100%);
+}
+
+html[data-theme="dark"] .picker.is-open .picker-trigger {
+  background: #282e3d;
+}
+
+html[data-theme="dark"] .picker-menu {
+  background: rgba(31, 33, 39, 0.98);
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+}
+
+html[data-theme="dark"] .update-sheet-card {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+
+/* Providers */
+html[data-theme="dark"] .provider-picker {
+  background:
+    linear-gradient(180deg, rgba(35, 37, 43, 0.92), rgba(28, 29, 32, 0.96)),
+    var(--surface);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+html[data-theme="dark"] .subscription-kind[aria-pressed="true"] {
+  background: rgba(91, 143, 255, 0.18);
+}
+
+html[data-theme="dark"] .wiring-result.is-ok,
+html[data-theme="dark"] .video-saved-pill {
+  color: #3ecf8e;
+}
+
+html[data-theme="dark"] .video-key-speed .is-on,
+html[data-theme="dark"] .provider-badge {
+  color: #8eb4ff;
+}
+
+html[data-theme="dark"] .provider-avatar.is-brand {
+  background: rgba(242, 244, 248, 0.94);
+}
+
+/* Workspace, resources, remote */
+html[data-theme="dark"] .ws-chip.needs-attention,
+html[data-theme="dark"] .ws-chip.needs-attention .ws-chip-label strong {
+  color: #f0c674;
+}
+
+html[data-theme="dark"] .mini-tag {
+  background: rgba(91, 143, 255, 0.15);
+}
+
+html[data-theme="dark"] .mini-tag.mcp {
+  background: rgba(34, 211, 238, 0.13);
+  color: #67e8f9;
+}
+
+html[data-theme="dark"] .remote-share-switch i {
+  background: #454852;
+}
+
+html[data-theme="dark"] .remote-share-switch i::after {
+  background: #ededef;
+}
+
+/* Install and repair */
+html[data-theme="dark"] .install-reply-form input {
+  background: var(--surface-inset);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .repair-confirm-card {
+  background: rgba(91, 143, 255, 0.1);
+}
+
+html[data-theme="dark"] .repair-confirm-safety span {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* Cluster */
+html[data-theme="dark"] .cluster-card {
+  background:
+    radial-gradient(circle at 0% 0%, rgba(91, 143, 255, 0.08), transparent 42%),
+    linear-gradient(180deg, #212328 0%, #1c1d20 100%);
+}
+
+html[data-theme="dark"] .cluster-tier-pill,
+html[data-theme="dark"] .cluster-lan-item,
+html[data-theme="dark"] .cluster-model-row {
+  background: rgba(255, 255, 255, 0.045);
+}
+
+html[data-theme="dark"] .cluster-tier-pill.is-selected,
+html[data-theme="dark"] .cluster-model-row.is-selected {
+  background: linear-gradient(180deg, #282e3d 0%, #222735 100%);
+}
+
+html[data-theme="dark"] .cluster-input {
+  background: var(--surface-inset);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .cluster-model-row.is-selected .cluster-model-check {
+  box-shadow: inset 0 0 0 3px #1c1d20;
+}
+
+html[data-theme="dark"] .cluster-warning,
+html[data-theme="dark"] .home-task-status.is-interrupted {
+  color: #e0a23a;
+}
+
+/* Tasks */
+html[data-theme="dark"] .home-tasks {
+  background: rgba(255, 255, 255, 0.035);
+  border-color: rgba(255, 255, 255, 0.065);
+}
+
+html[data-theme="dark"] .home-task-status.is-running,
+html[data-theme="dark"] .home-task-resume {
+  color: #8eb4ff;
+}
+
+/* Form controls follow the dark palette (scrollbars, selects, checkboxes). */
+html[data-theme="dark"] input,
+html[data-theme="dark"] textarea,
+html[data-theme="dark"] select {
+  color-scheme: dark;
+}

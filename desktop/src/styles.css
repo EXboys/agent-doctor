@@ -15,3 +15,5 @@
 @import "./styles/home/cluster.css";
 @import "./styles/home/tasks.css";
 @import "./styles/home/dock-unfold.css";
+@import "./styles/home/theme-toggle.css";
+@import "./styles/home/dark.css";

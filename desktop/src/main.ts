@@ -18,6 +18,8 @@ import { initResourcesHub } from "./resources-hub";
 import { initFirstRunUi } from "./first-run-ui";
 import { initHomeTasks } from "./home-tasks";
 import { bindToolboxUnfold } from "./dock/toolbox-unfold";
+import { bindAppTheme } from "./theme";
+import { bindThemeToggle } from "./theme-toggle";
 import { cachedDoctorReport } from "./ipc";
 import { loadRuntimeCatalog } from "./runtime-catalog";
 import type { DoctorReport, MainTabId } from "./types";
@@ -27,6 +29,8 @@ await loadRuntimeCatalog();
 // macOS overlays the system traffic lights. Windows draws its own caption buttons.
 document.documentElement.classList.add("is-opaque-shell");
 mountWindowChrome();
+bindAppTheme();
+bindThemeToggle();
 
 const mainTabsEl = document.querySelector<HTMLElement>("#main-tabs")!;
 const mainPanels = Array.from(document.querySelectorAll<HTMLElement>("[data-main-panel]"));

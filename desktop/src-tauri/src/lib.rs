@@ -4,6 +4,7 @@
 #[cfg(target_os = "macos")]
 const _: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/info_plist.stamp"));
 
+mod app_theme;
 mod ask_place;
 mod channel_link;
 mod commands;
@@ -198,6 +199,7 @@ pub fn run() {
             rewire_current_mode_command,
             run_doctor_command,
             cached_doctor_report_command,
+            app_theme::set_app_theme_command,
             list_installed_ask_agents_command,
             check_runtime_versions_command,
             list_profiles_command,

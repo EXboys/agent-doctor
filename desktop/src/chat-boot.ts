@@ -4,7 +4,7 @@ import { isChatRunning } from "./chat/live-runs";
 import { setFollowQueueInsertHandler } from "./chat/follow-queue";
 import { chatState } from "./chat-state";
 import { wireChatControllers } from "./chat-wire";
-import { applyThemePreference, readThemePreference, watchSystemTheme } from "./chat/theme";
+import { bindAppTheme } from "./theme";
 import { bootUiCustomization } from "./chat/ui-custom";
 import { activeSession, applyI18n, askResources, autoResizePrompt, ensureListener, ensureRuntimeSession, hydrateDurableChatStore, loadAskResources, offerBackupRestoreIfNeeded, prewarmOpenChat, readInitialRuntime, refreshWiredProvider, renderActiveMessages, renderSessionList, saveStore, selectedRuntime, setCurrentRuntime, setStatus } from "./chat";
 import { startPerformanceProbe } from "./chat/perf-probe";
@@ -48,8 +48,7 @@ export function bootChat(): void {
     void chatState.send.insertQueuedNow();
   });
   wireChatControllers();
-  applyThemePreference(readThemePreference(), false);
-  watchSystemTheme();
+  bindAppTheme();
   void bootUiCustomization(() => applyI18n());
   // Count >50ms main-thread gaps instead of trusting feel; a bad minute is
   // echoed into the runtime debug log, and window.__AD_PERF.report() reads

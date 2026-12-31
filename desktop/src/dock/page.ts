@@ -1,4 +1,7 @@
 import "./dock.css";
+import { bindAppTheme } from "../theme";
+
+bindAppTheme();
 import { bindDockDrag } from "./drag";
 import { emit, listen } from "@tauri-apps/api/event";
 import { setAgentBrandIcon } from "../agent-brand";
