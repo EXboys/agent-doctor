@@ -18,11 +18,14 @@ use agent_doctor_kernel::official_llm_config_for;
 use agent_doctor_kernel::OFFICIAL_AGENT_RUNTIME_ID;
 
 use super::plan::{PlanStep, PlanStepState};
-use super::tool_step::ToolStep;
+
+#[path = "doctor_step.rs"]
+mod step;
 use super::{
     next_session_id, AskBackend, PromptSessionCancel, PromptSessionControl, PromptSessionEvent,
     PromptSessionOptions, PromptSessionReport, PromptSessionStatus,
 };
+use step::doctor_step;
 
 /// One approval may stay unanswered this long before the loop treats it as a
 /// decline (the chat can also auto-approve or forward it to the phone).
@@ -424,6 +427,12 @@ fn run_doctor(
                 });
             }
             let summary = summarize_answer(&answer);
+            if let Some(memory) = report.working_memory {
+                on_event(PromptSessionEvent::WorkingMemory {
+                    session_id: session_id.clone(),
+                    memory: serde_json::to_value(memory).unwrap_or_default(),
+                });
+            }
             on_event(PromptSessionEvent::Completed {
                 session_id: session_id.clone(),
                 status: PromptSessionStatus::Succeeded,
@@ -578,73 +587,12 @@ fn forward_doctor_event<F>(
                 allowed: false,
             });
         }
-    }
-}
-
-fn doctor_step(
-    session_id: &str,
-    call_id: &str,
-    tool: &str,
-    target: Option<&str>,
-    status: &str,
-) -> ToolStep {
-    // Browser and screen tools render through the desktop's name-based alias
-    // table (打开网页 / 看屏幕 …), which reads the target from `command`, not `path`.
-    // The rest map to the desktop's native kinds so the collapsed trail reads
-    // 查阅了哪些文件 / 搜索了几次 instead of a generic 其他 N 项.
-    let (kind, command, path, query) = if tool == "bash" {
-        (
-            "terminal",
-            target.unwrap_or_default().to_string(),
-            String::new(),
-            String::new(),
-        )
-    } else if tool.starts_with("browser_") || tool.starts_with("screen_") {
-        (
-            "other",
-            target.unwrap_or_default().to_string(),
-            String::new(),
-            String::new(),
-        )
-    } else {
-        let kind = match tool {
-            "read_file" | "list_dir" => "read",
-            "grep_files" => "search",
-            "write_file" => "write",
-            "edit_file" | "search_replace" | "patch_config" => "edit",
-            _ => "other",
-        };
-        // The desktop reads a search target from `query`, a file target from `path`.
-        let labeled = target.unwrap_or_default().to_string();
-        let query = if kind == "search" {
-            labeled.clone()
-        } else {
-            String::new()
-        };
-        let path = if kind == "search" {
-            String::new()
-        } else {
-            labeled
-        };
-        (kind, String::new(), path, query)
-    };
-    ToolStep {
-        id: format!("{session_id}-doctor-{call_id}"),
-        kind: kind.to_string(),
-        name: tool.to_string(),
-        status: status.to_string(),
-        title: String::new(),
-        path,
-        command,
-        query,
-        line_start: None,
-        line_end: None,
-        additions: 0,
-        deletions: 0,
-        added_lines: Vec::new(),
-        deleted_lines: Vec::new(),
-        output: String::new(),
-        exit_code: None,
+        OfficialAgentEvent::WorkingMemory { memory } => {
+            on_event(PromptSessionEvent::WorkingMemory {
+                session_id: session_id.to_string(),
+                memory: serde_json::to_value(memory).unwrap_or_default(),
+            })
+        }
     }
 }
 

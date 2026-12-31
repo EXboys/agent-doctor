@@ -223,6 +223,7 @@ Second line"
                 .to_string(),
             prompt_preview: Some("Fix login".to_string()),
             usage: None,
+            working_memory: None,
             started_at_ms: 100,
             updated_at_ms: 200,
             finished_at_ms: Some(200),

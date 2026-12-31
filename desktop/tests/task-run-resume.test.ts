@@ -107,3 +107,43 @@ function makeRun(overrides: Partial<TaskRun> & { id: string }): TaskRun {
 }
 
 console.log("task-run-resume tests passed");
+
+// Resume prompt uses structured working memory when the interrupted run has it.
+{
+  const run = makeRun({
+    id: "i3",
+    status: "interrupted",
+    prompt_preview: "导出报表",
+    working_memory: {
+      goal: "把报表导出到 /tmp/r.csv，不要删除原始文件",
+      constraints: ["不要删除原始文件"],
+      verified: ["write_file /tmp/r.csv"],
+      artifacts: ["/tmp/r.csv"],
+      last_blocker: "bash zip: not verified",
+      step_count: 4,
+    },
+  });
+  const zh = buildResumePrompt(run, "zh");
+  assert.ok(zh.includes("原任务：把报表导出到 /tmp/r.csv，不要删除原始文件"));
+  assert.ok(zh.includes("必须遵守的约束："));
+  assert.ok(zh.includes("- 不要删除原始文件"));
+  assert.ok(zh.includes("重启前已核验完成的进度："));
+  assert.ok(zh.includes("- write_file /tmp/r.csv"));
+  assert.ok(zh.includes("最近的阻碍：bash zip: not verified"));
+  const en = buildResumePrompt(run, "en");
+  assert.ok(en.includes("Original task: 把报表导出到 /tmp/r.csv"));
+  assert.ok(en.includes("Constraints to keep:"));
+  assert.ok(en.includes("Last blocker: bash zip: not verified"));
+}
+
+// Without working memory (or with an empty sheet) the resume prompt falls back to promptPreview.
+{
+  const plain = buildResumePrompt(makeRun({ id: "i4", status: "interrupted", prompt_preview: "修复登录页样式" }), "zh");
+  assert.ok(plain.includes("原任务：修复登录页样式"));
+  assert.ok(!plain.includes("必须遵守的约束"));
+  const empty = buildResumePrompt(
+    makeRun({ id: "i5", status: "interrupted", prompt_preview: "修复登录页样式", working_memory: { goal: "" } }),
+    "zh",
+  );
+  assert.ok(empty.includes("原任务：修复登录页样式"));
+}

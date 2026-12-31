@@ -408,7 +408,8 @@ fn event_session_id(event: &PromptSessionEvent) -> Option<&str> {
         | PromptSessionEvent::Plan { session_id, .. }
         | PromptSessionEvent::Usage { session_id, .. }
         | PromptSessionEvent::Completed { session_id, .. }
-        | PromptSessionEvent::ProviderSwitched { session_id, .. } => Some(session_id.as_str()),
+        | PromptSessionEvent::ProviderSwitched { session_id, .. }
+        | PromptSessionEvent::WorkingMemory { session_id, .. } => Some(session_id.as_str()),
     }
 }
 
@@ -537,7 +538,6 @@ mod tests {
         );
         assert_eq!(split_linked_workspace(Some("local-only")), None);
     }
-
     #[test]
     fn local_agent_preamble_points_at_the_working_copy() {
         let text = build_local_agent_preamble(

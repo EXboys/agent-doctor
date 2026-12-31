@@ -99,6 +99,7 @@ pub fn run(
             | PromptSessionEvent::Thinking { .. }
             | PromptSessionEvent::Tool { .. }
             | PromptSessionEvent::Usage { .. }
+            | PromptSessionEvent::WorkingMemory { .. }
             | PromptSessionEvent::Completed { .. } => {}
         }
         let _ = io::stdout().flush();

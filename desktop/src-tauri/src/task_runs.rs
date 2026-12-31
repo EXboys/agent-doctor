@@ -17,29 +17,16 @@ use tauri::{AppHandle, Emitter};
 
 use crate::task_events::{TaskEvent, TaskEventLog};
 
+#[cfg(test)]
+pub(crate) use preview::PROMPT_PREVIEW_CHARS;
+pub use preview::{prompt_preview, select_prompt_preview};
+#[path = "task_runs_preview.rs"]
+mod preview;
+
 /// All active runs are kept; at most this many finished runs remain in memory.
 pub const MAX_FINISHED_RUNS: usize = 20;
 /// Cap per-run tool step history to bound snapshot payload size.
 pub const MAX_STEPS_PER_RUN: usize = 200;
-/// Characters of the original prompt kept in `prompt_preview`.
-pub const PROMPT_PREVIEW_CHARS: usize = 240;
-
-/// Collapse whitespace and cut a prompt to at most `PROMPT_PREVIEW_CHARS` characters.
-pub fn prompt_preview(prompt: &str) -> Option<String> {
-    let normalized = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
-    if normalized.is_empty() {
-        return None;
-    }
-    Some(normalized.chars().take(PROMPT_PREVIEW_CHARS).collect())
-}
-
-/// Prefer the user's original text over the assembled prompt sent to the model.
-pub fn select_prompt_preview(original: Option<String>, prompt: &str) -> String {
-    original
-        .filter(|text| !text.trim().is_empty())
-        .unwrap_or_else(|| prompt.to_string())
-}
-
 pub const TASK_RUNS_CHANGED_EVENT: &str = "task-runs-changed";
 const KNOWLEDGE_RUN_PREFIX: &str = "knowledge:";
 
@@ -189,6 +176,9 @@ pub struct TaskRun {
     pub prompt_preview: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<TaskRunUsage>,
+    /// Built-in agent's structured task working memory, for resume after restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_memory: Option<serde_json::Value>,
     pub started_at_ms: u64,
     pub updated_at_ms: u64,
     pub finished_at_ms: Option<u64>,
@@ -315,6 +305,7 @@ impl TaskRunRegistry {
             summary: String::new(),
             prompt_preview: None,
             usage: None,
+            working_memory: None,
             started_at_ms: now_ms,
             updated_at_ms: now_ms,
             finished_at_ms: None,
@@ -501,6 +492,7 @@ impl TaskRunRegistry {
                         summary: String::new(),
                         prompt_preview: None,
                         usage: None,
+                        working_memory: None,
                         started_at_ms: now_ms,
                         updated_at_ms: now_ms,
                         finished_at_ms: None,
@@ -620,6 +612,13 @@ impl TaskRunRegistry {
                     guard.events.record_completed(&completed_clone, now_ms);
                     prune_finished(&mut guard);
                     finished_to_record = Some(completed_clone);
+                }
+                PromptSessionEvent::WorkingMemory { memory, .. } => {
+                    let run = guard.runs.get_mut(&run_id)?;
+                    if memory.is_object() {
+                        run.working_memory = Some(memory.clone());
+                    }
+                    // Kept in memory; the next key transition or finish saves it.
                 }
                 PromptSessionEvent::Usage { usage, model, .. } => {
                     let run = guard.runs.get_mut(&run_id)?;
@@ -756,7 +755,8 @@ fn event_backend_session_id(event: &PromptSessionEvent) -> &str {
         | PromptSessionEvent::Tool { session_id, .. }
         | PromptSessionEvent::Usage { session_id, .. }
         | PromptSessionEvent::Completed { session_id, .. }
-        | PromptSessionEvent::ProviderSwitched { session_id, .. } => session_id.as_str(),
+        | PromptSessionEvent::ProviderSwitched { session_id, .. }
+        | PromptSessionEvent::WorkingMemory { session_id, .. } => session_id.as_str(),
     }
 }
 

@@ -459,3 +459,7 @@ struct NoopForTest;
 impl TaskRunStore for NoopForTest {
     fn record_finished(&self, _run: &TaskRun) {}
 }
+
+#[cfg(test)]
+#[path = "task_runs_memory_tests.rs"]
+mod memory_tests;

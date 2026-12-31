@@ -373,6 +373,11 @@ pub enum PromptSessionEvent {
         #[serde(default)]
         notice: String,
     },
+    /// Built-in agent's structured task working memory (compact JSON sheet).
+    WorkingMemory {
+        session_id: String,
+        memory: serde_json::Value,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -403,15 +408,12 @@ impl PromptSessionCancel {
     pub fn new() -> Self {
         Self::default()
     }
-
     pub fn request(&self) {
         self.inner.store(true, std::sync::atomic::Ordering::SeqCst);
     }
-
     pub fn is_requested(&self) -> bool {
         self.inner.load(std::sync::atomic::Ordering::SeqCst)
     }
-
     pub fn handle(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         std::sync::Arc::clone(&self.inner)
     }
@@ -491,7 +493,6 @@ where
             pending_switch = Some(choice);
         }
     }
-
     let switched = pending_switch.is_some();
     let cancel_again = cancel.clone();
     let control_again = control.clone();
@@ -843,7 +844,6 @@ mod tests {
     use std::time::Duration;
     #[cfg(unix)]
     use tempfile::tempdir;
-
     #[cfg(unix)]
     fn write_fake_bin(dir: &std::path::Path, name: &str, script: &str) -> std::path::PathBuf {
         use std::fs;

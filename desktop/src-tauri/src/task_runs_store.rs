@@ -45,6 +45,16 @@ impl SqliteTaskRunStore {
             CREATE INDEX IF NOT EXISTS idx_task_runs_updated
                 ON task_runs (updated_at_ms DESC);",
         )?;
+        // Backwards-compatible migration: older databases have no working_memory column.
+        let columns: Vec<String> = {
+            let mut stmt = conn.prepare("PRAGMA table_info(task_runs)")?;
+            let names = stmt.query_map([], |row| row.get::<_, String>(1))?;
+            names.filter_map(|n| n.ok()).collect()
+        };
+        let has_memory = columns.iter().any(|n| n == "working_memory");
+        if !has_memory {
+            conn.execute_batch("ALTER TABLE task_runs ADD COLUMN working_memory TEXT;")?;
+        }
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -57,18 +67,23 @@ impl SqliteTaskRunStore {
     }
 
     fn write(&self, run: &TaskRun) -> rusqlite::Result<()> {
+        let memory = run
+            .working_memory
+            .as_ref()
+            .and_then(|m| serde_json::to_string(m).ok());
         let payload = serde_json::to_string(run)
             .map_err(|err| rusqlite::Error::ToSqlConversionFailure(Box::new(err)))?;
         let status = status_key(run.status);
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute(
-            "INSERT INTO task_runs (id, status, updated_at_ms, payload_json)
-             VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO task_runs (id, status, updated_at_ms, payload_json, working_memory)
+             VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(id) DO UPDATE SET
                 status = excluded.status,
                 updated_at_ms = excluded.updated_at_ms,
-                payload_json = excluded.payload_json",
-            params![run.id, status, run.updated_at_ms as i64, payload],
+                payload_json = excluded.payload_json,
+                working_memory = COALESCE(excluded.working_memory, task_runs.working_memory)",
+            params![run.id, status, run.updated_at_ms as i64, payload, memory],
         )?;
         conn.execute(
             "DELETE FROM task_runs WHERE id NOT IN (
@@ -129,15 +144,23 @@ impl TaskRunStore for SqliteTaskRunStore {
     fn load_recent(&self, limit: usize) -> Vec<TaskRun> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let Ok(mut stmt) = conn.prepare(
-            "SELECT payload_json FROM task_runs ORDER BY updated_at_ms DESC, id ASC LIMIT ?1",
+            "SELECT payload_json, working_memory FROM task_runs ORDER BY updated_at_ms DESC, id ASC LIMIT ?1",
         ) else {
             return Vec::new();
         };
-        let Ok(rows) = stmt.query_map(params![limit as i64], |row| row.get::<_, String>(0)) else {
+        let Ok(rows) = stmt.query_map(params![limit as i64], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        }) else {
             return Vec::new();
         };
         rows.filter_map(|row| row.ok())
-            .filter_map(|payload| serde_json::from_str::<TaskRun>(&payload).ok())
+            .filter_map(|(payload, memory)| {
+                let mut run = serde_json::from_str::<TaskRun>(&payload).ok()?;
+                if run.working_memory.is_none() {
+                    run.working_memory = memory.and_then(|m| serde_json::from_str(&m).ok());
+                }
+                Some(run)
+            })
             .collect()
     }
 

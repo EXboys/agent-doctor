@@ -27,7 +27,8 @@ fn event_session_id(event: &PromptSessionEvent) -> Option<&str> {
         | PromptSessionEvent::Tool { session_id, .. }
         | PromptSessionEvent::Usage { session_id, .. }
         | PromptSessionEvent::Completed { session_id, .. }
-        | PromptSessionEvent::ProviderSwitched { session_id, .. } => session_id.as_str(),
+        | PromptSessionEvent::ProviderSwitched { session_id, .. }
+        | PromptSessionEvent::WorkingMemory { session_id, .. } => session_id.as_str(),
     })
 }
 

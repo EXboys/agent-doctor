@@ -10,6 +10,7 @@ use agent_doctor_core::send_image::align_screen_shot_for_send;
 use agent_doctor_core::usage::TokenUsage;
 use agent_doctor_mcp::{LazyBrowser, SharedBrowser, DEFAULT_BROWSER_MCP_PORT};
 
+pub(super) use super::loop_support::{park_turn, truncate_tool_messages, LoopState};
 use super::plan::{
     parse_plan_steps, planning_control_for, update_plan_tool_definition, PlanState, PlanningControl,
 };
@@ -23,7 +24,8 @@ use super::screen::{
     screen_confirm_detail, screen_tool_needs_approval, strip_screen_images, window_is_seen_later,
     PendingScreenImage, ScreenTask,
 };
-use super::text::{head_tail, process_tool_result};
+use super::text::process_tool_result;
+use super::working_memory::{compact_with_memory, TaskWorkingMemory};
 use super::{
     strip_think_blocks, OfficialAgentEvent, OfficialAgentOptions, OfficialAgentReport,
     PermissionGate,
@@ -56,8 +58,6 @@ fn chat_browser_session() -> &'static Arc<SharedBrowser> {
 
 /// Consecutive failed tool calls before the loop stops and answers anyway.
 pub(super) const MAX_CONSECUTIVE_FAILURES: usize = 5;
-/// Repeat signature threshold that appends the loop-detected warning.
-const REPEATED_FAILURE_THRESHOLD: usize = 2;
 /// Context-overflow recovery: at most this many shrink-and-retry attempts.
 const MAX_OVERFLOW_RETRIES: usize = 3;
 /// Tool-message char budget the overflow recovery truncates down to.
@@ -87,45 +87,6 @@ fn append_notes(messages: &mut Vec<Value>, allowed: &mut String, notes: &[String
 
 const SKIPPED_FOR_NOTE: &str = "The person just said something more, so this step was not run. Read their new message first, then decide.";
 
-/// Failure bookkeeping: repeated
-/// same-failure signatures surface a loop warning, consecutive failures stop
-/// the loop.
-#[derive(Default)]
-pub(super) struct LoopState {
-    tool_calls: usize,
-    pub(super) consecutive_failures: usize,
-    repeated_sig: Option<(String, String)>,
-    repeated_count: usize,
-}
-
-impl LoopState {
-    fn signature(tool: &str, content: &str) -> (String, String) {
-        let head: String = content.chars().take(80).collect();
-        (tool.to_string(), head)
-    }
-
-    pub(super) fn record_success(&mut self) {
-        self.consecutive_failures = 0;
-        self.repeated_sig = None;
-        self.repeated_count = 0;
-    }
-
-    /// Returns the loop-detected warning to append when this failure keeps
-    /// repeating.
-    pub(super) fn record_failure(&mut self, tool: &str, content: &str) -> Option<&'static str> {
-        self.consecutive_failures += 1;
-        let sig = Self::signature(tool, content);
-        if self.repeated_sig.as_ref() == Some(&sig) {
-            self.repeated_count += 1;
-        } else {
-            self.repeated_sig = Some(sig);
-            self.repeated_count = 1;
-        }
-        (self.repeated_count >= REPEATED_FAILURE_THRESHOLD)
-            .then_some("⚠️ loop detected: this tool call keeps failing the same way; change approach or answer without it.")
-    }
-}
-
 pub(super) fn is_context_overflow_error(message: &str) -> bool {
     let lowered = message.to_lowercase();
     [
@@ -137,18 +98,6 @@ pub(super) fn is_context_overflow_error(message: &str) -> bool {
     ]
     .iter()
     .any(|needle| lowered.contains(needle))
-}
-
-/// Shrink every tool result in the transcript to `max_chars` (head+tail).
-pub(super) fn truncate_tool_messages(messages: &mut [Value], max_chars: usize) {
-    for message in messages.iter_mut() {
-        if message.get("role").and_then(Value::as_str) == Some("tool") {
-            if let Some(content) = message.get("content").and_then(Value::as_str) {
-                let truncated = head_tail(content, max_chars);
-                message["content"] = json!(truncated);
-            }
-        }
-    }
 }
 
 /// Fences one turn for callers that measure the agent (the end-to-end eval).
@@ -274,6 +223,7 @@ fn run_turn(
     executor.set_screen_enabled(computer_enabled);
     let mut plan_state = PlanState::default();
     let mut loop_state = LoopState::default();
+    let mut memory = TaskWorkingMemory::from_prompt(prompt);
     let mut overflow_retries = 0usize;
     let mut confirmation_seq = 0usize;
     let mut screen_task = ScreenTask {
@@ -295,6 +245,11 @@ fn run_turn(
         ensure_not_cancelled(cancel)?;
         let notes = gate.take_notes();
         append_notes(&mut messages, &mut screen_task.allowed, &notes, zh);
+        memory.add_notes(&notes);
+        compact_with_memory(&mut messages, &memory, zh);
+        on_event(OfficialAgentEvent::WorkingMemory {
+            memory: memory.clone(),
+        });
         on_event(OfficialAgentEvent::Thinking {
             round: round as u32,
         });
@@ -381,7 +336,7 @@ fn run_turn(
                 append_notes(&mut messages, &mut screen_task.allowed, &notes, zh);
                 continue;
             }
-            let transcript = parked_transcript(&mut messages, &answer);
+            let transcript = park_turn(&mut messages, &answer, &memory, zh);
             return Ok(OfficialAgentReport {
                 answer,
                 reasoning,
@@ -391,6 +346,7 @@ fn run_turn(
                 rounds: rounds_used,
                 usage: used,
                 transcript,
+                working_memory: Some(memory),
             });
         }
 
@@ -755,8 +711,12 @@ fn run_turn(
                     latest_screen_image = Some(shot);
                 }
             }
-            let mut content =
-                process_tool_result(&call.name, &serialize_tool_receipt(&parsed, &result)?);
+            let receipt = serialize_tool_receipt(&parsed, &result)?;
+            memory.record_receipt(&call.name, &parsed, &receipt);
+            on_event(OfficialAgentEvent::WorkingMemory {
+                memory: memory.clone(),
+            });
+            let mut content = process_tool_result(&call.name, &receipt);
             if let Some(note) = &recovered_note {
                 content = format!("⚠️ {note}\n\n{content}");
             }
@@ -856,7 +816,7 @@ fn run_turn(
     if let Some(sandbox) = sandbox.as_mut() {
         sandbox.spent(&turn.usage);
     }
-    let transcript = parked_transcript(&mut messages, &answer);
+    let transcript = park_turn(&mut messages, &answer, &memory, zh);
     Ok(OfficialAgentReport {
         answer,
         reasoning,
@@ -866,26 +826,8 @@ fn run_turn(
         rounds: rounds_used,
         usage: used,
         transcript,
+        working_memory: Some(memory),
     })
-}
-
-/// Copy the turn, without the system prompt, for the next message.
-/// Tool text is shortened. An oversized or image-heavy transcript is dropped
-/// so the next message falls back to the chat's own history instead of
-/// sending a broken tool sequence.
-fn parked_transcript(messages: &mut Vec<Value>, answer: &str) -> Vec<Value> {
-    if !answer.is_empty() {
-        messages.push(json!({ "role": "assistant", "content": answer }));
-    }
-    let mut parked: Vec<Value> = messages.iter().skip(1).cloned().collect();
-    strip_screen_images(&mut parked);
-    truncate_tool_messages(&mut parked, 4_000);
-    let bytes: usize = parked.iter().map(|message| message.to_string().len()).sum();
-    if bytes > 80_000 {
-        Vec::new()
-    } else {
-        parked
-    }
 }
 
 pub(crate) fn ensure_not_cancelled(cancel: &AtomicBool) -> Result<()> {

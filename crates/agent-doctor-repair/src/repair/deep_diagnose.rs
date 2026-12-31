@@ -175,7 +175,8 @@ pub fn run_deep_diagnose_chat(
             | OfficialAgentEvent::Reasoning { .. }
             | OfficialAgentEvent::Plan { .. }
             | OfficialAgentEvent::Confirmation { .. }
-            | OfficialAgentEvent::ConfirmationDropped { .. } => {}
+            | OfficialAgentEvent::ConfirmationDropped { .. }
+            | OfficialAgentEvent::WorkingMemory { .. } => {}
         },
         &mut AutoApproveGate,
     )?;

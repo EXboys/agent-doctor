@@ -195,6 +195,7 @@ where
         rounds: 0,
         usage: TokenUsage::default(),
         transcript,
+        working_memory: None,
     })
 }
 
