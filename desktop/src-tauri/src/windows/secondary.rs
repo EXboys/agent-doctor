@@ -6,9 +6,9 @@ use super::layout::{
     layout_main_and_diagnose_side_by_side, layout_main_and_resources_side_by_side,
     restore_standalone_home, show_secondary_window,
 };
-use super::main::{
-    apply_content_window_chrome, dismiss_secondary_window, run_on_main_thread, with_content_chrome,
-};
+#[cfg(target_os = "macos")]
+use super::main::apply_content_window_chrome;
+use super::main::{dismiss_secondary_window, run_on_main_thread, with_content_chrome};
 use super::{
     ASK_WINDOW_HEIGHT, ASK_WINDOW_MIN_HEIGHT, ASK_WINDOW_MIN_WIDTH, ASK_WINDOW_WIDTH,
     DIAGNOSE_WINDOW_LABEL, RESOURCES_WINDOW_LABEL,

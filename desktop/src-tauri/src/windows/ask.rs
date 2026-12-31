@@ -8,9 +8,9 @@ use super::layout::{
     another_secondary_is_visible, layout_main_and_ask_side_by_side, main_window_logical_size,
     position_main_window_left, restore_standalone_home, show_secondary_window,
 };
-use super::main::{
-    apply_content_window_chrome, dismiss_secondary_window, run_on_main_thread, with_content_chrome,
-};
+#[cfg(target_os = "macos")]
+use super::main::apply_content_window_chrome;
+use super::main::{dismiss_secondary_window, run_on_main_thread, with_content_chrome};
 use super::{
     ASK_WINDOW_HEIGHT, ASK_WINDOW_LABEL, ASK_WINDOW_MIN_HEIGHT, ASK_WINDOW_MIN_WIDTH,
     ASK_WINDOW_WIDTH,
