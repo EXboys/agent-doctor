@@ -1,9 +1,11 @@
 //! OS-specific frontmost external window capture for Dock "Ask with current window".
 
+#[cfg(target_os = "macos")]
 use super::{
-    dock_screenshot_output_path, is_ignored_system_owner, is_self_app, sanitize_selected_text,
-    FrontmostWindowContext, MAX_SELECTED_TEXT_CHARS,
+    dock_screenshot_output_path, is_ignored_system_owner, sanitize_selected_text,
+    MAX_SELECTED_TEXT_CHARS,
 };
+use super::{is_self_app, FrontmostWindowContext};
 
 #[cfg(target_os = "macos")]
 pub(super) fn capture_frontmost_window_context() -> FrontmostWindowContext {

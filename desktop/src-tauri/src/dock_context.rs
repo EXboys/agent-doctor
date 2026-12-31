@@ -15,6 +15,7 @@ use tauri::{AppHandle, Emitter, Manager};
 mod platform;
 
 pub(crate) const DOCK_PREFILL_ASK_EVENT: &str = "dock:prefill-ask";
+#[cfg(any(target_os = "macos", test))]
 pub(crate) const MAX_SELECTED_TEXT_CHARS: usize = 4000;
 
 static NEXT_PREFILL_ID: AtomicU64 = AtomicU64::new(1);
@@ -72,6 +73,7 @@ pub(crate) fn is_self_app(name: &str, pid: Option<u32>, self_pid: u32) -> bool {
     )
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn is_ignored_system_owner(name: &str) -> bool {
     let normalized = name.trim().to_ascii_lowercase();
     matches!(
@@ -85,6 +87,7 @@ pub(crate) fn is_ignored_system_owner(name: &str) -> bool {
     )
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn sanitize_selected_text(raw: &str, max_chars: usize) -> Option<String> {
     let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
     let trimmed = normalized.trim();
@@ -165,6 +168,7 @@ pub(crate) fn build_file_drop_prefill(
     }
 }
 
+#[cfg(target_os = "macos")]
 pub(super) fn dock_screenshot_output_path() -> PathBuf {
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
