@@ -81,7 +81,7 @@ pub(super) fn defer_main_show(defer: bool) {
     DEFER_SHOW.store(defer, Ordering::SeqCst);
 }
 
-pub(crate) fn main_show_deferred() -> bool {
+pub(super) fn main_show_deferred() -> bool {
     DEFER_SHOW.load(Ordering::SeqCst)
 }
 
@@ -380,13 +380,11 @@ fn finish(app: &AppHandle, id: u64) {
     }
 }
 
-#[tauri::command]
-pub fn dock_toolbox_overlay_ready() {
+pub(super) fn dock_toolbox_overlay_ready() {
     OVERLAY_READY.store(true, Ordering::SeqCst);
 }
 
-#[tauri::command]
-pub async fn dock_toolbox_snapshot_result(
+pub(super) async fn dock_toolbox_snapshot_result(
     app: AppHandle,
     id: u64,
     image: Option<String>,
@@ -428,8 +426,7 @@ pub async fn dock_toolbox_snapshot_result(
     .await
 }
 
-#[tauri::command]
-pub async fn dock_toolbox_overlay_done(app: AppHandle, id: u64) -> Result<(), String> {
+pub(super) async fn dock_toolbox_overlay_done(app: AppHandle, id: u64) -> Result<(), String> {
     let ui = app.clone();
     crate::windows::run_on_main_thread(&app, move || {
         finish(&ui, id);

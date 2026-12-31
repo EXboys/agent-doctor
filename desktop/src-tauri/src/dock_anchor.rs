@@ -18,10 +18,14 @@ pub(crate) fn overlay_unfold_pending() -> bool {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) use overlay::{
-    defer_main_show as defer_main_show_for_overlay, dock_toolbox_overlay_done,
-    dock_toolbox_overlay_ready, dock_toolbox_snapshot_result, main_show_deferred,
-};
+pub(crate) fn defer_main_show_for_overlay(defer: bool) {
+    overlay::defer_main_show(defer);
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn main_show_deferred() -> bool {
+    overlay::main_show_deferred()
+}
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -191,7 +195,6 @@ static ASK: AnchorSlot = AnchorSlot {
     hide: super::dock::hide_ask_window,
 };
 
-#[cfg(target_os = "macos")]
 pub(super) const CLEAR_FOCUS_JS: &str = "(function(){var r=document.documentElement;r.classList.remove('dock-unfold-prep','dock-unfolding','dock-folding');r.classList.add('dock-opened-by-pointer');var a=document.activeElement;if(a instanceof HTMLElement&&a!==document.body&&!a.matches('input,textarea,select,[contenteditable=true],:focus-visible'))a.blur();})()";
 
 impl AnchorTarget {
@@ -462,10 +465,33 @@ mod tests {
 #[tauri::command]
 pub fn dock_toolbox_overlay_ready() {}
 
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub fn dock_toolbox_overlay_ready() {
+    overlay::dock_toolbox_overlay_ready();
+}
+
 #[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn dock_toolbox_snapshot_result() {}
 
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub async fn dock_toolbox_snapshot_result(
+    app: AppHandle,
+    id: u64,
+    image: Option<String>,
+    reduced_motion: Option<bool>,
+) -> Result<(), String> {
+    overlay::dock_toolbox_snapshot_result(app, id, image, reduced_motion).await
+}
+
 #[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn dock_toolbox_overlay_done() {}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub async fn dock_toolbox_overlay_done(app: AppHandle, id: u64) -> Result<(), String> {
+    overlay::dock_toolbox_overlay_done(app, id).await
+}
