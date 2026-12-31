@@ -13,7 +13,7 @@ const AGENT_LABELS: Record<string, { name: string; badge: string }> = {
   "node-pool": { name: "Node Pool", badge: "Pool" },
 };
 
-function agentMeta(runtime: string): { name: string; badge: string } {
+export function agentMeta(runtime: string): { name: string; badge: string } {
   return AGENT_LABELS[runtime] ?? { name: runtime || "Agent", badge: runtime || "Agent" };
 }
 

@@ -5,6 +5,8 @@ import { applyFocusChrome, fieldCaret, renderDetail, restoreCaret } from "./feed
 import { resolveActivePendingFromTaskRuns } from "./task-runs-adapter";
 import { refreshLocalBacking } from "./backing";
 import { t } from "../i18n";
+import { resolveCollapsedIslandTitle } from "./collapsed-title";
+import { readDismissedInterruptedIds } from "./interrupted-store";
 import { placeActions, renderActions } from "./ask-view";
 import { renderShotCard, shotReplyText } from "./shot-view";
 import { boot } from "./events";
@@ -153,11 +155,24 @@ export function render(view: IslandView): void {
   }
   root.classList.toggle("is-attention", view.attention);
   const toast = !view.expanded && islandState.lastResult && Date.now() < islandState.lastResult.until ? islandState.lastResult : null;
-  const tone = toast ? "" : view.tone || "";
+  let title = toast ? toast.short : view.title || t("island.idle");
+  let tone = toast ? "" : view.tone || "";
+  const collapsed = resolveCollapsedIslandTitle({
+    view,
+    rows: islandState.lastRows,
+    taskRuns: islandState.taskRuns,
+    dismissedInterrupted: readDismissedInterruptedIds(),
+    now: Date.now(),
+    hasResultToast: Boolean(toast),
+  });
+  if (collapsed && !view.expanded) {
+    title = collapsed.title || title;
+    if (collapsed.tone) tone = collapsed.tone;
+  }
   root.dataset.tone = tone;
   root.classList.toggle("is-done", Boolean(toast?.ok) || tone === "done");
   root.classList.toggle("is-failed", tone === "failed");
-  titleEl.textContent = toast ? toast.short : view.title || t("island.idle");
+  titleEl.textContent = title;
   islandState.activePending = view.expanded ? resolveActivePendingFromTaskRuns(islandState.taskRuns, view.pending) : null;
   renderDetail(view.detail);
   renderActions(view);

@@ -7,6 +7,10 @@ import { renderMarkdown } from "../markdown";
 import { cancelTaskRun, islandOpenSession, islandSetReading } from "../ipc";
 import { getLocale } from "../i18n";
 import { mergeTaskRunsIntoIslandRows } from "./task-runs-adapter";
+import { mergeIslandTaskChrome } from "./feed-merge";
+import { readDismissedInterruptedIds } from "./interrupted-store";
+import { renderInterruptedRow } from "./interrupted-view";
+import { renderOutcomeRow } from "./outcome-view";
 import { setAgentBrandIcon } from "../agent-brand";
 import { setIslandComputerTaskTitle } from "./computer-bar";
 import { parseFeedPayload, renderPlain, renderProactivePlanCard } from "./proactive-view";
@@ -221,6 +225,15 @@ export function renderFeed(rows: IslandFeedRow[]): void {
   }
   const visible = islandState.openRowId ? shown.filter((row) => row.id === islandState.openRowId) : shown;
   for (const row of visible) {
+    if (row.interrupted) {
+      const run = islandState.taskRuns.find((item) => item.id === row.id);
+      detailEl.append(renderInterruptedRow(row, run));
+      continue;
+    }
+    if (row.outcome) {
+      detailEl.append(renderOutcomeRow(row));
+      continue;
+    }
     const item = document.createElement("article");
     item.className = "island-row";
     if (row.needsYou) item.classList.add("is-needs-you");
@@ -375,9 +388,10 @@ export function renderDetail(raw: string): void {
   const enriched = chosen.map((row) =>
     row.project ? row : { ...row, project: projectForSessionId(row.id) },
   );
-  const rows = islandState.taskRuns.length
+  const mergedRuns = islandState.taskRuns.length
     ? mergeTaskRunsIntoIslandRows(enriched, islandState.taskRuns)
     : enriched;
+  const rows = mergeIslandTaskChrome(mergedRuns, islandState.taskRuns, readDismissedInterruptedIds(), Date.now());
   if (rows.length > 0 || islandState.activeProactivePlan) renderFeed(rows);
   else renderPlain(raw);
 }

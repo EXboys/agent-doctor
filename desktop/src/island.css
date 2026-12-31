@@ -3159,3 +3159,55 @@ textarea.island-reply {
   bottom: 8px;
   z-index: 2;
 }
+
+.island-row.is-interrupted,
+.island-row.is-outcome {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  padding: 8px 10px 10px;
+  margin-bottom: 8px;
+}
+
+.island-row.is-interrupted {
+  background: rgba(250, 204, 21, 0.1);
+  border-color: rgba(250, 204, 21, 0.35);
+}
+
+.island-row.is-outcome.is-done {
+  background: rgba(74, 222, 128, 0.08);
+  border-color: rgba(74, 222, 128, 0.28);
+}
+
+.island-row.is-outcome.is-failed {
+  background: rgba(248, 113, 113, 0.1);
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+.island-interrupted-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.island-interrupted-resume,
+.island-interrupted-dismiss,
+.island-outcome-open {
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  color: #0a0a0a;
+  background: #f5f5f5;
+}
+
+.island-interrupted-dismiss,
+.island-outcome-open {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.island-interrupted-resume:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

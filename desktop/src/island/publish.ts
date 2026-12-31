@@ -7,15 +7,16 @@ import { publishIslandSnapshot } from "../ipc";
 import {
   buildIslandRows,
   emptyIslandTrack,
-  islandLinger,
   islandSnapshot,
   rememberIslandSent,
   reduceIslandTrack,
   type IslandLabels,
   type IslandProactiveHint,
+  type IslandRow,
   type IslandSessionSource,
   type IslandTrack,
 } from "./track";
+import { islandLingerRich } from "./outcome";
 
 const TYPING_MS = 1200;
 const LINGER_MS = 6000;
@@ -118,7 +119,12 @@ export function startIslandPublisher(
         : undefined;
     const snap = islandSnapshot(track, labels(), composing, rows, proactive);
     if (lingering && !working) {
-      const linger = islandLinger(track, t("island.done"), t("island.turnFailed"), t("island.turnStopped"));
+      const currentRow: IslandRow | undefined = rows.find((item) => item.id === runningId);
+      const linger = islandLingerRich(track, currentRow, {
+        done: t("island.done"),
+        failed: t("island.turnFailed"),
+        stopped: t("island.turnStopped"),
+      });
       snap.title = linger.title;
       snap.tone = linger.tone;
     }
