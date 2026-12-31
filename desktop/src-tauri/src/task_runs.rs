@@ -205,10 +205,14 @@ struct RegistryInner {
     version: u64,
     runs: HashMap<String, TaskRun>,
     by_backend: HashMap<String, String>,
+    shutting_down: bool,
 }
 
 pub struct TaskRunRegistry {
     inner: Mutex<RegistryInner>,
+    /// Serializes writes without holding the state lock, so a write prepared
+    /// before shutdown cannot overwrite the interrupted state saved on exit.
+    persistence: Mutex<()>,
     store: Arc<dyn TaskRunStore>,
 }
 
@@ -226,6 +230,7 @@ impl TaskRunRegistry {
         store.mark_interrupted_on_boot(now_ms());
         let registry = Self {
             inner: Mutex::new(RegistryInner::default()),
+            persistence: Mutex::new(()),
             store,
         };
         registry.restore_recent();
@@ -277,7 +282,7 @@ impl TaskRunRegistry {
         guard.version = guard.version.saturating_add(1);
         let snapshot = build_snapshot(&guard);
         drop(guard);
-        self.store.upsert(&started);
+        self.persist(&started, false);
         snapshot
     }
 
@@ -297,7 +302,61 @@ impl TaskRunRegistry {
             run.prompt_preview = Some(preview);
             run.clone()
         };
-        self.store.upsert(&updated);
+        self.persist(&updated, false);
+    }
+
+    /// Persist outside the state lock. Lock order: persistence, then inner.
+    fn persist(&self, run: &TaskRun, finished: bool) {
+        let _write = self.persistence.lock().unwrap_or_else(|e| e.into_inner());
+        let interrupted = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.shutting_down {
+                guard
+                    .runs
+                    .get(&run.id)
+                    .filter(|current| current.status == TaskStatus::Interrupted)
+                    .cloned()
+            } else {
+                None
+            }
+        };
+        if let Some(current) = interrupted {
+            self.store.upsert(&current);
+        } else if finished {
+            self.store.record_finished(run);
+        } else {
+            self.store.upsert(run);
+        }
+    }
+
+    /// Save active tasks as interrupted before quitting stops their processes.
+    /// Already finished tasks, including tasks the user stopped, are unchanged.
+    pub fn mark_active_interrupted_for_shutdown(&self) {
+        let _write = self.persistence.lock().unwrap_or_else(|e| e.into_inner());
+        let interrupted = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.shutting_down = true;
+            let now = now_ms();
+            let mut interrupted = Vec::new();
+            for run in guard.runs.values_mut() {
+                if run.status.is_active() {
+                    run.status = TaskStatus::Interrupted;
+                    run.phase = "interrupted".to_string();
+                    run.pending.clear();
+                    run.updated_at_ms = now;
+                    run.finished_at_ms = Some(now);
+                    interrupted.push(run.clone());
+                }
+            }
+            if !interrupted.is_empty() {
+                prune_finished(&mut guard);
+                guard.version = guard.version.saturating_add(1);
+            }
+            interrupted
+        };
+        for run in &interrupted {
+            self.store.upsert(run);
+        }
     }
 
     /// Load runs persisted by a previous process. Existing in-memory runs win.
@@ -355,6 +414,16 @@ impl TaskRunRegistry {
         let snapshot = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let run_id = resolve_run_id(&guard, client_run_id, event)?;
+            // Cleanup events from quitting must not turn interrupted tasks into
+            // cancelled or failed tasks, or change the snapshot used to resume.
+            if guard.shutting_down
+                && guard
+                    .runs
+                    .get(&run_id)
+                    .is_some_and(|run| run.status == TaskStatus::Interrupted)
+            {
+                return None;
+            }
 
             match event {
                 PromptSessionEvent::Started {
@@ -514,10 +583,10 @@ impl TaskRunRegistry {
         };
 
         if let Some(run) = changed_to_persist {
-            self.store.upsert(&run);
+            self.persist(&run, false);
         }
         if let Some(run) = finished_to_record {
-            self.store.record_finished(&run);
+            self.persist(&run, true);
         }
         Some(snapshot)
     }
@@ -554,7 +623,7 @@ impl TaskRunRegistry {
             (build_snapshot(&guard), completed_clone)
         };
 
-        self.store.record_finished(&completed_clone);
+        self.persist(&completed_clone, true);
         Some(snapshot)
     }
 }

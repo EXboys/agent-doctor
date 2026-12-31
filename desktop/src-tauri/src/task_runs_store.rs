@@ -472,6 +472,191 @@ mod tests {
         );
     }
 
+    fn completed(status: agent_doctor_prompt::PromptSessionStatus) -> PromptSessionEvent {
+        PromptSessionEvent::Completed {
+            session_id: "ps-test".into(),
+            status,
+            exit_code: Some(1),
+            summary: "stopped".into(),
+            timeout: None,
+        }
+    }
+
+    #[test]
+    fn manual_cancellation_remains_cancelled_after_shutdown_and_restart() {
+        use agent_doctor_prompt::PromptSessionStatus;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("task-runs.db");
+        {
+            let store = Arc::new(SqliteTaskRunStore::open(&path).unwrap());
+            let reg = TaskRunRegistry::with_store(store.clone());
+            reg.begin_run(start("manual-event"), 100);
+            reg.begin_run(start("manual-finish"), 110);
+            reg.apply_event(
+                Some("manual-event"),
+                &completed(PromptSessionStatus::Cancelled),
+                120,
+            )
+            .unwrap();
+            reg.finish_run("manual-finish", TaskStatus::Cancelled, None, 130)
+                .unwrap();
+
+            let check = || {
+                let memory = reg.snapshot().runs;
+                let disk = store.load_recent(10);
+                assert_eq!(memory.len(), 2);
+                assert_eq!(disk.len(), 2);
+                for run in memory.iter().chain(disk.iter()) {
+                    assert_eq!(run.status, TaskStatus::Cancelled);
+                }
+            };
+            check();
+            reg.mark_active_interrupted_for_shutdown();
+            check();
+        }
+        let reg = TaskRunRegistry::with_store(Arc::new(SqliteTaskRunStore::open(&path).unwrap()));
+        let runs = reg.snapshot().runs;
+        assert_eq!(runs.len(), 2);
+        assert!(runs.iter().all(|run| run.status == TaskStatus::Cancelled));
+    }
+
+    #[test]
+    fn shutdown_preserves_interrupted_tasks_despite_late_cleanup_events() {
+        use agent_doctor_prompt::PromptSessionStatus;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("task-runs.db");
+        let before = {
+            let store = Arc::new(SqliteTaskRunStore::open(&path).unwrap());
+            let reg = TaskRunRegistry::with_store(store.clone());
+            reg.begin_run(start("running"), 100);
+            reg.set_prompt_preview("running", "读取项目文件并总结");
+            reg.apply_event(
+                Some("running"),
+                &PromptSessionEvent::Plan {
+                    session_id: "ps-1".into(),
+                    items: vec![PlanStep {
+                        text: "Inspect".into(),
+                        state: PlanStepState::Done,
+                    }],
+                },
+                110,
+            )
+            .unwrap();
+            reg.apply_event(
+                Some("running"),
+                &PromptSessionEvent::Tool {
+                    session_id: "ps-1".into(),
+                    step: Box::new(step("t1", "src/login.css")),
+                },
+                120,
+            )
+            .unwrap();
+
+            reg.begin_run(start("waiting"), 130);
+            reg.set_prompt_preview("waiting", "等待审批的任务");
+            reg.apply_event(
+                Some("waiting"),
+                &PromptSessionEvent::PermissionRequest {
+                    session_id: "ps-2".into(),
+                    request_id: "r1".into(),
+                    tool_name: "Bash".into(),
+                    detail: "approve".into(),
+                    input_json: "{}".into(),
+                    input_mode: "choice".into(),
+                    suggestions_json: None,
+                },
+                140,
+            )
+            .unwrap();
+            assert_eq!(
+                store
+                    .load_recent(10)
+                    .iter()
+                    .find(|run| run.id == "waiting")
+                    .unwrap()
+                    .pending
+                    .len(),
+                1
+            );
+
+            reg.mark_active_interrupted_for_shutdown();
+            let before = reg.snapshot().runs;
+            let disk = store.load_recent(10);
+            assert_eq!(before.len(), 2);
+            assert_eq!(disk.len(), 2);
+            for run in before.iter().chain(disk.iter()) {
+                assert_eq!(run.status, TaskStatus::Interrupted);
+                assert_eq!(run.phase, "interrupted");
+                assert!(run.pending.is_empty());
+                assert!(run.finished_at_ms.is_some());
+            }
+
+            for id in ["running", "waiting"] {
+                let late_events = [
+                    PromptSessionEvent::TurnError {
+                        session_id: "ps-test".into(),
+                        message: "process stopped".into(),
+                        plain: true,
+                    },
+                    completed(PromptSessionStatus::Cancelled),
+                    completed(PromptSessionStatus::Failed),
+                    PromptSessionEvent::Plan {
+                        session_id: "ps-test".into(),
+                        items: Vec::new(),
+                    },
+                ];
+                for event in late_events {
+                    assert!(reg.apply_event(Some(id), &event, 500).is_none());
+                }
+                for status in [TaskStatus::Cancelled, TaskStatus::Failed] {
+                    assert!(reg.finish_run(id, status, Some("late"), 510).is_none());
+                }
+            }
+            reg.mark_active_interrupted_for_shutdown();
+
+            let memory = reg.snapshot().runs;
+            let disk = store.load_recent(10);
+            assert_eq!(memory.len(), 2);
+            assert_eq!(disk.len(), 2);
+            for run in memory.iter().chain(disk.iter()) {
+                let original = before.iter().find(|old| old.id == run.id).unwrap();
+                assert_eq!(
+                    serde_json::to_value(run).unwrap(),
+                    serde_json::to_value(original).unwrap()
+                );
+            }
+            before
+        };
+
+        for _ in 0..2 {
+            let store = Arc::new(SqliteTaskRunStore::open(&path).unwrap());
+            let reg = TaskRunRegistry::with_store(store.clone());
+            for runs in [reg.snapshot().runs, store.load_recent(10)] {
+                assert_eq!(runs.len(), 2);
+                for run in &runs {
+                    assert_eq!(run.status, TaskStatus::Interrupted);
+                    assert!(run.pending.is_empty());
+                    let original = before.iter().find(|old| old.id == run.id).unwrap();
+                    assert_eq!(
+                        serde_json::to_value(run).unwrap(),
+                        serde_json::to_value(original).unwrap()
+                    );
+                }
+                let running = runs.iter().find(|run| run.id == "running").unwrap();
+                assert_eq!(running.plan.len(), 1);
+                assert_eq!(running.plan[0].text, "Inspect");
+                assert_eq!(running.steps.len(), 1);
+                assert_eq!(running.artifacts.len(), 1);
+                assert_eq!(
+                    running.prompt_preview.as_deref(),
+                    Some("读取项目文件并总结")
+                );
+                let waiting = runs.iter().find(|run| run.id == "waiting").unwrap();
+                assert_eq!(waiting.prompt_preview.as_deref(), Some("等待审批的任务"));
+            }
+        }
+    }
+
     struct NoopForTest;
     impl TaskRunStore for NoopForTest {
         fn record_finished(&self, _run: &TaskRun) {}

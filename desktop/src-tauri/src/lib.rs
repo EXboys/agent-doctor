@@ -1576,6 +1576,9 @@ pub fn run() {
                 }
             }
             if let tauri::RunEvent::Exit = event {
+                if let Some(task_runs) = app.try_state::<TaskRunRegistry>() {
+                    task_runs.mark_active_interrupted_for_shutdown();
+                }
                 if let Some(sessions) = app.try_state::<PromptSessionState>() {
                     sessions.shutdown(std::time::Duration::from_millis(600));
                 }
