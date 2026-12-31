@@ -63,8 +63,9 @@ pub(crate) fn anchor_toolbox_beside_dock(
     let y = work.y + (work.h - toolbox_h) * 0.5;
     let min_x = work.x + ANCHOR_GAP;
     let max_x = (work.x + work.w - toolbox_w - ANCHOR_GAP).max(min_x);
-    let min_y = work.y + ANCHOR_GAP;
-    let max_y = (work.y + work.h - toolbox_h - ANCHOR_GAP).max(min_y);
+    let inset_y = ANCHOR_GAP.min(((work.h - toolbox_h) * 0.5).max(0.0));
+    let min_y = work.y + inset_y;
+    let max_y = (work.y + work.h - toolbox_h - inset_y).max(min_y);
     (x.clamp(min_x, max_x), y.clamp(min_y, max_y), dock_on_left)
 }
 

@@ -128,3 +128,12 @@ fn first_open_toolbox_uses_docked_height_inside_work_area() {
         }
     }
 }
+
+#[test]
+fn full_height_toolbox_fits_inside_work_area() {
+    let work = rect(0.0, 25.0, 1440.0, 600.0);
+    let dock = rect(10.0, 125.0, 72.0, 200.0);
+    let (_, y, _) = anchor_toolbox_beside_dock(dock, 420.0, work.h, work);
+    assert_eq!(y, work.y);
+    assert_eq!(y + work.h, work.y + work.h);
+}
