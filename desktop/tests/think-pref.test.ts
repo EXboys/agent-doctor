@@ -12,18 +12,34 @@ Object.defineProperty(globalThis, "localStorage", {
   },
 });
 
-const { readThinkLevel, wantsQuickTurn, writeThinkLevel } = await import("../src/chat/think-pref");
+const { effectiveThinkLevel, knownThinkLevels, readThinkLevel, thinkLevelForTurn, writeThinkLevel } =
+  await import("../src/chat/think-pref");
 
-assert.equal(readThinkLevel(), "standard", "nothing changes until the person picks quick");
-assert.equal(wantsQuickTurn("claude-code", false), false);
-assert.equal(wantsQuickTurn("claude-code", true), true, "voice stays quick");
+assert.equal(readThinkLevel(), "standard", "nothing changes until the person picks a level");
+assert.equal(thinkLevelForTurn("claude-code", false), "standard");
+assert.equal(thinkLevelForTurn("claude-code", true), "quick", "voice stays quick");
 
-writeThinkLevel("quick");
-assert.equal(wantsQuickTurn("claude-code", false), true);
-assert.equal(wantsQuickTurn("codex", false), false, "an assistant without the switch ignores it");
-assert.equal(wantsQuickTurn("codex", true), true);
+saved.set("agent-doctor-think-level", "quick");
+assert.equal(thinkLevelForTurn("claude-code", false), "quick", "the earlier quick choice is kept");
+assert.equal(thinkLevelForTurn("codex", false), "quick");
+assert.equal(thinkLevelForTurn("doctor", false), null, "an assistant without the choice ignores it");
+assert.equal(thinkLevelForTurn("doctor", true), "quick");
+
+writeThinkLevel("max");
+assert.equal(thinkLevelForTurn("codex", false), "max", "the backend fits it to the route");
+assert.equal(thinkLevelForTurn("codex", true), "quick");
 
 writeThinkLevel("standard");
-assert.equal(wantsQuickTurn("claude-code", false), false, "switching back works");
+assert.equal(thinkLevelForTurn("codex", false), "standard", "switching back works");
+
+saved.set("agent-doctor-think-level", "nonsense");
+assert.equal(readThinkLevel(), "standard");
+
+assert.equal(effectiveThinkLevel("max", ["quick", "standard", "deep"]), "deep");
+assert.equal(effectiveThinkLevel("deep", ["quick", "standard"]), "standard");
+assert.equal(effectiveThinkLevel("quick", ["standard", "deep"]), "standard");
+assert.equal(effectiveThinkLevel("quick", []), "standard");
+assert.deepEqual(knownThinkLevels(["deep", "quick", "other"]), ["quick", "deep"]);
+assert.deepEqual(knownThinkLevels(null), []);
 
 console.log("think pref ok");

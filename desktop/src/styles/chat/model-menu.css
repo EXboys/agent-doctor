@@ -68,31 +68,53 @@
 .chat-think-row {
   position: sticky;
   bottom: -6px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  display: grid;
+  gap: 4px;
   margin: 4px -6px -6px;
-  padding: 6px 8px 6px 16px;
+  padding: 8px 10px;
   border-top: 1px solid var(--line);
   background: inherit;
   color: var(--muted);
   font-size: 0.72rem;
-  font-weight: 600;
+}
+
+.chat-think-label {
+  padding: 0 6px;
+  font-size: 0.68rem;
+  font-weight: 650;
 }
 
 .chat-think-choices {
   display: flex;
-  gap: 4px;
+  gap: 2px;
 }
 
-.chat-model-btn.is-quick::before {
+.chat-think-choices .chat-model-tab {
+  flex: 1 1 0;
+  justify-content: center;
+  min-width: 0;
+  padding: 5px 4px;
+}
+
+.chat-think-hint {
+  padding: 0 6px;
+  font-size: 0.68rem;
+  line-height: 1.4;
+}
+
+.chat-model-btn.is-quick::before,
+.chat-model-btn.is-deep::before {
   content: "";
   flex: 0 0 auto;
   width: 11px;
   height: 11px;
   background: currentColor;
   clip-path: polygon(62% 0, 14% 58%, 46% 58%, 36% 100%, 86% 40%, 53% 40%);
+}
+
+/* Three rising bars. */
+.chat-model-btn.is-deep::before {
+  clip-path: polygon(0 100%, 0 62%, 26% 62%, 26% 100%, 37% 100%, 37% 32%, 63% 32%, 63% 100%, 74% 100%, 74% 0, 100% 0, 100% 100%);
 }
 
 .chat-model-menu-hint {

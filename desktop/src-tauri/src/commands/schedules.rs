@@ -263,7 +263,7 @@ fn polish_via_cli(
         browser_tools_enabled: Some(false),
         computer_use_enabled: Some(false),
         resume_fallback: None,
-        fast_turn: None,
+        think_level: None,
     };
     let mut streamed = String::new();
     let report =

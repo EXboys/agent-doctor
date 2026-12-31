@@ -189,8 +189,8 @@ where
         // SandboxPolicy.type uses camelCase (unlike thread `sandbox` SandboxMode kebab-case).
         "sandboxPolicy": turn_sandbox_policy(&state.cwd, &state.sandbox_roots)
     });
-    if state.fast_turn {
-        params["effort"] = json!("low");
+    if let Some(effort) = state.effort.as_deref() {
+        params["effort"] = json!(effort);
     }
     control.write_line(
         &json!({
@@ -1116,8 +1116,28 @@ mod tests {
             resumed: false,
             model_update_rpc: None,
             last_turn_error: None,
-            fast_turn: false,
+            effort: None,
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_later_turn_sends_its_own_effort() {
+        let mut child = Command::new("cat") // raw-spawn-ok
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let control = PromptSessionControl::new();
+        control.attach_stdin(child.stdin.take().unwrap());
+        let mut state = state();
+        state.resumed = true;
+        state.effort = Some("medium".into());
+        start_turn(&control, &mut state, &mut |_| {}).unwrap();
+        control.close();
+        let out = child.wait_with_output().unwrap();
+        let sent: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(sent["params"]["effort"], "medium");
     }
 
     #[test]

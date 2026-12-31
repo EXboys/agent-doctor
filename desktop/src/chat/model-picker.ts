@@ -5,6 +5,7 @@ import { isPersonalEdition } from "../edition";
 import { t } from "../i18n";
 import {
   activateClusterModel,
+  askThinkLevels,
   getClusterStatus,
   getPersonalProviderStatus,
   listPersonalProviders,
@@ -42,7 +43,14 @@ import type {
   TeamupsAccountStatus,
 } from "../types";
 import { runtimeDisplayName } from "./runtime";
-import { readThinkLevel, supportsThinkLevel, writeThinkLevel, type ThinkLevel } from "./think-pref";
+import {
+  effectiveThinkLevel,
+  knownThinkLevels,
+  readThinkLevel,
+  supportsThinkLevel,
+  writeThinkLevel,
+  type ThinkLevel,
+} from "./think-pref";
 import type { ChatSession } from "./types";
 
 export const NATIVE_PROVIDER_PREFIX = "native:";
@@ -353,7 +361,18 @@ export type ModelPickerDeps = ModelPickerEls & {
   setModelMenuOpen: (open: boolean) => void;
   setStatus: (text: string, tone?: "ok" | "warn" | "error" | "muted") => void;
   updateContextMeter: () => void;
+  /** Project the next message of this chat goes to. */
+  workspaceName?: (session: ChatSession) => string | null;
+  onThinkLevelChange?: () => void;
 };
+
+const THINK_TEXT = {
+  quick: ["chat.thinkQuick", "chat.thinkQuickHint"],
+  standard: ["chat.thinkStandard", "chat.thinkStandardHint"],
+  deep: ["chat.thinkDeep", "chat.thinkDeepHint"],
+  max: ["chat.thinkMax", "chat.thinkMaxHint"],
+} as const satisfies Record<ThinkLevel, readonly [string, string]>;
+const THINK_LEVELS_FRESH_MS = 15_000;
 
 export type ModelPickerApi = ReturnType<typeof createModelPickerController>;
 
@@ -628,47 +647,95 @@ export function createModelPickerController(deps: ModelPickerDeps) {
     return { provider, model: model || "—" };
   }
 
+  const thinkLevels = new Map<string, { levels: ThinkLevel[]; at: number }>();
+
+  /** Levels for the route the next message takes. Asked in the background. */
+  function offeredThinkLevels(): ThinkLevel[] {
+    const runtime = deps.selectedRuntime();
+    if (!supportsThinkLevel(runtime) || askPoolOn()) return [];
+    const session = deps.activeSession();
+    const args = {
+      runtime,
+      providerId: session?.providerId?.trim() || null,
+      model: session?.model?.trim() || null,
+      workspaceName: (session && deps.workspaceName?.(session)?.trim()) || null,
+    };
+    // The label covers changes that leave the chat's own fields alone.
+    const key = JSON.stringify([args, deps.modelLabelEl.textContent]);
+    const known = thinkLevels.get(key);
+    if (known && Date.now() - known.at < THINK_LEVELS_FRESH_MS) return known.levels;
+    const entry = { levels: known?.levels ?? [], at: Date.now() };
+    thinkLevels.set(key, entry);
+    void askThinkLevels(args)
+      .then((answer) => {
+        const levels = knownThinkLevels(answer);
+        if (thinkLevels.get(key) !== entry || levels.join() === entry.levels.join()) return;
+        entry.levels = levels;
+        renderModelPickerLabel();
+        if (deps.getModelMenuOpen()) {
+          renderModelMenu();
+          positionModelMenu();
+        }
+      })
+      .catch(() => {});
+    return entry.levels;
+  }
+
   function renderModelPickerLabel(): void {
     paintModelLabel();
-    const quick = supportsThinkLevel(deps.selectedRuntime()) && readThinkLevel() === "quick";
-    deps.modelBtnEl.classList.toggle("is-quick", quick);
-    if (quick) {
+    const level = effectiveThinkLevel(readThinkLevel(), offeredThinkLevels());
+    deps.modelBtnEl.classList.toggle("is-quick", level === "quick");
+    deps.modelBtnEl.classList.toggle("is-deep", level === "deep" || level === "max");
+    if (level !== "standard") {
+      const note = `${t("chat.thinkLevel")} ${t(THINK_TEXT[level][0])}`;
       const label = deps.modelBtnEl.getAttribute("aria-label") ?? "";
-      deps.modelBtnEl.setAttribute("aria-label", `${label} · ${t("chat.thinkLevel")} ${t("chat.thinkQuick")}`);
+      deps.modelBtnEl.setAttribute("aria-label", `${label} · ${note}`);
+      deps.modelBtnEl.title = deps.modelBtnEl.title ? `${note} · ${deps.modelBtnEl.title}` : note;
     }
   }
 
   function renderThinkLevelRow(): void {
+    const offered = offeredThinkLevels();
+    if (offered.length < 2) return;
+    const current = effectiveThinkLevel(readThinkLevel(), offered);
     const row = document.createElement("div");
     row.className = "chat-think-row";
     const label = document.createElement("span");
+    label.className = "chat-think-label";
     label.textContent = t("chat.thinkLevel");
     const choices = document.createElement("div");
     choices.className = "chat-think-choices";
     choices.setAttribute("role", "group");
     choices.setAttribute("aria-label", t("chat.thinkLevel"));
-    const current = readThinkLevel();
-    const levels: { id: ThinkLevel; text: string; hint: string }[] = [
-      { id: "standard", text: t("chat.thinkStandard"), hint: t("chat.thinkStandardHint") },
-      { id: "quick", text: t("chat.thinkQuick"), hint: t("chat.thinkQuickHint") },
-    ];
-    for (const level of levels) {
+    const hint = document.createElement("span");
+    hint.className = "chat-think-hint";
+    hint.setAttribute("aria-live", "polite");
+    const buttons = offered.map((level) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = `chat-model-tab${level.id === current ? " is-selected" : ""}`;
-      btn.setAttribute("aria-pressed", level.id === current ? "true" : "false");
-      btn.textContent = level.text;
-      btn.title = level.hint;
+      btn.className = "chat-model-tab";
+      btn.textContent = t(THINK_TEXT[level][0]);
+      btn.title = t(THINK_TEXT[level][1]);
       btn.addEventListener("click", (event) => {
         event.stopPropagation();
-        writeThinkLevel(level.id);
+        writeThinkLevel(level);
+        paint(level);
         renderModelPickerLabel();
-        renderModelMenu();
-        positionModelMenu();
+        deps.onThinkLevelChange?.();
       });
       choices.appendChild(btn);
-    }
-    row.append(label, choices);
+      return btn;
+    });
+    // Repaint in place so the list keeps its scroll and the button its focus.
+    const paint = (selected: ThinkLevel) => {
+      offered.forEach((level, i) => {
+        buttons[i]!.classList.toggle("is-selected", level === selected);
+        buttons[i]!.setAttribute("aria-pressed", level === selected ? "true" : "false");
+      });
+      hint.textContent = t(THINK_TEXT[selected][1]);
+    };
+    paint(current);
+    row.append(label, choices, hint);
     deps.modelMenuEl.appendChild(row);
   }
 
@@ -1382,7 +1449,7 @@ export function createModelPickerController(deps: ModelPickerDeps) {
     panel.setAttribute("role", "tabpanel");
     activeTab.render(panel);
     deps.modelMenuEl.appendChild(panel);
-    if (supportsThinkLevel(runtime)) renderThinkLevelRow();
+    renderThinkLevelRow();
   }
 
   function maybeRefreshAccountModels(runtime: string): void {

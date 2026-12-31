@@ -1,10 +1,17 @@
 const KEY = "agent-doctor-think-level";
 
-export type ThinkLevel = "standard" | "quick";
+/** Lowest first. */
+export const THINK_LEVELS = ["quick", "standard", "deep", "max"] as const;
+export type ThinkLevel = (typeof THINK_LEVELS)[number];
+
+function isThinkLevel(value: unknown): value is ThinkLevel {
+  return THINK_LEVELS.includes(value as ThinkLevel);
+}
 
 export function readThinkLevel(): ThinkLevel {
   try {
-    return localStorage.getItem(KEY) === "quick" ? "quick" : "standard";
+    const saved = localStorage.getItem(KEY);
+    return isThinkLevel(saved) ? saved : "standard";
   } catch {
     return "standard";
   }
@@ -18,15 +25,33 @@ export function writeThinkLevel(level: ThinkLevel): void {
   }
 }
 
-/**
- * Only Claude Code starts every turn with its own effort. Codex keeps a low
- * effort for the rest of the thread, so switching back would do nothing there.
- */
+/** The built-in assistant does not take a chosen level yet. */
 export function supportsThinkLevel(runtime: string): boolean {
-  return runtime === "claude-code";
+  return runtime === "claude-code" || runtime === "codex";
 }
 
-/** Voice turns are always quick. Typed turns follow the person's choice. */
-export function wantsQuickTurn(runtime: string, fromVoice: boolean): boolean {
-  return fromVoice || (supportsThinkLevel(runtime) && readThinkLevel() === "quick");
+export function knownThinkLevels(value: unknown): ThinkLevel[] {
+  return Array.isArray(value) ? THINK_LEVELS.filter((level) => value.includes(level)) : [];
+}
+
+/**
+ * The level a route really runs at: the saved one, else the closest lower one.
+ * Matches `ThinkPlan::effort` in the backend.
+ */
+export function effectiveThinkLevel(saved: ThinkLevel, offered: readonly ThinkLevel[]): ThinkLevel {
+  const rank = THINK_LEVELS.indexOf(saved);
+  for (let i = rank; i >= 0; i -= 1) {
+    const level = THINK_LEVELS[i]!;
+    if (offered.includes(level)) return level;
+  }
+  return "standard";
+}
+
+/**
+ * Voice turns are always quick. Typed turns send the saved choice as is; the
+ * backend fits it to the route that turn takes.
+ */
+export function thinkLevelForTurn(runtime: string, fromVoice: boolean): ThinkLevel | null {
+  if (fromVoice) return "quick";
+  return supportsThinkLevel(runtime) ? readThinkLevel() : null;
 }

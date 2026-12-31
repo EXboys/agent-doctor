@@ -711,6 +711,16 @@ await check("ordinary chats are not copied", async () => {
   eq(order(), ["start_prompt_session_command"], "no backup calls");
 });
 
+await check("a send carries the chosen thinking level", async () => {
+  reset();
+  storage.set("agent-doctor-think-level", "deep");
+  const { api, promptEl } = newController({ sessions: [makeSession("s-think")] });
+  promptEl.value = "hi";
+  await api.sendAsk();
+  storage.delete("agent-doctor-think-level");
+  eq(roundCalls()[0].args.thinkLevel, "deep", "level sent");
+});
+
 console.log("");
 if (failures > 0) {
   console.log(`${failures} of ${checks} checks FAILED`);

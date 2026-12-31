@@ -102,7 +102,7 @@ where
         browser_tools_enabled: Some(request.browser_tools_enabled),
         computer_use_enabled: Some(request.computer_use_enabled),
         resume_fallback: None,
-        fast_turn: None,
+        think_level: None,
     };
 
     let mut outcome = match run(&options) {

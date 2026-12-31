@@ -5,6 +5,7 @@
 //! may show and send. A name that is not on it is replaced with the
 //! account default.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -41,6 +42,16 @@ pub struct AccountModelList {
     /// The short list the Cursor client shows, not every model the account can run.
     #[serde(default, skip_serializing_if = "is_false")]
     pub picker: bool,
+    /// Thinking efforts each Codex model accepts, by model id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub efforts: BTreeMap<String, ModelEfforts>,
+}
+
+/// The reasoning efforts one model lists, and the one it uses when not told.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct ModelEfforts {
+    pub default: String,
+    pub supported: Vec<String>,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -159,6 +170,87 @@ pub fn ensure_account_models(runtime_id: &str) -> Result<AccountModelList> {
         return Ok(list);
     }
     refresh_account_models(runtime_id)
+}
+
+/// The saved Codex list with each model's efforts filled in. Lists saved by
+/// older versions have none, so they are read from Codex's own cache or asked
+/// for once per app run. The saved model names stay as they are.
+pub fn codex_models_with_efforts() -> Option<AccountModelList> {
+    static ASKED: Mutex<bool> = Mutex::new(false);
+    let mut list = load_account_models(CODEX_ID)?;
+    if !list.efforts.is_empty() {
+        return Some(list);
+    }
+    let mut asked = ASKED.lock().unwrap_or_else(|err| err.into_inner());
+    if let Some(again) = load_account_models(CODEX_ID).filter(|l| !l.efforts.is_empty()) {
+        return Some(again);
+    }
+    let covers =
+        |found: &AccountModelList| list.models.iter().all(|id| found.efforts.contains_key(id));
+    let mut found = read_json_file(&models_cache_path())
+        .map(|body| parse_codex_chatgpt_models(&body))
+        .filter(|found| covers(found));
+    if found.is_none() && !*asked && !cfg!(test) {
+        *asked = true;
+        found = fetch_codex_models().ok();
+    }
+    if let Some(found) = found.filter(|found| !found.efforts.is_empty()) {
+        list.efforts = found.efforts;
+        let _ = store_account_models(CODEX_ID, &list);
+    }
+    Some(list)
+}
+
+/// Efforts of a model Codex knows, without going online. Used for a saved
+/// service that serves one of Codex's own models.
+pub fn known_codex_efforts(model: &str) -> Option<ModelEfforts> {
+    let model = model.trim();
+    load_account_models(CODEX_ID)
+        .and_then(|mut list| list.efforts.remove(model))
+        .or_else(|| {
+            let body = read_json_file(&models_cache_path())?;
+            parse_codex_chatgpt_models(&body).efforts.remove(model)
+        })
+}
+
+/// `model_reasoning_effort` from the Codex settings a turn loads. The project
+/// file wins over the home file.
+pub fn codex_configured_effort(codex_home: Option<&Path>, cwd: Option<&Path>) -> Option<String> {
+    let home = codex_home
+        .map(Path::to_path_buf)
+        .or_else(|| {
+            std::env::var_os("CODEX_HOME")
+                .filter(|home| !home.is_empty())
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| home_join(".codex"));
+    let read = |path: PathBuf| -> Option<String> {
+        let value = toml::from_str::<toml::Value>(&fs::read_to_string(path).ok()?).ok()?;
+        let effort = value.get("model_reasoning_effort")?.as_str()?.trim();
+        (!effort.is_empty()).then(|| effort.to_string())
+    };
+    cwd.and_then(|cwd| read(cwd.join(".codex").join("config.toml")))
+        .or_else(|| read(home.join("config.toml")))
+}
+
+fn model_efforts(
+    default: Option<&Value>,
+    levels: Option<&Value>,
+    key: &str,
+) -> Option<ModelEfforts> {
+    let default = default?.as_str()?.trim();
+    let supported: Vec<String> = levels?
+        .as_array()?
+        .iter()
+        .filter_map(|level| level.get(key).or(Some(level))?.as_str())
+        .map(str::trim)
+        .filter(|level| !level.is_empty())
+        .map(str::to_string)
+        .collect();
+    (!default.is_empty() && !supported.is_empty()).then(|| ModelEfforts {
+        default: default.to_string(),
+        supported,
+    })
 }
 
 fn fetch_codex_models() -> Result<AccountModelList> {
@@ -364,6 +456,7 @@ fn parse_claude_oauth_token(raw: &str) -> Option<String> {
 /// Hidden rows stay out. Display names are the menu text.
 pub fn parse_codex_chatgpt_models(body: &Value) -> AccountModelList {
     let mut rows = Vec::new();
+    let mut efforts = BTreeMap::new();
     let items = body
         .get("models")
         .and_then(Value::as_array)
@@ -391,6 +484,13 @@ pub fn parse_codex_chatgpt_models(body: &Value) -> AccountModelList {
             .trim()
             .to_string();
         let priority = item.get("priority").and_then(Value::as_i64).unwrap_or(0);
+        if let Some(found) = model_efforts(
+            item.get("default_reasoning_level"),
+            item.get("supported_reasoning_levels"),
+            "effort",
+        ) {
+            efforts.insert(id.to_string(), found);
+        }
         rows.push((priority, id.to_string(), label));
     }
     rows.sort_by_key(|row| row.0);
@@ -405,12 +505,14 @@ pub fn parse_codex_chatgpt_models(body: &Value) -> AccountModelList {
         models,
         labels,
         sections,
+        efforts,
         ..Default::default()
     }
 }
 
 pub fn parse_codex_model_list(result: &Value) -> AccountModelList {
     let mut models = Vec::new();
+    let mut efforts = BTreeMap::new();
     let mut default_model = None;
     let items = result
         .get("data")
@@ -436,6 +538,13 @@ pub fn parse_codex_model_list(result: &Value) -> AccountModelList {
         if item.get("isDefault").and_then(Value::as_bool) == Some(true) && default_model.is_none() {
             default_model = Some(id.to_string());
         }
+        if let Some(found) = model_efforts(
+            item.get("defaultReasoningEffort"),
+            item.get("supportedReasoningEfforts"),
+            "reasoningEffort",
+        ) {
+            efforts.insert(id.to_string(), found);
+        }
         models.push(id.to_string());
     }
     let sections = models
@@ -446,6 +555,7 @@ pub fn parse_codex_model_list(result: &Value) -> AccountModelList {
         models,
         default_model,
         sections,
+        efforts,
         ..Default::default()
     }
 }
@@ -1211,6 +1321,7 @@ pub fn parse_cursor_available_models(body: &Value) -> AccountModelList {
             sections,
             default_model: Some("auto".to_string()),
             picker: true,
+            ..Default::default()
         };
     };
     for item in items {
@@ -1247,6 +1358,7 @@ pub fn parse_cursor_available_models(body: &Value) -> AccountModelList {
         sections,
         default_model: Some("auto".to_string()),
         picker: true,
+        ..Default::default()
     }
 }
 
@@ -2054,6 +2166,27 @@ pub fn account_model_allowed(allowed: &[String], model: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn codex_lists_keep_each_models_efforts() {
+        let expected = ModelEfforts {
+            default: "medium".into(),
+            supported: vec!["low".into(), "medium".into(), "high".into()],
+        };
+        let account = parse_codex_chatgpt_models(&serde_json::json!({"models": [
+            {"slug": "gpt-a", "default_reasoning_level": "medium",
+             "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}, {"effort": "high"}]},
+            {"slug": "gpt-b"}
+        ]}));
+        assert_eq!(account.efforts.get("gpt-a"), Some(&expected));
+        assert!(!account.efforts.contains_key("gpt-b"));
+        let server = parse_codex_model_list(&serde_json::json!({"data": [
+            {"model": "gpt-a", "defaultReasoningEffort": "medium",
+             "supportedReasoningEfforts": [
+                {"reasoningEffort": "low"}, {"reasoningEffort": "medium"}, {"reasoningEffort": "high"}]}
+        ]}));
+        assert_eq!(server.efforts.get("gpt-a"), Some(&expected));
+    }
 
     #[test]
     fn account_list_keeps_only_models_the_account_named() {

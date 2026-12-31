@@ -331,6 +331,29 @@ fn stamp_client_run(event: PromptSessionEvent, client_run_id: &str) -> PromptSes
     }
 }
 
+/// Thinking levels this chat's route offers. A chat on another computer gets none.
+#[tauri::command]
+async fn ask_think_levels_command(
+    runtime: String,
+    provider_id: Option<String>,
+    model: Option<String>,
+    workspace_name: Option<String>,
+) -> Result<Vec<agent_doctor_prompt::ThinkLevel>, String> {
+    if split_linked_workspace(workspace_name.as_deref()).is_some() {
+        return Ok(Vec::new());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        agent_doctor_prompt::ask_think_levels(
+            &runtime,
+            provider_id.as_deref(),
+            model.as_deref(),
+            workspace_name.as_deref(),
+        )
+    })
+    .await
+    .map_err(|err| err.to_string())
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn prewarm_prompt_session_command(
@@ -345,7 +368,7 @@ async fn prewarm_prompt_session_command(
     model: Option<String>,
     browser_tools_enabled: Option<bool>,
     computer_use_enabled: Option<bool>,
-    fast_turn: Option<bool>,
+    think_level: Option<agent_doctor_prompt::ThinkLevel>,
 ) -> Result<(), String> {
     if split_linked_workspace(workspace_name.as_deref()).is_some() {
         return Ok(());
@@ -381,7 +404,7 @@ async fn prewarm_prompt_session_command(
         browser_tools_enabled,
         computer_use_enabled,
         resume_fallback: None,
-        fast_turn,
+        think_level,
     };
     tauri::async_runtime::spawn_blocking(move || prewarm_prompt_session(&chat_id, &options))
         .await
@@ -413,7 +436,7 @@ async fn start_prompt_session_command(
     browser_tools_enabled: Option<bool>,
     computer_use_enabled: Option<bool>,
     resume_fallback: Option<String>,
-    fast_turn: Option<bool>,
+    think_level: Option<agent_doctor_prompt::ThinkLevel>,
     source: Option<String>,
 ) -> Result<PromptSessionReport, String> {
     let owner_label = window.label().to_string();
@@ -493,7 +516,7 @@ async fn start_prompt_session_command(
             resume_fallback: resume_fallback
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
-            fast_turn,
+            think_level,
         };
 
         let run_result = tauri::async_runtime::spawn_blocking(move || {
@@ -618,7 +641,7 @@ async fn start_prompt_session_command(
         resume_fallback: resume_fallback
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
-        fast_turn,
+        think_level,
     };
     let computer_use_active = turn_wants_computer_use(&options);
     state.try_insert(
@@ -1466,6 +1489,7 @@ pub fn run() {
             voice_turn_end_command,
             read_image_texts_command,
             ask_image_support_command,
+            ask_think_levels_command,
             start_region_capture_command,
             complete_region_capture_command,
             cancel_region_capture_command,

@@ -107,13 +107,14 @@ fn prewarm_claude(options: &PromptSessionOptions) -> Result<()> {
     // so the launch matches that call.
     let interactive = !options.dangerously_skip_permissions;
     let stream_input = interactive || warm::enabled();
+    let effort = super::think_level::claude_effort(options, &overlay);
     let launch = ClaudeLaunch {
         cwd: &cwd,
         skip_permissions: options.dangerously_skip_permissions,
         interactive,
         stream_input,
         computer_mcp: hands.computer,
-        fast_turn: options.fast_turn == Some(true),
+        effort: effort.as_deref(),
         overlay: &overlay,
     };
     let resume_session_id = options
@@ -256,13 +257,14 @@ fn run_claude(
     // A process that reads messages on stdin can take the next one too.
     // Pictures only travel in a stdin message, never in the `-p` argument.
     let stream_input = interactive || warm::enabled() || !images.is_empty();
+    let effort = super::think_level::claude_effort(options, &overlay);
     let launch = ClaudeLaunch {
         cwd: &cwd,
         skip_permissions: options.dangerously_skip_permissions,
         interactive,
         stream_input,
         computer_mcp: hands.computer,
-        fast_turn: options.fast_turn == Some(true),
+        effort: effort.as_deref(),
         overlay: &overlay,
     };
     let screen_proxy = maybe_screen_proxy_url(hands.computer, &overlay);
@@ -612,8 +614,8 @@ struct ClaudeLaunch<'a> {
     stream_input: bool,
     /// Pass the app-owned computer MCP file. The project `.mcp.json` never lists it.
     computer_mcp: bool,
-    /// Voice-led fast turn: set low effort so Claude skips long thinking.
-    fast_turn: bool,
+    /// `CLAUDE_CODE_EFFORT_LEVEL` for this turn. Empty keeps Claude's own.
+    effort: Option<&'a str>,
     overlay: &'a std::collections::HashMap<String, String>,
 }
 
@@ -706,7 +708,7 @@ fn build_claude_command_with_proxy(
         interactive: interactive_permissions,
         stream_input,
         computer_mcp,
-        fast_turn,
+        effort,
         overlay,
     } = *launch;
     let bin = std::env::var("AGENT_DOCTOR_CLAUDE_BIN").unwrap_or_else(|_| "claude".into());
@@ -761,15 +763,15 @@ fn build_claude_command_with_proxy(
                 serde_json::Value::String(proxy_url.to_string()),
             );
         }
-        if fast_turn {
+        if let Some(effort) = effort {
             env.insert(
                 "CLAUDE_CODE_EFFORT_LEVEL".into(),
-                serde_json::Value::String("low".into()),
+                serde_json::Value::String(effort.into()),
             );
         }
         ask_settings.insert("env".into(), serde_json::Value::Object(env));
-    } else if fast_turn {
-        cmd.env("CLAUDE_CODE_EFFORT_LEVEL", "low");
+    } else if let Some(effort) = effort {
+        cmd.env("CLAUDE_CODE_EFFORT_LEVEL", effort);
     }
     // Claude's own prompt looks around the folder before answering. This stays
     // on every launch, including auto-approve, so a greeting is not a tour.
@@ -2924,6 +2926,27 @@ mod tests {
     }
 
     #[test]
+    fn claude_launch_carries_the_chosen_effort() {
+        let dir = tempdir().unwrap();
+        let overlay = std::collections::HashMap::new();
+        let launch = ClaudeLaunch {
+            cwd: dir.path(),
+            skip_permissions: false,
+            interactive: true,
+            stream_input: true,
+            computer_mcp: false,
+            effort: Some("xhigh"),
+            overlay: &overlay,
+        };
+        let cmd = build_claude_command("hi", &launch, None).unwrap();
+        let effort = cmd
+            .get_envs()
+            .find(|(name, _)| *name == "CLAUDE_CODE_EFFORT_LEVEL")
+            .and_then(|(_, value)| value);
+        assert_eq!(effort, Some(std::ffi::OsStr::new("xhigh")));
+    }
+
+    #[test]
     fn interactive_claude_routes_open_questions() {
         let dir = tempdir().unwrap();
         let overlay = std::collections::HashMap::new();
@@ -2933,7 +2956,7 @@ mod tests {
             interactive: true,
             stream_input: true,
             computer_mcp: false,
-            fast_turn: false,
+            effort: None,
             overlay: &overlay,
         };
         let cmd = build_claude_command("hi", &launch, None).unwrap();
@@ -2997,7 +3020,7 @@ mod tests {
                 interactive: false,
                 stream_input: false,
                 computer_mcp: false,
-                fast_turn: false,
+                effort: None,
                 overlay: &overlay,
             };
             build_claude_command("hi", &launch, None).unwrap()
@@ -3074,7 +3097,7 @@ mod tests {
             interactive: false,
             stream_input: false,
             computer_mcp: false,
-            fast_turn: false,
+            effort: None,
             overlay: &overlay,
         };
         let cmd = build_claude_command(prompt, &launch, None).unwrap();
@@ -3142,7 +3165,7 @@ mod tests {
             interactive: false,
             stream_input: false,
             computer_mcp: false,
-            fast_turn: false,
+            effort: None,
             overlay: &overlay,
         };
         let cmd = build_claude_command(
@@ -3191,7 +3214,7 @@ mod tests {
                 interactive: false,
                 stream_input: false,
                 computer_mcp: true,
-                fast_turn: false,
+                effort: None,
                 overlay: &overlay,
             };
             let cmd = build_claude_command("hi", &launch, None).unwrap();
@@ -3250,7 +3273,7 @@ mod tests {
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
                     resume_fallback: None,
-                    fast_turn: None,
+                    think_level: None,
                 },
                 PromptSessionCancel::new(),
                 None,
@@ -3316,7 +3339,7 @@ print(json.dumps({
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
                     resume_fallback: None,
-                    fast_turn: None,
+                    think_level: None,
                 },
                 PromptSessionCancel::new(),
                 None,
@@ -3371,7 +3394,7 @@ print(json.dumps({
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
                     resume_fallback: None,
-                    fast_turn: None,
+                    think_level: None,
                 },
                 PromptSessionCancel::new(),
                 None,
@@ -3445,7 +3468,7 @@ print(json.dumps({"type":"result","is_error":False,"result":"allowed-ok"}), flus
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
                     resume_fallback: None,
-                    fast_turn: None,
+                    think_level: None,
                 },
                 PromptSessionCancel::new(),
                 Some(control),

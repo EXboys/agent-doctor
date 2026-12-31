@@ -332,7 +332,7 @@ fn run_doctor(
         // the monthly gift once per turn, not once per LLM round.
         let mut config = config;
         config.turn_id = Some(session_id.clone());
-        config.fast_turn = options.fast_turn == Some(true);
+        config.fast_turn = options.think_level == Some(super::ThinkLevel::Quick);
         gate.control.open_notes();
         let result = run_official_agent_turn(
             &agent_options,

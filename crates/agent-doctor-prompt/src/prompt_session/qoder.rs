@@ -602,7 +602,7 @@ sys.stdout.flush()
             browser_tools_enabled: Some(false),
             computer_use_enabled: Some(false),
             resume_fallback: None,
-            fast_turn: None,
+            think_level: None,
         };
         let report = QoderAskBackend
             .run(&opts, PromptSessionCancel::new(), None, &mut |_| {})

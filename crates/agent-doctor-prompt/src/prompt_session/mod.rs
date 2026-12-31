@@ -23,6 +23,7 @@ mod pump;
 mod qoder;
 mod resume;
 mod sandbox_ask;
+mod think_level;
 mod tool_step;
 mod util;
 mod vision;
@@ -42,6 +43,7 @@ pub use backend::AskBackend;
 pub use control::{send_error_class, PromptSessionControl};
 pub use mcp_ensure::turn_wants_computer_use;
 pub use plan::{PlanStep, PlanStepState};
+pub use think_level::{ask_think_levels, ThinkLevel};
 pub use tool_step::ToolStep;
 pub use vision::{
     ask_image_support, ask_image_support_for_session, AskImageSupport, SENDABLE_IMAGE_EXTS,
@@ -221,9 +223,10 @@ pub struct PromptSessionOptions {
     /// A successful resume already has the thread history, so this stays unused.
     #[serde(default)]
     pub resume_fallback: Option<String>,
-    /// Voice-led fast turn: prefer low thinking / low reasoning effort.
+    /// How hard the model should think. Each backend maps it to an effort its
+    /// route accepts. `None` keeps the assistant's usual behavior.
     #[serde(default)]
-    pub fast_turn: Option<bool>,
+    pub think_level: Option<ThinkLevel>,
 }
 
 fn default_timeout_sec() -> u64 {
@@ -870,7 +873,7 @@ mod tests {
                 browser_tools_enabled: None,
                 computer_use_enabled: None,
                 resume_fallback: None,
-                fast_turn: None,
+                think_level: None,
             },
             |_| {},
         )
@@ -894,7 +897,7 @@ mod tests {
                 browser_tools_enabled: None,
                 computer_use_enabled: None,
                 resume_fallback: None,
-                fast_turn: None,
+                think_level: None,
             },
             |_| {},
         )
@@ -970,7 +973,7 @@ time.sleep(30)
                 browser_tools_enabled: None,
                 computer_use_enabled: None,
                 resume_fallback: None,
-                fast_turn: None,
+                think_level: None,
             },
             cancel,
             None,
@@ -1063,7 +1066,7 @@ time.sleep(30)
             browser_tools_enabled: None,
             computer_use_enabled: None,
             resume_fallback: None,
-            fast_turn: None,
+            think_level: None,
         };
         let choice = agent_doctor_core::setup::FailoverSwitch {
             id: "fallback-b".into(),

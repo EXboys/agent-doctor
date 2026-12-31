@@ -345,6 +345,8 @@ export function wireChatControllers(): void {
     },
     setStatus: (text, tone) => setStatus(text, tone),
     updateContextMeter: () => updateContextMeter(),
+    workspaceName: (session) => resolveSendWorkspace(session).workspaceName ?? null,
+    onThinkLevelChange: () => prewarmOpenChat(),
   });
 
   chatState.decision = createDecisionController({

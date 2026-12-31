@@ -429,6 +429,7 @@ fn run_codex_app_server(
         .collect();
     // Temp files stay until this function returns (Codex reads them during the turn).
     let _keep_images = prepared.keep;
+    let effort = super::think_level::codex_effort(options, &overlay, &cwd);
     let new_state =
         |thread_id: Option<String>, waiting_thread: Option<u64>, prompt: String| PumpState {
             session_id: session_id.clone(),
@@ -453,7 +454,7 @@ fn run_codex_app_server(
             resumed: false,
             model_update_rpc: None,
             last_turn_error: None,
-            fast_turn: options.fast_turn == Some(true),
+            effort: effort.clone(),
         };
 
     let fingerprint =
@@ -911,7 +912,8 @@ pub(crate) struct PumpState {
     model_update_rpc: Option<u64>,
     /// Last error already emitted in this turn so `"error"` + `"turn/completed"` do not double-print.
     last_turn_error: Option<String>,
-    pub(crate) fast_turn: bool,
+    /// Sent on every turn: Codex keeps the last one it was given.
+    effort: Option<String>,
 }
 
 fn codex_config_files(
@@ -1190,7 +1192,7 @@ mod tests {
             resumed: false,
             model_update_rpc: None,
             last_turn_error: None,
-            fast_turn: false,
+            effort: None,
         };
         let control = PromptSessionControl::new();
         handle_rpc_response(
@@ -1235,7 +1237,7 @@ mod tests {
             resumed: true,
             model_update_rpc: Some(9),
             last_turn_error: None,
-            fast_turn: false,
+            effort: None,
         };
         let control = PromptSessionControl::new();
         handle_rpc_response(
@@ -1276,7 +1278,7 @@ mod tests {
             resumed: false,
             model_update_rpc: None,
             last_turn_error: None,
-            fast_turn: false,
+            effort: None,
         };
         let mut events = Vec::new();
         handle_notification(
@@ -1637,7 +1639,7 @@ time.sleep(5)
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
                     resume_fallback: None,
-                    fast_turn: None,
+                    think_level: None,
                 },
                 PromptSessionCancel::new(),
                 Some(control),
@@ -1791,7 +1793,7 @@ time.sleep(5)
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
                     resume_fallback: None,
-                    fast_turn: None,
+                    think_level: None,
                 },
                 PromptSessionCancel::new(),
                 Some(control),
@@ -1915,7 +1917,7 @@ sys.exit(0)
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
                     resume_fallback: None,
-                    fast_turn: None,
+                    think_level: None,
                 },
                 PromptSessionCancel::new(),
                 Some(PromptSessionControl::new()),
@@ -2012,7 +2014,7 @@ sys.exit(0)
                     browser_tools_enabled: None,
                     computer_use_enabled: Some(true),
                     resume_fallback: None,
-                    fast_turn: None,
+                    think_level: None,
                 },
                 PromptSessionCancel::new(),
                 Some(control),

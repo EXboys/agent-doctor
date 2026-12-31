@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { PromptSessionReport, TranscriptImportCandidate, TranscriptImportPayload } from "../chat/types";
 import type { OpenSessionReport, TaskRunSnapshot, TaskSource } from "../types";
+import type { ThinkLevel } from "../chat/think-pref";
 import { readBrowserToolsEnabled, readComputerUseEnabled } from "../chat/hands-pref";
 
 export type ImageTextReport = {
@@ -33,8 +34,8 @@ export type StartPromptSessionArgs = {
    * cannot be resumed and the new turn has not started.
    */
   resumeFallback?: string | null;
-  /** Voice-led fast turn: prefer low thinking / low reasoning effort. */
-  fastTurn?: boolean | null;
+  /** How hard the model should think. The backend fits it to this turn's route. */
+  thinkLevel?: ThinkLevel | null;
   /** Optional origin surface for cross-window task attribution. */
   source?: TaskSource | null;
 };
@@ -259,6 +260,16 @@ export function askImageSupport(args: {
   workspaceName?: string | null;
 }): Promise<AskImageSupport> {
   return invoke("ask_image_support_command", args);
+}
+
+/** Thinking levels this chat's route offers. Empty hides the choice. */
+export function askThinkLevels(args: {
+  runtime: string;
+  providerId?: string | null;
+  model?: string | null;
+  workspaceName?: string | null;
+}): Promise<ThinkLevel[]> {
+  return invoke("ask_think_levels_command", args);
 }
 
 /** Saved chat projection. `null` until the first successful save on this computer. */
