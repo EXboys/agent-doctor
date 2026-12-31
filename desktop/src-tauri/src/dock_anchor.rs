@@ -68,6 +68,10 @@ pub(crate) fn anchor_toolbox_beside_dock(
     (x.clamp(min_x, max_x), y.clamp(min_y, max_y), dock_on_left)
 }
 
+#[path = "dock_anchor_ask.rs"]
+pub(crate) mod ask;
+use ask::*;
+
 fn logical_outer(window: &WebviewWindow) -> Option<Rect> {
     let scale = window.scale_factor().ok()?;
     if scale <= 0.0 {
@@ -113,10 +117,35 @@ fn apply_beside_dock(app: &AppHandle, label: &str) -> Option<bool> {
     let dock = app.get_webview_window(super::dock::DOCK_WINDOW_LABEL)?;
     let target = app.get_webview_window(label)?;
     let dock_rect = logical_outer(&dock)?;
-    let target_rect = logical_outer(&target)?;
     let work = work_area(&dock).or_else(|| work_area(&target))?;
+    let fitted = if label == "ask" {
+        let (left, right, _) = ask_bounds_beside_dock(dock_rect, work);
+        crate::ask_place::fit_adaptive_ask(
+            &target,
+            crate::ask_place::WorkArea {
+                x: work.x,
+                y: work.y,
+                w: work.w,
+                h: work.h,
+            },
+            right - left,
+        )
+    } else {
+        None
+    };
+    let mut target_rect = logical_outer(&target)?;
+    if let Some((w, h)) = fitted {
+        target_rect.w = w;
+        target_rect.h = h;
+    }
+    if label == "main" {
+        target_rect.h = crate::windows::docked_main_outer_height(&target, work.h);
+    }
     let (mut x, y, dock_on_left) =
         anchor_toolbox_beside_dock(dock_rect, target_rect.w, target_rect.h, work);
+    if label == "ask" && fitted.is_some() {
+        x = anchor_ask_beside_dock(dock_rect, target_rect.w, work);
+    }
     // The toolbox grows out of the capsule itself, so its capsule-facing edge
     // lines up with the capsule's visible edge (the dock window has a
     // transparent margin around the pill). The capsule hides while it is open.
@@ -130,8 +159,15 @@ fn apply_beside_dock(app: &AppHandle, label: &str) -> Option<bool> {
         x = x.clamp(work.x, max_x);
     }
     let _ = target.set_position(LogicalPosition::new(x, y));
+    #[cfg(target_os = "macos")]
+    if label == "main" {
+        sync_main_frame(&target, x, y, target_rect.w, target_rect.h);
+    }
     Some(dock_on_left)
 }
+
+#[cfg(target_os = "macos")]
+pub(crate) use macos::sync_frame as sync_main_frame;
 
 fn place_beside_dock(app: &AppHandle, label: &str) -> Option<bool> {
     #[cfg(target_os = "macos")]
@@ -140,21 +176,26 @@ fn place_beside_dock(app: &AppHandle, label: &str) -> Option<bool> {
     // macOS already reads the native frame; a late move would interrupt its slide.
     #[cfg(not(target_os = "macos"))]
     {
-        let before_h = app
+        let before_size = app
             .get_webview_window(label)
             .and_then(|w| logical_outer(&w))
-            .map(|r| r.h);
+            .map(|r| (r.w, r.h));
         let side = apply_beside_dock(app, label);
         let (app, label) = (app.clone(), label.to_string());
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(30));
             let ui = app.clone();
             let _ = app.run_on_main_thread(move || {
-                let after_h = ui
+                let after_size = ui
                     .get_webview_window(&label)
                     .and_then(|w| logical_outer(&w))
-                    .map(|r| r.h);
-                if before_h != after_h {
+                    .map(|r| (r.w, r.h));
+                let changed = if label == "ask" {
+                    before_size != after_size
+                } else {
+                    before_size.map(|s| s.1) != after_size.map(|s| s.1)
+                };
+                if changed {
                     let _ = apply_beside_dock(&ui, &label);
                 }
             });
@@ -407,59 +448,8 @@ pub(crate) fn replay_ask_unfold_if_pending(app: &AppHandle) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn work() -> Rect {
-        Rect {
-            x: 0.0,
-            y: 25.0,
-            w: 1440.0,
-            h: 875.0,
-        }
-    }
-
-    fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
-        Rect { x, y, w, h }
-    }
-
-    #[test]
-    fn left_dock_opens_toolbox_on_its_right() {
-        let dock = rect(10.0, 280.0, 72.0, 320.0);
-        let (x, y, left) = anchor_toolbox_beside_dock(dock, 420.0, 800.0, work());
-        assert!(left);
-        assert_eq!(x, 10.0 + 72.0 + ANCHOR_GAP);
-        // Vertically centered within the screen work area.
-        assert_eq!(y, 25.0 + (875.0 - 800.0) * 0.5);
-    }
-
-    #[test]
-    fn right_dock_opens_toolbox_on_its_left() {
-        let dock = rect(1440.0 - 72.0 - 10.0, 300.0, 72.0, 300.0);
-        let (x, _, left) = anchor_toolbox_beside_dock(dock, 420.0, 640.0, work());
-        assert!(!left);
-        assert_eq!(x, dock.x - ANCHOR_GAP - 420.0);
-    }
-
-    #[test]
-    fn short_toolbox_centers_vertically_in_work_area() {
-        let expected_y = 25.0 + (875.0 - 520.0) * 0.5;
-        for dock_y in [40.0, 360.0, 680.0] {
-            let (_, y, _) =
-                anchor_toolbox_beside_dock(rect(10.0, dock_y, 72.0, 200.0), 420.0, 520.0, work());
-            assert_eq!(y, expected_y);
-        }
-    }
-
-    #[test]
-    fn narrow_work_area_clamps_horizontally() {
-        let work = rect(100.0, 0.0, 500.0, 700.0);
-        let dock = rect(100.0 + 500.0 - 82.0, 100.0, 72.0, 240.0);
-        let (x, _, left) = anchor_toolbox_beside_dock(dock, 460.0, 600.0, work);
-        assert!(!left);
-        assert_eq!(x, 100.0 + ANCHOR_GAP);
-    }
-}
+#[path = "dock_anchor_tests.rs"]
+mod tests;
 
 #[cfg(target_os = "macos")]
 #[tauri::command]

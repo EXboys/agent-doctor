@@ -39,7 +39,7 @@ fn vertical_inset() -> f64 {
 }
 
 /// Outer height shared by the home and the window beside it.
-fn docked_outer_height(work_h: f64) -> f64 {
+pub(crate) fn docked_outer_height(work_h: f64) -> f64 {
     (work_h - vertical_inset() * 2.0).max(MAIN_WINDOW_MIN_HEIGHT)
 }
 
@@ -260,6 +260,12 @@ pub(super) fn show_secondary_window(
             // The last rectangle is already on the window. Docking would overwrite it.
         } else if another_secondary_is_visible(app, label) {
             place_secondary_cascaded(app, window);
+        } else if label == ASK_WINDOW_LABEL
+            && !secondary_is_visible(app, "main")
+            && crate::ask_place::uses_adaptive_size(window)
+        {
+            // Keep the screen-adaptive default outside the shared side-by-side layout.
+            crate::ask_place::place_ask_half_screen(window);
         } else {
             dock(app);
             // Second pass after chrome metrics are valid.
@@ -285,15 +291,32 @@ pub(super) fn position_main_window_left(window: &tauri::WebviewWindow) {
         MAIN_WINDOW_MIN_WIDTH,
         (work_w * 0.38).clamp(MAIN_WINDOW_MIN_WIDTH, 480.0),
     );
-    let height = docked_inner_height(
-        work_h,
-        window_decoration_height(window, scale),
-        MAIN_WINDOW_MIN_HEIGHT,
-    );
+    let decoration_h = window_decoration_height(window, scale);
+    let height = docked_inner_height(work_h, decoration_h, MAIN_WINDOW_MIN_HEIGHT);
     let x = work_x + MAIN_WINDOW_MARGIN;
     let y = work_y + vertical_inset();
     let _ = window.set_size(LogicalSize::new(width, height));
     let _ = window.set_position(LogicalPosition::new(x, y));
+    // Show the window at its final frame instead of the create-time size.
+    #[cfg(target_os = "macos")]
+    crate::dock_anchor::sync_main_frame(
+        window,
+        x,
+        y,
+        width + window_decoration_width(window, scale),
+        height + decoration_h,
+    );
+}
+
+/// The outer height requested for the toolbox, independent of a pending resize.
+pub(crate) fn docked_main_outer_height(window: &tauri::WebviewWindow, work_h: f64) -> f64 {
+    let scale = window
+        .scale_factor()
+        .ok()
+        .filter(|scale| *scale > 0.0)
+        .unwrap_or(1.0);
+    let decoration_h = window_decoration_height(window, scale);
+    docked_inner_height(work_h, decoration_h, MAIN_WINDOW_MIN_HEIGHT) + decoration_h
 }
 
 #[derive(Debug, Serialize)]

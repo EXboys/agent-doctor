@@ -126,7 +126,8 @@ function renderBars(el: HTMLElement, totals: number[], from: number, today: numb
           ? shortDate(day)
           : "";
       const title = `${shortDate(day)} · ${formatTokens(total)}`;
-      return `<div class="usage-bar${day === today ? " is-today" : ""}" title="${escapeHtml(title)}">
+      const state = total > 0 ? (total === peak ? " has-usage is-peak" : " has-usage") : "";
+      return `<div class="usage-bar${day === today ? " is-today" : ""}${state}" title="${escapeHtml(title)}">
         <span class="usage-bar-track"><span class="usage-bar-fill" style="height:${height}%"></span></span>
         <span class="usage-bar-label">${escapeHtml(label)}</span>
       </div>`;
@@ -217,6 +218,7 @@ export function createUsageController(deps: { onShowList: () => void; onLoaded?:
     if (!overviewEl) return;
     const today = localDay(new Date());
     if (loadState === "error") {
+      for (const el of [todayEl, weekEl, monthEl]) el?.classList.remove("has-usage");
       if (todayEl) todayEl.textContent = "—";
       if (weekEl) weekEl.textContent = "—";
       if (monthEl) monthEl.textContent = "—";
@@ -229,9 +231,17 @@ export function createUsageController(deps: { onShowList: () => void; onLoaded?:
       if (miniBarsEl) miniBarsEl.hidden = true;
       return;
     }
-    if (todayEl) todayEl.textContent = formatTokens(totalSince(today));
-    if (weekEl) weekEl.textContent = formatTokens(totalSince(today - 6));
-    if (monthEl) monthEl.textContent = formatTokens(totalSince(rangeStart("month", today)));
+    const metrics = [
+      [todayEl, totalSince(today)],
+      [weekEl, totalSince(today - 6)],
+      [monthEl, totalSince(rangeStart("month", today))],
+    ] as const;
+    for (const [el, value] of metrics) {
+      if (el) {
+        el.textContent = formatTokens(value);
+        el.classList.toggle("has-usage", value > 0);
+      }
+    }
     const empty = rows.length === 0;
     overviewEl.classList.toggle("is-empty", empty);
     if (overviewEmptyEl) {

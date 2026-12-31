@@ -17,8 +17,8 @@ pub use secondary::*;
 
 const ASK_WINDOW_LABEL: &str = "ask";
 /// Soft defaults for first create only; live size follows the monitor work area.
-const ASK_WINDOW_WIDTH: f64 = 980.0;
-const ASK_WINDOW_HEIGHT: f64 = 640.0;
+pub(crate) const ASK_WINDOW_WIDTH: f64 = 1200.0;
+pub(crate) const ASK_WINDOW_HEIGHT: f64 = 800.0;
 const ASK_WINDOW_MARGIN: f64 = 16.0;
 const ASK_WINDOW_MIN_WIDTH: f64 = 720.0;
 const ASK_WINDOW_MIN_HEIGHT: f64 = 480.0;

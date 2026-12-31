@@ -5,11 +5,21 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Agent Doctor — 技能 / 工具</title>
     <script>
+      /* Paint the shared theme before first paint so no window flashes. */
+      try {
+        var savedTheme = localStorage.getItem("ad.ask.theme");
+        var darkTheme = savedTheme === "dark" || (savedTheme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = darkTheme ? "dark" : "light";
+        document.documentElement.style.colorScheme = darkTheme ? "dark" : "light";
+      } catch (e) {}
+    </script>
+    <script>
       var ua = navigator.userAgent;
       document.documentElement.dataset.os = /\bWindows\b/.test(ua) ? "windows" : /Mac/i.test(ua) ? "macos" : "other";
     </script>
     <link rel="stylesheet" href="/src/styles.css" />
     <link rel="stylesheet" href="/src/resources.css" />
+    <link rel="stylesheet" href="/src/resources-dark.css" />
     <link rel="stylesheet" href="/src/window-chrome.css" />
   </head>
   <body class="resources-page">
@@ -176,17 +186,25 @@
         </section>
 
         <section class="resources-panel" id="panel-tools" data-section-panel="tools" hidden>
-          <div class="skill-detail-card" id="mcp-computer-card">
-            <div class="section-label">
-              <h3 data-i18n="mcp.computerTitle">操作电脑</h3>
-              <span id="mcp-computer-badge" class="badge muted">—</span>
+          <div class="res-catalog-item is-agent-row" id="mcp-computer-card">
+            <span class="res-catalog-icon is-tool" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                <rect x="3" y="4.5" width="18" height="12" rx="2" stroke="currentColor" stroke-width="1.8"/>
+                <path d="M8.5 20h7M12 16.5V20" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <div class="res-catalog-body">
+              <div class="res-catalog-title-row">
+                <strong data-i18n="mcp.computerTitle">操作电脑</strong>
+                <span id="mcp-computer-badge" class="badge muted" hidden></span>
+              </div>
+              <p class="res-catalog-desc" id="mcp-computer-hint" data-i18n="mcp.computerHint">把操作电脑的能力接到本机助手（Claude Code / Codex / OpenClaw / Hermes / DeepSeek），共用同一套安全确认与双击 Esc 急停。</p>
+              <ul id="mcp-computer-targets" class="mcp-targets" aria-live="polite" hidden></ul>
+              <p id="mcp-computer-feedback" class="section-footnote" hidden></p>
             </div>
-            <p class="section-hint" id="mcp-computer-hint" data-i18n="mcp.computerHint">把操作电脑的能力接到本机助手（Claude Code / Codex / OpenClaw / Hermes / DeepSeek），共用同一套安全确认与双击 Esc 急停。</p>
-            <div class="runtime-actions mcp-actions">
+            <div class="res-catalog-meta">
               <button id="mcp-computer-wire" type="button" class="btn-primary btn-compact" data-i18n="mcp.computerWire">一键接到本机助手</button>
             </div>
-            <ul id="mcp-computer-targets" class="mcp-targets" aria-live="polite"></ul>
-            <p id="mcp-computer-feedback" class="section-footnote"></p>
           </div>
           <div class="resources-toolbar">
             <div class="filters" id="resources-tool-filters" role="group" aria-label="Tool filters">

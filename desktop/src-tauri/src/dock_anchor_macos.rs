@@ -135,6 +135,31 @@ pub(super) fn frame_size(window: &tauri::WebviewWindow) -> (f64, f64) {
     }
 }
 
+/// Tao queues resizing and moving for a later turn of the main queue.
+/// Apply the intended outer frame now so placement and unfolding agree.
+pub(crate) fn sync_frame(window: &tauri::WebviewWindow, x: f64, y: f64, w: f64, h: f64) {
+    if objc2::MainThreadMarker::new().is_none() {
+        return;
+    }
+    let Some(ns) = ns_window(window) else {
+        return;
+    };
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGMainDisplayID() -> u32;
+        fn CGDisplayPixelsHigh(display: u32) -> usize;
+    }
+    // Match tao's conversion between top-left and AppKit screen coordinates.
+    let primary_h = unsafe { CGDisplayPixelsHigh(CGMainDisplayID()) as f64 };
+    let frame = NSRect::new(
+        objc2_foundation::NSPoint::new(x, primary_h - y - h),
+        objc2_foundation::NSSize::new(w, h),
+    );
+    if ns.frame() != frame {
+        ns.setFrame_display(frame, false);
+    }
+}
+
 pub(super) fn prepare_hidden_alpha(window: &tauri::WebviewWindow) {
     let Some(ns) = ns_window(window) else {
         return;

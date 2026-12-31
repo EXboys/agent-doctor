@@ -1,0 +1,353 @@
+/* Resources window (resources.html) dark theme.
+   Loaded after resources.css. Palette matches the toolbox dark theme
+   (styles/home/dark.css): neutral layered surfaces, #ededef text, #8eb4ff accent. */
+
+html[data-theme="dark"] .resources-page {
+  background:
+    radial-gradient(circle at top left, rgba(142, 180, 255, 0.07), transparent 40%),
+    linear-gradient(180deg, #191a1d 0%, #151618 48%, #131416 100%);
+  color: var(--text);
+}
+
+/* Left rail and section tabs */
+html[data-theme="dark"] .resources-rail {
+  background: rgba(24, 25, 28, 0.72);
+  border-right-color: rgba(255, 255, 255, 0.07);
+}
+
+html[data-theme="dark"] .resources-section-tab {
+  color: var(--text-muted);
+}
+
+html[data-theme="dark"] .resources-section-tab:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+html[data-theme="dark"] .resources-section-tab.is-active {
+  background: #2d3038;
+  color: #f4f5f7;
+  border-color: rgba(142, 180, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+
+html[data-theme="dark"] .resources-section-tab.is-active .resources-section-tab-icon,
+html[data-theme="dark"] .resources-scope-tab.is-active .resources-scope-tab-icon {
+  color: #8eb4ff;
+}
+
+/* Main panel */
+html[data-theme="dark"] .resources-module {
+  border-color: rgba(255, 255, 255, 0.075);
+  background: rgba(28, 29, 32, 0.94);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+html[data-theme="dark"] .resources-agents-tabs,
+html[data-theme="dark"] .resources-skills-sticky,
+html[data-theme="dark"] .resources-skills-nav,
+html[data-theme="dark"] .resources-agent-chips,
+html[data-theme="dark"] .resources-skills-sticky .filters-scroll {
+  background: #1c1d20;
+}
+
+/* Source tabs (local / store) */
+html[data-theme="dark"] .resources-scope-tabs {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+html[data-theme="dark"] .resources-scope-tab {
+  color: var(--text-muted);
+}
+
+html[data-theme="dark"] .resources-scope-tab:hover:not(.is-active) {
+  color: var(--text);
+}
+
+html[data-theme="dark"] .resources-scope-tab.is-active {
+  background: #2d3038;
+  color: #f4f5f7;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+/* resources.css falls back to the light #667085 because --muted is chat-only. */
+html[data-theme="dark"] .resources-scope-hint,
+html[data-theme="dark"] .res-catalog-group,
+html[data-theme="dark"] .res-catalog-group-title,
+html[data-theme="dark"] .res-catalog-desc,
+html[data-theme="dark"] .res-skill-agents-label,
+html[data-theme="dark"] .res-skill-agents-empty,
+html[data-theme="dark"] .res-agent-install-hint,
+html[data-theme="dark"] .res-catalog-badge,
+html[data-theme="dark"] .res-catalog-meta .tone-muted,
+html[data-theme="dark"] .mcp-target-detail,
+html[data-theme="dark"] .mcp-target-row.tone-muted .mcp-target-status,
+html[data-theme="dark"] .skill-detail-version,
+html[data-theme="dark"] .skill-detail-sub,
+html[data-theme="dark"] .skill-detail-meta-item,
+html[data-theme="dark"] .skill-detail-agents-summary,
+html[data-theme="dark"] .skill-detail-doc-empty {
+  color: var(--text-muted);
+}
+
+html[data-theme="dark"] .res-catalog-group-sub {
+  color: rgba(155, 159, 168, 0.85);
+}
+
+html[data-theme="dark"] .res-catalog-group-row[data-agent-group="experimental"] .res-catalog-group-title,
+html[data-theme="dark"] .res-agent-install-hint.is-warn {
+  color: #e0a23a;
+}
+
+html[data-theme="dark"] .res-agent-install-hint.is-ok {
+  color: #3ecf8e;
+}
+
+/* Search */
+html[data-theme="dark"] .resources-search {
+  border-color: rgba(255, 255, 255, 0.1);
+  background: #222429;
+  color: var(--text-muted);
+}
+
+html[data-theme="dark"] .resources-search:focus-within {
+  border-color: rgba(142, 180, 255, 0.45);
+  box-shadow: 0 0 0 3px rgba(142, 180, 255, 0.14);
+}
+
+html[data-theme="dark"] .resources-search input {
+  color: var(--text);
+}
+
+html[data-theme="dark"] .resources-search input::placeholder {
+  color: var(--text-soft);
+}
+
+/* Filter chips */
+html[data-theme="dark"] .resources-page .filter-chip {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: #282a30;
+  color: var(--text-muted);
+}
+
+html[data-theme="dark"] .resources-page .filter-chip:hover:not(.is-active) {
+  color: var(--text);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+html[data-theme="dark"] .resources-page .filter-chip.is-active {
+  background: #2d3038;
+  color: #8eb4ff;
+  border-color: rgba(142, 180, 255, 0.35);
+}
+
+html[data-theme="dark"] .resources-nav-rule {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+html[data-theme="dark"] .resources-agent-hint {
+  background: rgba(142, 180, 255, 0.1);
+  color: var(--text);
+}
+
+html[data-theme="dark"] .resources-agent-clear,
+html[data-theme="dark"] .res-catalog-more,
+html[data-theme="dark"] .res-catalog-link {
+  color: #8eb4ff;
+}
+
+/* Store account strip */
+html[data-theme="dark"] .resources-mall-account {
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+/* Catalog cards */
+html[data-theme="dark"] .res-catalog-item,
+html[data-theme="dark"] .mcp-target-row,
+html[data-theme="dark"] .res-mall-more {
+  border-color: rgba(255, 255, 255, 0.075);
+  background: #222429;
+}
+
+html[data-theme="dark"] .res-catalog-item.is-link:hover,
+html[data-theme="dark"] .res-catalog-item.is-link:focus-visible,
+html[data-theme="dark"] #panel-skills .res-catalog-item:hover {
+  border-color: rgba(142, 180, 255, 0.28);
+  background: #282a30;
+}
+
+html[data-theme="dark"] .res-mall-more:hover {
+  background: #282a30;
+}
+
+html[data-theme="dark"] .res-catalog-item.is-highlight {
+  border-color: rgba(142, 180, 255, 0.5);
+  box-shadow: 0 0 0 2px rgba(142, 180, 255, 0.16);
+}
+
+html[data-theme="dark"] .res-catalog-title-row strong {
+  color: var(--text);
+}
+
+/* Brand logos are drawn for light tiles; keep a soft light plate behind them. */
+html[data-theme="dark"] .res-catalog-icon.is-agent {
+  background: rgba(242, 244, 248, 0.94);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #152033;
+}
+
+html[data-theme="dark"] .res-catalog-badge {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+html[data-theme="dark"] .res-catalog-badge.is-dual {
+  background: rgba(142, 180, 255, 0.14);
+  color: #8eb4ff;
+}
+
+html[data-theme="dark"] .res-catalog-badge.is-experimental {
+  background: rgba(224, 162, 58, 0.14);
+  color: #e0a23a;
+}
+
+html[data-theme="dark"] .res-catalog-meta .tone-ok,
+html[data-theme="dark"] .mcp-target-row.tone-ok .mcp-target-status {
+  color: #3ecf8e;
+}
+
+html[data-theme="dark"] .res-catalog-meta .tone-warn,
+html[data-theme="dark"] .mcp-target-row.tone-warn .mcp-target-status {
+  color: #e0a23a;
+}
+
+html[data-theme="dark"] .res-catalog-meta .tone-bad,
+html[data-theme="dark"] .mcp-target-row.tone-bad .mcp-target-status {
+  color: #f07178;
+}
+
+/* Buttons */
+html[data-theme="dark"] .resources-page .btn-secondary {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: #282a30;
+  color: var(--text);
+}
+
+html[data-theme="dark"] .resources-page .btn-secondary:hover:not(:disabled) {
+  background: #2d3038;
+  border-color: rgba(142, 180, 255, 0.32);
+}
+
+html[data-theme="dark"] .resources-page .btn-ghost {
+  border-color: rgba(142, 180, 255, 0.24);
+  background: rgba(142, 180, 255, 0.1);
+  color: #8eb4ff;
+}
+
+html[data-theme="dark"] .resources-page .btn-ghost:hover:not(:disabled) {
+  background: rgba(142, 180, 255, 0.16);
+}
+
+html[data-theme="dark"] .res-catalog-meta.mall-actions .btn-secondary {
+  background: transparent;
+  color: #8eb4ff;
+  border-color: rgba(142, 180, 255, 0.38);
+}
+
+html[data-theme="dark"] .res-catalog-meta.mall-actions .btn-secondary:hover:not(:disabled) {
+  background: rgba(142, 180, 255, 0.1);
+}
+
+html[data-theme="dark"] .res-catalog-meta.mall-actions .btn-compact.is-armed {
+  color: #f07178;
+  background: rgba(240, 113, 120, 0.13);
+}
+
+/* Skill detail */
+html[data-theme="dark"] .skill-detail-hero,
+html[data-theme="dark"] .skill-detail-card {
+  border-color: rgba(255, 255, 255, 0.075);
+  background: #222429;
+}
+
+html[data-theme="dark"] .skill-detail-hero {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+html[data-theme="dark"] .skill-detail-version {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+html[data-theme="dark"] .skill-detail-desc {
+  color: #b0b4be;
+}
+
+html[data-theme="dark"] .skill-detail-ask-bubble {
+  border-color: rgba(142, 180, 255, 0.22);
+  background: linear-gradient(180deg, rgba(142, 180, 255, 0.1), rgba(142, 180, 255, 0.04));
+  color: var(--text);
+}
+
+html[data-theme="dark"] .skill-detail-prose {
+  color: #c9ccd3;
+}
+
+html[data-theme="dark"] .skill-detail-prose h2 {
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="dark"] .skill-detail-prose a {
+  color: #8eb4ff;
+}
+
+html[data-theme="dark"] .skill-detail-prose code {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e4ea;
+}
+
+html[data-theme="dark"] .skill-detail-prose pre,
+html[data-theme="dark"] .skill-detail-prose th {
+  background: #17181b;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="dark"] .skill-detail-prose pre {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="dark"] .skill-detail-prose pre code {
+  background: transparent;
+}
+
+html[data-theme="dark"] .skill-detail-prose blockquote {
+  border-left-color: rgba(142, 180, 255, 0.45);
+  background: rgba(255, 255, 255, 0.035);
+  color: #b0b4be;
+}
+
+html[data-theme="dark"] .skill-detail-prose th,
+html[data-theme="dark"] .skill-detail-prose td {
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+html[data-theme="dark"] .skill-detail-prose hr {
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+/* Browser / computer MCP snippet: already dark, lift it off the dark card. */
+html[data-theme="dark"] .mcp-snippet-code {
+  background: #0f1012;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+/* Scrollbars */
+html[data-theme="dark"] .resources-panel,
+html[data-theme="dark"] .resources-section-tabs {
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+}
+
+html[data-theme="dark"] .resources-panel::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .resources-section-tabs::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 999px;
+}

@@ -1,17 +1,62 @@
 //! Remember where the Ask window sat, and put it back on the next launch.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, WebviewWindow, WindowEvent};
 
+use crate::windows::{ASK_WINDOW_HEIGHT, ASK_WINDOW_WIDTH};
+
 const PLACE_FILE: &str = "ask-window-place.json";
 const ASK_MIN_WIDTH: f64 = 720.0;
 const ASK_MIN_HEIGHT: f64 = 480.0;
-const ASK_MARGIN: f64 = 16.0;
+pub(crate) const ASK_MARGIN: f64 = 16.0;
 const VISIBLE_SLIVER: f64 = 80.0;
 
 static RESTORED: AtomicBool = AtomicBool::new(false);
+/// Expected size while the window follows the screen. A different size means
+/// the user (or a shared layout) chose another size.
+static ADAPTIVE_SIZE: Mutex<Option<(f64, f64)>> = Mutex::new(None);
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct SavedAskPlace {
+    #[serde(flatten)]
+    place: AskPlace,
+    /// Absent in files written before screen-adaptive sizing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    adaptive: Option<bool>,
+}
+
+fn set_adaptive_size(size: Option<(f64, f64)>) {
+    *ADAPTIVE_SIZE.lock().unwrap_or_else(|e| e.into_inner()) = size;
+}
+
+fn adaptive_size() -> Option<(f64, f64)> {
+    *ADAPTIVE_SIZE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn same_size(a: (f64, f64), b: (f64, f64)) -> bool {
+    // Allow rounding at fractional display scales.
+    (a.0 - b.0).abs() <= 2.0 && (a.1 - b.1).abs() <= 2.0
+}
+
+pub(crate) fn uses_adaptive_size(window: &WebviewWindow) -> bool {
+    let Some(expected) = adaptive_size() else {
+        return false;
+    };
+    let Some(current) = current_place(window) else {
+        return true;
+    };
+    same_size((current.w, current.h), expected)
+}
+
+fn saved_place(place: AskPlace) -> SavedAskPlace {
+    SavedAskPlace {
+        place,
+        adaptive: Some(adaptive_size().is_some_and(|size| same_size(size, (place.w, place.h)))),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AskPlace {
@@ -33,14 +78,29 @@ pub fn ask_place_restored() -> bool {
     RESTORED.load(Ordering::SeqCst)
 }
 
-pub fn half_screen_size(work_w: f64, work_h: f64) -> (f64, f64) {
-    let w = (work_w * 0.5)
-        .max(ASK_MIN_WIDTH)
+pub(crate) fn default_ask_size(work_w: f64, work_h: f64) -> (f64, f64) {
+    let w = ASK_WINDOW_WIDTH
+        .max(work_w * 0.75)
+        .min(1400.0)
         .min((work_w - ASK_MARGIN * 2.0).max(ASK_MIN_WIDTH));
-    let h = (work_h - ASK_MARGIN * 2.0)
-        .max(ASK_MIN_HEIGHT)
-        .min(work_h.max(ASK_MIN_HEIGHT));
+    let h = ASK_WINDOW_HEIGHT
+        .max(work_h * 0.84)
+        .min(920.0)
+        .min((work_h - ASK_MARGIN * 2.0).max(ASK_MIN_HEIGHT));
     (w, h)
+}
+
+pub(crate) fn default_ask_size_beside_dock(
+    work_w: f64,
+    work_h: f64,
+    available_w: f64,
+) -> (f64, f64) {
+    let (w, h) = default_ask_size(work_w, work_h);
+    (w.min(available_w.max(ASK_MIN_WIDTH)), h)
+}
+
+pub fn half_screen_size(work_w: f64, work_h: f64) -> (f64, f64) {
+    default_ask_size(work_w, work_h)
 }
 
 pub fn half_screen_origin(work: WorkArea, width: f64, height: f64) -> (f64, f64) {
@@ -92,6 +152,33 @@ pub fn clamp_ask_place(place: AskPlace, monitors: &[WorkArea]) -> AskPlace {
     AskPlace { x, y, w, h }
 }
 
+fn saved_is_adaptive(saved: SavedAskPlace) -> bool {
+    saved.adaptive.unwrap_or_else(|| {
+        (saved.place.w - 980.0).abs() <= 8.0 && (saved.place.h - 640.0).abs() <= 8.0
+    })
+}
+
+fn resolve_saved_place(saved: SavedAskPlace, monitors: &[WorkArea]) -> SavedAskPlace {
+    if !saved_is_adaptive(saved) {
+        return SavedAskPlace {
+            place: clamp_ask_place(saved.place, monitors),
+            adaptive: Some(false),
+        };
+    }
+    let mut place = saved.place;
+    if let Some(work) = monitors
+        .iter()
+        .copied()
+        .find(|work| overlaps(saved.place, *work))
+    {
+        (place.w, place.h) = default_ask_size(work.w, work.h);
+    }
+    SavedAskPlace {
+        place: clamp_ask_place(place, monitors),
+        adaptive: Some(true),
+    }
+}
+
 fn place_path(app: &AppHandle) -> Option<std::path::PathBuf> {
     app.path()
         .app_config_dir()
@@ -99,12 +186,12 @@ fn place_path(app: &AppHandle) -> Option<std::path::PathBuf> {
         .map(|dir| dir.join(PLACE_FILE))
 }
 
-fn read_place(app: &AppHandle) -> Option<AskPlace> {
+fn read_place(app: &AppHandle) -> Option<SavedAskPlace> {
     let raw = std::fs::read_to_string(place_path(app)?).ok()?;
     serde_json::from_str(&raw).ok()
 }
 
-fn write_place(app: &AppHandle, place: AskPlace) {
+fn write_place(app: &AppHandle, place: SavedAskPlace) {
     let Some(path) = place_path(app) else {
         return;
     };
@@ -116,23 +203,49 @@ fn write_place(app: &AppHandle, place: AskPlace) {
     }
 }
 
+fn monitor_area(monitor: &tauri::Monitor) -> WorkArea {
+    let scale = monitor.scale_factor();
+    let work = monitor.work_area();
+    WorkArea {
+        x: work.position.x as f64 / scale,
+        y: work.position.y as f64 / scale,
+        w: work.size.width as f64 / scale,
+        h: work.size.height as f64 / scale,
+    }
+}
+
 fn monitor_areas(window: &WebviewWindow) -> Vec<WorkArea> {
     let Ok(monitors) = window.available_monitors() else {
         return Vec::new();
     };
-    monitors
-        .into_iter()
-        .map(|monitor| {
-            let scale = monitor.scale_factor();
-            let work = monitor.work_area();
-            WorkArea {
-                x: work.position.x as f64 / scale,
-                y: work.position.y as f64 / scale,
-                w: work.size.width as f64 / scale,
-                h: work.size.height as f64 / scale,
-            }
+    monitors.iter().map(monitor_area).collect()
+}
+
+fn preferred_work_area(window: &WebviewWindow) -> WorkArea {
+    let app = window.app_handle();
+    let visible = |label: &str| {
+        app.get_webview_window(label)
+            .filter(|w| w.is_visible().unwrap_or(false))
+    };
+    let dock = if visible("main").is_none() {
+        visible(crate::dock::DOCK_WINDOW_LABEL)
+    } else {
+        None
+    };
+    let monitor = dock
+        .and_then(|d| d.current_monitor().ok().flatten())
+        .or_else(|| window.current_monitor().ok().flatten())
+        .or_else(|| window.primary_monitor().ok().flatten());
+    monitor
+        .as_ref()
+        .map(monitor_area)
+        .or_else(|| monitor_areas(window).first().copied())
+        .unwrap_or(WorkArea {
+            x: 0.0,
+            y: 0.0,
+            w: 1280.0,
+            h: 800.0,
         })
-        .collect()
 }
 
 fn current_place(window: &WebviewWindow) -> Option<AskPlace> {
@@ -160,7 +273,7 @@ pub fn save_ask_place(window: &WebviewWindow) {
     if place.w < 100.0 || place.h < 100.0 {
         return;
     }
-    write_place(window.app_handle(), place);
+    write_place(window.app_handle(), saved_place(place));
 }
 
 fn apply_place(window: &WebviewWindow, place: AskPlace) {
@@ -170,28 +283,71 @@ fn apply_place(window: &WebviewWindow, place: AskPlace) {
 
 /// Restore a saved rectangle. Returns true when the window should keep that place.
 pub fn restore_ask_place(window: &WebviewWindow) -> bool {
+    set_adaptive_size(None);
     let Some(saved) = read_place(window.app_handle()) else {
         RESTORED.store(false, Ordering::SeqCst);
         return false;
     };
     let monitors = monitor_areas(window);
-    let place = clamp_ask_place(saved, &monitors);
+    let restored = resolve_saved_place(saved, &monitors);
+    let place = restored.place;
+    set_adaptive_size(
+        restored
+            .adaptive
+            .unwrap_or(false)
+            .then_some((place.w, place.h)),
+    );
     apply_place(window, place);
+    if saved.adaptive.is_none() && !monitors.is_empty() {
+        // Record the migration once, so a later manual resize to the old
+        // dimensions remains a custom size.
+        write_place(window.app_handle(), restored);
+    }
     RESTORED.store(true, Ordering::SeqCst);
     true
 }
 
 pub fn place_ask_half_screen(window: &WebviewWindow) {
-    let monitors = monitor_areas(window);
-    let work = monitors.first().copied().unwrap_or(WorkArea {
-        x: 0.0,
-        y: 0.0,
-        w: 1280.0,
-        h: 800.0,
-    });
-    let (w, h) = half_screen_size(work.w, work.h);
+    let work = preferred_work_area(window);
+    let (w, h) = default_ask_size(work.w, work.h);
     let (x, y) = half_screen_origin(work, w, h);
+    set_adaptive_size(Some((w, h)));
     apply_place(window, AskPlace { x, y, w, h });
+}
+
+/// Fit an uncustomized Ask window to the monitor beside the Dock.
+/// Returns the outer size to use for anchoring, even if resizing is asynchronous.
+pub(crate) fn fit_adaptive_ask(
+    window: &WebviewWindow,
+    work: WorkArea,
+    available_w: f64,
+) -> Option<(f64, f64)> {
+    let expected = adaptive_size()?;
+    let current = current_place(window)?;
+    if !same_size((current.w, current.h), expected) {
+        return None;
+    }
+    let scale = window.scale_factor().ok()?;
+    if scale <= 0.0 {
+        return None;
+    }
+    let (deco_w, deco_h) = match (window.outer_size(), window.inner_size()) {
+        (Ok(outer), Ok(inner)) => (
+            ((outer.width as f64 - inner.width as f64) / scale).max(0.0),
+            ((outer.height as f64 - inner.height as f64) / scale).max(0.0),
+        ),
+        _ => (0.0, 0.0),
+    };
+    let size = default_ask_size_beside_dock(work.w, work.h, available_w - deco_w);
+    // Apply the exact width so rounding tolerance cannot reduce the gap.
+    if (expected.0 - size.0).abs() > 0.01
+        || !same_size(expected, size)
+        || (current.w - size.0).abs() > 0.5
+    {
+        set_adaptive_size(Some(size));
+        let _ = window.set_size(LogicalSize::new(size.0, size.1));
+    }
+    Some((size.0 + deco_w, size.1 + deco_h))
 }
 
 pub fn attach_ask_place_save(window: &WebviewWindow) {
@@ -204,49 +360,5 @@ pub fn attach_ask_place_save(window: &WebviewWindow) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{clamp_ask_place, half_screen_size, AskPlace, WorkArea};
-
-    fn screen(x: f64) -> WorkArea {
-        WorkArea {
-            x,
-            y: 0.0,
-            w: 1440.0,
-            h: 900.0,
-        }
-    }
-
-    #[test]
-    fn first_open_is_about_half_the_work_area() {
-        let (w, h) = half_screen_size(1440.0, 900.0);
-        assert!((w - 720.0).abs() < 1.0);
-        assert!(h > 800.0);
-    }
-
-    #[test]
-    fn a_place_on_a_missing_screen_comes_back_to_the_remaining_one() {
-        let saved = AskPlace {
-            x: 1600.0,
-            y: 40.0,
-            w: 800.0,
-            h: 600.0,
-        };
-        let place = clamp_ask_place(saved, &[screen(0.0)]);
-        assert!(place.x >= 0.0);
-        assert!(place.x + place.w <= 1440.0);
-        assert!(place.y >= 0.0);
-    }
-
-    #[test]
-    fn a_place_still_on_the_second_screen_stays_there() {
-        let saved = AskPlace {
-            x: 1500.0,
-            y: 40.0,
-            w: 800.0,
-            h: 600.0,
-        };
-        let place = clamp_ask_place(saved, &[screen(0.0), screen(1440.0)]);
-        assert!((place.x - 1500.0).abs() < 1.0);
-        assert!((place.w - 800.0).abs() < 1.0);
-    }
-}
+#[path = "ask_place_tests.rs"]
+mod tests;

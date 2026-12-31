@@ -1,10 +1,10 @@
 import "./platform";
 import { mountWindowChrome } from "./window-chrome";
 import { listen } from "@tauri-apps/api/event";
-import { getLocale, t } from "./i18n";
+import { getLocale, t, type MessageKey } from "./i18n";
 import { computerUseAccess, wireComputerMcp } from "./ipc";
 import { bindLocaleSync } from "./locale-sync";
-import type { MessageKey } from "./i18n";
+import { bindAppTheme } from "./theme";
 import type { ResourceRow } from "./types";
 import { resourcesState, subtitleEl, sectionTabsEl, mainHeadEl, skillsPanelEl, skillScopeEl, skillScopeHintEl, panelLeadEl, skillsStickyEl, agentsTabsEl, toolFiltersEl, searchEl, footnoteEl, toolsFootnoteEl, mallAccountEl, mallLoginEl, mallLogoutEl, mcpShowUiEl, mcpUserDataDirEl, mcpProfileDirectoryEl, mcpProfileSystemEl, mcpProfileIsolatedEl, mcpRefreshEl, mcpDiagnoseWireEl, personalEdition } from "./resources-state";
 import type { ResourcesSection, SkillScope, ToolFilter } from "./resources-state";
@@ -424,7 +424,6 @@ toolFiltersEl.addEventListener("click", (event) => {
 });
 
 skillsPanelEl.addEventListener("scroll", onSkillsPanelScroll, { passive: true });
-
 mallLoginEl.addEventListener("click", () => {
   void startMallLogin();
 });
@@ -503,16 +502,13 @@ async function syncComputerMcpCard(): Promise<void> {
     if (access.platform === "linux") {
       mcpComputerWireEl.disabled = true;
       if (mcpComputerBadgeEl) {
+        mcpComputerBadgeEl.hidden = false;
         mcpComputerBadgeEl.textContent = "Linux";
         mcpComputerBadgeEl.className = "badge muted";
       }
-      if (mcpComputerHintEl) {
-        mcpComputerHintEl.textContent = t("mcp.computerUnsupported");
-      }
+      if (mcpComputerHintEl) mcpComputerHintEl.textContent = t("mcp.computerUnsupported");
     }
-  } catch {
-    // ignore probe failures
-  }
+  } catch { /* ignore probe failures */ }
 }
 
 if (mcpComputerWireEl) {
@@ -521,13 +517,14 @@ if (mcpComputerWireEl) {
     void (async () => {
       mcpComputerWireEl.disabled = true;
       mcpComputerWireEl.textContent = t("mcp.computerWiring");
-      if (mcpComputerFeedbackEl) mcpComputerFeedbackEl.textContent = "";
+      if (mcpComputerFeedbackEl) { mcpComputerFeedbackEl.textContent = ""; mcpComputerFeedbackEl.hidden = true; }
       try {
         const report = await wireComputerMcp();
         const targets = report.results ?? [];
         const wired = targets.filter((item) => item.ok);
         if (mcpComputerTargetsEl) {
           mcpComputerTargetsEl.replaceChildren();
+          mcpComputerTargetsEl.hidden = targets.length === 0;
           for (const item of targets) {
             const li = document.createElement("li");
             li.className = "mcp-target-row";
@@ -535,21 +532,19 @@ if (mcpComputerWireEl) {
             mcpComputerTargetsEl.append(li);
           }
         }
+        const statusText = wired.length > 0 ? t("mcp.computerReady", { count: String(wired.length) }) : t("mcp.computerNone");
         if (mcpComputerBadgeEl) {
-          mcpComputerBadgeEl.textContent =
-            wired.length > 0
-              ? t("mcp.computerReady", { count: String(wired.length) })
-              : t("mcp.computerNone");
+          mcpComputerBadgeEl.hidden = false;
+          mcpComputerBadgeEl.textContent = statusText;
           mcpComputerBadgeEl.className = wired.length > 0 ? "badge ok" : "badge muted";
         }
         if (mcpComputerFeedbackEl) {
-          mcpComputerFeedbackEl.textContent =
-            wired.length > 0
-              ? t("mcp.computerReady", { count: String(wired.length) })
-              : t("mcp.computerNone");
+          mcpComputerFeedbackEl.hidden = false;
+          mcpComputerFeedbackEl.textContent = statusText;
         }
       } catch {
         if (mcpComputerFeedbackEl) {
+          mcpComputerFeedbackEl.hidden = false;
           mcpComputerFeedbackEl.textContent = t("mcp.computerFailed");
         }
       } finally {
@@ -583,6 +578,7 @@ function openFocusedSection(section?: string | null): void {
 
 document.documentElement.classList.add("is-opaque-shell");
 mountWindowChrome();
+bindAppTheme();
 applyI18n();
 bindLocaleSync(() => applyI18n());
 (window as Window & { __AD_RESOURCES_APPLY_SECTION__?: (section: string) => void }).__AD_RESOURCES_APPLY_SECTION__ =

@@ -84,7 +84,11 @@ fn create_resources_window(
         .build()
         .map_err(|err| format!("failed to open resources window: {err}"))?;
     #[cfg(target_os = "macos")]
-    apply_content_window_chrome(&window);
+    {
+        apply_content_window_chrome(&window);
+        // The chrome above pins light; follow the shared theme if one was reported.
+        crate::app_theme::apply_saved_appearance(&window);
+    }
     attach_resources_window_close_behavior(&window);
     Ok(window)
 }
