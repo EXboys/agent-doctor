@@ -7,6 +7,7 @@
 export * from "./ipc/chat";
 export * from "./ipc/settings";
 export * from "./ipc/island";
+export * from "./ipc/dock";
 export * from "./ipc/repair";
 export * from "./ipc/providers";
 export * from "./ipc/workspace";

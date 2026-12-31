@@ -18,8 +18,8 @@ pub(super) fn chrome_size(chrome: Chrome, rows: u32, pending: bool) -> (f64, f64
         Chrome::Peek => (PEEK_WIDTH, peek_height(rows, pending)),
     }
 }
-
 pub(crate) fn on_ask_closed(app: &AppHandle) {
+    let _ = app.emit_to(crate::dock::DOCK_WINDOW_LABEL, "dock-ask-visibility", false);
     {
         let host = app.state::<IslandHost>();
         let mut guard = host.lock();

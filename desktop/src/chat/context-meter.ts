@@ -1,3 +1,5 @@
+import { emit } from "@tauri-apps/api/event";
+const lastEmittedDockPct = new Map<string, number>();
 import { perfMark } from "./perf-probe";
 import { getLocale, t } from "../i18n";
 import type { ContextBreakdown } from "./context";
@@ -173,6 +175,10 @@ export function createContextMeterController(deps: ContextMeterDeps) {
       deps.contextRingFillEl.style.strokeDashoffset = offset;
     }
     const label = `${pct}%`;
+    if (session.runtime && lastEmittedDockPct.get(session.runtime) !== pct) {
+      lastEmittedDockPct.set(session.runtime, pct);
+      void emit("dock-context-usage", { runtime: session.runtime, pct }).catch(() => {});
+    }
     if (deps.contextLabelEl.textContent !== label) deps.contextLabelEl.textContent = label;
     const title = t("chat.contextMeterTitle");
     if (deps.contextMeterEl.title !== title) deps.contextMeterEl.title = title;

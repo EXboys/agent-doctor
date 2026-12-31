@@ -1,0 +1,383 @@
+:root {
+  --dock-bg: rgb(16, 18, 28);
+  --dock-border: rgba(255, 255, 255, 0.11);
+  --dock-shadow: none;
+  --dock-track: rgba(255, 255, 255, 0.14);
+  --dock-ready: #22d37b;
+  --dock-running: #38bdf8;
+  --dock-waiting: #f59e0b;
+  --dock-warning: #fbbf24;
+  --dock-idle: rgba(255, 255, 255, 0.26);
+  --dock-icon-bg: rgba(255, 255, 255, 0.06);
+  --dock-icon-bg-hover: rgba(255, 255, 255, 0.13);
+  --dock-text: rgba(248, 250, 252, 0.92);
+  --dock-muted: rgba(226, 232, 240, 0.62);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+.dock-root {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  box-shadow: none;
+  background: transparent !important;
+}
+
+html {
+  background-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+}
+
+html body .dock-root,
+.dock-root {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 8px;
+}
+
+.dock-capsule {
+  width: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+  padding: 8px 6px 10px;
+  border-radius: 999px;
+  background: var(--dock-bg);
+  border: 1px solid var(--dock-border);
+  box-shadow: none;
+  /* WebKit backdrop filters can paint the bounds of a transparent webview. */
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.dock-grip {
+  width: 100%;
+  height: 10px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  border-radius: 999px;
+}
+
+.dock-grip:active {
+  cursor: grabbing;
+}
+
+.dock-grip-bar {
+  width: 22px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.24);
+  transition: background 140ms ease;
+}
+
+.dock-grip:hover .dock-grip-bar {
+  background: rgba(255, 255, 255, 0.45);
+}
+
+.dock-agents {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.dock-agent-btn {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--dock-icon-bg);
+  color: var(--dock-text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 140ms ease, background 140ms ease;
+  outline: none;
+}
+
+.dock-agent-btn:hover {
+  transform: scale(1.07);
+  background: var(--dock-icon-bg-hover);
+}
+
+.dock-agent-btn:active {
+  transform: scale(0.96);
+}
+
+.dock-agent-btn:focus-visible {
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.75);
+}
+
+.dock-ring {
+  position: absolute;
+  inset: 0;
+  width: 42px;
+  height: 42px;
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+.dock-ring-track {
+  fill: none;
+  stroke: var(--dock-track);
+  stroke-width: 2.6;
+}
+
+.dock-ring-arc {
+  fill: none;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 280ms ease, stroke 200ms ease;
+}
+
+.dock-agent-btn[data-status="ready"] .dock-ring-arc {
+  stroke: var(--dock-ready);
+}
+
+.dock-agent-btn[data-status="warning"] .dock-ring-arc {
+  stroke: var(--dock-warning);
+}
+
+.dock-agent-btn[data-status="idle"] .dock-ring-arc {
+  stroke: var(--dock-idle);
+}
+
+.dock-agent-btn[data-status="running"] .dock-ring-arc {
+  stroke: var(--dock-running);
+  animation: dock-pulse 1.5s ease-in-out infinite;
+}
+
+.dock-agent-btn[data-status="waiting"] .dock-ring-arc {
+  stroke: var(--dock-waiting);
+  animation: dock-pulse 1.05s ease-in-out infinite;
+}
+
+.dock-agent-btn[data-status="running"] {
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.34);
+}
+
+.dock-agent-btn[data-status="waiting"] {
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.44);
+}
+
+.dock-icon {
+  position: relative;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dock-text);
+  pointer-events: none;
+}
+
+.dock-icon .agent-brand-img {
+  width: 20px;
+  height: 20px;
+  display: block;
+  object-fit: contain;
+}
+
+.dock-agent-btn[data-status="idle"] .dock-icon {
+  opacity: 0.56;
+}
+
+.dock-divider {
+  width: 24px;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.12);
+  margin: 1px 0;
+}
+
+.dock-toolbox-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dock-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, transform 140ms ease;
+  outline: none;
+}
+
+.dock-toolbox-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.dock-toolbox-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--dock-text);
+  transform: scale(1.05);
+}
+
+.dock-toolbox-btn.is-active {
+  background: rgba(56, 189, 248, 0.22);
+  color: #7dd3fc;
+}
+
+@keyframes dock-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-agent-btn,
+  .dock-ring-arc,
+  .dock-toolbox-btn {
+    transition: none;
+    animation: none;
+  }
+}
+
+.dock-fold-btn {
+  width: 36px;
+  height: 16px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dock-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.dock-fold-btn:hover {
+  background: var(--dock-icon-bg-hover);
+  color: var(--dock-text);
+}
+
+.dock-fold-btn:focus-visible {
+  outline: 1px solid var(--dock-running);
+}
+
+.dock-fold-btn svg {
+  width: 14px;
+  height: 14px;
+  transition: transform 160ms ease;
+}
+
+.dock-capsule.is-collapsed {
+  gap: 4px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.dock-capsule.is-collapsed .dock-grip {
+  height: 8px;
+}
+
+.dock-capsule.is-collapsed .dock-fold-btn svg {
+  transform: rotate(180deg);
+}
+
+
+.dock-agent-btn,
+.dock-divider,
+.dock-toolbox-btn {
+  flex-shrink: 0;
+}
+
+/* Keep running indicators inside the narrow transparent window. */
+.dock-agent-btn[data-status="running"] {
+  box-shadow: 0 0 5px rgba(56, 189, 248, 0.34);
+}
+
+.dock-agent-btn[data-status="waiting"] {
+  box-shadow: 0 0 5px rgba(245, 158, 11, 0.44);
+}
+
+.dock-capsule.is-changing .dock-agents {
+  animation: dock-fold-reveal 160ms ease-out;
+}
+
+@keyframes dock-fold-reveal {
+  from {
+    opacity: 0.35;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-fold-btn svg {
+    transition: none;
+  }
+  .dock-capsule.is-changing .dock-agents {
+    animation: none;
+  }
+}
+
+.dock-agent.is-danger .dock-ring-arc {
+  stroke: #ff5b5b;
+}
+
+.dock-agent.is-empty .dock-ring-arc {
+  opacity: 0;
+}
+
+.dock-agent-btn.is-chat-active {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.dock-agent-btn.is-chat-active::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: 50%;
+  width: 3px;
+  height: 14px;
+  border-radius: 999px;
+  background: rgba(248, 250, 252, 0.92);
+  transform: translateY(-50%);
+}

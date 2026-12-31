@@ -1,4 +1,5 @@
 import { isExperimentalRuntime } from "./agent-catalog-groups";
+import { markFirstRunDone } from "./ipc";
 import { plainRepairCheckCopy } from "./repair-plain";
 import type {
   DoctorReport,
@@ -87,10 +88,12 @@ export function shouldShowPersonalFirstRun(isPersonal: boolean): boolean {
 
 export function markFirstRunDismissed(): void {
   writeFirstRunStorage({ dismissed: true });
+  void markFirstRunDone().catch(() => {});
 }
 
 export function markFirstRunCompleted(): void {
   writeFirstRunStorage({ completed: true });
+  void markFirstRunDone().catch(() => {});
 }
 
 function runtimeRank(id: string): number {

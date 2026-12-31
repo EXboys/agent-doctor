@@ -1,0 +1,298 @@
+import "./dock.css";
+import { bindDockDrag } from "./drag";
+import { emit, listen } from "@tauri-apps/api/event";
+import { setAgentBrandIcon } from "../agent-brand";
+import {
+  companionWindowsState,
+  dockOpenAsk,
+  dockResize,
+  dockToggleMain,
+  fetchRuntimeCatalog,
+  runDoctor,
+} from "../ipc";
+import { listChatStore, loadChatSession } from "../ipc/chat";
+import { contextUsagePercent } from "../chat/context";
+import { ASK_ACTIVE_RUNTIME_EVENT, ASK_RUNTIME_QUERY_EVENT } from "../chat/runtime";
+import { subscribeTaskRuns } from "../task-runs-client";
+import type { DoctorReport, TaskRun } from "../types";
+import {
+  buildDockAgents,
+  computeDockWindowHeight,
+  visibleDockAgents,
+  type DockAgentItem,
+  type DockCatalogEntry,
+} from "./state";
+
+const RING_RADIUS = 18.5;
+const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+const isZh = (): boolean => (navigator.language || "zh").toLowerCase().startsWith("zh");
+
+const agentsEl = document.querySelector<HTMLElement>("#dock-agents");
+const toolboxBtn = document.querySelector<HTMLButtonElement>("#dock-toolbox");
+const gripEl = document.querySelector<HTMLElement>("#dock-grip");
+const foldBtn = document.querySelector<HTMLButtonElement>("#dock-fold");
+const capsuleEl = document.querySelector<HTMLElement>("#dock-capsule");
+const COLLAPSED_KEY = "agent-doctor.dock.collapsed.v1";
+
+function readCollapsed(): boolean {
+  try {
+    return localStorage.getItem(COLLAPSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+let collapsed = readCollapsed();
+let resizeQueue = Promise.resolve();
+
+let currentReport: DoctorReport | null = null;
+let currentCatalog: DockCatalogEntry[] = [];
+let currentRuns: TaskRun[] = [];
+let contextByRuntime: Record<string, number> = {};
+let lastUsedByRuntime: Record<string, number> = {};
+let activeAskRuntime: string | null = null;
+let askOpen = false;
+let lastHeight = 0;
+
+function ringSvg(progress: number): string {
+  const clamped = Math.max(0.08, Math.min(1, progress));
+  const offset = RING_CIRCUMFERENCE * (1 - clamped);
+  return `<svg class="dock-ring" viewBox="0 0 42 42" aria-hidden="true">
+    <circle class="dock-ring-track" cx="21" cy="21" r="${RING_RADIUS}" />
+    <circle
+      class="dock-ring-arc"
+      cx="21"
+      cy="21"
+      r="${RING_RADIUS}"
+      stroke-dasharray="${RING_CIRCUMFERENCE.toFixed(2)}"
+      stroke-dashoffset="${offset.toFixed(2)}"
+    />
+  </svg>`;
+}
+
+function renderItem(item: DockAgentItem): HTMLButtonElement {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "dock-agent-btn";
+  btn.dataset.runtime = item.id;
+  btn.dataset.status = item.status;
+  btn.classList.toggle("is-empty", item.progress <= 0);
+  btn.classList.toggle("is-chat-active", askOpen && activeAskRuntime === item.id);
+  btn.title = item.tooltip;
+  btn.setAttribute("aria-label", item.tooltip);
+  btn.innerHTML = ringSvg(item.progress);
+
+  const iconWrap = document.createElement("span");
+  iconWrap.className = "dock-icon";
+  setAgentBrandIcon(iconWrap, item.id);
+  btn.appendChild(iconWrap);
+
+  btn.addEventListener("click", () => {
+    void dockOpenAsk(item.id).catch(() => {});
+  });
+  return btn;
+}
+
+function paint(): void {
+  if (!agentsEl) return;
+  const zh = isZh();
+  const items = buildDockAgents({
+    report: currentReport,
+    catalog: currentCatalog,
+    runs: currentRuns,
+    contextByRuntime,
+    lastUsedByRuntime,
+    zh,
+  });
+
+  const visible = visibleDockAgents(items, collapsed);
+  agentsEl.replaceChildren(...visible.map(renderItem));
+  capsuleEl?.classList.toggle("is-collapsed", collapsed);
+  if (foldBtn) {
+    const label = collapsed ? (zh ? "展开智能体列表" : "Expand agent list") : (zh ? "收起智能体列表" : "Collapse agent list");
+    foldBtn.title = label;
+    foldBtn.setAttribute("aria-label", label);
+    foldBtn.setAttribute("aria-expanded", String(!collapsed));
+  }
+
+  const nextHeight = computeDockWindowHeight(items.length, collapsed);
+  if (nextHeight !== lastHeight) {
+    lastHeight = nextHeight;
+    resizeQueue = resizeQueue
+      .then(() => dockResize(nextHeight))
+      .catch(() => {
+        if (lastHeight === nextHeight) lastHeight = 0;
+      });
+  }
+}
+
+function toggleCollapsed(): void {
+  collapsed = !collapsed;
+  try {
+    localStorage.setItem(COLLAPSED_KEY, collapsed ? "1" : "0");
+  } catch {
+    /* folding still works if storage is unavailable */
+  }
+  paint();
+  if (capsuleEl && agentsEl) {
+    capsuleEl.classList.remove("is-changing");
+    void agentsEl.offsetWidth;
+    capsuleEl.classList.add("is-changing");
+  }
+}
+
+function syncActiveIndicator(): void {
+  if (!agentsEl) return;
+  for (const btn of agentsEl.querySelectorAll<HTMLButtonElement>(".dock-agent-btn")) {
+    const id = btn.dataset.runtime;
+    btn.classList.toggle("is-chat-active", Boolean(askOpen && activeAskRuntime && id === activeAskRuntime));
+  }
+}
+
+async function syncToolboxButton(): Promise<void> {
+  if (!toolboxBtn) return;
+  const zh = isZh();
+  try {
+    const state = await companionWindowsState();
+    const nextAsk = Boolean(state.ask);
+    if (nextAsk !== askOpen) {
+      askOpen = nextAsk;
+      syncActiveIndicator();
+    }
+    toolboxBtn.classList.toggle("is-active", state.main);
+    toolboxBtn.setAttribute("aria-pressed", state.main ? "true" : "false");
+    const label = state.main ? (zh ? "收起工具箱" : "Hide toolbox") : (zh ? "展开工具箱" : "Open toolbox");
+    toolboxBtn.title = label;
+    toolboxBtn.setAttribute("aria-label", label);
+  } catch {
+    /* ignore transient IPC failure */
+  }
+}
+
+async function refreshContextUsage(): Promise<void> {
+  try {
+    const raw = await listChatStore();
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { activeId?: string; sessions?: Array<{ id?: string; runtime?: string; archived?: boolean; updatedAt?: number }> };
+    const sessions = Array.isArray(parsed.sessions) ? parsed.sessions : [];
+    const latestByRuntime = new Map<string, { id: string; updatedAt: number; isActive: boolean }>();
+    const nextLastUsed: Record<string, number> = {};
+    for (const s of sessions) {
+      if (!s?.id || !s.runtime || s.archived) continue;
+      const isActive = s.id === parsed.activeId;
+      const updatedAt = typeof s.updatedAt === "number" ? s.updatedAt : 0;
+      if (updatedAt > (nextLastUsed[s.runtime] ?? 0)) {
+        nextLastUsed[s.runtime] = updatedAt;
+      }
+      const prev = latestByRuntime.get(s.runtime);
+      if (!prev || isActive || (!prev.isActive && updatedAt > prev.updatedAt)) {
+        latestByRuntime.set(s.runtime, { id: s.id, updatedAt, isActive });
+      }
+    }
+    const next: Record<string, number> = {};
+    await Promise.all(
+      [...latestByRuntime.entries()].map(async ([runtime, meta]) => {
+        try {
+          const sRaw = await loadChatSession(meta.id);
+          if (!sRaw) return;
+          const session = JSON.parse(sRaw) as {
+            messages?: Array<{ role?: string; text?: string }>;
+          };
+          const hasTurns = (session.messages ?? []).some(
+            (m) => m.role === "user" || m.role === "assistant",
+          );
+          next[runtime] = hasTurns
+            ? contextUsagePercent(session as Parameters<typeof contextUsagePercent>[0], "", undefined)
+            : 0;
+        } catch {
+          next[runtime] = 0;
+        }
+      }),
+    );
+    const ctxChanged = Object.entries(next).some(([k, v]) => contextByRuntime[k] !== v);
+    const usedChanged = Object.entries(nextLastUsed).some(([k, v]) => lastUsedByRuntime[k] !== v);
+    if (ctxChanged || usedChanged) {
+      contextByRuntime = { ...contextByRuntime, ...next };
+      lastUsedByRuntime = { ...lastUsedByRuntime, ...nextLastUsed };
+      paint();
+    }
+  } catch {
+    // Ignore store read failures while chat DB initializes.
+  }
+}
+
+async function boot(): Promise<void> {
+  bindDockDrag(gripEl, isZh, toggleCollapsed);
+  void refreshContextUsage();
+  foldBtn?.addEventListener("click", toggleCollapsed);
+
+  toolboxBtn?.addEventListener("click", () => {
+    void dockToggleMain()
+      .then(() => syncToolboxButton())
+      .catch(() => {});
+  });
+
+  window.addEventListener("focus", () => {
+    void syncToolboxButton();
+  });
+
+  void subscribeTaskRuns((snapshot) => {
+    currentRuns = snapshot.runs;
+    paint();
+  });
+
+  void listen<{ runtime?: string; pct?: number }>("dock-context-usage", (event) => {
+    const rt = event.payload?.runtime;
+    const pct = event.payload?.pct;
+    if (!rt || typeof pct !== "number") return;
+    if (contextByRuntime[rt] === pct) return;
+    contextByRuntime = { ...contextByRuntime, [rt]: pct };
+    if (pct > 0) {
+      lastUsedByRuntime = { ...lastUsedByRuntime, [rt]: Math.max(lastUsedByRuntime[rt] ?? 0, Date.now()) };
+    }
+    paint();
+  });
+  void listen<{ runtime?: string }>(ASK_ACTIVE_RUNTIME_EVENT, (event) => {
+    const rt = event.payload?.runtime;
+    if (!rt) return;
+    activeAskRuntime = rt;
+    askOpen = true;
+    paint();
+    void refreshContextUsage();
+  });
+  void listen<boolean>("dock-ask-visibility", (event) => {
+    askOpen = Boolean(event.payload);
+    syncActiveIndicator();
+  });
+  void listen("ask-window-focus", () => {
+    askOpen = true;
+    void refreshContextUsage();
+    void syncToolboxButton();
+  });
+  void emit(ASK_RUNTIME_QUERY_EVENT).catch(() => {});
+  void listen<DoctorReport>("doctor-report", (event) => {
+    if (event.payload) {
+      currentReport = event.payload;
+      paint();
+    }
+  }).catch(() => {});
+
+  // Paint immediately with catalog/fallback, then hydrate with live doctor scan.
+  try {
+    currentCatalog = await fetchRuntimeCatalog();
+  } catch {
+    currentCatalog = [];
+  }
+  paint();
+  void syncToolboxButton();
+
+  try {
+    currentReport = await runDoctor();
+    paint();
+  } catch {
+    /* keep catalog fallback if doctor probe fails */
+  }
+}
+
+void boot();

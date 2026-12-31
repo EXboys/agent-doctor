@@ -2,7 +2,17 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for the main, ask, resources, diagnose, cluster-board, and island windows",
-  "windows": ["main", "ask", "resources", "diagnose", "cluster-board", "llama-board", "island*", "screenshot-*"],
+  "windows": [
+    "main",
+    "ask",
+    "resources",
+    "diagnose",
+    "cluster-board",
+    "llama-board",
+    "island*",
+    "screenshot-*",
+    "dock"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-close",
@@ -22,12 +32,24 @@
     {
       "identifier": "opener:allow-open-url",
       "allow": [
-        { "url": "http://*" },
-        { "url": "https://*" },
-        { "url": "mailto:*" },
-        { "url": "tel:*" },
-        { "url": "x-apple.systempreferences:*" },
-        { "url": "ms-settings:*" }
+        {
+          "url": "http://*"
+        },
+        {
+          "url": "https://*"
+        },
+        {
+          "url": "mailto:*"
+        },
+        {
+          "url": "tel:*"
+        },
+        {
+          "url": "x-apple.systempreferences:*"
+        },
+        {
+          "url": "ms-settings:*"
+        }
       ]
     },
     "dialog:default",

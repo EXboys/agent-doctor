@@ -73,7 +73,7 @@ export function hideMainWindow(): Promise<void> {
   return invoke("hide_main_window_command");
 }
 
-export function companionWindowsState(): Promise<{ main: boolean; resources: boolean }> {
+export function companionWindowsState(): Promise<{ main: boolean; resources: boolean; ask?: boolean }> {
   return invoke("companion_windows_state_command");
 }
 

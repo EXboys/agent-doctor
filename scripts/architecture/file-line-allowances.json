@@ -201,7 +201,6 @@
   "desktop/src-tauri/src/computer_point_overlay.rs": 3176,
   "desktop/src-tauri/src/island/layout.rs": 528,
   "desktop/src-tauri/src/island/window.rs": 557,
-  "desktop/src-tauri/src/lib.rs": 2055,
   "desktop/src-tauri/src/link_remote.rs": 554,
   "desktop/src-tauri/src/live_duplex.rs": 818,
   "desktop/src-tauri/src/pool_dispatch.rs": 688,

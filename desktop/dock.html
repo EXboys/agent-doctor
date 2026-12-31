@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Agent Doctor Dock</title>
+  </head>
+  <body>
+    <main id="dock-root" class="dock-root">
+      <div id="dock-capsule" class="dock-capsule" role="toolbar" aria-label="Agent Doctor">
+        <div
+          id="dock-grip"
+          class="dock-grip"
+          data-tauri-drag-region
+          title="拖动调整位置"
+          aria-label="拖动调整位置"
+        >
+          <span class="dock-grip-bar" aria-hidden="true"></span>
+        </div>
+        <button
+          id="dock-fold"
+          type="button"
+          class="dock-fold-btn"
+          title="收起智能体列表"
+          aria-label="收起智能体列表"
+          aria-controls="dock-agents"
+          aria-expanded="true"
+        >
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M5 12.5 10 7.5l5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+        <div id="dock-agents" class="dock-agents"></div>
+        <div class="dock-divider" aria-hidden="true"></div>
+        <button
+          id="dock-toolbox"
+          type="button"
+          class="dock-toolbox-btn"
+          title="展开工具箱"
+          aria-label="展开工具箱"
+          aria-pressed="false"
+        >
+          <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <rect x="3" y="3" width="6" height="6" rx="1.6" stroke="currentColor" stroke-width="1.6" />
+            <rect x="11" y="3" width="6" height="6" rx="1.6" stroke="currentColor" stroke-width="1.6" />
+            <rect x="3" y="11" width="6" height="6" rx="1.6" stroke="currentColor" stroke-width="1.6" />
+            <rect x="11" y="11" width="6" height="6" rx="1.6" stroke="currentColor" stroke-width="1.6" />
+          </svg>
+        </button>
+      </div>
+    </main>
+    <script type="module" src="/src/dock/page.ts"></script>
+  </body>
+</html>

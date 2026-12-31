@@ -141,7 +141,7 @@ impl Default for Snapshot {
             detail: String::new(),
             rows: 1,
             pending: None,
-            hide_when_idle: false,
+            hide_when_idle: true,
             lingering: false,
             tone: String::new(),
             active_session_id: None,

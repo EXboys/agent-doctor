@@ -57,6 +57,7 @@ pub(crate) fn format_tray_tooltip(
 #[derive(Clone, Copy)]
 struct TrayMenuLabels {
     show: &'static str,
+    toggle_dock: &'static str,
     screenshot: &'static str,
     switch: &'static str,
     check_project: &'static str,
@@ -74,6 +75,7 @@ fn tray_menu_labels(zh: bool) -> TrayMenuLabels {
     if zh {
         TrayMenuLabels {
             show: "显示 Agent Doctor",
+            toggle_dock: "显示 / 隐藏侧边胶囊",
             screenshot: "截屏提问",
             switch: "切换项目",
             check_project: "检查这个项目",
@@ -89,6 +91,7 @@ fn tray_menu_labels(zh: bool) -> TrayMenuLabels {
     } else {
         TrayMenuLabels {
             show: "Show Agent Doctor",
+            toggle_dock: "Show / Hide Side Dock",
             screenshot: "Capture screen to ask",
             switch: "Switch workspace",
             check_project: "Workspace check",
@@ -200,6 +203,8 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<ta
     let doc = load_workspaces().unwrap_or_default();
     let labels = menu_labels(app);
     let show = MenuItem::with_id(app, "show", labels.show, true, None::<&str>)?;
+    let toggle_dock =
+        MenuItem::with_id(app, "toggle_dock", labels.toggle_dock, true, None::<&str>)?;
     let screenshot = MenuItem::with_id(app, "screenshot", labels.screenshot, true, None::<&str>)?;
     let ws_doctor = MenuItem::with_id(
         app,
@@ -254,6 +259,7 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<ta
         app,
         &[
             &show,
+            &toggle_dock,
             &screenshot,
             &switch_sub,
             &ws_doctor,
@@ -312,6 +318,7 @@ pub(crate) fn setup_tray(app: &tauri::App) {
         .tooltip("Agent Doctor")
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main_window(app),
+            "toggle_dock" => crate::dock::toggle_dock_window(app),
             "screenshot" => {
                 let _ = crate::commands::start_region_capture(app, "tray");
             }

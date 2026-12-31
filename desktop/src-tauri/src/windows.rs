@@ -115,7 +115,6 @@ fn layout_main_and_secondary_side_by_side(app: &AppHandle, secondary_label: &str
     let Some((work_x, work_y, work_w, work_h, scale)) = monitor_work_area(&main) else {
         return;
     };
-
     let gap = ASK_WINDOW_MARGIN;
     let y = work_y + vertical_inset();
     let (current_main_w, _) =
@@ -129,7 +128,6 @@ fn layout_main_and_secondary_side_by_side(app: &AppHandle, secondary_label: &str
     let secondary_deco_h = window_decoration_height(&secondary, scale);
     let main_deco_h = window_decoration_height(&main, scale);
     let main_h = docked_inner_height(work_h, main_deco_h, MAIN_WINDOW_MIN_HEIGHT);
-
     let room = work_w - MAIN_WINDOW_MARGIN * 2.0 - gap - main_outer_w;
     let max_outer_w = (work_w - MAIN_WINDOW_MARGIN * 2.0).max(360.0);
     // A 720-wide window beside the main window runs off a narrow Windows screen
@@ -141,20 +139,20 @@ fn layout_main_and_secondary_side_by_side(app: &AppHandle, secondary_label: &str
     };
     let secondary_inner_w = (secondary_outer_w - secondary_deco_w).max(360.0);
     let secondary_inner_h = docked_inner_height(work_h, secondary_deco_h, ASK_WINDOW_MIN_HEIGHT);
-
-    let main_x = work_x + MAIN_WINDOW_MARGIN;
-    let mut secondary_x = main_x + main_outer_w + gap;
-    let max_x = work_x + work_w - MAIN_WINDOW_MARGIN - secondary_outer_w;
-    if secondary_x > max_x {
-        secondary_x = max_x.max(work_x + MAIN_WINDOW_MARGIN);
+    if !main.is_visible().unwrap_or(false) {
+        crate::dock::place_secondary_beside_dock(&secondary);
+        return;
     }
+    let main_x = work_x + MAIN_WINDOW_MARGIN;
+    let secondary_x = (main_x + main_outer_w + gap)
+        .min(work_x + work_w - MAIN_WINDOW_MARGIN - secondary_outer_w)
+        .max(work_x + MAIN_WINDOW_MARGIN);
     if secondary_inner_w < ASK_WINDOW_MIN_WIDTH {
         let _ = secondary.set_min_size(Some(LogicalSize::new(
             secondary_inner_w,
             ASK_WINDOW_MIN_HEIGHT,
         )));
     }
-
     let _ = main.set_size(LogicalSize::new(main_outer_w, main_h));
     let _ = main.set_position(LogicalPosition::new(main_x, y));
     let _ = secondary.set_size(LogicalSize::new(secondary_inner_w, secondary_inner_h));
@@ -263,8 +261,9 @@ fn show_secondary_window(
 ) {
     let was_visible = window.is_visible().unwrap_or(false);
     if let Some(main) = app.get_webview_window("main") {
-        let _ = main.unminimize();
-        let _ = main.show();
+        if main.is_visible().unwrap_or(false) {
+            let _ = main.unminimize();
+        }
     }
     let _ = window.set_skip_taskbar(false);
     let _ = window.unminimize();
@@ -317,33 +316,30 @@ pub(crate) fn show_main_window(app: &tauri::AppHandle) {
     // The config-created window still has a system frame on Windows until this
     // runs. Do it before show so the first frame is already the custom chrome.
     apply_content_window_chrome(&window);
-    // Show first. A hidden window often has no monitor, so sizing it before
-    // show left the restored window short and the home had to scroll.
-    let _ = window.unminimize();
-    let _ = window.show();
-    let ask_visible = app
-        .get_webview_window(ASK_WINDOW_LABEL)
-        .and_then(|ask| ask.is_visible().ok())
-        .unwrap_or(false);
-    let resources_visible = app
-        .get_webview_window(RESOURCES_WINDOW_LABEL)
-        .and_then(|win| win.is_visible().ok())
-        .unwrap_or(false);
-    let diagnose_visible = app
-        .get_webview_window(DIAGNOSE_WINDOW_LABEL)
-        .and_then(|win| win.is_visible().ok())
-        .unwrap_or(false);
-    if ask_visible {
-        layout_main_and_ask_side_by_side(app);
-    } else if resources_visible {
-        layout_main_and_resources_side_by_side(app);
-    } else if diagnose_visible {
-        layout_main_and_diagnose_side_by_side(app);
-    } else {
-        position_main_window_left(&window);
+    let ask_visible = secondary_is_visible(app, ASK_WINDOW_LABEL);
+    let resources_visible = secondary_is_visible(app, RESOURCES_WINDOW_LABEL);
+    let diagnose_visible = secondary_is_visible(app, DIAGNOSE_WINDOW_LABEL);
+    let layout = || {
+        if ask_visible {
+            layout_main_and_ask_side_by_side(app);
+        } else if resources_visible {
+            layout_main_and_resources_side_by_side(app);
+        } else if diagnose_visible {
+            layout_main_and_diagnose_side_by_side(app);
+        } else {
+            position_main_window_left(&window);
+        }
+    };
+    let had_monitor = monitor_work_area(&window).is_some();
+    if had_monitor {
+        // Size & place before show() so the toolbox opens at its final geometry without a resize flash.
+        layout();
     }
     let _ = window.unminimize();
     let _ = window.show();
+    if !had_monitor {
+        layout();
+    }
     #[cfg(target_os = "macos")]
     crate::macos_activation::allow(|| {
         let _ = window.set_focus();
@@ -359,6 +355,7 @@ pub(crate) fn show_main_window(app: &tauri::AppHandle) {
         let _ = window.set_always_on_top(true);
         let _ = window.set_always_on_top(false);
     }
+    crate::dock::main_shown(app);
 }
 
 /// Bring the window that started a login back in front of the browser.
@@ -391,11 +388,7 @@ fn activate_current_app() {
 pub(crate) fn attach_main_window_close_behavior(window: &tauri::WebviewWindow) {
     let hide = window.clone();
     window.on_window_event(move |event| {
-        if let WindowEvent::CloseRequested { api, .. } = event {
-            // Keep the process alive for tray + Ask; recreate is expensive on WebView2.
-            api.prevent_close();
-            let _ = hide.hide();
-        }
+        crate::dock::close_main_event(&hide, event);
     });
 }
 
@@ -662,7 +655,7 @@ fn attach_ask_window_close_behavior(window: &tauri::WebviewWindow) {
             restore_standalone_home(&app, ASK_WINDOW_LABEL);
         }
         WindowEvent::Destroyed => crate::island::on_ask_closed(&app),
-        WindowEvent::Focused(_) => crate::island::on_ask_focus_changed(&app),
+        WindowEvent::Focused(_) => crate::dock::ask_focus_changed(&app),
         _ => {}
     });
 }
@@ -715,9 +708,8 @@ pub(crate) fn ensure_ask_window(
 }
 
 fn apply_ask_runtime_in_webview(window: &tauri::WebviewWindow, runtime: &str) {
-    // Ask is pre-created at startup (often as claude-code) and then reused.
-    // Events alone can be missed; eval updates the injected runtime and calls
-    // the chat page apply hook so the active session matches the Agents entry.
+    // Ask is pre-created (often as claude-code) and reused across agents.
+    crate::dock::record_ask_runtime(runtime);
     // Also persist to localStorage so a soft-reload cannot fall back to the
     // create-time initialization_script (which is stuck on the first runtime).
     let runtime_json = serde_json::Value::String(runtime.to_string()).to_string();
@@ -1614,6 +1606,7 @@ pub async fn close_diagnose_window_command(
 pub struct CompanionWindowsState {
     pub main: bool,
     pub resources: bool,
+    pub ask: bool,
 }
 
 #[tauri::command]
@@ -1631,6 +1624,10 @@ pub async fn companion_windows_state_command(
                 .get_webview_window(RESOURCES_WINDOW_LABEL)
                 .and_then(|window| window.is_visible().ok())
                 .unwrap_or(false),
+            ask: app_for_ui
+                .get_webview_window("ask")
+                .and_then(|window| window.is_visible().ok())
+                .unwrap_or(false),
         })
     })
     .await
@@ -1641,7 +1638,7 @@ pub async fn hide_main_window_command(app: AppHandle) -> Result<(), String> {
     let app_for_ui = app.clone();
     run_on_main_thread(&app, move || {
         if let Some(window) = app_for_ui.get_webview_window("main") {
-            let _ = window.hide();
+            crate::dock::close_main(&window);
         }
         Ok(())
     })
