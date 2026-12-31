@@ -100,8 +100,8 @@ export function renderIslandUsage(view: IslandUsageView | null): HTMLElement | n
     span.textContent = part;
     if (index === 0 && view.context) {
       span.dataset.level = view.level;
-      if (view.level === "warn") span.style.color = "#ffd59a";
-      if (view.level === "danger") span.style.color = "#ff8a80";
+      if (view.level === "warn") span.style.color = "color-mix(in srgb, var(--warn) 55%, white)";
+      if (view.level === "danger") span.style.color = "color-mix(in srgb, var(--danger) 55%, white)";
     }
     line.append(span);
   });

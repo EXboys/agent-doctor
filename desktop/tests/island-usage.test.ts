@@ -90,6 +90,7 @@ assert.equal(created, 0);
   assert.deepEqual(line.children.map((child) => child.textContent), ["Ctx 90%", "·", "Cache 78%"]);
   assert.equal(line.children[0].dataset.level, "danger");
   assert.ok(line.children[0].style.color);
+  assert.equal(line.children[0].style.color, "color-mix(in srgb, var(--danger) 55%, white)");
 }
 
 console.log("island-usage tests passed");
