@@ -199,13 +199,23 @@ fn merge_replaces_only_matching_section() {
 
 #[test]
 fn rejects_path_traversal_and_non_canonical_paths() {
-    let expected = Path::new("/tmp/agent-doctor/codex/memories/MEMORY.md");
-    let traversal = Path::new("/tmp/agent-doctor/codex/memories/../../etc/passwd");
-    let wrong = Path::new("/tmp/agent-doctor/other/MEMORY.md");
+    // `/tmp/...` is absolute on Unix and relative on Windows, where an
+    // absolute path needs a drive prefix. Build both sides from one root.
+    let root = std::env::temp_dir().join("agent-doctor-memory-path");
+    let expected = root.join("codex").join("memories").join("MEMORY.md");
+    let traversal = root
+        .join("codex")
+        .join("memories")
+        .join("..")
+        .join("..")
+        .join("etc")
+        .join("passwd");
+    let wrong = root.join("other").join("MEMORY.md");
     let relative = Path::new("memories/MEMORY.md");
 
-    assert!(validate_canonical_memory_path(traversal, expected).is_err());
-    assert!(validate_canonical_memory_path(wrong, expected).is_err());
-    assert!(validate_canonical_memory_path(relative, expected).is_err());
-    assert!(validate_canonical_memory_path(expected, expected).is_ok());
+    assert!(expected.is_absolute());
+    assert!(validate_canonical_memory_path(&traversal, &expected).is_err());
+    assert!(validate_canonical_memory_path(&wrong, &expected).is_err());
+    assert!(validate_canonical_memory_path(relative, &expected).is_err());
+    assert!(validate_canonical_memory_path(&expected, &expected).is_ok());
 }
