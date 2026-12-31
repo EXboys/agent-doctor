@@ -1,6 +1,7 @@
 import { escapeHtml } from "../format";
 import { getLocale, t } from "../i18n";
 import { tokenUsageByDay } from "../ipc";
+import { bindUsageBreakdown, setUsageBreakdownVisible } from "./usage-breakdown";
 import { isKnownRuntimeId, runtimeLabel } from "../runtime-catalog";
 import type { UsageDayRow } from "../types";
 
@@ -142,16 +143,19 @@ function renderShareList(
   el.innerHTML = items
     .slice(0, 8)
     .map((item) => {
-      const pct = Math.round((item.total / grand) * 100);
+      const raw = (item.total / grand) * 100;
+      const pct = Number.isFinite(raw) ? Math.min(100, Math.max(0, raw)) : 0;
+      const share = pct > 0 && pct < 0.1 ? "<0.1%" : `${pct.toFixed(1)}%`;
       const subText = sub(item);
+      const title = subText ? `${item.name} · ${subText}` : item.name;
       return `<li class="usage-share">
         <div class="usage-share-head">
-          <span class="usage-share-name">${escapeHtml(item.name)}${
+          <span class="usage-share-name" title="${escapeHtml(title)}"><span class="usage-share-label">${escapeHtml(item.name)}</span>${
             subText ? `<small>${escapeHtml(subText)}</small>` : ""
           }</span>
-          <span class="usage-share-value">${escapeHtml(formatTokens(item.total))}</span>
+          <span class="usage-share-value"><span class="usage-share-count">${escapeHtml(formatTokens(item.total))}</span><span class="usage-share-percent">${escapeHtml(share)}</span></span>
         </div>
-        <span class="usage-share-track"><span class="usage-share-fill" style="width:${pct}%"></span></span>
+        <span class="usage-share-track" aria-hidden="true"><span class="usage-share-fill${pct > 0 ? "" : " is-zero"}" style="width:${pct}%"></span></span>
       </li>`;
     })
     .join("");
@@ -298,9 +302,7 @@ export function createUsageController(deps: { onShowList: () => void; onLoaded?:
         detailEmptyEl.hidden = false;
         detailEmptyEl.textContent = t("usage.loadFailed");
       }
-      for (const el of [byServiceEl, byModelEl, byToolEl]) {
-        el?.closest<HTMLElement>(".usage-block")?.toggleAttribute("hidden", true);
-      }
+      setUsageBreakdownVisible(false);
       if (chartEl) chartEl.hidden = true;
       return;
     }
@@ -316,9 +318,7 @@ export function createUsageController(deps: { onShowList: () => void; onLoaded?:
         renderBars(chartEl, dailyTotals(rows, from, today), from, today, days > 10 ? 7 : 1);
       }
     }
-    for (const el of [byServiceEl, byModelEl, byToolEl]) {
-      el?.closest<HTMLElement>(".usage-block")?.toggleAttribute("hidden", empty);
-    }
+    setUsageBreakdownVisible(!empty);
     if (byServiceEl) {
       renderShareList(
         byServiceEl,
@@ -370,6 +370,7 @@ export function createUsageController(deps: { onShowList: () => void; onLoaded?:
   }
 
   function bindEvents(): void {
+    bindUsageBreakdown();
     openEl?.addEventListener("click", showDetail);
     backEl?.addEventListener("click", () => {
       hideDetail();

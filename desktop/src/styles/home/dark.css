@@ -274,3 +274,21 @@ html[data-theme="dark"] textarea,
 html[data-theme="dark"] select {
   color-scheme: dark;
 }
+
+/* Usage details */
+html[data-theme="dark"] #personal-usage-view {
+  --usage-card-border: rgba(255, 255, 255, 0.1);
+  --usage-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  --usage-track: #34363e;
+  --usage-segment: #141518;
+  --usage-segment-active: #3a3c44;
+  --usage-segment-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  --usage-hover: rgba(255, 255, 255, 0.04);
+  --usage-pill: rgba(255, 255, 255, 0.07);
+  --usage-divider: rgba(255, 255, 255, 0.06);
+}
+
+html[data-theme="dark"] #personal-usage-view .usage-share-name small,
+html[data-theme="dark"] #personal-usage-view .usage-share-percent {
+  color: #b0b4be;
+}

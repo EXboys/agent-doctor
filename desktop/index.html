@@ -514,17 +514,21 @@
                 <div id="usage-chart" class="usage-bars" aria-hidden="true" hidden></div>
                 <p id="usage-detail-empty" class="usage-empty" data-i18n="usage.emptyRange" hidden>这段时间还没有用量。</p>
               </div>
-              <div class="usage-block">
-                <h3 data-i18n="usage.byService">按服务</h3>
-                <ul id="usage-by-service" class="usage-share-list"></ul>
-              </div>
-              <div class="usage-block">
-                <h3 data-i18n="usage.byModel">按模型</h3>
-                <ul id="usage-by-model" class="usage-share-list"></ul>
-              </div>
-              <div class="usage-block">
-                <h3 data-i18n="usage.byTool">按 Agent</h3>
-                <ul id="usage-by-tool" class="usage-share-list"></ul>
+              <div id="usage-breakdown" class="usage-breakdown">
+                <div id="usage-breakdown-tabs" class="usage-breakdown-tabs" role="tablist" data-i18n-aria="usage.detailTitle" aria-label="用量明细">
+                  <button id="usage-tab-service" type="button" class="usage-breakdown-tab is-active" role="tab" data-usage-view="service" aria-controls="usage-by-service" aria-selected="true" tabindex="0" data-i18n="usage.byService">按服务</button>
+                  <button id="usage-tab-model" type="button" class="usage-breakdown-tab" role="tab" data-usage-view="model" aria-controls="usage-by-model" aria-selected="false" tabindex="-1" data-i18n="usage.byModel">按模型</button>
+                  <button id="usage-tab-tool" type="button" class="usage-breakdown-tab" role="tab" data-usage-view="tool" aria-controls="usage-by-tool" aria-selected="false" tabindex="-1" data-i18n="usage.byTool">按 Agent</button>
+                </div>
+                <div class="usage-block is-active">
+                  <ul id="usage-by-service" class="usage-share-list is-active" role="tabpanel" aria-labelledby="usage-tab-service" tabindex="0"></ul>
+                </div>
+                <div class="usage-block" hidden>
+                  <ul id="usage-by-model" class="usage-share-list" role="tabpanel" aria-labelledby="usage-tab-model" tabindex="0" hidden></ul>
+                </div>
+                <div class="usage-block" hidden>
+                  <ul id="usage-by-tool" class="usage-share-list" role="tabpanel" aria-labelledby="usage-tab-tool" tabindex="0" hidden></ul>
+                </div>
               </div>
               <p class="section-footnote" data-i18n="usage.footnote">只算在 Agent Doctor 里发出的对话。直接在终端里用的不算，所以可能比服务商账单少。</p>
             </div>
