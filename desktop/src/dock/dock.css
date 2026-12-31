@@ -2,15 +2,15 @@
 @import "./dock-light.css";
 
 :root {
-  --dock-bg: rgb(16, 18, 28);
+  --dock-bg: rgb(7, 12, 16);
   --dock-border: rgba(255, 255, 255, 0.11);
   --dock-shadow: none;
-  --dock-track: rgba(255, 255, 255, 0.14);
-  --dock-ready: #22d37b;
-  --dock-running: #38bdf8;
-  --dock-waiting: #f59e0b;
-  --dock-warning: #fbbf24;
-  --dock-idle: rgba(255, 255, 255, 0.26);
+  --dock-track: rgba(186, 255, 236, 0.1);
+  --dock-ready: #3dffa0;
+  --dock-running: #4ad4ff;
+  --dock-waiting: #ffb020;
+  --dock-warning: #ffd056;
+  --dock-idle: rgba(255, 255, 255, 0.22);
   --dock-icon-bg: rgba(255, 255, 255, 0.06);
   --dock-icon-bg-hover: rgba(255, 255, 255, 0.13);
   --dock-text: rgba(248, 250, 252, 0.92);
@@ -73,7 +73,7 @@ html body .dock-root,
   border-radius: 999px;
   background: var(--dock-bg);
   border: 1px solid var(--dock-border);
-  box-shadow: none;
+  box-shadow: var(--dock-shadow);
   cursor: grab;
   /* WebKit backdrop filters can paint the bounds of a transparent webview. */
   backdrop-filter: none;

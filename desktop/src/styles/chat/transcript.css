@@ -177,10 +177,41 @@
   min-width: 0;
   display: none;
   --files-tree-w: var(--files-tree-w-user, 50%);
-  --files-inner-split: var(--chat-splitter-w);
+  --files-inner-split: 5px;
   grid-template-columns: minmax(0, 1fr) var(--files-inner-split) var(--files-tree-w);
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   background: var(--main-bg);
+  border: 1px solid var(--chat-main-border);
+  border-radius: var(--chat-main-radius);
+  box-shadow: var(--chat-main-shadow);
+  overflow: hidden;
+}
+
+.chat-files-pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--main-bg);
+}
+
+.chat-files-preview-pane {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.chat-files-tree-pane {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.chat-main.is-files-open:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  overflow: visible;
 }
 
 .chat-main.is-files-open:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > .chat-files-panel {
@@ -199,10 +230,44 @@
     minmax(min(280px, 40%), 1fr);
 }
 
+/* Separate card surface for the left chat column so modules sit as rounded cards with a gutter. */
+.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule)::before {
+  content: "";
+  grid-column: 1;
+  grid-row: 1 / -1;
+  background: var(--main-bg);
+  border: 1px solid var(--chat-main-border);
+  border-radius: var(--chat-main-radius);
+  box-shadow: var(--chat-main-shadow);
+  pointer-events: none;
+  z-index: 0;
+}
+
 .chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > .chat-top,
 .chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > .chat-log,
 .chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > .chat-composer {
   grid-column: 1;
+}
+
+.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > .chat-top {
+  grid-row: 1;
+  position: relative;
+  z-index: 1;
+  margin: 1px 1px 0;
+  border-radius: calc(var(--chat-main-radius) - 1px) calc(var(--chat-main-radius) - 1px) 0 0;
+}
+
+.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > .chat-log {
+  margin: 0 1px;
+  padding-left: 16px;
+  padding-right: 16px;
+}
+
+.chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > .chat-composer {
+  margin: -14px 1px 1px;
+  padding-left: 16px;
+  padding-right: 16px;
+  border-radius: 0 0 calc(var(--chat-main-radius) - 1px) calc(var(--chat-main-radius) - 1px);
 }
 
 /* The plan dock is absolutely positioned; without a definite grid area its
@@ -223,10 +288,24 @@
   grid-row: 1 / -1;
 }
 
+.chat-splitter-between-chat-files::after {
+  top: var(--chat-main-radius);
+  bottom: var(--chat-main-radius);
+  width: 2px;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.chat-splitter-files-tree::after {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+}
+
 .chat-main.is-files-open.is-files-split:not(.is-settings):not(.is-resources-page):not(.is-knowledge):not(.is-schedule) > .chat-files-panel {
   grid-column: 3;
   grid-row: 1 / -1;
-  border-left: 0;
 }
 
 .chat-splitter-between-chat-files {

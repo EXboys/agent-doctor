@@ -1130,8 +1130,8 @@ export function appendBubble(
 
 export function renderActiveMessages(opts?: { keepPlace?: boolean }): void {
   chatState.bubbles.renderActiveMessages(opts);
+  askFilesPanel.syncRoot();
 }
-
 export function queueAssistantText(text: string): void {
   chatState.bubbles.queueAssistantText(text);
 }
@@ -1189,6 +1189,7 @@ export function setDisplayedCwd(cwd: string): void {
   cwdEl.textContent = value;
   cwdEl.title = value;
   askResources.updateResourcesSummary();
+  askFilesPanel.syncRoot();
 }
 
 export const askResources = new AskResourcesController(

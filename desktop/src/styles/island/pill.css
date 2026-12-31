@@ -48,19 +48,20 @@
 .island-mark {
   width: 8px;
   height: 8px;
-  border-radius: 3px;
+  border-radius: 50%;
   background: #fff;
   flex: none;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.14);
 }
 
 .island.is-attention .island-mark {
   background: var(--warn);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 22%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 34%, transparent);
 }
 
 .island.is-done .island-mark {
   background: var(--ok);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 34%, transparent);
 }
 
 .island.is-done .island-title {
@@ -69,10 +70,12 @@
 
 .island[data-tone="working"] .island-mark {
   background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 34%, transparent);
 }
 
 .island[data-tone="waiting"] .island-mark {
   background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 34%, transparent);
 }
 
 .island.is-failed .island-title {
@@ -125,9 +128,10 @@ html.is-status-chip .island.is-expanded .island-idle {
   flex: 1;
   min-width: 0;
   font-size: 12px;
-  font-weight: 590;
+  font-weight: 620;
   line-height: 16px;
   letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.96);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

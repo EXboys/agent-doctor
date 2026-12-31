@@ -1,7 +1,10 @@
 const NARROW_PX = 520;
 
 function paint(main: HTMLElement): void {
-  main.classList.toggle("is-narrow", main.clientWidth > 0 && main.clientWidth < NARROW_PX);
+  const col = main.classList.contains("is-files-split")
+    ? main.querySelector<HTMLElement>(".chat-composer") ?? main
+    : main;
+  main.classList.toggle("is-narrow", col.clientWidth > 0 && col.clientWidth < NARROW_PX);
 }
 
 /** Chat column can get tight when the folder pane is open, even if the window is wide. */

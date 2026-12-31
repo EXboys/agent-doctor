@@ -1,11 +1,11 @@
-/* Composer toolbar stays on one line. Upload and phrases open from +. Screenshot, voice input, skills, auto-approve, context, and voice chat stay on the bar. */
+/* Composer toolbar stays on one line. Upload and phrases open from +. In narrow/split mode, screenshot, voice, and skills fold into + so the bar never wraps. */
 .chat-composer-bar {
   flex-wrap: nowrap;
   flex-shrink: 0;
   position: relative;
   z-index: 1;
   align-items: center;
-  gap: 6px 8px;
+  gap: 8px;
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
@@ -13,10 +13,32 @@
 }
 
 .chat-composer-tools {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   flex-wrap: nowrap;
   gap: 4px;
-  min-width: min-content;
+  min-width: 0;
+}
+
+.chat-main:not(.is-narrow) .chat-more-narrow-only {
+  display: none;
+}
+
+.chat-main.is-narrow .chat-composer-bar {
+  gap: 6px;
+  padding: 2px 10px 10px 8px;
+}
+
+.chat-main.is-narrow #chat-screenshot,
+.chat-main.is-narrow #chat-voice,
+.chat-main.is-narrow #chat-pick-skill,
+.chat-main.is-narrow .chat-context-pct {
+  display: none;
+}
+
+.chat-main.is-narrow .chat-composer-send {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
 }
 
 /* Roomy bars show the whole model name. width:100% on the button made
@@ -29,11 +51,11 @@
   overflow: hidden;
 }
 
-.chat-main.is-narrow .chat-composer-send,
 .chat-main.is-narrow .chat-composer-send .chat-model-wrap {
   flex: 0 1 auto;
   width: auto;
   min-width: 0;
+  max-width: 100%;
 }
 
 .chat-composer-send .chat-model-btn {
@@ -71,9 +93,18 @@
   overflow: visible;
 }
 
+.chat-composer.is-model-open,
+.chat-composer.is-mention-open,
+.chat-composer.is-context-open,
+.chat-composer:has(#chat-add-menu:not([hidden])),
+.chat-composer:has(#chat-phrase-menu:not([hidden])) {
+  z-index: 60;
+}
+
 .chat-composer-send {
-  flex: 0 0 auto;
-  min-width: max-content;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
   margin-left: auto;
   gap: 6px;
 }

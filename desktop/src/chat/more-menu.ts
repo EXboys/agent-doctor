@@ -4,12 +4,22 @@ import { closePhraseMenu, phraseMenuOpen } from "./phrases";
 const btn = () => document.querySelector<HTMLButtonElement>("#chat-add");
 const menu = () => document.querySelector<HTMLElement>("#chat-add-menu");
 
+function syncProxyItems(m: HTMLElement): void {
+  for (const item of m.querySelectorAll<HTMLButtonElement>("[data-proxy]")) {
+    const sel = item.dataset.proxy;
+    const src = sel ? document.querySelector<HTMLButtonElement>(sel) : null;
+    item.hidden = !src || src.hidden;
+    item.disabled = !src || src.disabled;
+  }
+}
+
 function setOpen(open: boolean): void {
   const b = btn();
   const m = menu();
   if (!b || !m) return;
   if (open) {
     closePhraseMenu();
+    syncProxyItems(m);
     const rect = b.getBoundingClientRect();
     const box = document.querySelector(".chat-composer-box")?.getBoundingClientRect();
     const width = Math.min(300, window.innerWidth - 16);
@@ -56,6 +66,14 @@ export function bindMoreMenu(): void {
     (event) => {
       const target = event.target as HTMLElement | null;
       if (!target) return;
+      const proxy = target.closest<HTMLButtonElement>("[data-proxy]");
+      if (proxy?.dataset.proxy) {
+        event.preventDefault();
+        event.stopPropagation();
+        setOpen(false);
+        document.querySelector<HTMLButtonElement>(proxy.dataset.proxy)?.click();
+        return;
+      }
       if (target.closest("#chat-attach, .chat-phrase-item")) {
         queueMicrotask(() => setOpen(false));
       }

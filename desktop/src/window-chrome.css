@@ -172,7 +172,17 @@ html[data-os="windows"] .chat-main.is-files-open.is-files-split > .chat-top {
 
 html.is-opaque-shell[data-os="windows"] .chat-files-head,
 html[data-os="windows"] .chat-files-head {
-  padding-right: calc(12px + var(--window-controls-w));
+  padding-right: calc(4px + var(--window-controls-w));
+}
+
+html.is-opaque-shell[data-os="windows"] .chat-files-panel.is-tree-collapsed .chat-files-head,
+html[data-os="windows"] .chat-files-panel.is-tree-collapsed .chat-files-head {
+  padding-right: 0;
+}
+
+html.is-opaque-shell[data-os="windows"] .chat-files-panel.is-tree-collapsed .chat-files-view-head,
+html[data-os="windows"] .chat-files-panel.is-tree-collapsed .chat-files-view-head {
+  padding-right: calc(8px + var(--window-controls-w));
 }
 
 html[data-os="macos"]:not(.is-window-fullscreen) .chat-shell.is-side-collapsed:not(.is-settings) .chat-top {

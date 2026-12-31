@@ -1769,40 +1769,8 @@
           aria-hidden="true"
           aria-label="当前文件夹"
         >
-          <header class="chat-files-head" data-tauri-drag-region="deep">
-            <p id="chat-files-breadcrumb" class="chat-files-breadcrumb"></p>
-            <button
-              id="chat-files-layout"
-              type="button"
-              class="chat-files-layout chat-files-icon-btn"
-              aria-pressed="false"
-              aria-label="左右排列"
-              title="对话留在左边，文件在右边"
-            >
-              <svg class="chat-files-layout-icon chat-files-layout-icon-split" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <rect x="3.5" y="5" width="7.5" height="14" rx="1.8" stroke="currentColor" stroke-width="1.7"/>
-                <rect x="13" y="5" width="7.5" height="14" rx="1.8" stroke="currentColor" stroke-width="1.7"/>
-              </svg>
-              <svg class="chat-files-layout-icon chat-files-layout-icon-cover" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" hidden>
-                <rect x="4" y="5" width="16" height="14" rx="1.8" stroke="currentColor" stroke-width="1.7"/>
-              </svg>
-            </button>
-            <button
-              id="chat-files-close"
-              type="button"
-              class="chat-files-icon-btn"
-              data-i18n-title="chat.filesClose"
-              aria-label="关闭"
-              title="关闭"
-            >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <rect x="1.25" y="2.25" width="13.5" height="11.5" rx="1.6" stroke="currentColor" stroke-width="1.2"/>
-                <path d="M6 2.25v11.5" stroke="currentColor" stroke-width="1.2"/>
-              </svg>
-            </button>
-          </header>
-          <div class="chat-files-banner">
-            <div class="chat-files-view-head">
+          <div class="chat-files-pane chat-files-preview-pane">
+            <header class="chat-files-view-head" data-tauri-drag-region="deep">
               <div class="chat-files-title">
                 <strong id="chat-files-name" class="chat-files-name" data-i18n="chat.filesPreviewTitle">文件预览</strong>
               </div>
@@ -1817,28 +1785,38 @@
                   <button type="button" id="chat-files-mode-preview" class="chat-files-mode-btn is-on" aria-pressed="true">预览</button>
                   <button type="button" id="chat-files-mode-source" class="chat-files-mode-btn" aria-pressed="false">原文</button>
                 </div>
+                <button
+                  id="chat-files-layout"
+                  type="button"
+                  class="chat-files-layout chat-files-icon-btn"
+                  aria-pressed="false"
+                  aria-label="左右排列"
+                  title="对话留在左边，文件在右边"
+                >
+                  <svg class="chat-files-layout-icon chat-files-layout-icon-split" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <rect x="3.5" y="5" width="7.5" height="14" rx="1.8" stroke="currentColor" stroke-width="1.7"/>
+                    <rect x="13" y="5" width="7.5" height="14" rx="1.8" stroke="currentColor" stroke-width="1.7"/>
+                  </svg>
+                  <svg class="chat-files-layout-icon chat-files-layout-icon-cover" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true" hidden>
+                    <rect x="4" y="5" width="16" height="14" rx="1.8" stroke="currentColor" stroke-width="1.7"/>
+                  </svg>
+                </button>
+                <button
+                  id="chat-files-close"
+                  type="button"
+                  class="chat-files-icon-btn"
+                  data-i18n-title="chat.filesClose"
+                  aria-label="关闭"
+                  title="关闭"
+                >
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <rect x="1.25" y="2.25" width="13.5" height="11.5" rx="1.6" stroke="currentColor" stroke-width="1.2"/>
+                    <path d="M6 2.25v11.5" stroke="currentColor" stroke-width="1.2"/>
+                  </svg>
+                </button>
               </div>
-            </div>
-            <button id="chat-files-tree" type="button" class="chat-files-tree" aria-pressed="false" aria-label="收起文件夹" title="先只看这个文件">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </button>
-          </div>
-          <div
-            id="chat-splitter-files-tree"
-            class="chat-layout-splitter chat-splitter-files-tree"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="调整文件和文件夹的宽度"
-            tabindex="0"
-          ></div>
-          <aside class="chat-files-tree-col">
-            <div id="chat-files-list" class="chat-files-list" role="list">
-              <p id="chat-files-empty" class="chat-files-empty" hidden></p>
-            </div>
-          </aside>
-          <div id="chat-files-view" class="chat-files-view">
+            </header>
+            <div id="chat-files-view" class="chat-files-view">
             <div id="chat-files-placeholder" class="chat-files-placeholder">
               <span class="chat-files-placeholder-icon" aria-hidden="true">
                 <svg width="28" height="28" viewBox="0 0 24 24" fill="none">
@@ -1874,6 +1852,30 @@
               <p class="chat-files-sheet-note" hidden></p>
             </div>
             <p id="chat-files-notice" class="chat-files-notice" hidden></p>
+            </div>
+          </div>
+          <div
+            id="chat-splitter-files-tree"
+            class="chat-layout-splitter chat-splitter-files-tree"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整文件和文件夹的宽度"
+            tabindex="0"
+          ></div>
+          <div class="chat-files-pane chat-files-tree-pane">
+            <header class="chat-files-head" data-tauri-drag-region="deep">
+              <p id="chat-files-breadcrumb" class="chat-files-breadcrumb"></p>
+              <button id="chat-files-tree" type="button" class="chat-files-tree" aria-pressed="false" aria-label="收起文件夹" title="先只看这个文件">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </button>
+            </header>
+            <aside class="chat-files-tree-col">
+              <div id="chat-files-list" class="chat-files-list" role="list">
+                <p id="chat-files-empty" class="chat-files-empty" hidden></p>
+              </div>
+            </aside>
           </div>
         </section>
 
@@ -1986,6 +1988,46 @@
                           <path d="M8.5 12.5 14 7a3 3 0 1 1 4.2 4.2l-7.1 7.1a4.2 4.2 0 0 1-6-6l7-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
                         </svg>
                         <span data-i18n="chat.attach">上传文件或图片</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="chat-more-item chat-more-narrow-only"
+                        role="menuitem"
+                        data-proxy="#chat-screenshot"
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                          <path
+                            fill="currentColor"
+                            d="M9.35 4.5c.28 0 .54.15.68.4l.72 1.28h3.5l.72-1.28a.78.78 0 0 1 .68-.4h1.12c1.24 0 2.25 1 2.25 2.25v9.5c0 1.24-1 2.25-2.25 2.25H7.25C6 18.5 5 17.5 5 16.25v-9.5C5 5.5 6 4.5 7.25 4.5h2.1ZM12 8.6a4.15 4.15 0 1 0 0 8.3 4.15 4.15 0 0 0 0-8.3Zm0 1.7a2.45 2.45 0 1 1 0 4.9 2.45 2.45 0 0 1 0-4.9Z"
+                          />
+                        </svg>
+                        <span data-i18n="chat.screenshot">截屏提问</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="chat-more-item chat-more-narrow-only"
+                        role="menuitem"
+                        data-proxy="#chat-voice"
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                          <path
+                            fill="currentColor"
+                            d="M12 14a3 3 0 0 0 3-3V7a3 3 0 1 0-6 0v4a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"
+                          />
+                        </svg>
+                        <span data-i18n="chat.voiceStart">说一句</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="chat-more-item chat-more-narrow-only"
+                        role="menuitem"
+                        data-proxy="#chat-pick-skill"
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                          <path d="M12 6.2c-1.7-1.2-3.8-1.8-6.2-1.8H4.2v13.2h1.6c2.2 0 4.2.6 6.2 1.8 2-1.2 4-1.8 6.2-1.8h1.6V4.4h-1.6c-2.4 0-4.5.6-6.2 1.8z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+                          <path d="M12 6.2v13.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+                        </svg>
+                        <span data-i18n="chat.pickSkillHint">选用技能或知识库</span>
                       </button>
                       <div id="chat-phrase-wrap" class="chat-phrase-wrap">
                         <button
