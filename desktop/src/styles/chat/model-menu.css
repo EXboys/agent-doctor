@@ -64,6 +64,37 @@
   min-width: 0;
 }
 
+/* Stays in view while a long model list scrolls. */
+.chat-think-row {
+  position: sticky;
+  bottom: -6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px -6px -6px;
+  padding: 6px 8px 6px 16px;
+  border-top: 1px solid var(--line);
+  background: inherit;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.chat-think-choices {
+  display: flex;
+  gap: 4px;
+}
+
+.chat-model-btn.is-quick::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 11px;
+  height: 11px;
+  background: currentColor;
+  clip-path: polygon(62% 0, 14% 58%, 46% 58%, 36% 100%, 86% 40%, 53% 40%);
+}
+
 .chat-model-menu-hint {
   padding: 8px 10px;
   color: var(--muted);

@@ -15,6 +15,7 @@ const idle = islandComputerChrome({
 });
 assert(!idle.showLiveHeader, "idle hides the computer-control header");
 assert(idle.showIdleRow, "idle keeps the speak row");
+assert(idle.showIdleGear, "idle keeps its settings gear");
 assert(idle.showModeChip, "idle keeps a compact mode chip");
 assert(!idle.showModePicker, "idle hides the four mode tabs");
 assert(!idle.showNowCard, "idle hides the live task card");
@@ -58,5 +59,6 @@ assert(linger.showLiveHeader, "a just-finished run keeps the live header");
 assert(linger.showNowCard, "a just-finished run keeps the task card");
 assert(linger.showIdleRow, "a just-finished run still offers the speak row");
 assert(linger.showModeChip, "a just-finished run still offers the mode chip");
+assert(!linger.showIdleGear, "a just-finished run shows one settings gear, in the header");
 
 console.log("island computer chrome ok");

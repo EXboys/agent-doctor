@@ -8,6 +8,7 @@ export type IslandComputerChromeInput = {
 export type IslandComputerChrome = {
   showLiveHeader: boolean;
   showIdleRow: boolean;
+  showIdleGear: boolean;
   showModeChip: boolean;
   showModePicker: boolean;
   showNowCard: boolean;
@@ -18,7 +19,9 @@ export function islandComputerChrome(input: IslandComputerChromeInput): IslandCo
   const showNowCard = input.armed || input.hasRecent;
   const showLiveHeader = showNowCard;
   const showIdleRow = !input.armed || input.listening;
+  // The live header already carries the settings gear.
+  const showIdleGear = showIdleRow && !showLiveHeader;
   const showModeChip = showIdleRow && !input.listening;
   const showModePicker = input.modesOpen && showModeChip;
-  return { showLiveHeader, showIdleRow, showModeChip, showModePicker, showNowCard };
+  return { showLiveHeader, showIdleRow, showIdleGear, showModeChip, showModePicker, showNowCard };
 }

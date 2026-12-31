@@ -782,12 +782,12 @@ function createDuplexStartButton(): HTMLButtonElement {
   return btn;
 }
 
-function renderIdleRow(showModeChip: boolean): HTMLElement {
+function renderIdleRow(showModeChip: boolean, showGear: boolean): HTMLElement {
   const row = document.createElement("div");
   row.className = "island-computer-idle";
   row.append(renderVoiceStrip(), createDuplexStartButton());
   if (showModeChip) row.append(createModeChip());
-  row.append(createGearButton());
+  if (showGear) row.append(createGearButton());
   return row;
 }
 
@@ -902,7 +902,7 @@ function renderBar(): void {
 
   const nodes: HTMLElement[] = [];
   if (chrome.showLiveHeader) nodes.push(renderLiveHeader(displayPhase));
-  if (chrome.showIdleRow && !liveDuplex.active) nodes.push(renderIdleRow(chrome.showModeChip));
+  if (chrome.showIdleRow && !liveDuplex.active) nodes.push(renderIdleRow(chrome.showModeChip, chrome.showIdleGear));
   if (chrome.showModePicker) nodes.push(...renderModePicker());
   else if (modeNotice && chrome.showIdleRow && !liveDuplex.active) {
     const notice = document.createElement("p");

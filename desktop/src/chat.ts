@@ -1,4 +1,5 @@
 import "./platform";
+import { wantsQuickTurn } from "./chat/think-pref";
 import { mountWindowChrome } from "./window-chrome";
 import { fitTextarea } from "./fit-textarea";
 import { renderFollowQueue } from "./chat/follow-queue";
@@ -508,7 +509,7 @@ export function prewarmOpenChat(session?: ChatSession, opts?: { fastTurn?: boole
     clientRunId: current.id,
     providerId: current.providerId?.trim() || null,
     model: current.model?.trim() || null,
-    fastTurn: opts?.fastTurn ?? false,
+    fastTurn: wantsQuickTurn(runtime, opts?.fastTurn ?? false),
   }).catch(() => {});
 }
 export function clearActiveSession(): void {

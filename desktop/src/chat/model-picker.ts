@@ -42,6 +42,7 @@ import type {
   TeamupsAccountStatus,
 } from "../types";
 import { runtimeDisplayName } from "./runtime";
+import { readThinkLevel, supportsThinkLevel, writeThinkLevel, type ThinkLevel } from "./think-pref";
 import type { ChatSession } from "./types";
 
 export const NATIVE_PROVIDER_PREFIX = "native:";
@@ -628,6 +629,50 @@ export function createModelPickerController(deps: ModelPickerDeps) {
   }
 
   function renderModelPickerLabel(): void {
+    paintModelLabel();
+    const quick = supportsThinkLevel(deps.selectedRuntime()) && readThinkLevel() === "quick";
+    deps.modelBtnEl.classList.toggle("is-quick", quick);
+    if (quick) {
+      const label = deps.modelBtnEl.getAttribute("aria-label") ?? "";
+      deps.modelBtnEl.setAttribute("aria-label", `${label} · ${t("chat.thinkLevel")} ${t("chat.thinkQuick")}`);
+    }
+  }
+
+  function renderThinkLevelRow(): void {
+    const row = document.createElement("div");
+    row.className = "chat-think-row";
+    const label = document.createElement("span");
+    label.textContent = t("chat.thinkLevel");
+    const choices = document.createElement("div");
+    choices.className = "chat-think-choices";
+    choices.setAttribute("role", "group");
+    choices.setAttribute("aria-label", t("chat.thinkLevel"));
+    const current = readThinkLevel();
+    const levels: { id: ThinkLevel; text: string; hint: string }[] = [
+      { id: "standard", text: t("chat.thinkStandard"), hint: t("chat.thinkStandardHint") },
+      { id: "quick", text: t("chat.thinkQuick"), hint: t("chat.thinkQuickHint") },
+    ];
+    for (const level of levels) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `chat-model-tab${level.id === current ? " is-selected" : ""}`;
+      btn.setAttribute("aria-pressed", level.id === current ? "true" : "false");
+      btn.textContent = level.text;
+      btn.title = level.hint;
+      btn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        writeThinkLevel(level.id);
+        renderModelPickerLabel();
+        renderModelMenu();
+        positionModelMenu();
+      });
+      choices.appendChild(btn);
+    }
+    row.append(label, choices);
+    deps.modelMenuEl.appendChild(row);
+  }
+
+  function paintModelLabel(): void {
     if (askPoolOn()) {
       const label = t("chat.poolLabelAuto");
       deps.modelLabelEl.textContent = label;
@@ -1337,6 +1382,7 @@ export function createModelPickerController(deps: ModelPickerDeps) {
     panel.setAttribute("role", "tabpanel");
     activeTab.render(panel);
     deps.modelMenuEl.appendChild(panel);
+    if (supportsThinkLevel(runtime)) renderThinkLevelRow();
   }
 
   function maybeRefreshAccountModels(runtime: string): void {

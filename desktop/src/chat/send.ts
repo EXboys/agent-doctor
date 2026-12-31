@@ -54,6 +54,7 @@ import { publishPhoneChats } from "./phone-chats";
 import { handsBlockForText } from "./hands-intent";
 import { hideHandsNotice, showHandsNotice } from "./hands-notice";
 import { readBrowserToolsEnabled, readComputerUseEnabled } from "./hands-pref";
+import { wantsQuickTurn } from "./think-pref";
 import { notifyChannelSessionIdle } from "./channel-lane";
 import { detectChatUiCustomIntent } from "./ui-custom-chat";
 import { rememberFailurePrompt } from "./failure-retry";
@@ -861,7 +862,7 @@ export function createSendController(deps: SendDeps) {
         fullAuto: runtimeForTurn === "openclaw" && elevated,
         resumeThreadId,
         resumeFallback: resumeThreadId ? buildResumeFallback(sendSession) : null,
-        fastTurn: Boolean(draft.fromVoice || opts?.fromVoice),
+        fastTurn: wantsQuickTurn(runtimeForTurn, Boolean(draft.fromVoice || opts?.fromVoice)),
         source: draft.fromVoice || opts?.fromVoice ? "voice" : channel ? "phone" : "chat",
         selectedMcps,
         imagePaths: turn?.sendPaths ?? [],
