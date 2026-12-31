@@ -1,6 +1,7 @@
 import { getLocale, t, tNamed } from "../i18n";
 import { listAgentMemory } from "../ipc";
 import { migrateLegacyNotes, mountWiki, wikiPromptSection, type WikiScope } from "./knowledge-wiki";
+import { mountMemorySync } from "./knowledge-memory-sync";
 import { syncKnowledgeFolder, watchKnowledgeSync } from "./knowledge-sync";
 import {
   closeChatSettingsPage,
@@ -17,7 +18,7 @@ const STORAGE_KEY = "agent-doctor-ask-knowledge";
 
 const AGENTS = ["codex", "claude-code", "hermes", "openclaw", "pi", "deepseek-harness"] as const;
 
-type Tab = "global" | "project" | "agent";
+type Tab = "global" | "project" | "agent" | "compare";
 type AgentKind = "docs" | "memories";
 type Note = { title: string; body: string };
 type Library = {
@@ -179,8 +180,8 @@ function paintPicks(): void {
     host.hidden = true;
     return;
   }
-  const items = tab === "project" ? deps.projects() : AGENTS.map((id) => id);
-  if (tab === "project" && items.length === 0) {
+  const items = tab === "project" || tab === "compare" ? deps.projects() : AGENTS.map((id) => id);
+  if ((tab === "project" || tab === "compare") && items.length === 0) {
     host.hidden = true;
     return;
   }
@@ -190,10 +191,10 @@ function paintPicks(): void {
     button.type = "button";
     button.className = "chat-knowledge-pick";
     button.textContent = tab === "agent" ? agentLabel(id) : deps.projectLabel(id);
-    const on = id === (tab === "project" ? projectPick : agentPick);
+    const on = id === (tab === "agent" ? agentPick : projectPick);
     button.setAttribute("aria-pressed", on ? "true" : "false");
     button.addEventListener("click", () => {
-      if (tab === "project") projectPick = id;
+      if (tab !== "agent") projectPick = id;
       else agentPick = id;
       paint();
     });
@@ -306,6 +307,8 @@ async function migrateScope(scope: WikiScope): Promise<void> {
   if (scope.projectName) delete library.projects[scope.projectName];
   else library.global = [];
   saveLibrary(library);
+  const cmpBtn = document.querySelector<HTMLButtonElement>('[data-kb-tab="compare"]');
+  if (cmpBtn) cmpBtn.textContent = getLocale() !== "en" ? "记忆对照" : "Memory Diff";
   if (isKnowledgeOpen()) paint();
 }
 
@@ -324,6 +327,13 @@ function paintContent(): void {
       : tab === "project"
         ? tNamed("chat.knowledgeScopeProject", deps.projectLabel(projectPick))
         : tNamed("chat.knowledgeScopeAgent", agentLabel(agentPick));
+  if (tab === "compare") {
+    watchKnowledgeSync(undefined);
+    const zh = getLocale() !== "en";
+    scope.textContent = zh ? "跨 Agent 记忆对照（只读预览，确认同步前自动备份原文件）。" : "Cross-agent memory diff (read-only preview; backs up files before confirmed sync).";
+    mountMemorySync(host, projectPick || deps.currentProject() || null);
+    return;
+  }
   if (tab === "agent") {
     watchKnowledgeSync(undefined);
     const docsBlock = agentReadonlyBlock(t("chat.knowledgeDocs"), t("chat.knowledgeAgentDocsHint"), "docs");
@@ -372,7 +382,7 @@ function paint(): void {
     button.classList.toggle("is-on", on);
   });
   const projects = deps.projects();
-  if (tab === "project" && (!projectPick || !projects.includes(projectPick))) {
+  if ((tab === "project" || tab === "compare") && (!projectPick || !projects.includes(projectPick))) {
     const current = deps.currentProject();
     projectPick = current && projects.includes(current) ? current : projects[0] ?? "";
   }
@@ -429,7 +439,7 @@ export function bindKnowledge(next: Deps): void {
   document.querySelector(".chat-knowledge-tabs")?.addEventListener("click", (event) => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-kb-tab]");
     const nextTab = button?.dataset.kbTab;
-    if (nextTab !== "global" && nextTab !== "project" && nextTab !== "agent") return;
+    if (nextTab !== "global" && nextTab !== "project" && nextTab !== "agent" && nextTab !== "compare") return;
     tab = nextTab;
     paint();
   });

@@ -314,3 +314,11 @@ pub use workspace::{
     WorkspaceFixAction, WorkspaceFixOptions, WorkspaceFixReport, WorkspaceShowReport,
     WorkspaceSnapshotStatus, WorkspaceStatusReport, WorkspacesDocument,
 };
+
+pub use workspace::agent_memory::sync::{
+    apply_agent_memory_sync, compare_agent_memory, preview_agent_memory_sync,
+    AgentMemoryCompareReport, AgentMemorySyncPreview, AgentMemorySyncRequest,
+    AgentMemorySyncResult, MemoryCompareEntry, MemoryCompareSummary, MemoryDiffLine,
+    MemoryEntryStatus, MemoryOccurrence, MemoryRuntimeTarget, MemorySyncAppliedTarget,
+    MemorySyncItem, MemorySyncTargetAction, MemorySyncTargetPreview,
+};

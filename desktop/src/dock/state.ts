@@ -197,5 +197,5 @@ export function visibleDockAgents(items: DockAgentItem[], collapsed: boolean): D
 export function computeDockWindowHeight(agentCount: number, collapsed = false): number {
   const cap = collapsed ? COLLAPSED_DOCK_AGENTS : MAX_DOCK_AGENTS;
   const count = Math.max(1, Math.min(agentCount, cap));
-  return Math.max(148, Math.min(560, 148 + count * 50));
+  return Math.max(190, Math.min(600, 190 + count * 50));
 }

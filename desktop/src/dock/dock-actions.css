@@ -1,0 +1,74 @@
+/* Dock quick context-ask button and native file drag-and-drop highlights. */
+.dock-context-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dock-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 140ms ease, color 140ms ease, transform 140ms ease, opacity 140ms ease;
+  outline: none;
+}
+
+.dock-context-btn svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
+.dock-context-btn:hover {
+  background: var(--dock-icon-bg-hover);
+  color: var(--dock-text);
+  transform: scale(1.06);
+}
+
+.dock-context-btn:active {
+  transform: scale(0.95);
+}
+
+.dock-context-btn:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+.dock-context-btn:focus-visible {
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.75);
+}
+
+.dock-context-btn.is-busy {
+  opacity: 0.6;
+  cursor: wait;
+  color: var(--dock-running);
+}
+
+.dock-capsule.is-file-drop-active {
+  border-color: rgba(56, 189, 248, 0.68);
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+}
+
+.dock-agent-btn.is-drop-target {
+  transform: scale(1.1);
+  background: rgba(56, 189, 248, 0.22);
+  box-shadow: 0 0 0 2px var(--dock-running);
+}
+
+.dock-agent-btn.is-drop-target .dock-icon {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-context-btn,
+  .dock-agent-btn {
+    transition: none;
+  }
+  .dock-agent-btn.is-drop-target,
+  .dock-context-btn:hover {
+    transform: none;
+  }
+}

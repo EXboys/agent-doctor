@@ -1,0 +1,316 @@
+/* Cross-runtime memory comparison and confirmed sync UI */
+.kb-mem-sync {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.kb-mem-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-soft);
+}
+
+.kb-mem-runtimes,
+.kb-mem-filters,
+.kb-mem-toolbar,
+.kb-mem-targets,
+.kb-mem-toolbar-actions,
+.kb-mem-card-head,
+.kb-mem-card-left,
+.kb-mem-card-right,
+.kb-mem-card-meta,
+.kb-mem-preview-target-head,
+.kb-mem-preview-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kb-mem-rt-chip {
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.kb-mem-rt-chip.has-entries {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.kb-mem-rt-chip.is-unavailable {
+  opacity: 0.55;
+}
+
+.kb-mem-filter {
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.kb-mem-filter.is-on {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.kb-mem-toolbar {
+  justify-content: space-between;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.kb-mem-toolbar-info {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.kb-mem-target-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.kb-mem-btn {
+  font-size: 12.5px;
+  padding: 5px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.kb-mem-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.kb-mem-btn.is-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.kb-mem-select {
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--text);
+}
+
+.kb-mem-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kb-mem-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.kb-mem-card.is-diverged {
+  border-left: 3px solid var(--warn);
+}
+
+.kb-mem-card.is-unique {
+  border-left: 3px solid var(--accent);
+}
+
+.kb-mem-card.is-shared {
+  border-left: 3px solid var(--ok);
+}
+
+.kb-mem-card-head {
+  justify-content: space-between;
+}
+
+.kb-mem-card-title {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.kb-mem-badge,
+.kb-mem-action {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.kb-mem-badge.is-diverged,
+.kb-mem-action.is-update {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+
+.kb-mem-badge.is-unique,
+.kb-mem-action.is-create {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.kb-mem-badge.is-shared,
+.kb-mem-action.is-alreadySynced {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+
+.kb-mem-card-meta {
+  font-size: 12px;
+  color: var(--muted);
+  gap: 12px;
+}
+
+.kb-mem-meta-missing {
+  color: var(--warn);
+}
+
+.kb-mem-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.kb-mem-diff-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.kb-mem-diff-col-head {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.kb-mem-code,
+.kb-mem-diff {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--panel-soft);
+  border: 1px solid var(--line);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.kb-mem-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.kb-mem-preview-head h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+}
+
+.kb-mem-preview-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.kb-mem-preview-target {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.kb-mem-path {
+  font-size: 11.5px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.kb-mem-diff-line {
+  display: block;
+}
+
+.kb-mem-diff-line.is-add {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+
+.kb-mem-diff-line.is-remove {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.kb-mem-diff-line.is-context {
+  color: var(--muted);
+}
+
+.kb-mem-preview-foot {
+  justify-content: flex-end;
+}
+
+.kb-mem-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  margin: 0;
+}
+
+.kb-mem-banner.is-ok {
+  border: 1px solid color-mix(in srgb, var(--ok) 40%, transparent);
+  background: color-mix(in srgb, var(--ok) 10%, transparent);
+  color: var(--text);
+}
+
+.kb-mem-banner.is-error {
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+.kb-mem-banner-sub {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  word-break: break-all;
+}

@@ -1,12 +1,16 @@
 import "./dock.css";
+import "./dock-actions.css";
 import { bindAppTheme } from "../theme";
 
 bindAppTheme();
 import { bindDockDrag } from "./drag";
+import { bindDockFileDrop } from "./file-drop";
 import { listen } from "@tauri-apps/api/event";
 import { setAgentBrandIcon } from "../agent-brand";
 import {
+  dockAskWithContext,
   dockCompanionState,
+  dockDropFiles,
   dockOpenAsk,
   dockResize,
   dockToggleMain,
@@ -31,6 +35,7 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const isZh = (): boolean => (navigator.language || "zh").toLowerCase().startsWith("zh");
 
 const agentsEl = document.querySelector<HTMLElement>("#dock-agents");
+const contextAskBtn = document.querySelector<HTMLButtonElement>("#dock-context-ask");
 const toolboxBtn = document.querySelector<HTMLButtonElement>("#dock-toolbox");
 const gripEl = document.querySelector<HTMLElement>("#dock-grip");
 const foldBtn = document.querySelector<HTMLButtonElement>("#dock-fold");
@@ -272,6 +277,51 @@ async function boot(): Promise<void> {
   bindDockDrag(gripEl, isZh, toggleCollapsed);
   void refreshContextUsage();
   foldBtn?.addEventListener("click", toggleCollapsed);
+
+  if (contextAskBtn) {
+    const label = isZh() ? "带当前窗口提问" : "Ask with current window";
+    contextAskBtn.title = label;
+    contextAskBtn.setAttribute("aria-label", label);
+    let capturing = false;
+    contextAskBtn.addEventListener("click", (event) => {
+      if (event.detail > 0) contextAskBtn.blur();
+      if (capturing) return;
+      capturing = true;
+      contextAskBtn.classList.add("is-busy");
+      contextAskBtn.disabled = true;
+      void dockAskWithContext(activeAskRuntime)
+        .catch(() => {})
+        .finally(() => {
+          capturing = false;
+          contextAskBtn.classList.remove("is-busy");
+          contextAskBtn.disabled = false;
+          void fetchCompanionState();
+        });
+    });
+  }
+
+  void bindDockFileDrop({
+    capsuleEl,
+    agentsEl,
+    getActiveRuntime: () => activeAskRuntime,
+    onDrop: async (runtime, paths) => {
+      if (runtime) {
+        companionVersion++;
+        pendingOpens++;
+        activeAskRuntime = runtime;
+        askOpen = true;
+        syncActiveIndicator();
+      }
+      try {
+        await dockDropFiles(runtime, paths);
+      } catch {
+        /* ignore transient drop IPC failure */
+      } finally {
+        if (runtime) pendingOpens--;
+        void fetchCompanionState();
+      }
+    },
+  });
 
   toolboxBtn?.addEventListener("click", (event) => {
     if (event.detail > 0) toolboxBtn.blur();

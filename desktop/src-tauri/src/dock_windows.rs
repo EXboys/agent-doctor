@@ -336,6 +336,32 @@ fn window_on_screen(app: &AppHandle, label: &str) -> bool {
         .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
 }
 
+/// Always open/focus Ask for a Dock handoff (context ask or file drop),
+/// never toggling it closed if it is already visible and focused.
+pub(crate) fn open_ask_for_handoff(app: &AppHandle, runtime: Option<&str>) -> Result<(), String> {
+    let requested = runtime
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .or_else(|| ask_state().runtime.clone())
+        .unwrap_or_else(crate::windows::default_ask_runtime);
+    let unfold = !ask_on_screen(app) || crate::dock_anchor::AnchorTarget::Ask.is_folding();
+    if unfold {
+        crate::dock_anchor::AnchorTarget::Ask.prepare(app);
+    }
+    crate::windows::open_or_focus_ask_window(app, Some(&requested))?;
+    if !unfold {
+        if let Some(ask) = app.get_webview_window("ask") {
+            crate::dock_anchor::ensure_visible_alpha(&ask);
+        }
+    }
+    if unfold {
+        let side = crate::dock_anchor::AnchorTarget::Ask.place(app);
+        crate::dock_anchor::AnchorTarget::Ask.unfold(app, side);
+    }
+    Ok(())
+}
+
 pub(super) fn toggle_ask(app: &AppHandle, runtime: Option<&str>) -> Result<(), String> {
     let requested = runtime
         .map(str::trim)

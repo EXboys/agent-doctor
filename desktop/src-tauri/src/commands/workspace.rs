@@ -156,3 +156,39 @@ pub async fn list_agent_memory_command(
     .await
     .map_err(|error| error.to_string())?
 }
+
+#[tauri::command]
+pub async fn compare_agent_memory_command(
+    workspace_name: Option<String>,
+) -> Result<agent_doctor_core::AgentMemoryCompareReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        agent_doctor_core::compare_agent_memory(workspace_name.as_deref())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn preview_agent_memory_sync_command(
+    request: agent_doctor_core::AgentMemorySyncRequest,
+) -> Result<agent_doctor_core::AgentMemorySyncPreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        agent_doctor_core::preview_agent_memory_sync(&request)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn apply_agent_memory_sync_command(
+    request: agent_doctor_core::AgentMemorySyncRequest,
+) -> Result<agent_doctor_core::AgentMemorySyncResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        agent_doctor_core::apply_agent_memory_sync(&request)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
+}

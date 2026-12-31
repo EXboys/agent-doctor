@@ -11,6 +11,9 @@ use crate::DeepSeekHarnessAdapter;
 use super::path::find_git_root;
 use super::{load_workspaces, WorkspaceEntry};
 
+#[path = "agent_memory_sync.rs"]
+pub mod sync;
+
 const MAX_SNIPPET_BYTES: usize = 28_000;
 const MAX_SNIPPETS: usize = 20;
 const MAX_FILES_SCAN: usize = 48;
@@ -91,7 +94,7 @@ pub fn list_runtime_agent_memory(
     })
 }
 
-fn resolve_workspace_entry(
+pub(crate) fn resolve_workspace_entry(
     doc: &super::WorkspacesDocument,
     workspace_name: Option<&str>,
 ) -> Option<WorkspaceEntry> {
@@ -143,7 +146,7 @@ fn collect_claude_memory(project_path: &Path, snippets: &mut Vec<AgentMemorySnip
     push_markdown_tree(&memory_dir, "Claude memory", snippets);
 }
 
-fn claude_auto_memory_dir(project_path: &Path) -> PathBuf {
+pub(crate) fn claude_auto_memory_dir(project_path: &Path) -> PathBuf {
     if let Some(custom) = claude_auto_memory_directory_setting(project_path) {
         return custom;
     }
@@ -312,7 +315,7 @@ fn read_text_cap(path: &Path) -> Option<String> {
     Some(text.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-fn is_boilerplate_memory(body: &str) -> bool {
+pub(crate) fn is_boilerplate_memory(body: &str) -> bool {
     const MARKERS: [&str; 3] = [
         "Managed by Agent Doctor workspace.",
         "# Project memory (OpenClaw workspace)",

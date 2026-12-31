@@ -12,6 +12,7 @@ mod computer_esc_stop;
 mod computer_point_overlay;
 mod dock;
 mod dock_anchor;
+mod dock_context;
 #[cfg(target_os = "macos")]
 mod drag_pasteboard;
 mod island;
@@ -205,6 +206,9 @@ pub fn run() {
             list_profiles_command,
             list_workspaces_command,
             list_agent_memory_command,
+            compare_agent_memory_command,
+            preview_agent_memory_sync_command,
+            apply_agent_memory_sync_command,
             init_workspace_command,
             use_workspace_command,
             set_workspace_title_command,
@@ -428,6 +432,10 @@ pub fn run() {
             dock::dock_toggle_main_command,
             dock::dock_companion_state_command,
             dock::dock_open_ask_command,
+            dock_context::capture_frontmost_context_command,
+            dock_context::dock_ask_with_context_command,
+            dock_context::dock_drop_files_command,
+            dock_context::take_pending_dock_prefill_command,
             dock::dock_resize_command,
             dock::dock_snap_edge_command,
             dock::mark_first_run_done_command

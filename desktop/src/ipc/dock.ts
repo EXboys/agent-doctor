@@ -6,6 +6,25 @@ export interface DockCompanionState {
   mainVisible: boolean;
 }
 
+export interface FrontmostWindowContext {
+  appName: string | null;
+  windowTitle: string | null;
+  selectedText: string | null;
+  screenshotPath: string | null;
+  screenshotHint: string | null;
+}
+
+export interface DockAskPrefillPayload {
+  id: number;
+  runtime: string | null;
+  appName: string | null;
+  windowTitle: string | null;
+  selectedText: string | null;
+  attachmentPaths: string[];
+  screenshotHint: string | null;
+  source: "context" | "file-drop" | string;
+}
+
 export function dockCompanionState(): Promise<DockCompanionState> {
   return invoke("dock_companion_state_command");
 }
@@ -20,6 +39,22 @@ export function dockToggleMain(): Promise<boolean> {
 
 export function dockOpenAsk(runtime?: string | null): Promise<void> {
   return invoke("dock_open_ask_command", { runtime: runtime ?? null });
+}
+
+export function captureFrontmostContext(): Promise<FrontmostWindowContext> {
+  return invoke("capture_frontmost_context_command");
+}
+
+export function dockAskWithContext(runtime?: string | null): Promise<FrontmostWindowContext> {
+  return invoke("dock_ask_with_context_command", { runtime: runtime ?? null });
+}
+
+export function dockDropFiles(runtime: string | null, paths: string[]): Promise<string[]> {
+  return invoke("dock_drop_files_command", { runtime, paths });
+}
+
+export function takePendingDockPrefill(): Promise<DockAskPrefillPayload | null> {
+  return invoke("take_pending_dock_prefill_command");
 }
 
 export function dockResize(height: number): Promise<void> {

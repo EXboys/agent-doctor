@@ -11,14 +11,14 @@ use tauri::{
 mod control;
 pub(crate) use control::{
     ask_focus_changed, close_main, close_main_event, hide_ask_window, main_shown, on_exit,
-    publish_companion_state, record_ask_runtime, show_window,
+    open_ask_for_handoff, publish_companion_state, record_ask_runtime, show_window,
 };
 
 pub(crate) const DOCK_WINDOW_LABEL: &str = "dock";
 const DOCK_WIDTH: f64 = 72.0;
 const DOCK_DEFAULT_HEIGHT: f64 = 320.0;
 const DOCK_MIN_HEIGHT: f64 = 96.0;
-const DOCK_MAX_HEIGHT: f64 = 560.0;
+const DOCK_MAX_HEIGHT: f64 = 600.0;
 const DOCK_EDGE_MARGIN: f64 = 10.0;
 
 fn dock_place_path(app: &AppHandle) -> Option<PathBuf> {

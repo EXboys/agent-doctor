@@ -5,6 +5,7 @@
 @import "./styles/chat/side.css";
 @import "./styles/chat/settings.css";
 @import "./styles/chat/knowledge.css";
+@import "./styles/chat/knowledge-memory-sync.css";
 @import "./styles/chat/settings-pages.css";
 @import "./styles/chat/sessions.css";
 @import "./styles/chat/model-menu.css";

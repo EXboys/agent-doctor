@@ -16,6 +16,7 @@ import { getLocale, t } from "../i18n";
 import { bindLocaleSync } from "../locale-sync";
 import { refreshConfirmCopy } from "../chat/settings-page";
 import { syncQuestionRail } from "../chat/question-rail";
+import { bindDockPrefill } from "../chat/dock-prefill";
 
 export function bindWindowEvents(): void {
   // Bind this before the rest of the tail. A missing node later in boot used
@@ -75,6 +76,14 @@ export function bindWindowEvents(): void {
     () => fileLinkRoot(),
   );
   void setupFileDrop();
+  bindDockPrefill({
+    promptEl,
+    isZh: () => getLocale().toLowerCase().startsWith("zh"),
+    isAskRuntime,
+    ensureRuntimeSession,
+    addAttachmentPaths: (paths) => chatState.attachments?.addAttachmentPaths(paths),
+    setStatus: (text, tone) => setStatus(text, tone),
+  });
   // Defer non-critical background resource & knowledge scans until after first paint
   // so the composer and session list become interactive immediately.
   window.setTimeout(() => {
