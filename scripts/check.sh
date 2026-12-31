@@ -21,6 +21,7 @@ Commands:
   build-cli       Release-build CLI
   frontend        Build desktop frontend (npm) and run its tests
   site            Static checks for the marketing site (stamps, links, JS)
+  architecture    File-size and frontend module boundary guards
   cli             fmt-check + clippy-cli + test-cli + build-cli
   desktop         clippy-desktop
   release-preflight
@@ -73,6 +74,11 @@ run_site() {
   node "$ROOT/scripts/check-site.mjs"
 }
 
+run_architecture() {
+  node "$ROOT/scripts/check-architecture.mjs"
+  node "$ROOT/scripts/check-architecture.mjs" self-test
+}
+
 should_check_desktop() {
   [[ "${AGENT_DOCTOR_CHECK_DESKTOP:-}" == "1" ]] && return 0
   [[ "$(uname -s)" == "Darwin" ]] && return 0
@@ -83,6 +89,7 @@ run_lint() {
   echo "==> lint: fmt-check + clippy (matches CI; enforced by pre-commit / pre-push)"
   run_fmt_check
   run_clippy_cli
+  run_architecture
   echo "==> lint OK"
 }
 
@@ -139,11 +146,13 @@ case "$command" in
   build-cli) run_build_cli ;;
   frontend) run_frontend ;;
   site) run_site ;;
+  architecture) run_architecture ;;
   cli) run_cli_suite ;;
   desktop) run_desktop_rust ;;
   release-preflight) run_release_preflight ;;
   all)
     run_cli_suite
+    run_architecture
     run_frontend
     run_site
     if should_check_desktop; then

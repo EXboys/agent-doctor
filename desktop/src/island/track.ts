@@ -276,6 +276,10 @@ export type IslandRow = {
   /** This conversation is the one turn that is running. */
   working: boolean;
   plan?: PlanStep[];
+  /** Was still running when the app restarted. */
+  interrupted?: boolean;
+  /** Recently finished turn surfaced as an outcome card. */
+  outcome?: IslandOutcome;
 };
 
 function agentOf(runtime: string): { name: string; badge: string } {
