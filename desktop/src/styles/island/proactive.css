@@ -1,0 +1,132 @@
+/* Proactive daily plan confirmation card inside the expanded island */
+.island-proactive-card {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.island-proactive-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.island-proactive-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--accent) 62%, white);
+}
+
+.island-proactive-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.island-proactive-meta {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.55);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.island-proactive-list {
+  display: grid;
+  gap: 6px;
+}
+
+.island-proactive-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  cursor: pointer;
+}
+
+.island-proactive-item:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.island-proactive-check {
+  flex: none;
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
+.island-proactive-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.island-proactive-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: #fff;
+  line-height: 1.35;
+}
+
+.island-proactive-sub {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.55);
+  line-height: 1.3;
+}
+
+.island-proactive-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.island-proactive-skip,
+.island-proactive-detail,
+.island-proactive-start {
+  border: 0;
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.island-proactive-skip,
+.island-proactive-detail {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.island-proactive-skip:hover,
+.island-proactive-detail:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.island-proactive-start {
+  background: var(--accent);
+  color: #fff;
+}
+
+.island-proactive-start:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 82%, white);
+}
+
+.island-proactive-start:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+

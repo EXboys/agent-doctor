@@ -1,3 +1,5 @@
+@import "../tokens.css";
+
 :root {
   color-scheme: light;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
@@ -11,13 +13,8 @@
   --text: #262626;
   --muted: #737373;
   --faint: #a3a3a3;
-  --accent: #2f6fed;
-  --accent-soft: rgba(47, 111, 237, 0.1);
   --user-bubble: #ececec;
   --user-bubble-fg: #262626;
-  --ok: #16a34a;
-  --warn: #ca8a04;
-  --danger: #dc2626;
   --shadow: none;
   --radius: 14px;
   --top-bg: rgba(255, 255, 255, 0.92);
@@ -57,13 +54,8 @@ html[data-theme="dark"] {
   --text: #d4d4d4;
   --muted: #9d9d9d;
   --faint: #7a7a7a;
-  --accent: #8eb4ff;
-  --accent-soft: rgba(142, 180, 255, 0.14);
   --user-bubble: #262626;
   --user-bubble-fg: #d4d4d4;
-  --ok: #3ecf8e;
-  --warn: #e0a23a;
-  --danger: #f07178;
   --top-bg: rgba(23, 23, 23, 0.96);
   --main-bg: #171717;
   --chat-main-border: rgba(255, 255, 255, 0.08);

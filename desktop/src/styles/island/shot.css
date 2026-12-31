@@ -1,0 +1,325 @@
+.island-shot {
+  display: none;
+}
+
+.island.is-expanded .island-shot {
+  position: absolute;
+  z-index: 2;
+  top: calc((var(--island-top) - 22px) / 2);
+  left: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.88);
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.island.is-expanded .island-shot:hover {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.island-shot-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.island-shot-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0 0 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* The picture question replaces the conversation list until it is dismissed. */
+.island.is-shot .island-read-frame,
+.island.is-shot .island-actions,
+.island-read-frame[hidden],
+.island-body:has(> #island-shot-card:not([hidden])) > .island-read-frame,
+.island-body:has(> #island-shot-card:not([hidden])) > .island-actions {
+  display: none !important;
+}
+
+.island.is-shot .island-shot-card {
+  flex: none;
+  margin: 0;
+  padding-bottom: 2px;
+  border-bottom: 0;
+}
+
+.island-shot-card .island-compose {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.34);
+}
+
+.island-shot-card .island-compose:focus-within {
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.72);
+}
+
+.island-shot-card .island-reply {
+  min-height: 36px;
+  font-size: 15px;
+}
+
+.island-shot-card .island-reply::placeholder {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.island-shot-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+
+.island-shot-bar-side {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.island-shot-bar .island-shot-dismiss {
+  align-self: center;
+  height: 32px;
+  padding: 0 2px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.58);
+}
+
+.island-shot-add {
+  height: 32px;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.island-shot-add:hover {
+  text-decoration: underline;
+}
+
+.island-shot-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.island-shot-strip .island-shot-frame {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.island-shot-strip.is-many .island-shot-frame {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 72px;
+}
+
+.island-shot-strip.is-many .island-shot-thumb {
+  height: 96px;
+  max-height: 96px;
+}
+
+.island-shot-strip.is-many .island-shot-frame.is-zoomed {
+  flex: 1 1 100%;
+}
+
+.island-shot-strip.is-many .island-shot-frame.is-zoomed .island-shot-thumb {
+  height: auto;
+  max-height: 220px;
+}
+
+.island-shot-card .island-send {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  margin-left: auto;
+  padding: 0 14px 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.38);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.island-shot-card .island-send svg {
+  display: block;
+  flex: none;
+}
+
+.island-shot-card .island-send.is-ready {
+  background: #fff;
+  color: #111;
+  cursor: pointer;
+}
+
+.island-shot-card .island-send.is-ready:hover {
+  background: #f3f3f4;
+}
+
+.island-shot-card .island-send:disabled {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.38);
+  cursor: default;
+}
+
+.island-shot-card[hidden] {
+  display: none !important;
+}
+
+.island-shot-frame {
+  position: relative;
+}
+
+.island-shot-zoom {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.island-shot-frame.is-zoomed .island-shot-zoom {
+  cursor: zoom-out;
+}
+
+.island-shot-thumb {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 168px;
+  height: auto;
+  padding: 2px;
+  object-fit: contain;
+  object-position: center;
+  border-radius: 8px;
+  background: #d8d8dc;
+}
+
+.island-shot-frame.is-zoomed .island-shot-thumb {
+  max-height: 360px;
+}
+
+.island-shot-remove {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.island-shot-remove:hover {
+  background: rgba(0, 0, 0, 0.88);
+}
+
+.island-shot-to {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.3;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.island-shot-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.island-shot-chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.9);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.island-shot-chip:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.island-shot-chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.island-shot-dismiss {
+  align-self: flex-start;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.45);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.island-shot-dismiss:hover {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.island-shot-waiting {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.island-shot-reply {
+  max-height: 180px;
+  overflow: auto;
+}
+

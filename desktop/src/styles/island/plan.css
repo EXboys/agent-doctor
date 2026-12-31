@@ -1,0 +1,95 @@
+@keyframes island-result-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+
+.island-plan {
+  margin: 8px 0 0 42px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.island-row-panel > .island-plan {
+  padding: 8px 0 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 0;
+  background: transparent;
+}
+
+.island-row-panel > .island-actions.is-inline {
+  padding-top: 2px;
+}
+
+.island-row-panel > .island-more {
+  order: 10;
+  margin-top: -1px;
+  font-size: 11px;
+}
+
+.island-plan .plan-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.island-plan .plan-title {
+  font-size: 12px;
+  font-weight: 650;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.island-plan .plan-progress {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.island-plan .plan-list {
+  display: grid;
+  gap: 5px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.island-plan .plan-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.island-plan .plan-mark {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-top: 2px;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.island-plan .plan-item[data-state="doing"] .plan-mark {
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+.island-plan .plan-item[data-state="done"] {
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.island-plan .plan-item[data-state="done"] .plan-mark {
+  display: grid;
+  place-items: center;
+  border-color: var(--ok);
+  color: var(--ok);
+  font-size: 9px;
+  line-height: 1;
+}
+

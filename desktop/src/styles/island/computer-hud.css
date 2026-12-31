@@ -1,0 +1,102 @@
+/* Click-through translucent HUD dashboard while a computer-use run is active */
+.island.is-computer-hud {
+  pointer-events: none;
+}
+
+.island.is-computer-hud.is-expanded {
+  padding: var(--island-top) 14px 12px;
+  background: rgba(12, 13, 18, 0.56);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow:
+    inset 0 -1px 0 rgba(255, 255, 255, 0.16),
+    inset 1px 0 0 rgba(255, 255, 255, 0.12),
+    inset -1px 0 0 rgba(255, 255, 255, 0.12),
+    0 16px 38px rgba(0, 0, 0, 0.28);
+}
+
+.island.is-computer-hud .island-pill,
+.island.is-computer-hud .island-shot,
+.island.is-computer-hud .island-idle,
+.island.is-computer-hud .island-back,
+.island.is-computer-hud .island-read-frame,
+.island.is-computer-hud .island-actions,
+.island.is-computer-hud .island-error,
+.island.is-computer-hud .island-shot-card {
+  display: none !important;
+}
+
+.island.is-computer-hud .island-body {
+  margin-top: 2px;
+}
+
+.island.is-computer-hud .island-computer-bar {
+  display: flex !important;
+  margin: 0;
+  padding: 4px 2px 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.island.is-computer-hud .island-computer-hud-badge {
+  display: inline-flex;
+}
+
+.island.is-computer-hud .island-computer-gear,
+.island.is-computer-hud .island-computer-stop,
+.island.is-computer-hud .island-computer-dismiss,
+.island.is-computer-hud .island-computer-idle,
+.island.is-computer-hud .island-computer-mode-chip,
+.island.is-computer-hud .island-computer-modes,
+.island.is-computer-hud .island-computer-desc {
+  display: none;
+}
+
+.island.is-computer-hud .island-computer-bar.is-voice-listening .island-computer-idle {
+  display: flex;
+}
+
+.island.is-computer-hud .island-computer-modes {
+  background: rgba(0, 0, 0, 0.26);
+}
+
+.island.is-computer-hud .island-computer-mode-btn {
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.island.is-computer-hud .island-computer-mode-btn.is-on {
+  background: rgba(255, 255, 255, 0.88);
+  color: #111318;
+}
+
+.island.is-computer-hud .island-computer-desc {
+  color: rgba(255, 255, 255, 0.72);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.island.is-computer-hud .island-computer-now {
+  background: rgba(16, 18, 26, 0.42);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.island.is-computer-hud .island-computer-now[data-phase="working"] {
+  border-color: rgba(255, 90, 44, 0.36);
+}
+
+.island.is-computer-hud .island-computer-step {
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.island.is-computer-hud .island-computer-step[data-status="doing"] {
+  color: #fff;
+}
+
+.island.is-computer-hud .island-computer-step-node {
+  background: rgba(16, 18, 26, 0.78);
+}
+
+.island.is-computer-hud .island-computer-foot {
+  color: rgba(255, 255, 255, 0.76);
+}
+

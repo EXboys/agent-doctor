@@ -1,5 +1,5 @@
 /**
- * Keep officialUiDefaults in lockstep with styles/chat/base.css.
+ * Keep officialUiDefaults in lockstep with styles/chat/base.css and styles/tokens.css.
  * Run from desktop/: node --import tsx tests/ui-custom-defaults.test.ts
  */
 import assert from "node:assert/strict";
@@ -24,19 +24,34 @@ const cssPath = join(
   dirname(fileURLToPath(import.meta.url)),
   "../src/styles/chat/base.css",
 );
-const css = readFileSync(cssPath, "utf8");
+// base.css pulls the shared status colors (--accent, --ok, --warn, --danger) from tokens.css.
+const tokensCss = readFileSync(join(dirname(cssPath), "../tokens.css"), "utf8");
+const css = `${tokensCss}\n${readFileSync(cssPath, "utf8")}`;
 
 function block(source: string, selector: string): string {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = source.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
-  assert.ok(match, `missing ${selector} in base.css`);
-  return match[1] ?? "";
+  // Collect every `selector { ... }` block, since tokens.css and base.css both declare `:root`.
+  const bodies: string[] = [];
+  let from = 0;
+  for (;;) {
+    const at = source.indexOf(selector, from);
+    if (at < 0) break;
+    const open = source.indexOf("{", at);
+    const close = source.indexOf("}", open);
+    const between = source.slice(at + selector.length, open).trim();
+    if (open > 0 && close > open && between === "") bodies.push(source.slice(open + 1, close));
+    from = at + selector.length;
+  }
+  assert.ok(bodies.length, `missing ${selector} in base.css`);
+  return bodies.join("\n");
 }
 
 function cssVar(body: string, name: string): string {
   const match = body.match(new RegExp(`(?:^|\\n)\\s*${name}:\\s*([^;]+);`));
   assert.ok(match, `missing ${name}`);
-  return (match[1] ?? "").trim().toLowerCase();
+  const value = (match[1] ?? "").trim().toLowerCase();
+  // Dark status colors alias the shared --*-on-dark tokens; compare the resolved value.
+  const alias = value.match(/^var\((--[a-z0-9-]+)\)$/);
+  return alias ? cssVar(css, alias[1] ?? "") : value;
 }
 
 function cssPx(body: string, name: string): number {

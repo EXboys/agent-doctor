@@ -1,0 +1,26 @@
+/* Reduced motion: keep every state readable (colors, marks, text) but drop
+   looping pulses and entrance movement, and make hover/press transitions instant. */
+@media (prefers-reduced-motion: reduce) {
+  .island *,
+  .island *::before,
+  .island *::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+
+  /* Result line sliding in. */
+  .island-result {
+    animation: none;
+  }
+
+  /* Computer-control tag and status dots: drop pulse, keep the phase color. */
+  .island-computer-tag-dot,
+  .island-computer-status .island-computer-status-dot {
+    animation: none;
+  }
+
+  /* Voice listening pulse on the mic and the quick voice strip. */
+  .island-computer-voice-mic.is-listening {
+    animation: none;
+  }
+}

@@ -1,0 +1,357 @@
+/* Something needs you. */
+.island-row.is-ask {
+  padding: 4px 2px 6px;
+}
+
+.island-row.is-needs-you.is-ask .island-row-head {
+  background: transparent;
+}
+
+.island-ask-head {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 6px 2px 0;
+}
+
+/* Orange means "it wants to do something", cyan means "it asks you something". */
+.island-ask {
+  --ask-accent: #f97316;
+  --ask-tint: rgba(249, 115, 22, 0.2);
+  margin: 10px 0 0 42px;
+  padding: 12px;
+  border: 1px solid var(--ask-tint);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.island-ask[data-kind="question"] {
+  --ask-accent: #06b6d4;
+  --ask-tint: rgba(6, 182, 212, 0.22);
+}
+
+.island-ask-kicker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.island-ask-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ask-accent);
+  box-shadow: 0 0 6px var(--ask-accent);
+}
+
+.island-ask-what {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 8px;
+}
+
+.island-ask-verb {
+  flex: none;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ask-accent);
+}
+
+.island-ask-target {
+  min-width: 0;
+  overflow: hidden;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.85);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.island-ask-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.5);
+  overflow-wrap: anywhere;
+}
+
+.island-ask-code {
+  margin-top: 8px;
+  padding: 6px 0;
+  overflow: hidden;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.island-code-line {
+  padding: 0 10px;
+  overflow: hidden;
+  color: rgba(255, 255, 255, 0.78);
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.island-code-line[data-kind="add"] {
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+  color: var(--ok);
+}
+
+.island-code-line[data-kind="del"] {
+  background: rgba(249, 115, 22, 0.08);
+  color: color-mix(in srgb, var(--danger) 55%, white);
+}
+
+.island-code-more {
+  padding: 2px 10px 0;
+  color: rgba(255, 255, 255, 0.35);
+}
+
+.island-ask-title {
+  margin: 8px 0 0;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+
+.island-ask-question {
+  margin: 12px 0 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: #fff;
+}
+
+.island-ask-slot .island-actions.is-inline {
+  display: block;
+  margin: 12px 0 0;
+}
+
+.island-ask-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.island-ask-buttons button,
+.island-ask-submit,
+.island-ask-skip {
+  height: 34px;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.island-ask-deny,
+.island-ask-skip {
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.island-ask-allow {
+  background: rgba(255, 255, 255, 0.92);
+  color: #000;
+}
+
+.island-ask-allow:hover {
+  background: #fff;
+}
+
+.island-ask-deny:hover,
+.island-ask-skip:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.island-ask-buttons button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.island-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* Beats `.island-actions button` (fixed 34px pills): option cards grow with their text. */
+.island-actions button.island-choice,
+.island-choice {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  flex: none;
+  align-items: start;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.island-actions .island-choice:hover {
+  border-color: rgba(6, 182, 212, 0.35);
+  background: rgba(6, 182, 212, 0.1);
+}
+
+.island-actions .island-choice.is-selected {
+  border-color: rgba(6, 182, 212, 0.8);
+  background: rgba(6, 182, 212, 0.16);
+  box-shadow: 0 0 0 1px rgba(6, 182, 212, 0.25) inset;
+}
+
+.island-choice-num {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.78);
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 700;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.island-choice:hover .island-choice-num {
+  background: rgba(6, 182, 212, 0.35);
+  color: #fff;
+}
+
+.island-choice.is-selected .island-choice-num {
+  background: #06b6d4;
+  color: #04252b;
+}
+
+.island-choice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding-top: 1px;
+}
+
+.island-choice-label {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+
+.island-choice-note {
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.55);
+  overflow-wrap: anywhere;
+}
+
+.island-choice-other {
+  width: 100%;
+  box-sizing: border-box;
+  height: 34px;
+  margin-top: 8px;
+  padding: 0 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  background: transparent;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.island-choice-other::placeholder {
+  color: rgba(255, 255, 255, 0.36);
+}
+
+.island-choice-other:focus {
+  outline: none;
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.island-ask-footer {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.island-ask-submit {
+  order: 2;
+  background: rgba(255, 255, 255, 0.92);
+  color: #000;
+}
+
+.island-ask-submit:disabled {
+  background: rgba(255, 255, 255, 0.16);
+  color: rgba(255, 255, 255, 0.4);
+  cursor: default;
+}
+
+.island-ask-context {
+  display: block;
+  margin: 8px 0 0 42px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.5);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.island-ask-context:hover {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.island-row.is-ask .island-row-body {
+  margin-top: 10px;
+}
+
+.island-result {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.7);
+  animation: island-result-in 160ms ease-out;
+}
+
+.island-result[data-ok="true"] {
+  color: var(--ok);
+}
+
+.island-result[data-ok="true"]::before {
+  content: "✓ ";
+}
+
+.island-row > .island-result {
+  margin: 6px 0 0 42px;
+}
+

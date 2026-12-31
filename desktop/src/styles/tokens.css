@@ -1,0 +1,25 @@
+/* Shared status colors for the chat window and the island.
+   Light values are the defaults; dark values apply under html[data-theme="dark"].
+   Surfaces that are always dark (the island) bind --accent/--ok/... to the
+   matching --*-on-dark tokens themselves. */
+:root {
+  --accent: #2f6fed;
+  --accent-soft: rgba(47, 111, 237, 0.1);
+  --ok: #16a34a;
+  --warn: #ca8a04;
+  --danger: #dc2626;
+
+  --accent-on-dark: #8eb4ff;
+  --accent-soft-on-dark: rgba(142, 180, 255, 0.14);
+  --ok-on-dark: #3ecf8e;
+  --warn-on-dark: #e0a23a;
+  --danger-on-dark: #f07178;
+}
+
+html[data-theme="dark"] {
+  --accent: var(--accent-on-dark);
+  --accent-soft: var(--accent-soft-on-dark);
+  --ok: var(--ok-on-dark);
+  --warn: var(--warn-on-dark);
+  --danger: var(--danger-on-dark);
+}
