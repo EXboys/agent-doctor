@@ -1,3 +1,4 @@
+pub mod agent_eval;
 pub mod ask;
 pub mod computer_eval;
 pub mod config;

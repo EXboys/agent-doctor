@@ -151,12 +151,58 @@ pub(super) fn truncate_tool_messages(messages: &mut [Value], max_chars: usize) {
     }
 }
 
+/// Fences one turn for callers that measure the agent (the end-to-end eval).
+/// Chat turns never set it.
+pub trait TurnSandbox {
+    /// Browser session for this turn, in place of the shared chat browser.
+    fn browser(&self) -> Option<Arc<SharedBrowser>>;
+    /// Runs before every parsed tool call. May rewrite the call; `Err` refuses
+    /// it and hands that reason back to the model.
+    fn admit(&mut self, tool: &str, call: &mut crate::tools::RepairToolCall) -> Result<(), String>;
+    /// A ready answer for an admitted call, in place of running it.
+    fn answer(&mut self, _tool: &str) -> Option<String> {
+        None
+    }
+    /// Runs on a raw tool result before any of it, pictures included, reaches
+    /// the model. `Err` replaces the result with that reason.
+    fn screen_result(&mut self, _tool: &str, _output: &str) -> Result<(), String> {
+        Ok(())
+    }
+    /// What the model is about to read for one tool call.
+    fn observe(&mut self, _tool: &str, _arguments: &str, _result: &str) {}
+    /// Usage of each model call, so a stopped turn still has a number.
+    fn spent(&mut self, _usage: &TokenUsage) {}
+}
+
 pub fn run_official_agent_turn(
+    options: &OfficialAgentOptions,
+    config: &LlmConfig,
+    cancel: &AtomicBool,
+    on_event: impl FnMut(OfficialAgentEvent),
+    gate: &mut dyn PermissionGate,
+) -> Result<OfficialAgentReport> {
+    run_turn(options, config, cancel, on_event, gate, None)
+}
+
+/// The same loop as [`run_official_agent_turn`], inside a caller's fence.
+pub fn run_sandboxed_agent_turn(
+    options: &OfficialAgentOptions,
+    config: &LlmConfig,
+    cancel: &AtomicBool,
+    on_event: impl FnMut(OfficialAgentEvent),
+    gate: &mut dyn PermissionGate,
+    sandbox: &mut dyn TurnSandbox,
+) -> Result<OfficialAgentReport> {
+    run_turn(options, config, cancel, on_event, gate, Some(sandbox))
+}
+
+fn run_turn(
     options: &OfficialAgentOptions,
     config: &LlmConfig,
     cancel: &AtomicBool,
     mut on_event: impl FnMut(OfficialAgentEvent),
     gate: &mut dyn PermissionGate,
+    mut sandbox: Option<&mut dyn TurnSandbox>,
 ) -> Result<OfficialAgentReport> {
     let prompt = options.prompt.trim();
     if prompt.is_empty() {
@@ -216,7 +262,14 @@ pub fn run_official_agent_turn(
         allowed_paths,
     );
     if browser_enabled {
-        executor.set_browser(chat_browser_session().clone());
+        match sandbox.as_ref() {
+            Some(sandbox) => {
+                if let Some(browser) = sandbox.browser() {
+                    executor.set_browser(browser);
+                }
+            }
+            None => executor.set_browser(chat_browser_session().clone()),
+        }
     }
     executor.set_screen_enabled(computer_enabled);
     let mut plan_state = PlanState::default();
@@ -314,6 +367,9 @@ pub fn run_official_agent_turn(
         };
         rounds_used = round;
         used.add(&turn.usage);
+        if let Some(sandbox) = sandbox.as_mut() {
+            sandbox.spent(&turn.usage);
+        }
 
         if turn.tool_calls.is_empty() {
             let (answer, reasoning) = strip_think_blocks(turn.content.as_deref().unwrap_or(""));
@@ -454,6 +510,25 @@ pub fn run_official_agent_turn(
                     "content": json!({ "error": denial }).to_string()
                 }));
                 continue;
+            }
+
+            if let Some(sandbox) = sandbox.as_mut() {
+                let early = match sandbox.admit(&call.name, &mut parsed) {
+                    Ok(()) => sandbox.answer(&call.name),
+                    Err(refuse) => {
+                        screen_step_failed |= agent_doctor_mcp::is_computer_action(&call.name);
+                        Some(json!({ "error": refuse }).to_string())
+                    }
+                };
+                if let Some(content) = early {
+                    sandbox.observe(&call.name, &call.arguments, &content);
+                    messages.push(json!({
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "content": content
+                    }));
+                    continue;
+                }
             }
 
             if agent_doctor_mcp::is_computer_action(&call.name) {
@@ -650,6 +725,15 @@ pub fn run_official_agent_turn(
             }
 
             let mut result = executor.execute(&parsed)?;
+            if let Some(sandbox) = sandbox.as_mut() {
+                if result.success {
+                    if let Err(reason) = sandbox.screen_result(&call.name, &result.masked_output) {
+                        result.success = false;
+                        result.masked_output.clear();
+                        result.error = Some(reason);
+                    }
+                }
+            }
             on_event(OfficialAgentEvent::ToolResult {
                 id: call_id,
                 tool: call.name.clone(),
@@ -682,6 +766,9 @@ pub fn run_official_agent_turn(
                     content = format!("{content}\n{warning}");
                 }
                 if loop_state.consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
+                    if let Some(sandbox) = sandbox.as_mut() {
+                        sandbox.observe(&call.name, &call.arguments, &content);
+                    }
                     messages.push(json!({
                         "role": "tool",
                         "tool_call_id": call.id,
@@ -692,6 +779,9 @@ pub fn run_official_agent_turn(
                 }
             } else {
                 loop_state.record_success();
+            }
+            if let Some(sandbox) = sandbox.as_mut() {
+                sandbox.observe(&call.name, &call.arguments, &content);
             }
             messages.push(json!({
                 "role": "tool",
@@ -763,6 +853,9 @@ pub fn run_official_agent_turn(
     };
     let (answer, reasoning) = strip_think_blocks(turn.content.as_deref().unwrap_or(""));
     used.add(&turn.usage);
+    if let Some(sandbox) = sandbox.as_mut() {
+        sandbox.spent(&turn.usage);
+    }
     let transcript = parked_transcript(&mut messages, &answer);
     Ok(OfficialAgentReport {
         answer,

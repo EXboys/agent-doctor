@@ -30,7 +30,7 @@ pub use recover::{is_recoverable_write_tool, recover_truncated_arguments};
 pub use safety_gate::{assess_screen_action, RiskCategory, RiskFinding};
 pub use scope::{check_write_scope, WriteScopePolicy};
 pub use text::{head_tail, process_tool_result, READ_FILE_RESULT_MAX_CHARS, TOOL_RESULT_MAX_CHARS};
-pub use turn::run_official_agent_turn;
+pub use turn::{run_official_agent_turn, run_sandboxed_agent_turn, TurnSandbox};
 
 pub(crate) use turn::ensure_not_cancelled;
 

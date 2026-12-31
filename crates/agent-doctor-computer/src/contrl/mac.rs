@@ -1006,16 +1006,55 @@ unsafe fn push_ax_window(out: &mut Vec<El>, window: El) {
     out.push(window);
 }
 
-unsafe fn find_labeled_in_app(app: &El, want: &str) -> Option<El> {
-    if let Some(found) = find_labeled(app, want, 0) {
-        return Some(found);
-    }
-    for window in ax_windows_of(app) {
-        if let Some(found) = find_labeled(&window, want, 0) {
+/// Clicking may land on a caption when nothing else has that name.
+/// Filling only accepts a text field, so a same-named label beside the box
+/// is not written to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LabelWant {
+    Click,
+    Fill,
+}
+
+fn fillable_role(role: &str) -> bool {
+    matches!(
+        role,
+        "AXTextField" | "AXTextArea" | "AXSearchField" | "AXComboBox"
+    )
+}
+
+fn caption_role(role: &str) -> bool {
+    role == "AXStaticText"
+}
+
+unsafe fn find_labeled_in_app(app: &El, want: &str, mode: LabelWant) -> Option<El> {
+    let mut caption = None;
+    if let Some(found) = find_labeled(app, want, 0, mode) {
+        if mode == LabelWant::Fill || !caption_role(&found.string("AXRole").unwrap_or_default()) {
             return Some(found);
         }
+        caption = Some(found);
     }
-    None
+    for window in ax_windows_of(app) {
+        if let Some(found) = find_labeled(&window, want, 0, mode) {
+            if mode == LabelWant::Fill || !caption_role(&found.string("AXRole").unwrap_or_default())
+            {
+                return Some(found);
+            }
+            if caption.is_none() {
+                caption = Some(found);
+            }
+        }
+    }
+    caption
+}
+
+unsafe fn value_settable(el: &El) -> bool {
+    let Some(attr) = cf_string("AXValue") else {
+        return false;
+    };
+    let mut settable = 0u8;
+    AXUIElementIsAttributeSettable(el.ptr() as *mut c_void, attr.ptr(), &mut settable) == 0
+        && settable != 0
 }
 
 unsafe fn window_fingerprint(app: &str, window_id: Option<u32>) -> String {
@@ -1041,10 +1080,11 @@ unsafe fn click_control_inner(
     let element = app_element(app)?;
     let control = if let Some(wid) = window_id {
         let window = select_target_window(&element, Some(wid))?;
-        find_labeled(&window, label, 0)
+        find_labeled(&window, label, 0, LabelWant::Click)
             .ok_or_else(|| format!("在目标窗口（window_id={wid}）里没有找到「{label}」。"))?
     } else {
-        find_labeled_in_app(&element, label).ok_or_else(|| format!("没有找到「{label}」。"))?
+        find_labeled_in_app(&element, label, LabelWant::Click)
+            .ok_or_else(|| format!("没有找到「{label}」。"))?
     };
     if ax_only {
         if press_control(&control) {
@@ -1157,10 +1197,11 @@ unsafe fn set_value_inner(
     let element = app_element(app)?;
     let control = if let Some(wid) = window_id {
         let window = select_target_window(&element, Some(wid))?;
-        find_labeled(&window, label, 0)
-            .ok_or_else(|| format!("在目标窗口（window_id={wid}）里没有找到「{label}」。"))?
+        find_labeled(&window, label, 0, LabelWant::Fill)
+            .ok_or_else(|| format!("在目标窗口（window_id={wid}）里没有找到要填的「{label}」。"))?
     } else {
-        find_labeled_in_app(&element, label).ok_or_else(|| format!("没有找到「{label}」。"))?
+        find_labeled_in_app(&element, label, LabelWant::Fill)
+            .ok_or_else(|| format!("没有找到要填的「{label}」。"))?
     };
     if !control.set_string("AXValue", text) {
         return Err(format!("没有填进「{label}」。"));
@@ -1428,12 +1469,13 @@ unsafe fn collect_controls(el: &El, depth: u8, out: &mut Vec<Control>) {
     }
 }
 
-unsafe fn find_labeled(el: &El, want: &str, depth: u8) -> Option<El> {
+unsafe fn find_labeled(el: &El, want: &str, depth: u8, mode: LabelWant) -> Option<El> {
     if depth > MAX_CONTROL_DEPTH || spent() {
         return None;
     }
     let children = el.copy("AXChildren")?;
     let count = CFArrayGetCount(children.ptr());
+    let mut caption = None;
     for i in 0..count {
         let Some(child) = array_at(&children, i) else {
             continue;
@@ -1442,18 +1484,38 @@ unsafe fn find_labeled(el: &El, want: &str, depth: u8) -> Option<El> {
         if role == "AXMenu" || role == "AXMenuBar" || is_secure_field(&child, &role) {
             continue;
         }
-        if control_kind(&role).is_some() {
-            if let Some(label) = label_of(&child) {
-                if same_name(&label, want) {
+        let matched = control_kind(&role).is_some()
+            && label_of(&child).is_some_and(|label| same_name(&label, want));
+        if matched {
+            match mode {
+                LabelWant::Fill if fillable_role(&role) && value_settable(&child) => {
                     return Some(child);
                 }
+                LabelWant::Fill => {}
+                LabelWant::Click if !caption_role(&role) => return Some(child),
+                LabelWant::Click if caption.is_none() => {
+                    caption = El::retain(child.ptr());
+                }
+                LabelWant::Click => {}
             }
         }
-        if let Some(found) = find_labeled(&child, want, depth + 1) {
-            return Some(found);
+        // A matched button or field is the answer, so its children are not searched.
+        // A caption is only a fallback: keep looking for a real control with the same name.
+        if matched && !(mode == LabelWant::Click && caption_role(&role)) {
+            continue;
+        }
+        if let Some(found) = find_labeled(&child, want, depth + 1, mode) {
+            let found_role = found.string("AXRole").unwrap_or_default();
+            if mode == LabelWant::Click && caption_role(&found_role) {
+                if caption.is_none() {
+                    caption = Some(found);
+                }
+            } else {
+                return Some(found);
+            }
         }
     }
-    None
+    caption
 }
 
 unsafe fn find_menu_item(parent: &El, want: &str, top: bool) -> Option<El> {
@@ -1662,6 +1724,11 @@ extern "C" {
         attribute: *const c_void,
         value: *const c_void,
     ) -> i32;
+    fn AXUIElementIsAttributeSettable(
+        element: *mut c_void,
+        attribute: *const c_void,
+        settable: *mut u8,
+    ) -> i32;
     fn AXValueGetValue(value: *const c_void, value_type: i32, dest: *mut c_void) -> u8;
     fn GetFrontProcess(psn: *mut ProcessSerialNumber) -> i32;
     fn GetProcessPID(psn: *const ProcessSerialNumber, pid: *mut i32) -> i32;
@@ -1737,9 +1804,19 @@ extern "C" {
 #[cfg(test)]
 mod tests {
     use super::{
-        app_match_rank, app_name_matches, can_replace_full_value, nested_helper,
-        value_reflects_write,
+        app_match_rank, app_name_matches, can_replace_full_value, caption_role, fillable_role,
+        nested_helper, value_reflects_write,
     };
+
+    #[test]
+    fn fill_targets_the_field_beside_a_same_named_caption() {
+        assert!(fillable_role("AXTextField"));
+        assert!(fillable_role("AXTextArea"));
+        assert!(!fillable_role("AXStaticText"));
+        assert!(!fillable_role("AXButton"));
+        assert!(caption_role("AXStaticText"));
+        assert!(!caption_role("AXTextField"));
+    }
 
     #[test]
     fn write_verification_catches_silent_drops() {

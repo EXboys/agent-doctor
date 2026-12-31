@@ -531,7 +531,7 @@ fn background_screen_click(hand: &dyn Hand, args: &Value) -> Result<Value> {
 
 fn press_named_control(hand: &dyn Hand, app: &str, label: &str) -> Result<Value> {
     before_tool("screen_click_label", &json!({ "app": app, "label": label }))?;
-    if let Some((gx, gy)) = locate_control_global(hand, app, label) {
+    if let Some((gx, gy)) = locate_control_global(hand, app, label, LocatePrefer::Click) {
         show_flight("working", f64::NAN, f64::NAN, gx, gy, 0.0);
     }
     let mut guard = AfterToolGuard {
@@ -575,23 +575,66 @@ fn nearest_control_label(state: &Value, x: f64, y: f64, origin: (f64, f64)) -> O
     best.map(|(_, label)| label)
 }
 
+#[derive(Clone, Copy)]
+enum LocatePrefer {
+    Click,
+    Fill,
+}
+
 /// Look up a named control's global center point via `window_state` for dry-run
 /// preview rings without injecting any input.
-fn locate_control_global(hand: &dyn Hand, app: &str, want_label: &str) -> Option<(f64, f64)> {
+fn locate_control_global(
+    hand: &dyn Hand,
+    app: &str,
+    want_label: &str,
+    prefer: LocatePrefer,
+) -> Option<(f64, f64)> {
     let state = hand.window_state(app).ok()?;
-    let controls = state.get("controls")?.as_array()?;
+    control_point(state.get("controls")?.as_array()?, want_label, prefer)
+}
+
+fn control_point(controls: &[Value], want_label: &str, prefer: LocatePrefer) -> Option<(f64, f64)> {
     let want = want_label.trim();
-    for item in controls {
+    let named = |item: &Value| {
         let label = item
             .get("label")
             .and_then(Value::as_str)
             .unwrap_or("")
             .trim();
         let first_line = label.lines().next().unwrap_or("").trim();
-        if label.eq_ignore_ascii_case(want) || first_line.eq_ignore_ascii_case(want) {
-            let x = item.get("x").and_then(Value::as_f64)?;
-            let y = item.get("y").and_then(Value::as_f64)?;
-            return Some((x, y));
+        label.eq_ignore_ascii_case(want) || first_line.eq_ignore_ascii_case(want)
+    };
+    let point = |item: &Value| {
+        Some((
+            item.get("x").and_then(Value::as_f64)?,
+            item.get("y").and_then(Value::as_f64)?,
+        ))
+    };
+    let role = |item: &Value| {
+        item.get("role")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let preferred = |item: &Value| match prefer {
+        LocatePrefer::Fill => role(item) == "text field",
+        LocatePrefer::Click => role(item) != "text",
+    };
+    for item in controls {
+        if named(item) && preferred(item) {
+            if let Some(found) = point(item) {
+                return Some(found);
+            }
+        }
+    }
+    // Filling has nowhere to land except a text field. Clicking may still
+    // point at the caption when that is the only thing with this name.
+    if matches!(prefer, LocatePrefer::Fill) {
+        return None;
+    }
+    for item in controls {
+        if named(item) {
+            return point(item);
         }
     }
     None
@@ -712,7 +755,12 @@ fn dispatch_line(
                         .unwrap_or("")
                         .trim();
                     if !label.is_empty() {
-                        if let Some((gx, gy)) = locate_control_global(hand, app, label) {
+                        let prefer = if tool == "screen_set" {
+                            LocatePrefer::Fill
+                        } else {
+                            LocatePrefer::Click
+                        };
+                        if let Some((gx, gy)) = locate_control_global(hand, app, label, prefer) {
                             let hint = if tool == "screen_set" {
                                 "试运行：将填这里"
                             } else {
@@ -764,7 +812,7 @@ fn dispatch_line(
             .unwrap_or("")
             .trim();
         if !label.is_empty() {
-            if let Some((gx, gy)) = locate_control_global(hand, app, label) {
+            if let Some((gx, gy)) = locate_control_global(hand, app, label, LocatePrefer::Click) {
                 show_status("confirm", gx, gy, hint, duration_sec);
                 return Ok(json!({ "previewed": true, "label": label, "x": gx, "y": gy }));
             }
@@ -904,7 +952,9 @@ fn dispatch_line(
                     .and_then(Value::as_u64)
                     .and_then(|v| u32::try_from(v).ok());
                 if mode == ComputerMode::Background {
-                    if let Some((gx, gy)) = locate_control_global(hand, app, label) {
+                    if let Some((gx, gy)) =
+                        locate_control_global(hand, app, label, LocatePrefer::Click)
+                    {
                         show_flight("working", f64::NAN, f64::NAN, gx, gy, 0.0);
                     }
                 }
@@ -937,7 +987,9 @@ fn dispatch_line(
                     .and_then(Value::as_u64)
                     .and_then(|v| u32::try_from(v).ok());
                 if mode == ComputerMode::Background {
-                    if let Some((gx, gy)) = locate_control_global(hand, app, label) {
+                    if let Some((gx, gy)) =
+                        locate_control_global(hand, app, label, LocatePrefer::Fill)
+                    {
                         show_flight("working", f64::NAN, f64::NAN, gx, gy, 0.0);
                     }
                 }
@@ -1503,7 +1555,7 @@ pub(crate) fn look_value_with_offset(
 
 #[cfg(test)]
 mod tests {
-    use super::{nearest_control_label, PrintBaselines};
+    use super::{control_point, nearest_control_label, LocatePrefer, PrintBaselines};
     use serde_json::json;
 
     fn screen_with(changed: usize) -> Vec<u8> {
@@ -1538,6 +1590,22 @@ mod tests {
 
         assert!(prints.record_look(screen_with(10)).is_none());
         assert!(prints.record_look(screen_with(11)).unwrap().is_unchanged());
+    }
+
+    #[test]
+    fn fill_preview_points_at_the_field_not_the_caption() {
+        let controls = vec![
+            json!({ "role": "text", "label": "访客姓名", "x": 40.0, "y": 80.0 }),
+            json!({ "role": "text field", "label": "访客姓名", "x": 220.0, "y": 80.0 }),
+        ];
+        assert_eq!(
+            control_point(&controls, "访客姓名", LocatePrefer::Fill),
+            Some((220.0, 80.0))
+        );
+        assert_eq!(
+            control_point(&controls, "访客姓名", LocatePrefer::Click),
+            Some((220.0, 80.0))
+        );
     }
 
     #[test]

@@ -122,6 +122,8 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Measure a real agent on 20 end-to-end tasks: success, false done, time, cost
+    AgentEval(commands::agent_eval::Args),
     /// Pull skills from the configured source (default TeamUps; optional custom)
     Sync {
         /// Show planned actions without downloading
@@ -699,6 +701,7 @@ fn main() -> Result<()> {
             full_auto,
             json,
         )?,
+        Commands::AgentEval(args) => commands::agent_eval::run(args)?,
         Commands::ComputerEval { mode, out, json } => {
             let mode = commands::computer_eval::EvalMode::parse(&mode)?;
             commands::computer_eval::run(mode, json, out)?
