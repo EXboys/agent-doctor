@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { ASK_RUNTIME_QUERY_EVENT, ASK_SELECT_RUNTIME_EVENT, isAskRuntime } from "../chat/runtime";
-import { activeSession, applyI18n, applyVerifyDraftIfAny, ensureRuntimeSession, flushStorePersist, loadAskResources, publishActiveRuntime, refreshWiredProvider, releasePinnedProviderModels, renderSessionList, scheduleSessionListRender, setStatus, setupFileDrop, syncSessionWorkspaceUi } from "../chat";
+import { activeSession, applyI18n, applyVerifyDraftIfAny, ensureRuntimeSession, flushStorePersist, loadAskResources, publishActiveRuntime, refreshWiredProvider, releasePinnedProviderModels, renderSessionList, scheduleSessionListRender, setStatus, setupFileDrop, syncComposerUi, syncSessionWorkspaceUi } from "../chat";
 import { showQuitPromptIfNeeded } from "../chat/quit-guard";
 import { chatState } from "../chat-state";
 import { logEl, promptEl } from "../chat-dom";
@@ -10,7 +10,7 @@ import { fileLinkRoot } from "../chat/file-links";
 import { syncKnowledgeFolder } from "../chat/knowledge-sync";
 import { sessionWorkspaceName } from "../chat/session-workspace";
 import { syncSubagentNames } from "../chat/resources-page";
-import { applyTaskRunSnapshot, runningCount } from "../chat/live-runs";
+import { applyTaskRunSnapshot, isChatRunning, runningCount } from "../chat/live-runs";
 import { subscribeTaskRuns } from "../task-runs-client";
 import { getLocale, t } from "../i18n";
 import { bindLocaleSync } from "../locale-sync";
@@ -24,8 +24,14 @@ export function bindWindowEvents(): void {
     publishActiveRuntime();
   });
   void subscribeTaskRuns((snapshot) => {
+    const activeId = chatState.store?.activeId;
+    const wasRunning = isChatRunning(activeId);
     if (applyTaskRunSnapshot(snapshot)) {
       scheduleSessionListRender();
+      const nowRunning = isChatRunning(activeId);
+      if (nowRunning !== wasRunning || nowRunning !== chatState.busy) {
+        syncComposerUi();
+      }
     }
   });
   void listen("ad-quit-while-running", () => {
