@@ -3,10 +3,10 @@ import { bindAppTheme } from "../theme";
 
 bindAppTheme();
 import { bindDockDrag } from "./drag";
-import { emit, listen } from "@tauri-apps/api/event";
+import { listen } from "@tauri-apps/api/event";
 import { setAgentBrandIcon } from "../agent-brand";
 import {
-  companionWindowsState,
+  dockCompanionState,
   dockOpenAsk,
   dockResize,
   dockToggleMain,
@@ -15,7 +15,7 @@ import {
 } from "../ipc";
 import { listChatStore, loadChatSession } from "../ipc/chat";
 import { contextUsagePercent } from "../chat/context";
-import { ASK_ACTIVE_RUNTIME_EVENT, ASK_RUNTIME_QUERY_EVENT } from "../chat/runtime";
+import type { DockCompanionState } from "../ipc/dock";
 import { subscribeTaskRuns } from "../task-runs-client";
 import type { DoctorReport, TaskRun } from "../types";
 import {
@@ -91,7 +91,20 @@ function renderItem(item: DockAgentItem): HTMLButtonElement {
   btn.appendChild(iconWrap);
 
   btn.addEventListener("click", () => {
-    void dockOpenAsk(item.id).catch(() => {});
+    const opening = activeAskRuntime !== item.id || !askOpen;
+    if (opening) {
+      companionVersion++;
+      pendingOpens++;
+      activeAskRuntime = item.id;
+      askOpen = true;
+      syncActiveIndicator();
+    }
+    void dockOpenAsk(item.id)
+      .catch(() => {})
+      .finally(() => {
+        if (opening) pendingOpens--;
+        return fetchCompanionState();
+      });
   });
   return btn;
 }
@@ -105,6 +118,7 @@ function paint(): void {
     runs: currentRuns,
     contextByRuntime,
     lastUsedByRuntime,
+    activeRuntime: activeAskRuntime,
     zh,
   });
 
@@ -138,6 +152,7 @@ function toggleCollapsed(): void {
     /* folding still works if storage is unavailable */
   }
   paint();
+  if (collapsed) scrollActiveIntoView(true);
   if (capsuleEl && agentsEl) {
     capsuleEl.classList.remove("is-changing");
     void agentsEl.offsetWidth;
@@ -145,29 +160,57 @@ function toggleCollapsed(): void {
   }
 }
 
-function syncActiveIndicator(): void {
+function scrollActiveIntoView(instant = false): void {
+  if (!agentsEl || !collapsed || !askOpen || !activeAskRuntime) return;
+  const activeBtn = agentsEl.querySelector<HTMLButtonElement>(
+    `.dock-agent-btn[data-runtime="${CSS.escape(activeAskRuntime)}"]`,
+  );
+  activeBtn?.scrollIntoView({ block: "nearest", behavior: instant ? "instant" : "smooth" });
+}
+
+function syncActiveIndicator(scroll = false): void {
   if (!agentsEl) return;
   for (const btn of agentsEl.querySelectorAll<HTMLButtonElement>(".dock-agent-btn")) {
     const id = btn.dataset.runtime;
     btn.classList.toggle("is-chat-active", Boolean(askOpen && activeAskRuntime && id === activeAskRuntime));
   }
+  if (scroll) scrollActiveIntoView();
 }
 
-async function syncToolboxButton(): Promise<void> {
-  if (!toolboxBtn) return;
-  const zh = isZh();
-  try {
-    const state = await companionWindowsState();
-    const nextAsk = Boolean(state.ask);
-    if (nextAsk !== askOpen) {
-      askOpen = nextAsk;
-      syncActiveIndicator();
-    }
-    toolboxBtn.classList.toggle("is-active", state.main);
-    toolboxBtn.setAttribute("aria-pressed", state.main ? "true" : "false");
-    const label = state.main ? (zh ? "收起工具箱" : "Hide toolbox") : (zh ? "展开工具箱" : "Open toolbox");
+let companion: DockCompanionState | null = null;
+let companionVersion = 0;
+let pendingOpens = 0;
+
+function applyCompanionState(state: DockCompanionState): void {
+  const runtimeChanged = (companion?.activeRuntime ?? null) !== state.activeRuntime;
+  const opened = state.askVisible && !companion?.askVisible;
+  const repaint = runtimeChanged || activeAskRuntime !== state.activeRuntime;
+  companion = state;
+  activeAskRuntime = state.activeRuntime;
+  askOpen = state.askVisible;
+  if (repaint) paint();
+  syncActiveIndicator(askOpen && (opened || runtimeChanged));
+
+  if (toolboxBtn) {
+    toolboxBtn.classList.toggle("is-active", state.mainVisible);
+    toolboxBtn.setAttribute("aria-pressed", state.mainVisible ? "true" : "false");
+    const label = state.mainVisible
+      ? (isZh() ? "收起工具箱" : "Hide toolbox")
+      : (isZh() ? "展开工具箱" : "Open toolbox");
     toolboxBtn.title = label;
     toolboxBtn.setAttribute("aria-label", label);
+  }
+  if (opened || (runtimeChanged && state.activeRuntime)) void refreshContextUsage();
+}
+
+async function fetchCompanionState(): Promise<void> {
+  const version = ++companionVersion;
+  try {
+    const state = await dockCompanionState();
+    // A newer event or click supersedes an in-flight read.
+    if (version === companionVersion && !(pendingOpens > 0 && !state.askVisible)) {
+      applyCompanionState(state);
+    }
   } catch {
     /* ignore transient IPC failure */
   }
@@ -233,12 +276,12 @@ async function boot(): Promise<void> {
   toolboxBtn?.addEventListener("click", (event) => {
     if (event.detail > 0) toolboxBtn.blur();
     void dockToggleMain()
-      .then(() => syncToolboxButton())
+      .then(() => fetchCompanionState())
       .catch(() => {});
   });
 
   window.addEventListener("focus", () => {
-    void syncToolboxButton();
+    void fetchCompanionState();
   });
 
   void subscribeTaskRuns((snapshot) => {
@@ -257,24 +300,15 @@ async function boot(): Promise<void> {
     }
     paint();
   });
-  void listen<{ runtime?: string }>(ASK_ACTIVE_RUNTIME_EVENT, (event) => {
-    const rt = event.payload?.runtime;
-    if (!rt) return;
-    activeAskRuntime = rt;
-    askOpen = true;
-    paint();
-    void refreshContextUsage();
-  });
-  void listen<boolean>("dock-ask-visibility", (event) => {
-    askOpen = Boolean(event.payload);
-    syncActiveIndicator();
-  });
-  void listen("ask-window-focus", () => {
-    askOpen = true;
-    void refreshContextUsage();
-    void syncToolboxButton();
-  });
-  void emit(ASK_RUNTIME_QUERY_EVENT).catch(() => {});
+  void listen<DockCompanionState>("dock-companion-state", (event) => {
+    companionVersion++;
+    // Rust records the runtime before showing Ask. Keep the clicked icon
+    // highlighted until the opening request finishes and confirms the state.
+    if (pendingOpens > 0 && !event.payload.askVisible) return;
+    applyCompanionState(event.payload);
+  })
+    .catch(() => {})
+    .then(() => fetchCompanionState());
   void listen<DoctorReport>("doctor-report", (event) => {
     if (event.payload) {
       currentReport = event.payload;
@@ -289,7 +323,7 @@ async function boot(): Promise<void> {
     currentCatalog = [];
   }
   paint();
-  void syncToolboxButton();
+  scrollActiveIntoView(true);
 
   try {
     currentReport = await runDoctor();

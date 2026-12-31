@@ -217,7 +217,12 @@ html body .dock-root,
 }
 
 .dock-agent-btn[data-status="idle"] .dock-icon {
-  opacity: 0.56;
+  opacity: 0.52;
+  transition: opacity 140ms ease, filter 140ms ease;
+}
+
+.dock-agent-btn[data-status="idle"]:hover .dock-icon {
+  opacity: 0.86;
 }
 
 .dock-divider {
@@ -396,7 +401,12 @@ html body .dock-root,
 }
 
 .dock-agent-btn.is-chat-active {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.dock-agent-btn.is-chat-active .dock-icon {
+  opacity: 1;
+  filter: saturate(1.12) brightness(1.06);
 }
 
 .dock-agent-btn.is-chat-active::before {

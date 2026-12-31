@@ -206,6 +206,5 @@
   "desktop/src-tauri/src/pool_dispatch.rs": 688,
   "desktop/src-tauri/src/speech/cloud.rs": 1988,
   "desktop/src-tauri/src/task_runs.rs": 892,
-  "desktop/src-tauri/src/voice_ptt.rs": 767,
-  "desktop/src-tauri/src/windows.rs": 1727
+  "desktop/src-tauri/src/voice_ptt.rs": 767
 }

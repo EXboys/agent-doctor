@@ -25,6 +25,7 @@ import { bindKnowledge } from "./chat/knowledge-page";
 import { orderedProjectNames } from "./chat/project-order";
 import { defaultWorkspaceName, projectDisplayLabel, sessionWorkspaceName } from "./chat/session-workspace";
 import { bindScheduleLazy } from "./chat/schedule-lazy";
+import { bindChatTabMotion } from "./chat/tab-motion";
 import { isAskRuntime } from "./chat/runtime";
 import { createEmptySession } from "./chat/store";
 import { t } from "./i18n";
@@ -267,6 +268,7 @@ export function bootChat(): void {
       }
     })
     .catch(() => {});
+  bindChatTabMotion();
   win.__AD_ASK_BOOTED__ = true;
   try {
     sessionStorage.removeItem("ad-ask-reload");

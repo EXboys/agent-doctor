@@ -426,6 +426,7 @@ pub fn run() {
             channel_link::teamups_channel_note_command,
             dock::dock_toggle_command,
             dock::dock_toggle_main_command,
+            dock::dock_companion_state_command,
             dock::dock_open_ask_command,
             dock::dock_resize_command,
             dock::dock_snap_edge_command,

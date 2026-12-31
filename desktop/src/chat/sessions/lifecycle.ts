@@ -265,6 +265,10 @@ export function createSessionLifecycle(
     const active = deps.activeSession();
     if (active.runtime === runtime) {
       callbacks.bringSessionToFront(active.id);
+      callbacks.renderSessionList();
+      deps.sessionListEl
+        .querySelector<HTMLElement>(`.chat-session[data-session-id="${CSS.escape(active.id)}"]`)
+        ?.scrollIntoView({ block: "nearest" });
       return;
     }
     // Prefer the most recently updated session for this agent.
@@ -274,6 +278,9 @@ export function createSessionLifecycle(
     if (existing) {
       callbacks.bringSessionToFront(existing.id);
       switchSession(existing.id);
+      deps.sessionListEl
+        .querySelector<HTMLElement>(`.chat-session[data-session-id="${CSS.escape(existing.id)}"]`)
+        ?.scrollIntoView({ block: "nearest" });
       return;
     }
     startNewSession();

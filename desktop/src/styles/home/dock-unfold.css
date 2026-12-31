@@ -4,41 +4,41 @@ html.dock-unfold-prep body {
 }
 
 html.dock-unfolding body {
-  animation: dock-toolbox-unfold 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: dock-toolbox-unfold 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
   transform-origin: 50% 40%;
   will-change: transform, opacity;
 }
 
 html.dock-unfolding.dock-from-left body {
   transform-origin: left center;
-  --dock-unfold-shift: -18px;
+  --dock-unfold-shift: -32px;
 }
 
 html.dock-unfolding.dock-from-right body {
   transform-origin: right center;
-  --dock-unfold-shift: 18px;
+  --dock-unfold-shift: 32px;
 }
 
 html.dock-folding body {
-  animation: dock-toolbox-fold 170ms cubic-bezier(0.4, 0, 1, 1) both;
+  animation: dock-toolbox-fold 180ms cubic-bezier(0.4, 0, 1, 1) both;
   transform-origin: 50% 40%;
   will-change: transform, opacity;
 }
 
 html.dock-folding.dock-from-left body {
   transform-origin: left center;
-  --dock-unfold-shift: -14px;
+  --dock-unfold-shift: -24px;
 }
 
 html.dock-folding.dock-from-right body {
   transform-origin: right center;
-  --dock-unfold-shift: 14px;
+  --dock-unfold-shift: 24px;
 }
 
 @keyframes dock-toolbox-unfold {
   from {
     opacity: 0;
-    transform: translateX(var(--dock-unfold-shift, 0px)) scale(0.94);
+    transform: translate3d(var(--dock-unfold-shift, 0px), 0, 0) scale(0.94);
   }
   to {
     opacity: 1;
@@ -53,7 +53,7 @@ html.dock-folding.dock-from-right body {
   }
   to {
     opacity: 0;
-    transform: translateX(var(--dock-unfold-shift, 0px)) scale(0.96);
+    transform: translate3d(var(--dock-unfold-shift, 0px), 0, 0) scale(0.95);
   }
 }
 

@@ -1,4 +1,4 @@
-import { listen } from "@tauri-apps/api/event";
+import { emit, listen } from "@tauri-apps/api/event";
 
 type UnfoldPayload = { dockSide?: "left" | "right" | "none" };
 
@@ -31,17 +31,37 @@ function restartAnimation(className: string): void {
 }
 
 export function bindToolboxUnfold(): void {
-  void listen<UnfoldPayload>("dock-toolbox-unfold", (event) => {
+  bindDockUnfold("dock-toolbox-unfold", "dock-toolbox-fold");
+}
+
+/** Ask window opened or closed from a capsule agent icon: same unfold/fold. */
+export function bindAskUnfold(): void {
+  const ready = bindDockUnfold("dock-ask-unfold", "dock-ask-fold");
+  // macOS animates the native window; only CSS animations need a cold-open replay.
+  if (!/Mac/i.test(navigator.userAgent)) {
+    void ready.then(() => emit("dock-ask-ready")).catch(() => {});
+  }
+}
+
+function bindDockUnfold(unfoldEvent: string, foldEvent: string): Promise<unknown> {
+  let unfoldRaf = 0;
+  const unfoldReady = listen<UnfoldPayload>(unfoldEvent, (event) => {
     const side = event.payload?.dockSide ?? "none";
     root.classList.toggle("dock-from-left", side === "left");
     root.classList.toggle("dock-from-right", side === "right");
     root.classList.add("dock-opened-by-pointer");
-    root.classList.remove("dock-unfold-prep");
-    restartAnimation("dock-unfolding");
-    clearSoon();
+    if (unfoldRaf) cancelAnimationFrame(unfoldRaf);
+    root.classList.add("dock-unfold-prep");
+    root.classList.remove("dock-unfolding", "dock-folding");
+    unfoldRaf = requestAnimationFrame(() => {
+      unfoldRaf = 0;
+      root.classList.remove("dock-unfold-prep");
+      restartAnimation("dock-unfolding");
+      clearSoon();
+    });
   }).catch(() => {});
 
-  void listen("dock-toolbox-fold", () => {
+  void listen(foldEvent, () => {
     root.classList.remove("dock-unfold-prep");
     restartAnimation("dock-folding");
     // Drop the folded state after the window hides so the next open
@@ -58,4 +78,5 @@ export function bindToolboxUnfold(): void {
     if (event.animationName === "dock-toolbox-unfold") root.classList.remove("dock-unfolding");
   };
   document.body.addEventListener("animationend", done);
+  return unfoldReady;
 }

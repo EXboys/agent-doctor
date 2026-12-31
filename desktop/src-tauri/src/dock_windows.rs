@@ -23,9 +23,7 @@ pub(crate) fn on_exit() {
 }
 
 fn main_is_open(app: &AppHandle) -> bool {
-    app.get_webview_window("main")
-        .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
-        .unwrap_or(false)
+    window_on_screen(app, "main")
 }
 
 #[cfg(target_os = "macos")]
@@ -65,6 +63,7 @@ pub(crate) fn main_shown(app: &AppHandle) {
         let _ = dock.hide();
     }
     watch(app);
+    publish_companion_state(app);
 }
 
 fn restore_dock(app: &AppHandle) {
@@ -98,6 +97,7 @@ fn main_hidden(app: &AppHandle) {
     if !stopping() && !app_hidden() {
         restore_dock(app);
     }
+    publish_companion_state(app);
 }
 
 pub(crate) fn close_main_event(window: &tauri::WebviewWindow, event: &WindowEvent) {
@@ -105,7 +105,7 @@ pub(crate) fn close_main_event(window: &tauri::WebviewWindow, event: &WindowEven
         WindowEvent::CloseRequested { api, .. } => {
             // Keep the process alive for tray + Ask; recreate is expensive on WebView2.
             api.prevent_close();
-            crate::dock_anchor::close_main_animated(window);
+            crate::dock_anchor::AnchorTarget::Main.close(window);
         }
         WindowEvent::Destroyed => main_hidden(window.app_handle()),
         WindowEvent::Focused(true) => main_shown(window.app_handle()),
@@ -116,7 +116,7 @@ pub(crate) fn close_main_event(window: &tauri::WebviewWindow, event: &WindowEven
 pub(super) fn toggle_from_tray(app: &AppHandle) -> bool {
     if main_is_open(app) {
         if let Some(main) = app.get_webview_window("main") {
-            crate::dock_anchor::close_main_animated(&main);
+            crate::dock_anchor::AnchorTarget::Main.close(&main);
             return true;
         }
     }
@@ -164,79 +164,25 @@ fn reconcile(app: &AppHandle) {
     } else if previous {
         main_hidden(app);
     }
+    publish_companion_state(app);
 }
 
-#[cfg(target_os = "macos")]
-pub(super) fn clear_native(window: &tauri::WebviewWindow) {
-    use objc2::{
-        msg_send,
-        runtime::{AnyClass, AnyObject, Bool},
-        sel,
-    };
+#[path = "dock_chrome.rs"]
+mod chrome;
+pub(super) use chrome::clear_native;
 
-    unsafe fn clear_layer(view: *mut AnyObject, clear: *mut AnyObject) {
-        if view.is_null() || clear.is_null() {
-            return;
-        }
-        let cg: *mut std::ffi::c_void = msg_send![clear, CGColor];
-        let layer: *mut AnyObject = msg_send![view, layer];
-        if !layer.is_null() {
-            let _: () = msg_send![layer, setBackgroundColor: cg];
-        }
-    }
-
-    let _ = window.set_shadow(false);
-    unsafe {
-        let clear: *mut AnyObject = match AnyClass::get(c"NSColor") {
-            Some(cls) => msg_send![cls, clearColor],
-            None => std::ptr::null_mut(),
-        };
-        if let Ok(ptr) = window.ns_window() {
-            if !ptr.is_null() {
-                let ns: &objc2_app_kit::NSWindow = &*ptr.cast();
-                ns.setOpaque(false);
-                ns.setHasShadow(false);
-                if !clear.is_null() {
-                    let _: () = msg_send![ns, setBackgroundColor: clear];
-                }
-                if let Some(view) = ns.contentView() {
-                    let ptr = objc2::rc::Retained::as_ptr(&view) as *mut AnyObject;
-                    clear_layer(ptr, clear);
-                }
-                let _: () = msg_send![ns, invalidateShadow];
-            }
-        }
-    }
-
-    let _ = window.with_webview(|platform| unsafe {
-        let web = platform.inner() as *mut AnyObject;
-        if web.is_null() {
-            return;
-        }
-        let clear: *mut AnyObject = match AnyClass::get(c"NSColor") {
-            Some(cls) => msg_send![cls, clearColor],
-            None => std::ptr::null_mut(),
-        };
-        let responds: Bool = msg_send![web, respondsToSelector: sel!(setDrawsBackground:)];
-        if responds.as_bool() {
-            let _: () = msg_send![web, setDrawsBackground: Bool::NO];
-        }
-        let under: Bool = msg_send![web, respondsToSelector: sel!(setUnderPageBackgroundColor:)];
-        if under.as_bool() && !clear.is_null() {
-            let _: () = msg_send![web, setUnderPageBackgroundColor: clear];
-        }
-        clear_layer(web, clear);
-    });
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(super) fn clear_native(window: &tauri::WebviewWindow) {
-    let _ = window.set_shadow(false);
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DockCompanionState {
+    pub active_runtime: Option<String>,
+    pub ask_visible: bool,
+    pub main_visible: bool,
 }
 
 #[derive(Default)]
 struct AskState {
     runtime: Option<String>,
+    published: Option<DockCompanionState>,
     focused: bool,
     blurred: Option<Instant>,
     transferred_to_dock: bool,
@@ -250,19 +196,69 @@ fn ask_state() -> std::sync::MutexGuard<'static, AskState> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
-pub(crate) fn record_ask_runtime(runtime: &str) {
-    ask_state().runtime = Some(runtime.to_string());
+impl AskState {
+    fn set_runtime(&mut self, runtime: &str) {
+        if !runtime.is_empty() {
+            self.runtime = Some(runtime.to_string());
+        }
+    }
+
+    fn snapshot(&self, ask_visible: bool, main_visible: bool) -> DockCompanionState {
+        let active_runtime = self.runtime.clone();
+        DockCompanionState {
+            active_runtime,
+            ask_visible,
+            main_visible,
+        }
+    }
+
+    fn take_changed(&mut self, next: DockCompanionState) -> Option<DockCompanionState> {
+        let changed = self.published.as_ref() != Some(&next);
+        self.published = Some(next.clone());
+        changed.then_some(next)
+    }
+}
+
+pub(super) fn snapshot(app: &AppHandle) -> DockCompanionState {
+    let (ask, main) = (ask_on_screen(app), main_is_open(app));
+    ask_state().snapshot(ask, main)
+}
+
+pub(crate) fn publish_companion_state(app: &AppHandle) {
+    let next = snapshot(app);
+    let changed = ask_state().take_changed(next);
+    if let Some(state) = changed {
+        let _ = tauri::Emitter::emit(app, "dock-companion-state", state);
+    }
+}
+
+pub(crate) fn record_ask_runtime(app: &AppHandle, runtime: &str) {
+    ask_state().set_runtime(runtime);
+    publish_companion_state(app);
+}
+
+pub(crate) fn show_window(window: &tauri::WebviewWindow) {
+    let _ = window.show();
+    publish_companion_state(window.app_handle());
 }
 
 pub(super) fn listen_runtime(app: &AppHandle) {
     LISTENING.get_or_init(|| {
-        app.listen("ask-active-runtime", |event| {
+        let handle = app.clone();
+        app.listen("ask-active-runtime", move |event| {
             if let Ok(value) = serde_json::from_str::<serde_json::Value>(event.payload()) {
                 if let Some(runtime) = value.get("runtime").and_then(|v| v.as_str()) {
-                    record_ask_runtime(runtime);
+                    record_ask_runtime(&handle, runtime);
                 }
             }
         });
+        #[cfg(not(target_os = "macos"))]
+        {
+            let app_ready = app.clone();
+            app.listen("dock-ask-ready", move |_| {
+                crate::dock_anchor::replay_ask_unfold_if_pending(&app_ready);
+            });
+        }
     });
 }
 
@@ -282,6 +278,7 @@ pub(crate) fn ask_focus_changed(app: &AppHandle) {
         }
     }
     crate::island::on_ask_focus_changed(app);
+    publish_companion_state(app);
 }
 
 pub(super) fn dock_event(app: &AppHandle, event: &WindowEvent) {
@@ -318,6 +315,27 @@ fn should_hide_ask(
     visible && !minimized && focused && current == Some(requested)
 }
 
+/// Hide rather than destroy, so the conversation and draft survive.
+pub(crate) fn hide_ask_window(ask: &tauri::WebviewWindow) {
+    let _ = ask.hide();
+    let _ = ask.set_skip_taskbar(true);
+    {
+        let mut state = ask_state();
+        state.focused = false;
+        state.blurred = None;
+    }
+    crate::island::on_ask_closed(ask.app_handle());
+}
+
+fn ask_on_screen(app: &AppHandle) -> bool {
+    window_on_screen(app, "ask")
+}
+
+fn window_on_screen(app: &AppHandle, label: &str) -> bool {
+    app.get_webview_window(label)
+        .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
+}
+
 pub(super) fn toggle_ask(app: &AppHandle, runtime: Option<&str>) -> Result<(), String> {
     let requested = runtime
         .map(str::trim)
@@ -340,20 +358,29 @@ pub(super) fn toggle_ask(app: &AppHandle, runtime: Option<&str>) -> Result<(), S
                 requested,
             )
         };
-        if hide {
-            // Hide rather than destroy, so the conversation and draft survive.
-            ask.hide().map_err(|e| e.to_string())?;
-            let _ = ask.set_skip_taskbar(true);
-            {
-                let mut state = ask_state();
-                state.focused = false;
-                state.blurred = None;
-            }
-            crate::island::on_ask_closed(app);
+        // A click while Ask is still folding shut reopens it instead.
+        if hide && !crate::dock_anchor::AnchorTarget::Ask.is_folding() {
+            crate::dock_anchor::AnchorTarget::Ask.close(&ask);
             return Ok(());
         }
     }
-    crate::windows::open_or_focus_ask_window(app, Some(requested))
+    // Only a hidden (or folding) Ask unfolds from the capsule; switching
+    // agents while it is open just focuses it and changes the runtime.
+    let unfold = !ask_on_screen(app) || crate::dock_anchor::AnchorTarget::Ask.is_folding();
+    if unfold {
+        crate::dock_anchor::AnchorTarget::Ask.prepare(app);
+    }
+    crate::windows::open_or_focus_ask_window(app, Some(requested))?;
+    if !unfold {
+        if let Some(ask) = app.get_webview_window("ask") {
+            crate::dock_anchor::ensure_visible_alpha(&ask);
+        }
+    }
+    if unfold {
+        let side = crate::dock_anchor::AnchorTarget::Ask.place(app);
+        crate::dock_anchor::AnchorTarget::Ask.unfold(app, side);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -374,5 +401,42 @@ mod tests {
         assert!(!should_hide_ask(false, false, true, Some("codex"), "codex"));
         assert!(!should_hide_ask(true, true, true, Some("codex"), "codex"));
         assert!(!should_hide_ask(true, false, true, None, "codex"));
+    }
+
+    #[test]
+    fn companion_snapshot_follows_runtime_and_visibility_transitions() {
+        let mut state = super::AskState::default();
+        let initial = state.snapshot(false, false);
+        assert_eq!(initial.active_runtime, None);
+        assert_eq!(state.take_changed(initial.clone()), Some(initial));
+        assert_eq!(state.take_changed(state.snapshot(false, false)), None);
+
+        state.set_runtime("claude-code");
+        state.set_runtime("codex");
+        state.set_runtime("");
+        let opened = state.take_changed(state.snapshot(true, false)).unwrap();
+        assert_eq!(opened.active_runtime.as_deref(), Some("codex"));
+        assert!(opened.ask_visible && !opened.main_visible);
+
+        let both = state.take_changed(state.snapshot(true, true)).unwrap();
+        assert!(both.ask_visible && both.main_visible);
+
+        let hidden = state.take_changed(state.snapshot(false, false)).unwrap();
+        assert!(!hidden.ask_visible && !hidden.main_visible);
+        assert_eq!(hidden.active_runtime.as_deref(), Some("codex"));
+        assert_eq!(
+            state.take_changed(state.snapshot(true, false)),
+            Some(opened)
+        );
+    }
+
+    #[test]
+    fn companion_snapshot_serializes_for_frontend() {
+        let mut state = super::AskState::default();
+        state.set_runtime("pi");
+        assert_eq!(
+            serde_json::to_value(state.snapshot(true, false)).unwrap(),
+            serde_json::json!({ "activeRuntime": "pi", "askVisible": true, "mainVisible": false })
+        );
     }
 }

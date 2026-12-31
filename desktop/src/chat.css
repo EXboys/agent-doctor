@@ -27,3 +27,5 @@
 @import "./styles/chat/extras.css";
 @import "./styles/chat/schedules.css";
 @import "./styles/chat/search.css";
+@import "./styles/home/dock-unfold.css";
+@import "./styles/chat/tab-motion.css";

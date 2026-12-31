@@ -49,11 +49,13 @@ export function bindWindowEvents(): void {
     if (isAskRuntime(runtime)) {
       ensureRuntimeSession(runtime);
     }
-    void (async () => {
-      await refreshWiredProvider();
-      await loadAskResources();
-      applyVerifyDraftIfAny();
-    })();
+    window.setTimeout(() => {
+      void (async () => {
+        await refreshWiredProvider();
+        await loadAskResources();
+        applyVerifyDraftIfAny();
+      })();
+    }, 260);
     promptEl.focus();
   });
 

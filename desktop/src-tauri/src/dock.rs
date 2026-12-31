@@ -10,7 +10,8 @@ use tauri::{
 #[path = "dock_windows.rs"]
 mod control;
 pub(crate) use control::{
-    ask_focus_changed, close_main, close_main_event, main_shown, on_exit, record_ask_runtime,
+    ask_focus_changed, close_main, close_main_event, hide_ask_window, main_shown, on_exit,
+    publish_companion_state, record_ask_runtime, show_window,
 };
 
 pub(crate) const DOCK_WINDOW_LABEL: &str = "dock";
@@ -268,6 +269,9 @@ pub(crate) fn place_secondary_beside_dock(secondary: &tauri::WebviewWindow) {
 }
 
 pub(crate) fn show_startup_window(app: &AppHandle) {
+    // Listen before Ask is pre-created, even when the app starts in the toolbox.
+    control::listen_runtime(app);
+    control::watch(app);
     if should_start_with_dock(app) {
         show_dock_window(app);
     } else {
@@ -311,17 +315,25 @@ pub async fn dock_toggle_main_command(app: AppHandle) -> Result<bool, String> {
     crate::windows::run_on_main_thread(&app, move || {
         if control::main_open(&app_for_ui) {
             if let Some(main) = app_for_ui.get_webview_window("main") {
-                crate::dock_anchor::close_main_animated(&main);
+                crate::dock_anchor::AnchorTarget::Main.close(&main);
                 return Ok(false);
             }
         }
-        crate::dock_anchor::prepare_unfold(&app_for_ui);
+        crate::dock_anchor::AnchorTarget::Main.prepare(&app_for_ui);
         crate::windows::show_main_window(&app_for_ui);
-        let side = crate::dock_anchor::place_main_beside_dock(&app_for_ui);
-        crate::dock_anchor::emit_unfold(&app_for_ui, side);
+        let side = crate::dock_anchor::AnchorTarget::Main.place(&app_for_ui);
+        crate::dock_anchor::AnchorTarget::Main.unfold(&app_for_ui, side);
         Ok(true)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn dock_companion_state_command(
+    app: AppHandle,
+) -> Result<control::DockCompanionState, String> {
+    let app_for_ui = app.clone();
+    crate::windows::run_on_main_thread(&app, move || Ok(control::snapshot(&app_for_ui))).await
 }
 
 #[tauri::command]

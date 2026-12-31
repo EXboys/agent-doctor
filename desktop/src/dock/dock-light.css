@@ -41,7 +41,12 @@ html:not([data-theme="dark"]) .dock-toolbox-btn.is-active {
 }
 
 html:not([data-theme="dark"]) .dock-agent-btn.is-chat-active {
-  background: rgba(15, 23, 42, 0.1);
+  background: rgba(15, 23, 42, 0.08);
+}
+
+html:not([data-theme="dark"]) .dock-agent-btn.is-chat-active .dock-icon {
+  opacity: 1;
+  filter: saturate(1.12);
 }
 
 html:not([data-theme="dark"]) .dock-agent-btn.is-chat-active::before {

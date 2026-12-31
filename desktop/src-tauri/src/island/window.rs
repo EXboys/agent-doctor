@@ -19,7 +19,7 @@ pub(super) fn chrome_size(chrome: Chrome, rows: u32, pending: bool) -> (f64, f64
     }
 }
 pub(crate) fn on_ask_closed(app: &AppHandle) {
-    let _ = app.emit_to(crate::dock::DOCK_WINDOW_LABEL, "dock-ask-visibility", false);
+    crate::dock::publish_companion_state(app);
     {
         let host = app.state::<IslandHost>();
         let mut guard = host.lock();

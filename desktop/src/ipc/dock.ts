@@ -1,5 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 
+export interface DockCompanionState {
+  activeRuntime: string | null;
+  askVisible: boolean;
+  mainVisible: boolean;
+}
+
+export function dockCompanionState(): Promise<DockCompanionState> {
+  return invoke("dock_companion_state_command");
+}
+
 export function dockToggle(): Promise<boolean> {
   return invoke("dock_toggle_command");
 }

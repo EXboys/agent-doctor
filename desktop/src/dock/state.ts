@@ -69,9 +69,10 @@ export function buildDockAgents(args: {
   runs: TaskRun[];
   contextByRuntime?: Record<string, number>;
   lastUsedByRuntime?: Record<string, number>;
+  activeRuntime?: string | null;
   zh: boolean;
 }): DockAgentItem[] {
-  const { report, catalog, runs, contextByRuntime = {}, lastUsedByRuntime = {}, zh } = args;
+  const { report, catalog, runs, contextByRuntime = {}, lastUsedByRuntime = {}, activeRuntime = null, zh } = args;
   const byId = new Map<string, RuntimeDoctorResult>();
   for (const rt of report?.runtimes ?? []) {
     byId.set(rt.id, rt);
@@ -134,6 +135,12 @@ export function buildDockAgents(args: {
   const picked = sorted.slice(0, MAX_DOCK_AGENTS);
   if (!picked.includes(DOCTOR_RUNTIME_ID) && sorted.includes(DOCTOR_RUNTIME_ID)) {
     picked[picked.length - 1] = DOCTOR_RUNTIME_ID;
+  }
+  if (activeRuntime && !picked.includes(activeRuntime) && sorted.includes(activeRuntime)) {
+    const slot = picked[picked.length - 1] === DOCTOR_RUNTIME_ID && picked.length > 1
+      ? picked.length - 2
+      : picked.length - 1;
+    picked[slot] = activeRuntime;
   }
 
   return picked.map((id) => {
