@@ -1,6 +1,8 @@
 /**
  * Run from desktop/: node --import tsx tests/island-status.test.ts
  */
+import assert from "node:assert/strict";
+
 const storage = new Map<string, string>();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
@@ -22,167 +24,85 @@ Object.defineProperty(globalThis, "document", {
   value: { documentElement: { lang: "zh" } },
 });
 
-const { buildIslandRows, emptyIslandTrack, islandLinger, islandSnapshot, reduceIslandTrack } =
-  await import("../src/island/track");
+const { islandOutcome } = await import("../src/island/track");
+const { projectRowsFromTaskRuns } = await import("../src/island/task-runs-adapter");
+const { resolveCollapsedIslandTitle } = await import("../src/island/collapsed-title");
+const { latestExchange, conversationTurns } = await import("../src/island/backing");
+import type { TaskRun } from "../src/types";
 
-const labels = {
-  idle: "就绪",
-  browser: "正在看网页",
-  working: "正在做",
-  needsConfirm: "要你确认",
-  needsReply: "要你回一句",
-  needsAnswer: "要你回答",
-};
+assert.equal(islandOutcome("succeeded"), "ok");
+assert.equal(islandOutcome("cancelled"), "stopped");
+assert.equal(islandOutcome("failed"), "failed");
+assert.equal(islandOutcome("timed_out"), "failed");
 
-function assert(cond: unknown, message: string): void {
-  if (!cond) throw new Error(message);
+function makeRun(overrides: Partial<TaskRun> & { id: string }): TaskRun {
+  return {
+    backend_session_id: null,
+    owner: "ask",
+    kind: "chat",
+    runtime: "claude-code",
+    cwd: "/tmp/demo",
+    workspace_name: "agent-doctor",
+    source: "chat",
+    status: "running",
+    phase: "running",
+    detail: "Working",
+    plan: [],
+    steps: [],
+    artifacts: [],
+    pending: [],
+    summary: "",
+    prompt_preview: "修复灵动岛",
+    started_at_ms: 1000,
+    updated_at_ms: 1000,
+    finished_at_ms: null,
+    ...overrides,
+  };
 }
 
-const started = reduceIslandTrack(emptyIslandTrack(), {
-  type: "started",
-  session_id: "s",
-  runtime: "claude-code",
-  cwd: "/tmp",
-  command: "hi",
-});
-const working = islandSnapshot(started, labels, false);
-assert(working.title === "正在做", `working title ${working.title}`);
-assert(working.tone === "working", `working tone ${working.tone}`);
+// Structured rows projected directly from TaskRunRegistry runs (no chat/store fallback).
+const rows = projectRowsFromTaskRuns([
+  makeRun({ id: "done-1", status: "succeeded", summary: "修好了", updated_at_ms: 3000, finished_at_ms: 3000 }),
+  makeRun({ id: "run-1", runtime: "codex", status: "running", detail: "检查测试", updated_at_ms: 2000 }),
+  makeRun({ id: "wait-1", status: "waiting_approval", detail: "允许执行", updated_at_ms: 1500 }),
+  makeRun({ id: "knowledge:1", kind: "knowledge", status: "running", updated_at_ms: 4000 }),
+]);
+assert.equal(rows.length, 3);
+assert.equal(rows[0].id, "wait-1");
+assert.equal(rows[0].needsYou, true);
+assert.equal(rows[1].id, "run-1");
+assert.equal(rows[1].working, true);
+assert.equal(rows[1].badge, "Codex");
+assert.equal(rows[2].id, "done-1");
+assert.equal(rows[2].project, "agent-doctor");
 
-const waiting = reduceIslandTrack(started, {
-  type: "permission_request",
-  session_id: "s",
-  request_id: "r",
-  tool_name: "Edit",
-  detail: "改文件",
-  input_json: "{}",
-  input_mode: "choice",
-});
-const confirm = islandSnapshot(waiting, labels, false);
-assert(confirm.title === "要你确认", `waiting title ${confirm.title}`);
-assert(confirm.tone === "waiting", `waiting tone ${confirm.tone}`);
+// Backing helpers read strictly from projected row fields (no localStorage or chat/store).
+assert.deepEqual(latestExchange(rows[2]), { you: "修复灵动岛", reply: "修好了" });
+assert.equal(conversationTurns(rows[2]).length, 2);
 
-const failed = reduceIslandTrack(started, {
-  type: "completed",
-  session_id: "s",
-  status: "failed",
-  exit_code: 1,
-  summary: "",
-});
-const failLine = islandLinger(failed, "做完了", "失败了", "停了");
-assert(failLine.title === "失败了" && failLine.tone === "failed", JSON.stringify(failLine));
-
-const stopped = reduceIslandTrack(started, {
-  type: "completed",
-  session_id: "s",
-  status: "cancelled",
-  exit_code: null,
-  summary: "",
-});
-const stopLine = islandLinger(stopped, "做完了", "失败了", "停了");
-assert(stopLine.title === "停了" && stopLine.tone === "stopped", JSON.stringify(stopLine));
-
-const done = reduceIslandTrack(started, {
-  type: "completed",
-  session_id: "s",
-  status: "succeeded",
-  exit_code: 0,
-  summary: "好了",
-});
-const doneLine = islandLinger(done, "做完了", "失败了", "停了");
-assert(doneLine.title === "做完了" && doneLine.tone === "done", JSON.stringify(doneLine));
-
-const baseNow = 1_800_000_000_000;
-const emptyNewest = Array.from({ length: 5 }, (_, idx) => ({
-  id: `empty-${idx}`,
-  runtime: "claude-code",
-  title: "新对话",
-  updatedAt: baseNow - idx * 1000,
-  messages: [],
-  project: "  agent-doctor  ",
-}));
-const realSessions = Array.from({ length: 24 }, (_, idx) => ({
-  id: `real-${idx}`,
-  runtime: idx === 0 ? "pi" : idx === 1 ? "doctor" : "claude-code",
-  title: `会话 ${idx}`,
-  // Include sessions older than 7 days to ensure recent 20 are not dropped by a 7-day cutoff.
-  updatedAt: baseNow - (idx + 1) * 24 * 60 * 60 * 1000,
-  messages: [
-    { role: "user", content: `问题 ${idx}` },
-    { role: "assistant", content: `回答 ${idx}` },
-  ],
-  project: idx % 2 === 0 ? "  agent-doctor  " : "   ",
-}));
-
-const rows = buildIslandRows([...emptyNewest, ...realSessions], "empty-0", { sent: "", spoken: "" });
-assert(rows.length === 20, `expected 20 non-empty rows, got ${rows.length}`);
-assert(rows[0]?.id === "real-0", `expected newest non-empty first, got ${rows[0]?.id}`);
-assert(rows[19]?.id === "real-19", `expected 20th non-empty last, got ${rows[19]?.id}`);
-assert(rows[0]?.badge === "Pi", `expected Pi badge, got ${rows[0]?.badge}`);
-assert(rows[1]?.badge === "Doctor", `expected Doctor badge, got ${rows[1]?.badge}`);
-assert(rows[0]?.project === "agent-doctor", `expected trimmed project, got ${rows[0]?.project}`);
-assert(rows[1]?.project === undefined, `expected blank project omitted, got ${rows[1]?.project}`);
-
-// Background running session receives live spoken text & floats to top without clobbering activeId.
-const bgRows = buildIslandRows(
-  [
+// Collapsed title consumes unified TaskEvents when runs are not yet lingering.
+const fromEvents = resolveCollapsedIslandTitle({
+  view: { expanded: false, attention: false, title: "", tone: "" },
+  rows: [],
+  taskRuns: [],
+  taskEvents: [
     {
-      id: "active-chat",
+      id: "completed:r1:9500",
+      kind: "completed",
+      run_id: "r1",
       runtime: "claude-code",
-      title: "前台会话",
-      updatedAt: baseNow,
-      messages: [{ role: "user", content: "你好" }],
-      project: "前端项目",
-    },
-    {
-      id: "bg-chat",
-      runtime: "codex",
-      title: "后台会话",
-      updatedAt: baseNow - 60_000,
-      messages: [{ role: "user", content: "排查构建" }],
-      project: "后端服务",
-      working: true,
-      liveSpoken: "正在检查依赖配置。",
+      status: "succeeded",
+      workspace_name: "agent-doctor",
+      summary: "重构完成",
+      at_ms: 9500,
     },
   ],
-  "active-chat",
-  { sent: "", spoken: "" },
-  { workingId: "bg-chat" },
-);
-assert(bgRows[0]?.id === "bg-chat" && bgRows[0]?.working, "working background session floats first");
-assert(bgRows[0]?.spoken === "正在检查依赖配置。", `expected liveSpoken, got ${bgRows[0]?.spoken}`);
-assert(bgRows[0]?.project === "后端服务", `expected project 后端服务, got ${bgRows[0]?.project}`);
-assert(bgRows[1]?.id === "active-chat" && bgRows[1]?.current, "active chat keeps current flag");
-
-// Proactive daily plan surfaces on the idle island with waiting tone and embedded payload.
-const proactiveSnap = islandSnapshot(emptyIslandTrack(), labels, false, [], {
-  count: 2,
-  title: "有 2 条今日建议",
-  plan: {
-    planId: "plan-1",
-    date: "2026-12-14",
-    projectName: "前端项目",
-    proposals: [
-      { proposalId: "p1", title: "整理发布清单", reason: "昨晚有更新", permission: "readonly" },
-      { proposalId: "p2", title: "补齐测试", reason: "有新逻辑", permission: "write_with_backup", hasDraft: true },
-    ],
-  },
+  dismissedInterrupted: new Set(),
+  now: 10_000,
+  hasResultToast: false,
+  locale: "zh",
 });
-assert(proactiveSnap.title === "有 2 条今日建议", `proactive title ${proactiveSnap.title}`);
-assert(proactiveSnap.tone === "waiting", `proactive tone ${proactiveSnap.tone}`);
-const parsedProactive = JSON.parse(proactiveSnap.detail) as {
-  v: number;
-  rows: unknown[];
-  proactivePlan?: { planId: string; proposals: unknown[] };
-};
-assert(parsedProactive.v === 1 && parsedProactive.proactivePlan?.planId === "plan-1", "proactivePlan embedded in detail");
-assert(parsedProactive.proactivePlan?.proposals.length === 2, "both proposals carried");
-
-// Active working turns still take priority over idle proactive hints.
-const busySnap = islandSnapshot(started, labels, false, [], {
-  count: 2,
-  title: "有 2 条今日建议",
-});
-assert(busySnap.title === "正在做" && busySnap.tone === "working", "working turn stays primary");
+assert.equal(fromEvents?.title, "重构完成");
+assert.equal(fromEvents?.tone, "done");
 
 console.log("island-status ok");

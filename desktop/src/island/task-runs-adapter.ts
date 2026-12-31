@@ -110,3 +110,30 @@ export function mergeTaskRunsIntoIslandRows(
 
   return merged.sort((a, b) => rowRank(b) - rowRank(a) || b.at - a.at);
 }
+
+export function projectRowsFromTaskRuns(runs: readonly TaskRun[]): IslandFeedRow[] {
+  return runs
+    .filter((run) => run.kind === "chat")
+    .map((run) => {
+      const agent = agentMeta(run.runtime);
+      const sent = (run.prompt_preview ?? "").trim();
+      const spoken = run.summary.trim() || run.detail.trim();
+      const previewSrc = spoken || sent || run.workspace_name || agent.name;
+      return {
+        id: run.id,
+        agent: agent.name,
+        badge: agent.badge,
+        runtime: run.runtime,
+        project: run.workspace_name?.trim() || undefined,
+        preview: previewSrc.length > 42 ? `${previewSrc.slice(0, 42)}…` : previewSrc,
+        sent,
+        spoken,
+        at: run.updated_at_ms,
+        current: false,
+        needsYou: run.status === "waiting_approval",
+        working: run.status === "running",
+        plan: run.plan.length ? run.plan : undefined,
+      };
+    })
+    .sort((a, b) => rowRank(b) - rowRank(a) || b.at - a.at);
+}

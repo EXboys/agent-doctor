@@ -55,30 +55,37 @@ pub struct IslandPending {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IslandSnapshotInput {
+    #[serde(default)]
     pub active: bool,
+    #[serde(default)]
     pub browser: bool,
+    #[serde(default)]
     pub composing: bool,
+    #[serde(default)]
     pub title: String,
+    #[serde(default)]
     pub detail: String,
     #[serde(default = "one_row")]
     pub rows: u32,
     #[serde(default)]
     pub pending: Option<IslandPending>,
-    /// When true, the bar is absent until a turn is running or has just finished.
     #[serde(default = "default_true")]
     pub hide_when_idle: bool,
-    /// The turn just ended. Keep the bar up briefly, then let idle hiding apply.
     #[serde(default)]
     pub lingering: bool,
-    /// working, waiting, done, failed, or stopped. Empty when idle.
     #[serde(default)]
     pub tone: String,
+    #[serde(default)]
+    pub active_session_id: Option<String>,
+    #[serde(default)]
+    pub proactive_plan: Option<IslandProactivePlan>,
+    #[serde(default)]
+    pub proactive_title: String,
 }
 
 fn default_true() -> bool {
     true
 }
-
 fn one_row() -> u32 {
     1
 }
@@ -86,20 +93,24 @@ fn one_row() -> u32 {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IslandView {
-    shown: bool,
-    expanded: bool,
-    title: String,
-    detail: String,
-    attention: bool,
-    pending: Option<IslandPending>,
+    pub(super) shown: bool,
+    pub(super) expanded: bool,
+    pub(super) title: String,
+    pub(super) detail: String,
     #[serde(default)]
-    tone: String,
+    pub(super) rows: Vec<IslandRowView>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) proactive_plan: Option<IslandProactivePlan>,
+    pub(super) attention: bool,
+    pub(super) pending: Option<IslandPending>,
     #[serde(default)]
-    computer_hud: bool,
+    pub(super) tone: String,
+    #[serde(default)]
+    pub(super) computer_hud: bool,
 }
 
 #[derive(Debug, Clone)]
-struct Snapshot {
+pub(super) struct Snapshot {
     active: bool,
     /// The page still reports a browser tool. Windows are not hidden for it.
     #[allow(dead_code)]
@@ -114,6 +125,10 @@ struct Snapshot {
     hide_when_idle: bool,
     lingering: bool,
     tone: String,
+    active_session_id: Option<String>,
+    proactive_plan: Option<IslandProactivePlan>,
+    proactive_title: String,
+    rows_view: Vec<IslandRowView>,
 }
 
 impl Default for Snapshot {
@@ -129,6 +144,10 @@ impl Default for Snapshot {
             hide_when_idle: false,
             lingering: false,
             tone: String::new(),
+            active_session_id: None,
+            proactive_plan: None,
+            proactive_title: String::new(),
+            rows_view: Vec::new(),
         }
     }
 }
@@ -146,6 +165,10 @@ impl From<IslandSnapshotInput> for Snapshot {
             hide_when_idle: input.hide_when_idle,
             lingering: input.lingering,
             tone: input.tone,
+            active_session_id: input.active_session_id.filter(|s| !s.trim().is_empty()),
+            proactive_plan: input.proactive_plan,
+            proactive_title: input.proactive_title,
+            rows_view: Vec::new(),
         }
     }
 }
@@ -251,6 +274,8 @@ impl Default for Inner {
                 expanded: false,
                 title: String::new(),
                 detail: String::new(),
+                rows: Vec::new(),
+                proactive_plan: None,
                 attention: false,
                 pending: None,
                 tone: String::new(),
@@ -453,6 +478,7 @@ mod layout;
 mod lifecycle;
 mod macos_panel;
 mod prefs;
+mod projection;
 #[cfg(test)]
 mod tests;
 mod window;
@@ -462,10 +488,11 @@ use self::layout::*;
 use self::lifecycle::*;
 use self::macos_panel::*;
 use self::prefs::*;
+pub use self::projection::*;
 use self::window::*;
 
 pub(crate) use self::lifecycle::{
-    bring_ask_forward, island_bar_enabled, on_capture_state_changed, present_island_shot,
-    present_island_shot_failure, set_computer_hud, set_voice_peek,
+    bring_ask_forward, island_bar_enabled, on_capture_state_changed, on_task_runs_changed,
+    present_island_shot, present_island_shot_failure, set_computer_hud, set_voice_peek,
 };
 pub(crate) use self::window::on_ask_closed;

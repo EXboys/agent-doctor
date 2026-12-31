@@ -10,19 +10,16 @@ use agent_doctor_prompt::{
     turn_wants_computer_use, PromptSessionCancel, PromptSessionControl, PromptSessionEvent,
     PromptSessionOptions, PromptSessionReport,
 };
-
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
-
 // Rebuild this crate (and re-embed Info.plist via generate_context!) whenever
 // desktop/src-tauri/Info.plist changes. Without this, `tauri:dev` can keep a
 // stale binary that lacks NSSpeechRecognitionUsageDescription and TCC-aborts.
 #[cfg(target_os = "macos")]
 const _: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/info_plist.stamp"));
-
 mod ask_place;
 mod channel_link;
 mod commands;
@@ -46,13 +43,13 @@ mod prompt_log;
 mod quit;
 mod speech;
 mod state;
+mod task_events;
 mod task_runs;
 mod task_runs_store;
 mod teamups_login;
 mod tray;
 mod voice_ptt;
 mod windows;
-
 pub(crate) use tray::{rebuild_tray_menu, remember_tray_health, update_tray_tooltip};
 
 use commands::*;

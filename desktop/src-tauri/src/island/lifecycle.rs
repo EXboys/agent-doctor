@@ -54,6 +54,35 @@ pub(super) fn store_snapshot(app: &AppHandle, input: IslandSnapshotInput) {
     guard.snapshot = next;
 }
 
+pub(crate) fn on_task_runs_changed(app: &AppHandle) {
+    let next_pending = app
+        .try_state::<crate::task_runs::TaskRunRegistry>()
+        .and_then(|reg| {
+            reg.snapshot()
+                .runs
+                .into_iter()
+                .find(|r| {
+                    r.status == crate::task_runs::TaskStatus::WaitingApproval
+                        && !r.pending.is_empty()
+                })
+                .and_then(|r| r.pending.first().map(project_pending))
+        });
+    {
+        let host = app.state::<IslandHost>();
+        let mut guard = host.lock();
+        let prev_req = guard
+            .last_view
+            .pending
+            .as_ref()
+            .map(|p| p.request_id.as_str());
+        let next_req = next_pending.as_ref().map(|p| p.request_id.as_str());
+        if prev_req != next_req && pending_opens_card(next_pending.as_ref()) {
+            guard.folded = false;
+        }
+    }
+    schedule_apply(app);
+}
+
 pub(super) fn schedule_restore(app: &AppHandle, pin: bool, session_id: Option<String>) {
     if !cfg!(any(target_os = "macos", windows)) {
         return;

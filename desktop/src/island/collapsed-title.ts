@@ -1,55 +1,94 @@
+import { getLocale, t } from "../i18n";
+import type { TaskEvent } from "../task-runs-client";
 import type { TaskRun } from "../types";
-import type { IslandView } from "./track";
 import { interruptedBarTitle, visibleInterruptedRuns } from "./interrupted";
-import { hasActiveIslandWork, mergeCompletionChipTitle, recentTerminalTaskRuns } from "./outcome";
-import { shouldDeferCompletionToApproval } from "./outcome";
+import {
+  COMPLETION_WINDOW_MS,
+  mergeCompletionChipTitle,
+  recentTerminalTaskEvents,
+  recentTerminalTaskRuns,
+  shouldDeferCompletionToApproval,
+} from "./outcome";
 import type { IslandFeedRow } from "./state";
+import type { IslandView } from "./track";
 
-export type CollapsedTitle = {
+export interface CollapsedIslandResolution {
   title: string;
   tone?: string;
-};
+}
 
-export function resolveCollapsedIslandTitle(input: {
-  view: IslandView;
+/**
+ * Decide the collapsed bar title and tone from TaskRunRegistry state, unified
+ * TaskEvents, and interrupted runs without letting lower-priority notices
+ * override pending approvals or active work.
+ */
+export function resolveCollapsedIslandTitle(opts: {
+  view: Pick<IslandView, "expanded" | "attention" | "title" | "tone"> & { pending?: IslandView["pending"] };
   rows: readonly IslandFeedRow[];
   taskRuns: readonly TaskRun[];
+  taskEvents?: readonly TaskEvent[];
   dismissedInterrupted: ReadonlySet<string>;
   now: number;
   hasResultToast: boolean;
-}): CollapsedTitle | null {
-  if (input.hasResultToast || input.view.expanded) return null;
-  const interrupted = visibleInterruptedRuns(input.taskRuns, input.dismissedInterrupted);
-  const waiting = input.rows.some((row) => row.needsYou) || Boolean(input.view.pending);
-  const working =
-    input.view.tone === "working" ||
-    input.view.tone === "waiting" ||
-    input.rows.some((row) => row.working) ||
-    Boolean(input.view.attention && input.view.tone === "waiting");
+  locale?: "zh" | "en";
+}): CollapsedIslandResolution | null {
+  const { view, rows, taskRuns, taskEvents = [], dismissedInterrupted, now, hasResultToast, locale } = opts;
+  if (view.expanded || hasResultToast) return null;
 
-  if (waiting || working) return null;
+  const hasApproval =
+    view.attention ||
+    Boolean(view.pending) ||
+    shouldDeferCompletionToApproval(taskRuns, rows);
+  if (hasApproval) {
+    if (view.title) return null;
+    const kind = view.pending?.kind;
+    const title =
+      kind === "line" || kind === "secret"
+        ? t("island.needsReply")
+        : kind === "options"
+          ? t("island.needsAnswer")
+          : t("island.needsConfirm");
+    return { title, tone: "waiting" };
+  }
 
+  const hasRunning =
+    view.tone === "working" ||
+    taskRuns.some((run) => run.status === "running") ||
+    rows.some((row) => row.working);
+  if (hasRunning) {
+    return view.title ? null : { title: t("island.stateWorking"), tone: "working" };
+  }
+
+  const recentRuns = recentTerminalTaskRuns(taskRuns, now, COMPLETION_WINDOW_MS);
+  if (recentRuns.length > 0) {
+    const title = mergeCompletionChipTitle(recentRuns, locale);
+    const allFailed = recentRuns.every((run) => run.status === "failed");
+    return { title, tone: allFailed ? "failed" : "done" };
+  }
+
+  const recentEvents = recentTerminalTaskEvents(taskEvents, now, COMPLETION_WINDOW_MS);
+  if (recentEvents.length > 0) {
+    const en = (locale ?? getLocale()) === "en";
+    const done = recentEvents.filter((ev) => ev.kind === "completed").length;
+    const failed = recentEvents.filter((ev) => ev.kind === "failed").length;
+    const title =
+      recentEvents.length === 1
+        ? recentEvents[0].summary || (failed ? t("island.turnFailed") : t("island.done"))
+        : failed === 0
+          ? en ? `${done} tasks done` : `${done} 个任务已完成`
+          : done === 0
+            ? en ? `${failed} tasks failed` : `${failed} 个任务失败`
+            : en ? `${done} done · ${failed} failed` : `${done} 个已完成 · ${failed} 个失败`;
+    return { title, tone: done === 0 ? "failed" : "done" };
+  }
+
+  const interrupted = visibleInterruptedRuns(taskRuns, dismissedInterrupted);
   if (interrupted.length > 0) {
-    return { title: interruptedBarTitle(interrupted.length), tone: "waiting" };
+    return {
+      title: interruptedBarTitle(interrupted.length, locale),
+      tone: "waiting",
+    };
   }
 
-  if (input.view.tone === "done" || input.view.tone === "failed" || input.view.tone === "stopped") {
-    return null;
-  }
-
-  if (shouldDeferCompletionToApproval(input.taskRuns, input.rows)) return null;
-
-  const recent = recentTerminalTaskRuns(input.taskRuns, input.now);
-  if (recent.length > 0) {
-    const title = mergeCompletionChipTitle(recent);
-    const tone = recent.every((run) => run.status === "succeeded")
-      ? "done"
-      : recent.every((run) => run.status === "failed")
-        ? "failed"
-        : "done";
-    return { title, tone };
-  }
-
-  if (!hasActiveIslandWork(input.taskRuns)) return null;
   return null;
 }

@@ -29,7 +29,6 @@ import type {
   PromptSessionReport,
   SessionStore,
 } from "./types";
-import { noteIslandUserText } from "../island/publish";
 import { clearSessionDraft } from "./session-drafts";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import {
@@ -359,7 +358,6 @@ export function createSendController(deps: SendDeps) {
   function showAddedWords(chatSessionId: string, text: string): void {
     const session = deps.sessionById(chatSessionId);
     if (!session) return;
-    noteIslandUserText(text);
     if (deps.getStore().activeId === chatSessionId) {
       deps.sealLiveReply?.();
       const message = deps.persistMessage("user", text);
@@ -668,7 +666,6 @@ export function createSendController(deps: SendDeps) {
         deps.refreshComposer();
       }
     }
-    noteIslandUserText(userText);
     const constraint = buildMentionConstraint(mentions);
     const voiceNote = draft.fromVoice
       ? getLocale() === "zh"

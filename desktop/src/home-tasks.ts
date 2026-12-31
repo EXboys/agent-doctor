@@ -1,7 +1,7 @@
 import { getLocale } from "./i18n";
 import { emit } from "@tauri-apps/api/event";
 import { cancelTaskRun, islandOpenSession } from "./ipc";
-import { isTaskRunActive, isTaskRunInterrupted, subscribeTaskRuns, summarizeHomeTasks, type HomeTasksSummary } from "./task-runs-client";
+import { isTaskRunActive, isTaskRunInterrupted, subscribeTaskRuns, summarizeHomeTasks, type HomeTasksSummary, type TaskEvent } from "./task-runs-client";
 import { buildResumePrompt, TASK_RUN_RESUME_EVENT } from "./task-resume";
 export { summarizeHomeTasks, type HomeTasksSummary };
 import type { TaskRun } from "./types";
@@ -84,9 +84,19 @@ function rowTitle(run: TaskRun, en: boolean): string {
     : runtimeLabel(run.runtime);
 }
 
+export function latestHomeTaskEvent(events: readonly TaskEvent[]): TaskEvent | null {
+  return (
+    events.find((ev) => ev.kind === "waiting_approval") ??
+    events.find((ev) => ev.kind === "interrupted") ??
+    events.find((ev) => ev.kind === "failed" || ev.kind === "completed") ??
+    null
+  );
+}
+
 export function initHomeTasks() {
   const root = document.querySelector<HTMLElement>("#home-tasks");
   let runs: TaskRun[] = [];
+  let events: TaskEvent[] = [];
   let expanded = false;
   const stopping = new Set<string>();
   const resuming = new Set<string>();
@@ -116,7 +126,12 @@ export function initHomeTasks() {
 
     const label = document.createElement("span");
     label.className = "home-tasks-summary";
-    label.textContent = summaryHeading(summary, en);
+    const latestEv = latestHomeTaskEvent(events);
+    const heading = summaryHeading(summary, en);
+    label.textContent =
+      summary.active.length === 0 && summary.interrupted.length === 0 && latestEv?.summary
+        ? `${heading} · ${latestEv.summary.length > 28 ? `${latestEv.summary.slice(0, 27)}…` : latestEv.summary}`
+        : heading;
 
     const chevron = document.createElement("span");
     chevron.className = "home-tasks-chevron";
@@ -238,6 +253,7 @@ export function initHomeTasks() {
 
   void subscribeTaskRuns((snapshot) => {
     runs = snapshot.runs;
+    events = snapshot.events ?? [];
     render();
   });
 

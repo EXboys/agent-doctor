@@ -15,6 +15,8 @@ use agent_doctor_prompt::{PlanStep, PromptSessionEvent, PromptSessionStatus};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
+use crate::task_events::{TaskEvent, TaskEventLog};
+
 /// All active runs are kept; at most this many finished runs remain in memory.
 pub const MAX_FINISHED_RUNS: usize = 20;
 /// Cap per-run tool step history to bound snapshot payload size.
@@ -130,6 +132,40 @@ pub struct PendingApproval {
     pub suggestions_json: Option<String>,
 }
 
+/// Token counts add up across Usage events; context is the latest reported
+/// prompt, matching the chat context meter.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TaskRunUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_used: Option<u64>,
+    /// Estimated from the model name, as in desktop/src/chat/context.ts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_limit: Option<u64>,
+}
+
+fn context_limit_for_model(model: &str) -> Option<u64> {
+    if model.trim().is_empty() {
+        return None;
+    }
+    let m = model.to_lowercase();
+    let has = |names: &[&str]| names.iter().any(|name| m.contains(name));
+    if has(&["gemini", "[1m]", "-1m", "gpt-4.1"]) {
+        Some(1_000_000)
+    } else if has(&[
+        "haiku", "sonnet", "opus", "claude", "glm-5", "glm-4.5", "glm-4.6", "glm-4.7", "gpt-5",
+        "o3", "o4-mini",
+    ]) {
+        Some(200_000)
+    } else {
+        Some(128_000)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskRun {
     pub id: String,
@@ -151,6 +187,8 @@ pub struct TaskRun {
     /// First characters of the task prompt, for display and resume after restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<TaskRunUsage>,
     pub started_at_ms: u64,
     pub updated_at_ms: u64,
     pub finished_at_ms: Option<u64>,
@@ -160,6 +198,8 @@ pub struct TaskRun {
 pub struct TaskRunSnapshot {
     pub version: u64,
     pub runs: Vec<TaskRun>,
+    #[serde(default)]
+    pub events: Vec<TaskEvent>,
 }
 
 /// Durable task persistence boundary. The desktop app backs it with
@@ -205,6 +245,7 @@ struct RegistryInner {
     version: u64,
     runs: HashMap<String, TaskRun>,
     by_backend: HashMap<String, String>,
+    events: TaskEventLog,
     shutting_down: bool,
 }
 
@@ -273,6 +314,7 @@ impl TaskRunRegistry {
             pending: Vec::new(),
             summary: String::new(),
             prompt_preview: None,
+            usage: None,
             started_at_ms: now_ms,
             updated_at_ms: now_ms,
             finished_at_ms: None,
@@ -349,6 +391,9 @@ impl TaskRunRegistry {
                 }
             }
             if !interrupted.is_empty() {
+                for run in &interrupted {
+                    guard.events.record_interrupted(run, now);
+                }
                 prune_finished(&mut guard);
                 guard.version = guard.version.saturating_add(1);
             }
@@ -376,6 +421,9 @@ impl TaskRunRegistry {
                 run.phase = "interrupted".to_string();
                 run.pending.clear();
             }
+            if run.status == TaskStatus::Interrupted {
+                guard.events.record_interrupted(&run, run.updated_at_ms);
+            }
             guard.runs.insert(run.id.clone(), run);
         }
         prune_finished(&mut guard);
@@ -383,7 +431,7 @@ impl TaskRunRegistry {
 
     /// Reduce one `PromptSessionEvent` into registry state.
     /// High-frequency streaming events (`Delta`, `Thinking`, raw stdout/stderr,
-    /// `Usage`, `ProviderSwitched`) return `None` so they never trigger a
+    /// `ProviderSwitched`) return `None` so they never trigger a
     /// cross-window broadcast.
     pub fn apply_event(
         &self,
@@ -396,7 +444,6 @@ impl TaskRunRegistry {
             | PromptSessionEvent::Thinking { .. }
             | PromptSessionEvent::StdoutLine { .. }
             | PromptSessionEvent::StderrLine { .. }
-            | PromptSessionEvent::Usage { .. }
             | PromptSessionEvent::ProviderSwitched { .. } => return None,
             _ => {}
         }
@@ -453,6 +500,7 @@ impl TaskRunRegistry {
                         pending: Vec::new(),
                         summary: String::new(),
                         prompt_preview: None,
+                        usage: None,
                         started_at_ms: now_ms,
                         updated_at_ms: now_ms,
                         finished_at_ms: None,
@@ -513,7 +561,7 @@ impl TaskRunRegistry {
                 } => {
                     let run = guard.runs.get_mut(&run_id)?;
                     run.pending.retain(|item| item.request_id != *request_id);
-                    run.pending.push(PendingApproval {
+                    let approval = PendingApproval {
                         session_id: session_id.clone(),
                         request_id: request_id.clone(),
                         tool_name: tool_name.clone(),
@@ -521,7 +569,8 @@ impl TaskRunRegistry {
                         input_json: input_json.clone(),
                         input_mode: input_mode.clone(),
                         suggestions_json: suggestions_json.clone(),
-                    });
+                    };
+                    run.pending.push(approval.clone());
                     if run.status.is_active() {
                         run.status = TaskStatus::WaitingApproval;
                     }
@@ -530,6 +579,10 @@ impl TaskRunRegistry {
                         run.detail = trimmed.to_string();
                     }
                     run.updated_at_ms = now_ms;
+                    let run_snapshot = run.clone();
+                    guard
+                        .events
+                        .record_waiting_approval(&run_snapshot, &approval, now_ms);
                 }
                 PromptSessionEvent::PermissionResolved { request_id, .. } => {
                     let run = guard.runs.get_mut(&run_id)?;
@@ -564,14 +617,38 @@ impl TaskRunRegistry {
                     if let Some(ref bid) = completed_clone.backend_session_id {
                         guard.by_backend.remove(bid);
                     }
+                    guard.events.record_completed(&completed_clone, now_ms);
                     prune_finished(&mut guard);
                     finished_to_record = Some(completed_clone);
+                }
+                PromptSessionEvent::Usage { usage, model, .. } => {
+                    let run = guard.runs.get_mut(&run_id)?;
+                    if !run.status.is_active() || usage.is_empty() {
+                        return None;
+                    }
+                    let current = run.usage.get_or_insert_with(TaskRunUsage::default);
+                    current.input_tokens = current.input_tokens.saturating_add(usage.input);
+                    current.output_tokens = current.output_tokens.saturating_add(usage.output);
+                    current.cache_read_tokens =
+                        current.cache_read_tokens.saturating_add(usage.cache_read);
+                    current.cache_write_tokens =
+                        current.cache_write_tokens.saturating_add(usage.cache_write);
+                    let context = usage
+                        .input
+                        .saturating_add(usage.cache_read)
+                        .saturating_add(usage.cache_write);
+                    if context > 0 {
+                        current.context_used = Some(context);
+                        if let Some(limit) = model.as_deref().and_then(context_limit_for_model) {
+                            current.context_limit = Some(limit);
+                        }
+                    }
+                    // Broadcast in memory; the next key transition or finish saves it.
                 }
                 PromptSessionEvent::Delta { .. }
                 | PromptSessionEvent::Thinking { .. }
                 | PromptSessionEvent::StdoutLine { .. }
                 | PromptSessionEvent::StderrLine { .. }
-                | PromptSessionEvent::Usage { .. }
                 | PromptSessionEvent::ProviderSwitched { .. } => return None,
             }
 
@@ -618,6 +695,7 @@ impl TaskRunRegistry {
             if let Some(ref bid) = completed_clone.backend_session_id {
                 guard.by_backend.remove(bid);
             }
+            guard.events.record_completed(&completed_clone, now_ms);
             prune_finished(&mut guard);
             guard.version = guard.version.saturating_add(1);
             (build_snapshot(&guard), completed_clone)
@@ -637,6 +715,7 @@ pub fn now_ms() -> u64 {
 
 pub fn emit_changed(app: &AppHandle, snapshot: &TaskRunSnapshot) {
     let _ = app.emit(TASK_RUNS_CHANGED_EVENT, snapshot);
+    crate::island::on_task_runs_changed(app);
 }
 
 fn resolve_run_id(
@@ -803,274 +882,10 @@ fn build_snapshot(guard: &RegistryInner) -> TaskRunSnapshot {
     TaskRunSnapshot {
         version: guard.version,
         runs,
+        events: guard.events.snapshot(),
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use agent_doctor_prompt::PlanStepState;
-
-    #[derive(Default)]
-    struct RecordingStore {
-        finished: Mutex<Vec<String>>,
-    }
-
-    impl TaskRunStore for RecordingStore {
-        fn record_finished(&self, run: &TaskRun) {
-            self.finished.lock().unwrap().push(run.id.clone());
-        }
-    }
-
-    fn make_step(id: &str, kind: &str, status: &str, path: &str, add: u64, del: u64) -> ToolStep {
-        ToolStep {
-            id: id.into(),
-            kind: kind.into(),
-            name: "Edit".into(),
-            status: status.into(),
-            title: String::new(),
-            path: path.into(),
-            command: String::new(),
-            query: String::new(),
-            line_start: None,
-            line_end: None,
-            additions: add,
-            deletions: del,
-            added_lines: Vec::new(),
-            deleted_lines: Vec::new(),
-            output: String::new(),
-            exit_code: None,
-        }
-    }
-
-    #[test]
-    fn lifecycle_reduction_tracks_plan_steps_artifacts_approvals_and_version() {
-        let store = Arc::new(RecordingStore::default());
-        let reg = TaskRunRegistry::with_store(store.clone());
-
-        let s1 = reg.begin_run(
-            TaskRunStart {
-                id: "chat-1".into(),
-                owner: "ask".into(),
-                runtime: "claude-code".into(),
-                cwd: "/tmp/demo".into(),
-                workspace_name: Some("demo".into()),
-                source: TaskSource::Chat,
-            },
-            100,
-        );
-        assert_eq!(s1.version, 1);
-        assert_eq!(s1.runs.len(), 1);
-        assert_eq!(s1.runs[0].status, TaskStatus::Running);
-
-        let s2 = reg
-            .apply_event(
-                Some("chat-1"),
-                &PromptSessionEvent::Started {
-                    session_id: "ps-1".into(),
-                    runtime: "claude-code".into(),
-                    cwd: "/tmp/demo".into(),
-                    command: "claude".into(),
-                    client_run_id: "chat-1".into(),
-                },
-                110,
-            )
-            .unwrap();
-        assert_eq!(s2.version, 2);
-        assert_eq!(s2.runs[0].backend_session_id.as_deref(), Some("ps-1"));
-
-        // Delta and Thinking must not bump version or emit snapshots.
-        assert!(reg
-            .apply_event(
-                Some("chat-1"),
-                &PromptSessionEvent::Delta {
-                    session_id: "ps-1".into(),
-                    text: "hi".into(),
-                },
-                115,
-            )
-            .is_none());
-        assert!(reg
-            .apply_event(
-                Some("chat-1"),
-                &PromptSessionEvent::Thinking {
-                    session_id: "ps-1".into(),
-                    text: "hmm".into(),
-                },
-                116,
-            )
-            .is_none());
-        assert_eq!(reg.snapshot().version, 2);
-
-        // Plan
-        let s3 = reg
-            .apply_event(
-                Some("chat-1"),
-                &PromptSessionEvent::Plan {
-                    session_id: "ps-1".into(),
-                    items: vec![
-                        PlanStep {
-                            text: "Inspect".into(),
-                            state: PlanStepState::Done,
-                        },
-                        PlanStep {
-                            text: "Patch".into(),
-                            state: PlanStepState::Doing,
-                        },
-                    ],
-                },
-                120,
-            )
-            .unwrap();
-        assert_eq!(s3.version, 3);
-        assert_eq!(s3.runs[0].plan.len(), 2);
-
-        // Tool start + done merge into one step and aggregate artifacts.
-        let s4 = reg
-            .apply_event(
-                Some("chat-1"),
-                &PromptSessionEvent::Tool {
-                    session_id: "ps-1".into(),
-                    step: Box::new(make_step("t1", "edit", "running", "src/a.rs", 0, 0)),
-                },
-                130,
-            )
-            .unwrap();
-        assert_eq!(s4.version, 4);
-        assert_eq!(s4.runs[0].steps.len(), 1);
-        assert_eq!(s4.runs[0].steps[0].status, "running");
-
-        let s5 = reg
-            .apply_event(
-                Some("chat-1"),
-                &PromptSessionEvent::Tool {
-                    session_id: "ps-1".into(),
-                    step: Box::new(make_step("t1", "", "done", "", 12, 3)),
-                },
-                140,
-            )
-            .unwrap();
-        assert_eq!(s5.version, 5);
-        assert_eq!(s5.runs[0].steps.len(), 1);
-        assert_eq!(s5.runs[0].steps[0].status, "done");
-        assert_eq!(s5.runs[0].steps[0].path, "src/a.rs");
-        assert_eq!(s5.runs[0].artifacts.len(), 1);
-        assert_eq!(s5.runs[0].artifacts[0].additions, 12);
-        assert_eq!(s5.runs[0].artifacts[0].deletions, 3);
-
-        // PermissionRequest -> WaitingApproval -> PermissionResolved -> Running
-        let s6 = reg
-            .apply_event(
-                Some("chat-1"),
-                &PromptSessionEvent::PermissionRequest {
-                    session_id: "ps-1".into(),
-                    request_id: "req-1".into(),
-                    tool_name: "Bash".into(),
-                    detail: "cargo test".into(),
-                    input_json: "{}".into(),
-                    input_mode: "choice".into(),
-                    suggestions_json: None,
-                },
-                150,
-            )
-            .unwrap();
-        assert_eq!(s6.version, 6);
-        assert_eq!(s6.runs[0].status, TaskStatus::WaitingApproval);
-        assert_eq!(s6.runs[0].pending.len(), 1);
-
-        // Resolving via backend session_id alone (no explicit client_run_id) works.
-        let s7 = reg
-            .apply_event(
-                None,
-                &PromptSessionEvent::PermissionResolved {
-                    session_id: "ps-1".into(),
-                    request_id: "req-1".into(),
-                    allowed: true,
-                },
-                160,
-            )
-            .unwrap();
-        assert_eq!(s7.version, 7);
-        assert_eq!(s7.runs[0].status, TaskStatus::Running);
-        assert!(s7.runs[0].pending.is_empty());
-
-        // Completed
-        let s8 = reg
-            .apply_event(
-                Some("chat-1"),
-                &PromptSessionEvent::Completed {
-                    session_id: "ps-1".into(),
-                    status: PromptSessionStatus::Succeeded,
-                    exit_code: Some(0),
-                    summary: "All tests passed".into(),
-                    timeout: None,
-                },
-                170,
-            )
-            .unwrap();
-        assert_eq!(s8.version, 8);
-        assert_eq!(s8.runs[0].status, TaskStatus::Succeeded);
-        assert_eq!(s8.runs[0].summary, "All tests passed");
-        assert_eq!(s8.runs[0].finished_at_ms, Some(170));
-        assert_eq!(*store.finished.lock().unwrap(), vec!["chat-1".to_string()]);
-
-        // Idempotent finish_run after Completed returns None.
-        assert!(reg
-            .finish_run("chat-1", TaskStatus::Failed, None, 180)
-            .is_none());
-    }
-
-    #[test]
-    fn retention_keeps_all_active_and_at_most_twenty_finished() {
-        let store = Arc::new(RecordingStore::default());
-        let reg = TaskRunRegistry::with_store(store.clone());
-
-        for i in 0..25u64 {
-            let id = format!("done-{i:02}");
-            reg.begin_run(
-                TaskRunStart {
-                    id: id.clone(),
-                    owner: "ask".into(),
-                    runtime: "codex".into(),
-                    cwd: String::new(),
-                    workspace_name: None,
-                    source: TaskSource::Chat,
-                },
-                1000 + i * 10,
-            );
-            reg.finish_run(&id, TaskStatus::Succeeded, None, 2000 + i * 10);
-        }
-
-        for active_id in ["active-1", "knowledge:wiki:1"] {
-            reg.begin_run(
-                TaskRunStart {
-                    id: active_id.into(),
-                    owner: "ask".into(),
-                    runtime: "doctor".into(),
-                    cwd: String::new(),
-                    workspace_name: None,
-                    source: TaskSource::Schedule,
-                },
-                5000,
-            );
-        }
-
-        let snap = reg.snapshot();
-        let active: Vec<&TaskRun> = snap.runs.iter().filter(|r| r.status.is_active()).collect();
-        let finished: Vec<&TaskRun> = snap.runs.iter().filter(|r| !r.status.is_active()).collect();
-        assert_eq!(active.len(), 2);
-        assert_eq!(finished.len(), MAX_FINISHED_RUNS);
-        assert_eq!(snap.runs.len(), 22);
-        assert!(snap.runs.iter().any(|r| r.id == "done-24"));
-        assert!(!snap.runs.iter().any(|r| r.id == "done-00"));
-        assert_eq!(
-            snap.runs
-                .iter()
-                .find(|r| r.id == "knowledge:wiki:1")
-                .unwrap()
-                .kind,
-            TaskRunKind::Knowledge
-        );
-        assert_eq!(store.finished.lock().unwrap().len(), 25);
-    }
-}
+#[path = "task_runs_tests.rs"]
+mod tests;

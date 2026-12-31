@@ -4,6 +4,20 @@ import type { TaskRun, TaskRunSnapshot } from "./types";
 
 export const TASK_RUNS_CHANGED_EVENT = "task-runs-changed";
 
+export type TaskEventKind = "completed" | "failed" | "waiting_approval" | "interrupted";
+
+export interface TaskEvent {
+  id: string;
+  kind: TaskEventKind;
+  run_id: string;
+  runtime: string;
+  status: TaskRun["status"];
+  workspace_name?: string | null;
+  summary: string;
+  request_id?: string | null;
+  at_ms: number;
+}
+
 export function isTaskRunActive(run: Pick<TaskRun, "status"> | null | undefined): boolean {
   return Boolean(run && (run.status === "running" || run.status === "waiting_approval"));
 }
@@ -14,6 +28,7 @@ export interface TaskRunStoreClient {
   version(): number;
   snapshot(): TaskRunSnapshot;
   runs(): TaskRun[];
+  events(): TaskEvent[];
   activeRuns(): TaskRun[];
   runById(id: string | null | undefined): TaskRun | undefined;
   isActive(id: string | null | undefined): boolean;
@@ -23,6 +38,7 @@ export interface TaskRunStoreClient {
 export function createTaskRunStore(): TaskRunStoreClient {
   let lastVersion = -1;
   let currentRuns: TaskRun[] = [];
+  let currentEvents: TaskEvent[] = [];
   let byId = new Map<string, TaskRun>();
 
   return {
@@ -35,6 +51,7 @@ export function createTaskRunStore(): TaskRunStoreClient {
       }
       lastVersion = snapshot.version;
       currentRuns = snapshot.runs;
+      currentEvents = Array.isArray(snapshot.events) ? snapshot.events : [];
       byId = new Map(currentRuns.map((run) => [run.id, run]));
       return true;
     },
@@ -45,10 +62,14 @@ export function createTaskRunStore(): TaskRunStoreClient {
       return {
         version: lastVersion < 0 ? 0 : lastVersion,
         runs: currentRuns,
+        events: currentEvents,
       };
     },
     runs() {
       return currentRuns;
+    },
+    events() {
+      return currentEvents;
     },
     activeRuns() {
       return currentRuns.filter(isTaskRunActive);

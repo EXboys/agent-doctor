@@ -3,7 +3,6 @@ import { islandSetContentHeight } from "../ipc";
 import type { IslandView } from "./track";
 import { applyFocusChrome, fieldCaret, renderDetail, restoreCaret } from "./feed-view";
 import { resolveActivePendingFromTaskRuns } from "./task-runs-adapter";
-import { refreshLocalBacking } from "./backing";
 import { t } from "../i18n";
 import { resolveCollapsedIslandTitle } from "./collapsed-title";
 import { readDismissedInterruptedIds } from "./interrupted-store";
@@ -134,7 +133,6 @@ export function render(view: IslandView): void {
   const wasExpanded = root.classList.contains("is-expanded");
   if (wasExpanded !== view.expanded) {
     window.getSelection()?.removeAllRanges();
-    if (view.expanded) refreshLocalBacking(false);
   }
   if (!view.expanded) {
     islandState.pointerInside = false;
@@ -161,6 +159,7 @@ export function render(view: IslandView): void {
     view,
     rows: islandState.lastRows,
     taskRuns: islandState.taskRuns,
+    taskEvents: islandState.taskEvents,
     dismissedInterrupted: readDismissedInterruptedIds(),
     now: Date.now(),
     hasResultToast: Boolean(toast),
@@ -174,7 +173,7 @@ export function render(view: IslandView): void {
   root.classList.toggle("is-failed", tone === "failed");
   titleEl.textContent = title;
   islandState.activePending = view.expanded ? resolveActivePendingFromTaskRuns(islandState.taskRuns, view.pending) : null;
-  renderDetail(view.detail);
+  renderDetail(view);
   renderActions(view);
   placeActions(view);
   restoreCaret(caret);

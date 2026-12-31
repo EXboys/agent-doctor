@@ -139,4 +139,27 @@ function makeRun(overrides: Partial<TaskRun> & { id: string }): TaskRun {
   assert.equal(resolveActivePendingFromTaskRuns(resolvedRuns, pending), null);
 }
 
+// 4. Store preserves deduplicated TaskEvents from snapshots.
+{
+  const store = createTaskRunStore();
+  store.apply({
+    version: 5,
+    runs: [],
+    events: [
+      {
+        id: "completed:r1:500",
+        kind: "completed",
+        run_id: "r1",
+        runtime: "claude-code",
+        status: "succeeded",
+        workspace_name: "demo",
+        summary: "Done",
+        at_ms: 500,
+      },
+    ],
+  });
+  assert.equal(store.events().length, 1);
+  assert.equal(store.events()[0].id, "completed:r1:500");
+}
+
 console.log("task-runs-projection tests passed");

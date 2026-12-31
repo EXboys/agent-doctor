@@ -1,19 +1,21 @@
 import { actionsEl, backEl, detailEl, errorEl, islandHooks, islandState, root } from "./state";
 import type { IslandFeedRow } from "./state";
+import type { IslandView } from "./track";
 import { t } from "../i18n";
 import { foldPreview, stripMarkdown } from "../chat/format";
-import { conversationTurns, latestExchange, makeProjectPill, projectForSessionId, rowsFromChat } from "./backing";
+import { conversationTurns, latestExchange, makeProjectPill } from "./backing";
 import { renderMarkdown } from "../markdown";
 import { cancelTaskRun, islandOpenSession, islandSetReading } from "../ipc";
 import { getLocale } from "../i18n";
-import { mergeTaskRunsIntoIslandRows } from "./task-runs-adapter";
+import { mergeTaskRunsIntoIslandRows, projectRowsFromTaskRuns } from "./task-runs-adapter";
+import { appendIslandUsage } from "./usage-view";
 import { mergeIslandTaskChrome } from "./feed-merge";
 import { readDismissedInterruptedIds } from "./interrupted-store";
 import { renderInterruptedRow } from "./interrupted-view";
 import { renderOutcomeRow } from "./outcome-view";
 import { setAgentBrandIcon } from "../agent-brand";
 import { setIslandComputerTaskTitle } from "./computer-bar";
-import { parseFeedPayload, renderPlain, renderProactivePlanCard } from "./proactive-view";
+import { renderPlain, renderProactivePlanCard } from "./proactive-view";
 import { appendPlanList, appendPlanProgress, appendResult, appendState, openExternalIcon, renderAskCard } from "./ask-view";
 
 export function ago(at: number): string {
@@ -192,6 +194,12 @@ export function paintIslandAvatar(runtime: string, fallback: string): HTMLElemen
   return avatar;
 }
 
+function attachUsage(item: HTMLElement, row: IslandFeedRow): HTMLElement {
+  const run = islandState.taskRuns.find((candidate) => candidate.id === row.id && candidate.kind === "chat");
+  appendIslandUsage(item, run, getLocale() === "en" ? "en" : "zh");
+  return item;
+}
+
 export function renderFeed(rows: IslandFeedRow[]): void {
   if (!detailEl) return;
   islandState.lastRows = rows;
@@ -227,11 +235,11 @@ export function renderFeed(rows: IslandFeedRow[]): void {
   for (const row of visible) {
     if (row.interrupted) {
       const run = islandState.taskRuns.find((item) => item.id === row.id);
-      detailEl.append(renderInterruptedRow(row, run));
+      detailEl.append(attachUsage(renderInterruptedRow(row, run), row));
       continue;
     }
     if (row.outcome) {
-      detailEl.append(renderOutcomeRow(row));
+      detailEl.append(attachUsage(renderOutcomeRow(row), row));
       continue;
     }
     const item = document.createElement("article");
@@ -243,7 +251,7 @@ export function renderFeed(rows: IslandFeedRow[]): void {
     item.dataset.id = row.id;
     if (islandState.activePending && row.needsYou) {
       renderAskCard(item, row, islandState.activePending);
-      detailEl.append(item);
+      detailEl.append(attachUsage(item, row));
       const body = item.querySelector<HTMLElement>(".island-row-body");
       if (body) body.scrollTop = stick ? body.scrollHeight : bodyScroll;
       continue;
@@ -324,6 +332,7 @@ export function renderFeed(rows: IslandFeedRow[]): void {
       appendState(meta, row);
     }
     head.append(avatar, copy, meta);
+    if (open || row.working || row.needsYou || row.current) attachUsage(item, row);
     head.setAttribute("aria-expanded", String(open));
     if (head instanceof HTMLButtonElement) head.addEventListener("click", () => toggleRow(row.id));
     item.append(head);
@@ -371,27 +380,16 @@ export function renderFeed(rows: IslandFeedRow[]): void {
   }
 }
 
-export function renderDetail(raw: string): void {
-  const parsed = parseFeedPayload(raw);
-  islandState.activeProactivePlan = parsed?.proactivePlan ?? null;
-  const fromSnapshot = parsed?.rows ?? null;
-  const storeRows = islandState.cachedStore || !fromSnapshot?.length ? rowsFromChat() : [];
-  let chosen: IslandFeedRow[];
-  if (fromSnapshot && fromSnapshot.length > 0) {
-    const snapLive = fromSnapshot.some((row) => row.working || row.needsYou);
-    const maxSnapAt = Math.max(0, ...fromSnapshot.map((row) => row.at));
-    const maxStoreAt = Math.max(0, ...storeRows.map((row) => row.at));
-    chosen = !snapLive && maxStoreAt > maxSnapAt + 1000 ? storeRows : fromSnapshot;
-  } else {
-    chosen = storeRows;
-  }
-  const enriched = chosen.map((row) =>
-    row.project ? row : { ...row, project: projectForSessionId(row.id) },
-  );
+export function renderDetail(view: IslandView): void {
+  islandState.activeProactivePlan = view.proactivePlan ?? null;
+  const baseRows: IslandFeedRow[] =
+    Array.isArray(view.rows) && view.rows.length > 0
+      ? view.rows
+      : projectRowsFromTaskRuns(islandState.taskRuns);
   const mergedRuns = islandState.taskRuns.length
-    ? mergeTaskRunsIntoIslandRows(enriched, islandState.taskRuns)
-    : enriched;
+    ? mergeTaskRunsIntoIslandRows(baseRows, islandState.taskRuns)
+    : baseRows;
   const rows = mergeIslandTaskChrome(mergedRuns, islandState.taskRuns, readDismissedInterruptedIds(), Date.now());
   if (rows.length > 0 || islandState.activeProactivePlan) renderFeed(rows);
-  else renderPlain(raw);
+  else renderPlain(view.detail);
 }

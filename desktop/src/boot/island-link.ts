@@ -3,10 +3,10 @@ import { chatState } from "../chat-state";
 import type { LiveTaskRequest } from "../chat/live-tasks";
 import { liveTaskReply } from "../ipc";
 import { fileNameFromPath, isImagePath } from "../chat/copy-ui";
-import { MAX_PARALLEL_RUNS, backgroundChoiceCount, isChatRunning, liveRun, runningCount } from "../chat/live-runs";
+import { MAX_PARALLEL_RUNS, isChatRunning, runningCount } from "../chat/live-runs";
 import { startIslandPublisher } from "../island/publish";
 import { promptEl } from "../chat-dom";
-import { islandProjectLabel, sessionWorkspaceName } from "../chat/session-workspace";
+import { startTaskEventNotifier } from "../chat/done-notice";
 import { TASK_RUN_RESUME_EVENT, type TaskRunResumeRequest } from "../task-resume";
 
 export function bindIslandLink(): void {
@@ -69,27 +69,6 @@ export function bindIslandLink(): void {
     report("sent");
   });
 
-  startIslandPublisher(promptEl, () => ({
-    activeId: chatState.store?.activeId ?? "",
-    attentionId: chatState.runningChatSessionId || chatState.store?.activeId || "",
-    sessions: (chatState.store?.sessions ?? []).map((session) => {
-      const wsName = sessionWorkspaceName(session, chatState.workspaceDoc);
-      const project = wsName ? islandProjectLabel(wsName, chatState.workspaceDoc) : undefined;
-      const run = liveRun(session.id);
-      const waiting = backgroundChoiceCount(session.id) > 0;
-      const running = isChatRunning(session.id) && !waiting;
-      return {
-        id: session.id,
-        runtime: session.runtime,
-        title: session.title,
-        updatedAt: session.updatedAt,
-        messages: session.messages ?? [],
-        plan: session.plan?.items,
-        project,
-        working: running,
-        needsYou: waiting,
-        liveSpoken: run?.assistantRaw || undefined,
-      };
-    }),
-  }));
+  startIslandPublisher(promptEl, () => chatState.store?.activeId ?? "");
+  void startTaskEventNotifier(() => chatState.store?.activeId ?? "");
 }

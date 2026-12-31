@@ -19,31 +19,12 @@ pub(super) fn chrome_size(chrome: Chrome, rows: u32, pending: bool) -> (f64, f64
     }
 }
 
-pub(super) fn view_for(chrome: Chrome, snapshot: &Snapshot, computer_hud: bool) -> IslandView {
-    let shown = chrome != Chrome::Hidden;
-    IslandView {
-        shown,
-        expanded: chrome == Chrome::Peek,
-        title: snapshot.title.clone(),
-        detail: snapshot.detail.clone(),
-        attention: snapshot.pending.is_some(),
-        pending: if shown {
-            snapshot.pending.clone()
-        } else {
-            None
-        },
-        tone: snapshot.tone.clone(),
-        computer_hud: shown && computer_hud,
-    }
-}
-
 pub(crate) fn on_ask_closed(app: &AppHandle) {
     {
         let host = app.state::<IslandHost>();
         let mut guard = host.lock();
-        let hide_when_idle = guard.snapshot.hide_when_idle;
-        guard.snapshot = Snapshot::default();
-        guard.snapshot.hide_when_idle = hide_when_idle;
+        guard.snapshot.composing = false;
+        guard.snapshot.active_session_id = None;
         guard.pinned = false;
         guard.hold_open = false;
         guard.hovering = false;
@@ -123,9 +104,19 @@ pub(super) fn apply_once(app: &AppHandle) {
     ensure_hide_pref_loaded(app);
     ensure_chip_place_loaded(app);
     let ask_in_front = windows_ask_in_front(app);
+    let runs_snap = app
+        .try_state::<crate::task_runs::TaskRunRegistry>()
+        .map(|r| r.snapshot());
     let (chrome, hud_active, snapshot, parked_ask, parked_main) = {
         let host = app.state::<IslandHost>();
         let mut guard = host.lock();
+        if let Some(ref snap) = runs_snap {
+            apply_projected_to_snapshot(
+                &mut guard.snapshot,
+                &snap.runs,
+                crate::task_runs::now_ms(),
+            );
+        }
         // Coming back to the conversation closes the card once. Keep doing it
         // every refresh while Ask stays focused would fight a click that
         // opens the Windows chip again.

@@ -5,15 +5,13 @@
       "id": "island-to-chat-store",
       "fromPrefix": "../chat/store",
       "scopeGlob": "desktop/src/island/**",
-      "allowImporters": ["desktop/src/island/backing.ts"]
+      "allowImporters": []
     },
     {
       "id": "chat-to-island",
       "fromPrefix": "../island/",
       "scopeGlob": "desktop/src/chat/**",
-      "allowImporters": [
-        "desktop/src/chat/send.ts"
-      ]
+      "allowImporters": []
     }
   ]
 }

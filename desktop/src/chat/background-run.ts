@@ -25,7 +25,6 @@ import {
   toolSignature,
 } from "./format";
 import { liveRun, type LiveRun } from "./live-runs";
-import { maybeNotifyChatDone } from "./done-notice";
 import { appendRunLogMessage, hasTurnToolStep, storeToolStep } from "./tool-records";
 import { uid } from "./store";
 import type { ChatMessage, ChatSession, PendingPermission, PromptSessionEvent } from "./types";
@@ -233,7 +232,6 @@ export function applyBackgroundEvent(ctx: BackgroundRunCtx, chatId: string, payl
       ctx.touchSession(session);
       ctx.scheduleStorePersist();
       if (ctx.getActiveId() !== chatId) ctx.noteUnseen(chatId);
-      void maybeNotifyChatDone(chatId, run.busyGen, ctx.getActiveId() === chatId);
       ctx.endRun(chatId);
       ctx.setStatus(
         stopNotice ?? t("chat.doneElsewhere"),

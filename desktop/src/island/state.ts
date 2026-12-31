@@ -1,6 +1,5 @@
 import type { IslandPending, IslandProactivePlan, IslandRow, IslandView } from "./track";
-import type { SessionStore } from "../chat/types";
-import type { WorkspaceDoc } from "../ask-resources";
+import type { TaskEvent } from "../task-runs-client";
 import type { TaskRun } from "../types";
 
 export type ShotStatus = "" | "sent" | "queued" | "busy" | "failed";
@@ -58,18 +57,13 @@ export interface IslandState {
   lastRows: IslandFeedRow[];
   taskRuns: TaskRun[];
   taskRunsVersion: number;
+  taskEvents: TaskEvent[];
   activePending: IslandPending | null;
   activeProactivePlan: IslandProactivePlan | null;
   proactiveResult: { planId: string; text: string; ok: boolean; until: number } | null;
   proactiveResultTimer: number;
   lastResult: { rowId: string; text: string; short: string; ok: boolean; until: number } | null;
   resultTimer: number;
-  cachedStore: SessionStore | null;
-  cachedStoreRaw: string;
-  cachedWorkspaceDoc: WorkspaceDoc | null;
-  cachedWorkspaceStamp: string;
-  backingRefreshInFlight: boolean;
-  lastBackingRefreshAt: number;
   snappedRowId: string;
   expandedReplyId: string;
   lastView: IslandView | null;
@@ -90,18 +84,13 @@ export const islandState: IslandState = {
   lastRows: [],
   taskRuns: [],
   taskRunsVersion: -1,
+  taskEvents: [],
   activePending: null,
   activeProactivePlan: null,
   proactiveResult: null,
   proactiveResultTimer: 0,
   lastResult: null,
   resultTimer: 0,
-  cachedStore: null,
-  cachedStoreRaw: "",
-  cachedWorkspaceDoc: null,
-  cachedWorkspaceStamp: "",
-  backingRefreshInFlight: false,
-  lastBackingRefreshAt: 0,
   snappedRowId: "",
   expandedReplyId: "",
   lastView: null,

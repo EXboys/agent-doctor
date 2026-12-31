@@ -12,11 +12,7 @@ export interface RuntimeDoctorResult {
   };
 }
 
-export type VersionCompareStatus =
-  | "up_to_date"
-  | "update_available"
-  | "below_minimum"
-  | "unknown";
+export type VersionCompareStatus = "up_to_date" | "update_available" | "below_minimum" | "unknown";
 
 export interface LiveProbeReport {
   runtime_id: string;
@@ -63,10 +59,7 @@ export interface ProfileEntry {
   models?: Array<Pick<HermesSettings, "provider" | "model" | "base_url">>;
 }
 
-export interface ProfilesDocument {
-  active: string | null;
-  profiles: Record<string, ProfileEntry>;
-}
+export interface ProfilesDocument { active: string | null; profiles: Record<string, ProfileEntry>; }
 
 export interface WorkspaceEntry {
   path: string;
@@ -851,6 +844,11 @@ export interface TaskToolStep {
   exit_code?: number | null;
 }
 
+export type TaskRunUsage = {
+  input_tokens: number; output_tokens: number; cache_read_tokens: number; cache_write_tokens?: number;
+  context_used?: number | null; context_limit?: number | null;
+};
+
 export interface TaskRun {
   id: string;
   backend_session_id: string | null;
@@ -869,12 +867,13 @@ export interface TaskRun {
   pending: TaskPendingApproval[];
   summary: string;
   prompt_preview?: string | null;
+  usage?: TaskRunUsage | null;
   started_at_ms: number;
   updated_at_ms: number;
   finished_at_ms: number | null;
 }
 
 export interface TaskRunSnapshot {
-  version: number;
-  runs: TaskRun[];
+  version: number; runs: TaskRun[];
+  events?: import("./task-runs-client").TaskEvent[];
 }

@@ -4,7 +4,8 @@ import { isTaskRunActive } from "../task-runs-client";
 import type { TaskRun } from "../types";
 import type { IslandFeedRow } from "./state";
 import { agentMeta } from "./task-runs-adapter";
-import { islandOutcome, type IslandOutcome, type IslandRow, type IslandTrack } from "./track";
+import type { TaskEvent } from "../task-runs-client";
+import { islandOutcome, type IslandOutcome, type IslandRow } from "./track";
 
 export const COMPLETION_WINDOW_MS = 6000;
 const CHIP_PREVIEW = 36;
@@ -121,7 +122,7 @@ export function outcomeFeedRows(
 }
 
 export function islandLingerRich(
-  track: IslandTrack,
+  track: { outcome: IslandOutcome },
   row: IslandRow | undefined,
   labels: { done: string; failed: string; stopped: string },
   locale?: "zh" | "en",
@@ -163,7 +164,10 @@ function asTaskish(row: IslandRow, status: "succeeded" | "failed"): TaskRun {
   };
 }
 
-export function hasActiveIslandWork(runs: readonly TaskRun[], track?: IslandTrack): boolean {
-  if (track && (track.active || track.pending)) return true;
-  return runs.some(isTaskRunActive);
+export function hasActiveIslandWork(runs: readonly TaskRun[], activeHint = false): boolean {
+  return activeHint || runs.some(isTaskRunActive);
+}
+
+export function recentTerminalTaskEvents(events: readonly TaskEvent[], now: number, windowMs = COMPLETION_WINDOW_MS): TaskEvent[] {
+  return events.filter((ev) => (ev.kind === "completed" || ev.kind === "failed") && ev.at_ms > 0 && now - ev.at_ms <= windowMs);
 }

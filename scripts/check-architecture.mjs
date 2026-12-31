@@ -134,9 +134,9 @@ function checkFrontendBoundaries() {
 
 function runSelfTest() {
   const cases = [
-    { rel: "desktop/src/island/backing.ts", spec: "../chat/store", rule: "island-to-chat-store", ok: true },
+    { rel: "desktop/src/island/backing.ts", spec: "../chat/store", rule: "island-to-chat-store", ok: false },
     { rel: "desktop/src/island/feed-view.ts", spec: "../chat/store", rule: "island-to-chat-store", ok: false },
-    { rel: "desktop/src/chat/send.ts", spec: "../island/publish", rule: "chat-to-island", ok: true },
+    { rel: "desktop/src/chat/send.ts", spec: "../island/publish", rule: "chat-to-island", ok: false },
   ];
   for (const item of cases) {
     const rules = JSON.parse(fs.readFileSync(IMPORT_RULES_PATH, "utf8")).rules;

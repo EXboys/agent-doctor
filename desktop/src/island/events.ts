@@ -8,7 +8,6 @@ import { bindStatusChipDrag } from "./drag";
 import { acceptIslandShot, acceptIslandShotSent, acceptIslandShots, dismissShot, noteShotSendResult, startAnotherShot } from "./shot-view";
 import { leaveFocus } from "./feed-view";
 import { currentIslandShot, currentIslandView, islandHideWhenIdle, islandSetHideWhenIdle, islandSetHover, startRegionCapture } from "../ipc";
-import { refreshLocalBacking } from "./backing";
 import type { IslandView } from "./track";
 
 export function boot(): void {
@@ -137,9 +136,9 @@ export function boot(): void {
       if (hideIdleEl) hideIdleEl.checked = hide;
     })
     .catch(() => {});
-  refreshLocalBacking(true);
   void subscribeTaskRuns((snapshot) => {
     islandState.taskRuns = snapshot.runs;
+    islandState.taskEvents = snapshot.events ?? [];
     islandState.taskRunsVersion = snapshot.version;
     islandState.feedSig = "";
     if (islandState.lastView) islandHooks.render(islandState.lastView);
@@ -160,9 +159,6 @@ export function boot(): void {
         const sessionId = event.payload?.sessionId ?? "";
         if (islandState.shot?.phase === "sent") noteShotSendResult(status, sessionId);
         else showSendResult(status);
-      }).catch(() => {});
-      void listen("workspace-changed", () => {
-        refreshLocalBacking(true);
       }).catch(() => {});
     })
     .catch(() => {});

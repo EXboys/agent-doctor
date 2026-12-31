@@ -1,33 +1,6 @@
 import { RESULT_MS, detailEl, islandHooks, islandState } from "./state";
-import type { IslandFeedRow } from "./state";
 import type { IslandProactivePlan } from "./track";
 import { t } from "../i18n";
-
-export function parseFeedPayload(raw: string): {
-  rows: IslandFeedRow[];
-  proactivePlan: IslandProactivePlan | null;
-} | null {
-  const detail = raw.trim();
-  if (!detail.startsWith("{")) return null;
-  try {
-    const data = JSON.parse(detail) as {
-      v?: number;
-      rows?: IslandFeedRow[];
-      proactivePlan?: IslandProactivePlan;
-    };
-    if (data.v !== 1 || !Array.isArray(data.rows)) return null;
-    const plan =
-      data.proactivePlan &&
-      typeof data.proactivePlan.planId === "string" &&
-      Array.isArray(data.proactivePlan.proposals) &&
-      data.proactivePlan.proposals.length > 0
-        ? data.proactivePlan
-        : null;
-    return { rows: data.rows, proactivePlan: plan };
-  } catch {
-    return null;
-  }
-}
 
 export function sendIslandProactiveDecision(
   plan: IslandProactivePlan,
