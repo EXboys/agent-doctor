@@ -513,7 +513,10 @@ fn dispatch_raw(body: &str, browser: &SharedBrowser, framing: Framing) -> Result
     Ok(true)
 }
 
-fn handle_request(request: &McpRequest, browser: &SharedBrowser) -> Result<HandleResult> {
+pub(crate) fn handle_request(
+    request: &McpRequest,
+    browser: &SharedBrowser,
+) -> Result<HandleResult> {
     let id = request.id.clone();
 
     let response = match request.method.as_str() {
@@ -540,10 +543,7 @@ fn handle_request(request: &McpRequest, browser: &SharedBrowser) -> Result<Handl
         "notifications/initialized" | "initialized" => {
             return Ok(HandleResult::NoResponse);
         }
-        "tools/list" => {
-            let tools = tool_definitions();
-            ok_response(id, json!({ "tools": tools }))
-        }
+        "tools/list" => crate::task_tools::list_response(id, tool_definitions()),
         // This server has tools only. Newer Codex still probes resource and
         // prompt lists while loading the server; a -32601 here makes it drop
         // the tools, so browser_navigate never appears in the session.
@@ -565,7 +565,7 @@ fn handle_request(request: &McpRequest, browser: &SharedBrowser) -> Result<Handl
                 .cloned()
                 .unwrap_or(json!({}));
 
-            match execute_tool(tool_name, &args, browser) {
+            match crate::task_tools::route(tool_name, &args, execute_tool, browser) {
                 Ok(result) => {
                     let text = serde_json::to_string_pretty(&result)?;
                     ok_response(

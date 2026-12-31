@@ -13,6 +13,7 @@ pub mod session;
 pub mod smoke;
 pub mod state;
 pub mod status;
+pub mod task_tools;
 pub mod tools;
 pub mod wire;
 
@@ -37,6 +38,7 @@ pub use smoke::{parse_browser_family, smoke_browser_navigate, SmokeOptions, Smok
 pub use status::{
     browser_mcp_status, browser_mcp_status_with_probe, BrowserMcpStatus, DEFAULT_BROWSER_MCP_PORT,
 };
+pub use task_tools::run_task_worker;
 pub use tools::computer::{
     call_computer_tool, call_computer_tool_with_view, is_computer_action, last_computer_app,
     lookup_computer_target_label, plan_self_heal_menu_paths, plan_self_heal_shortcut,

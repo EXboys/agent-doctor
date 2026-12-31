@@ -240,6 +240,7 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "image",
+ "rusqlite",
  "serde",
  "serde_json",
  "serde_yaml",

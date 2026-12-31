@@ -3,6 +3,7 @@ mod windows_mcp_console;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
+use commands::mcp::McpChromeAction;
 
 #[derive(Parser)]
 #[command(
@@ -487,6 +488,12 @@ enum WorkspaceHookAction {
 enum McpAction {
     /// Start computer MCP server (see and click this computer)
     Computer,
+    /// Internal: run one MCP-started task and record its result
+    #[command(hide = true)]
+    TaskWorker {
+        #[arg(long)]
+        task_id: String,
+    },
     /// Start browser MCP server (connect Codex/Claude to Chrome)
     Browser {
         /// Chrome DevTools Protocol port
@@ -559,33 +566,6 @@ enum McpAction {
     },
 }
 
-#[derive(Subcommand)]
-enum McpChromeAction {
-    /// Ensure CDP is ready without touching everyday Chrome (isolated profile)
-    Ensure {
-        /// Chrome DevTools Protocol port
-        #[arg(long, default_value_t = 9222)]
-        port: u16,
-        /// Hide the browser window
-        #[arg(long)]
-        headless: bool,
-        /// Emit JSON
-        #[arg(long)]
-        json: bool,
-    },
-    /// Restart everyday Chrome with remote debugging so MCP can attach (keeps logins)
-    AttachDaily {
-        /// Chrome DevTools Protocol port
-        #[arg(long, default_value_t = 9222)]
-        port: u16,
-        /// Profile directory inside the everyday user-data-dir
-        #[arg(long, default_value = "Default")]
-        profile_directory: String,
-        /// Emit JSON
-        #[arg(long)]
-        json: bool,
-    },
-}
 fn main() -> Result<()> {
     windows_mcp_console::release_mcp_server_console();
     agent_doctor_mcp::register_browser_mcp_wire_backend();
@@ -708,6 +688,7 @@ fn main() -> Result<()> {
         }
         Commands::Mcp { action } => match action {
             McpAction::Computer => commands::mcp::run_computer()?,
+            McpAction::TaskWorker { task_id } => agent_doctor_mcp::run_task_worker(&task_id)?,
             McpAction::Browser {
                 port,
                 headless,

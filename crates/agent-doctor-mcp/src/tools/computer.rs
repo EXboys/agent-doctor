@@ -142,7 +142,7 @@ fn dispatch(body: &str, content_length: bool) -> Result<bool> {
             return Ok(true);
         }
     };
-    match handle(&request)? {
+    match crate::task_tools::dispatch_computer(&request, handle, tool_definitions)? {
         HandleResult::Respond(resp) => write_response(&resp, content_length)?,
         HandleResult::Shutdown => return Ok(false),
         HandleResult::NoResponse => {}
@@ -150,7 +150,7 @@ fn dispatch(body: &str, content_length: bool) -> Result<bool> {
     Ok(true)
 }
 
-fn handle(request: &McpRequest) -> Result<HandleResult> {
+pub(crate) fn handle(request: &McpRequest) -> Result<HandleResult> {
     let id = request.id.clone();
     let response = match request.method.as_str() {
         "initialize" => {
@@ -173,7 +173,6 @@ fn handle(request: &McpRequest) -> Result<HandleResult> {
             )
         }
         "notifications/initialized" | "initialized" => return Ok(HandleResult::NoResponse),
-        "tools/list" => ok_response(id, json!({ "tools": tool_definitions() })),
         "resources/list" => ok_response(id, json!({ "resources": [] })),
         "resources/templates/list" => ok_response(id, json!({ "resourceTemplates": [] })),
         "prompts/list" => ok_response(id, json!({ "prompts": [] })),
@@ -224,7 +223,7 @@ fn handle(request: &McpRequest) -> Result<HandleResult> {
     Ok(HandleResult::Respond(response))
 }
 
-fn tool_definitions() -> Vec<ToolDefinition> {
+pub(crate) fn tool_definitions() -> Vec<ToolDefinition> {
     let mut tools = vec![
         ToolDefinition {
             name: "screen_apps".into(),
