@@ -3,6 +3,8 @@ mod claude_code;
 mod codex;
 mod cursor;
 mod deepseek_harness;
+mod deepseek_harness_patch;
+pub(crate) mod deepseek_harness_run_patch;
 mod hermes;
 mod openclaw;
 mod pi;
@@ -27,6 +29,7 @@ pub use deepseek_harness::{
     DEEPSEEK_HARNESS_NODE_MIN, DEEPSEEK_HARNESS_NPM_PACKAGE, DEEPSEEK_HARNESS_RUNTIME_ID,
     DEEPSEEK_HARNESS_VERSION, DEEPSEEK_OFFICIAL_BASE_URL, DEEPSEEK_OFFICIAL_PROVIDER_ROUTE,
 };
+pub use deepseek_harness_run_patch::{hash_deepseek_harness_launch_arg, DeepSeekHarnessRunPatch};
 pub use hermes::{HermesAdapter, HermesSettings};
 pub use openclaw::{configured_base_url, OpenClawAdapter};
 pub use pi::{pi_agent_dir, PiAdapter, PI_NODE_MIN, PI_NPM_PACKAGE, PI_RUNTIME_ID};

@@ -642,23 +642,11 @@ pub fn coerce_gateway_model(url: &str, model: &str) -> Option<String> {
     } else {
         return None;
     };
-    if fits || !model_is_foreign_vendor(&model_l) {
+    if fits {
         None
     } else {
         Some(default.to_string())
     }
-}
-
-fn model_is_foreign_vendor(model_l: &str) -> bool {
-    model_l.starts_with("glm")
-        || model_l.starts_with("deepseek")
-        || model_l.starts_with("qwen")
-        || model_l.starts_with("kimi")
-        || model_l.starts_with("moonshot")
-        || model_l.starts_with("minimax")
-        || model_l.starts_with("doubao")
-        || model_l.starts_with("claude")
-        || model_l.starts_with("gpt-")
 }
 
 /// The OpenAI-compatible address the runtimes are wired to for this saved address.
@@ -1095,6 +1083,14 @@ mod tests {
         );
         assert_eq!(
             coerce_gateway_model("https://api.deepseek.com/v1", "deepseek-v4-flash"),
+            None
+        );
+        assert_eq!(
+            coerce_gateway_model("https://api.deepseek.com/v1", "hy4std").as_deref(),
+            Some("deepseek-flash")
+        );
+        assert_eq!(
+            coerce_gateway_model("https://qianfan.baidubce.com/v2", "hy4std"),
             None
         );
         assert_eq!(

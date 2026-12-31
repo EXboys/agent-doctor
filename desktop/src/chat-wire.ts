@@ -1,3 +1,4 @@
+import { rememberRuntimeModelSelection } from "./chat/model-scope";
 import { focusMainTab, liveTaskReport, tryInstantLiveTask, voiceSpeak } from "./ipc";
 import { readComputerUseEnabled } from "./chat/hands-pref";
 import { enqueueFollowUp, followUpsFor } from "./chat/follow-queue";
@@ -320,12 +321,9 @@ export function wireChatControllers(): void {
       if (session.providerTag && session.providerTag !== nextTag && session.runtimeThreadId) {
         session.runtimeThreadId = null;
       }
-      session.providerId = provider.id;
-      session.model = model;
-      session.providerTag = nextTag;
-      touchSession(session);
-      saveStore();
-      prewarmOpenChat(session);
+      session.providerId = provider.id; session.model = model; session.providerTag = nextTag;
+      rememberRuntimeModelSelection(selectedRuntime(), { providerId: provider.id, providerTag: nextTag, model });
+      touchSession(session); saveStore(); prewarmOpenChat(session);
     },
     pinSubscriptionModel: (model) => {
       const session = activeSession();
@@ -334,6 +332,7 @@ export function wireChatControllers(): void {
       session.providerId = null;
       session.providerTag = null;
       session.model = model;
+      rememberRuntimeModelSelection(selectedRuntime(), { providerId: null, providerTag: null, model });
       if (changed) {
         touchSession(session);
         saveStore();

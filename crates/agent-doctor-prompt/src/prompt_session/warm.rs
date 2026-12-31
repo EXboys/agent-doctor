@@ -553,7 +553,7 @@ pub(crate) fn fingerprint(cmd: &Command, files: &[PathBuf]) -> u64 {
     let mut hasher = DefaultHasher::new();
     cmd.get_program().hash(&mut hasher);
     for arg in cmd.get_args() {
-        arg.hash(&mut hasher);
+        agent_doctor_core::adapters::hash_deepseek_harness_launch_arg(arg, &mut hasher);
     }
     let mut envs: Vec<_> = cmd.get_envs().collect();
     envs.sort();

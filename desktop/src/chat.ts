@@ -1,3 +1,4 @@
+import { rebindSessionModelForRuntime } from "./chat/model-scope";
 import "./platform";
 import { thinkLevelForTurn } from "./chat/think-pref";
 import { mountWindowChrome } from "./window-chrome";
@@ -655,25 +656,23 @@ export function releasePinnedProviderModels(): void {
 export function setCurrentRuntime(runtime: AskRuntime, opts?: { syncSession?: boolean }): void {
   const changed = chatState.currentRuntime !== runtime;
   chatState.currentRuntime = runtime;
-  updateElevatedLabel();
-  updateRuntimeLabel();
   if (opts?.syncSession) {
     const session = activeSession();
     if (session.messages.length === 0) {
+      rebindSessionModelForRuntime(session, runtime);
       session.runtime = runtime;
-      saveStore();
-      prewarmOpenChat(session);
+      saveStore(); prewarmOpenChat(session);
     }
   }
+  updateElevatedLabel();
+  updateRuntimeLabel();
   if (changed) {
     publishActiveRuntime();
     void loadAskResources();
   }
 }
 
-export function publishActiveRuntime(): void {
-  void emit(ASK_ACTIVE_RUNTIME_EVENT, { runtime: chatState.currentRuntime }).catch(() => {});
-}
+export function publishActiveRuntime(): void { void emit(ASK_ACTIVE_RUNTIME_EVENT, { runtime: chatState.currentRuntime }).catch(() => {}); }
 
 // Repair historical “one token = one message” fragmentation from early Codex streaming.
 

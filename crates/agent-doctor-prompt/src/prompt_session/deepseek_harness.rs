@@ -12,7 +12,6 @@ use anyhow::{bail, Context, Result};
 
 #[cfg(test)]
 use serde_json::{json, Value};
-#[cfg(test)]
 use std::collections::HashMap;
 #[cfg(any(test, windows))]
 use std::path::PathBuf;
@@ -27,7 +26,9 @@ use super::{
     next_session_id, PromptSessionCancel, PromptSessionEvent, PromptSessionOptions,
     PromptSessionReport, PromptSessionStatus, MAX_TIMEOUT_SEC, MIN_TIMEOUT_SEC,
 };
-use agent_doctor_core::adapters::{DEEPSEEK_HARNESS_CLI, DEEPSEEK_HARNESS_RUNTIME_ID};
+use agent_doctor_core::adapters::{
+    DeepSeekHarnessRunPatch as RunPatch, DEEPSEEK_HARNESS_CLI, DEEPSEEK_HARNESS_RUNTIME_ID,
+};
 use agent_doctor_core::session_env::{
     apply_deepseek_harness_env, apply_overlay_env, format_command_display,
 };
@@ -83,11 +84,9 @@ fn prewarm_deepseek(options: &PromptSessionOptions) -> Result<()> {
         &overlay,
         |_phase, _message| {},
     );
-    let mut cmd = build_command(&cwd, &overlay);
-    let fp = warm::fingerprint(
-        &cmd,
-        &[agent_doctor_core::DeepSeekHarnessAdapter::cordis_patch_path()],
-    );
+    let (mut cmd, run_patch) = build_command(&cwd, &overlay);
+    let files = [agent_doctor_core::DeepSeekHarnessAdapter::cordis_patch_path()];
+    let fp = warm::fingerprint(&cmd, &files);
     if warm::standby_matches(RUNTIME_KEY, fp) {
         return Ok(());
     }
@@ -108,6 +107,7 @@ fn prewarm_deepseek(options: &PromptSessionOptions) -> Result<()> {
         let _ = child.wait();
         return Ok(());
     };
+    run_patch.defer_cleanup();
     warm::park_standby(
         RUNTIME_KEY,
         fp,
@@ -167,7 +167,7 @@ fn run_deepseek_harness(
 
     ensure_chat_capable_dsh(&session_id, on_event)?;
 
-    let mut cmd = build_command(&cwd, &overlay);
+    let (mut cmd, _run_patch) = build_command(&cwd, &overlay);
     let command_display = format_command_display(&cmd);
     let fingerprint = warm::enabled().then(|| {
         warm::fingerprint(
@@ -386,7 +386,7 @@ fn ensure_chat_capable_dsh(
     .map_err(|_| anyhow::anyhow!("DeepSeek 助手版本太旧，自动更新没有成功。请检查网络后再发一次。"))
 }
 
-fn build_command(cwd: &Path, overlay: &std::collections::HashMap<String, String>) -> Command {
+fn build_command(cwd: &Path, overlay: &HashMap<String, String>) -> (Command, RunPatch) {
     let binary =
         std::env::var("AGENT_DOCTOR_DSH_BIN").unwrap_or_else(|_| DEEPSEEK_HARNESS_CLI.into());
     let mut command = command_from_cli(&binary);
@@ -398,10 +398,10 @@ fn build_command(cwd: &Path, overlay: &std::collections::HashMap<String, String>
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     apply_overlay_env(&mut command, overlay);
-    apply_deepseek_harness_env(&mut command, overlay);
+    let run_patch = apply_deepseek_harness_env(&mut command, overlay);
     #[cfg(windows)]
     apply_safe_child_temp(&mut command);
-    command
+    (command, run_patch)
 }
 
 /// `C:`, `C:\`, `C:/` — the drive-root spellings Node's `fs.realpath` cannot

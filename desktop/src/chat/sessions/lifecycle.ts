@@ -1,3 +1,4 @@
+import { applyScopedModelToNewSession } from "../model-scope";
 import type { AskRuntime } from "../../ask-resources";
 import { t } from "../../i18n";
 import { createEmptySession, noteSessionDropped } from "../store";
@@ -328,6 +329,8 @@ export function createSessionLifecycle(
       if (voiceFrom.model !== undefined) session.model = voiceFrom.model;
       // A missing value means off; do not turn on auto-approval from a global default.
       session.autoApprove = voiceFrom.autoApprove === true;
+    } else {
+      applyScopedModelToNewSession(session);
     }
     deps.getStore().sessions.unshift(session);
     deps.getStore().activeId = session.id;

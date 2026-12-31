@@ -619,6 +619,7 @@ await check("image support check receives the chat's pinned providerId, model, a
   const { api, promptEl } = newController({
     sessions: [
       makeSession("s-vision", {
+        runtime: "codex",
         providerId: "deepseek-pinned",
         model: "deepseek-flash",
       }),

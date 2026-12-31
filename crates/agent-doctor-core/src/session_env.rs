@@ -4,7 +4,6 @@ use std::process::Command;
 
 use anyhow::{Context, Result};
 
-use crate::adapters::DEEPSEEK_OFFICIAL_BASE_URL;
 use crate::profile::{
     agent_profile_path, read_env_map, COMPANY_API_KEY_ENV, GATEWAY_URL_ENV, PROVIDER_KIND_ENV,
     PROVIDER_KIND_PERSONAL,
@@ -189,6 +188,19 @@ fn apply_ask_provider_choice(
         model,
         false,
     );
+    if provider_id.is_some() {
+        let key = store
+            .get_personal_api_key(&chosen.id)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        crate::session_env_deepseek::route_explicit_provider_to_deepseek_harness(
+            env,
+            &chosen.url,
+            &chosen.protocol,
+            &key,
+        );
+    }
 }
 
 pub fn collect_overlay_env_for_workspace(workspace_name: Option<&str>) -> HashMap<String, String> {
@@ -385,36 +397,28 @@ fn merge_settings_store_overlay(env: &mut HashMap<String, String>) {
         .is_some_and(|mode| mode == crate::setup::MODE_PERSONAL);
     if personal_edition || stored_personal {
         if let Ok(providers) = store.list_personal_providers() {
-            // DeepSeek Harness keeps using a saved DeepSeek provider while another one is active.
-            let deepseek = providers
+            // DeepSeek Harness follows the provider the user activated; an inactive
+            // saved DeepSeek provider is only a fallback (see session_env_deepseek).
+            let candidates: Vec<_> = providers
                 .iter()
-                .filter(|p| p.url.to_ascii_lowercase().contains("api.deepseek.com"))
-                .max_by_key(|p| p.active);
-            if let Some(saved) = deepseek {
-                if let Ok(Some(key)) = store.get_personal_api_key(&saved.id) {
-                    if !key.trim().is_empty() {
-                        env.insert("DEEPSEEK_API_KEY".into(), key.trim().to_string());
-                        env.insert("DEEPSEEK_BASE_URL".into(), saved.url.clone());
-                    }
-                }
-            }
-            // The purchased official quota (Token-metered) also feeds DeepSeek
-            // Harness: dsh appends `/chat/completions` to `DEEPSEEK_BASE_URL`
-            // and sends the key as a Bearer token, so the official row pairs
-            // with it like any OpenAI client. The per-turn-billed gift channel
-            // stays built-in-agent only. A user's own DeepSeek provider above
-            // wins; dsh's own sign-in beats both — its credentials service is
-            // authoritative over the launching environment.
-            if env.get("DEEPSEEK_API_KEY").is_none() {
-                let official = crate::setup::load_personal_provider(
-                    crate::setup::TEAMUPS_OFFICIAL_PROVIDER_ID,
-                )
-                .ok()
-                .flatten();
-                if let Some((url, key)) = deepseek_harness_official_pair(official.as_ref()) {
-                    env.insert("DEEPSEEK_API_KEY".into(), key);
-                    env.insert("DEEPSEEK_BASE_URL".into(), url);
-                }
+                .map(|p| crate::session_env_deepseek::HarnessRouteCandidate {
+                    id: &p.id,
+                    url: &p.url,
+                    active: p.active,
+                    key: store.get_personal_api_key(&p.id).ok().flatten(),
+                })
+                .collect();
+            let official =
+                crate::setup::load_personal_provider(crate::setup::TEAMUPS_OFFICIAL_PROVIDER_ID)
+                    .ok()
+                    .flatten();
+            let official =
+                crate::session_env_deepseek::deepseek_harness_official_pair(official.as_ref());
+            let route =
+                crate::session_env_deepseek::select_deepseek_harness_route(&candidates, official);
+            if let Some((url, key)) = route {
+                env.insert("DEEPSEEK_API_KEY".into(), key);
+                env.insert("DEEPSEEK_BASE_URL".into(), url);
             }
             let has_key = |id: &str| {
                 store
@@ -451,20 +455,9 @@ fn merge_settings_store_overlay(env: &mut HashMap<String, String>) {
     }
 }
 
-/// The (endpoint, key) pair the purchased official row contributes to DeepSeek
-/// Harness. Both halves must be present: dsh rejects a key without a route,
-/// and a bare URL would point it back at its own public API default.
-fn deepseek_harness_official_pair(
-    entry: Option<&crate::setup::PersonalProviderEntry>,
-) -> Option<(String, String)> {
-    let entry = entry?;
-    let key = entry.api_key.trim();
-    let url = entry.url.trim();
-    if key.is_empty() || url.is_empty() {
-        return None;
-    }
-    Some((url.to_string(), key.to_string()))
-}
+pub use crate::session_env_deepseek::{
+    apply_deepseek_harness_env, resolve_deepseek_harness_overlay,
+};
 
 pub fn apply_overlay_env(cmd: &mut Command, overlay: &HashMap<String, String>) {
     for (key, value) in overlay {
@@ -735,66 +728,6 @@ pub fn resolve_workbuddy_overlay(
         .filter(|id| !id.is_empty())
         .unwrap_or_else(|| "deepseek-v4.1-flash".into());
     Some((url, key, chosen))
-}
-
-pub fn apply_deepseek_harness_env(cmd: &mut Command, overlay: &HashMap<String, String>) {
-    if overlay_uses_native_account(overlay) {
-        cmd.env_remove("DEEPSEEK_API_KEY");
-        cmd.env_remove("DEEPSEEK_BASE_URL");
-    }
-    let (url, key) = resolve_deepseek_harness_overlay(overlay);
-    if let Some(key) = key {
-        cmd.env("DEEPSEEK_API_KEY", key);
-    }
-    if let Some(url) = &url {
-        cmd.env("DEEPSEEK_BASE_URL", url);
-    }
-    // The chat's chosen model reaches dsh through its cordis patch layer:
-    // dsh has no model environment variable and the ACP wire carries no
-    // model field, but it re-reads the patch per request. A foreign vendor
-    // id left on the chat must not land there — the patch keeps the model
-    // the user last chose, and coerce_gateway_model fitting the id to the
-    // endpoint is exactly the check.
-    let model = overlay
-        .get(MODEL_ENV)
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty());
-    if let Some(model) = model {
-        let endpoint = url.as_deref().unwrap_or(DEEPSEEK_OFFICIAL_BASE_URL);
-        if crate::setup::coerce_gateway_model(endpoint, model).is_none() {
-            let adapter = crate::adapters::DeepSeekHarnessAdapter;
-            let _ = adapter.ensure_model_patch(model);
-        }
-    }
-}
-
-pub fn resolve_deepseek_harness_overlay(
-    overlay: &HashMap<String, String>,
-) -> (Option<String>, Option<String>) {
-    let direct_key = overlay
-        .get("DEEPSEEK_API_KEY")
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
-    let direct_url = overlay
-        .get("DEEPSEEK_BASE_URL")
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty())
-        .map(str::to_string);
-    // DeepSeek Harness only talks to DeepSeek-endpoints. A DeepSeek key must
-    // never be paired with another provider's address, or the other way round:
-    // the direct pair arrives already matched (a saved DeepSeek provider, or
-    // the official row that merge pairs with its own license), and the hermes
-    // fallback adopts a URL only when it is api.deepseek.com itself.
-    if direct_key.is_some() {
-        return (direct_url, direct_key);
-    }
-    match resolve_hermes_overlay(overlay) {
-        Some((url, key, _)) if url.to_ascii_lowercase().contains("api.deepseek.com") => {
-            (Some(url), Some(key))
-        }
-        _ => (None, None),
-    }
 }
 
 pub fn prepare_codex_home(overlay: &mut HashMap<String, String>, cwd: &Path) -> Result<()> {
@@ -1277,6 +1210,7 @@ pub fn format_command_display(cmd: &Command) -> String {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
     use std::collections::HashMap;
 
@@ -1442,7 +1376,7 @@ mod tests {
         };
         // A signed-in official row pairs its own endpoint with its own license.
         assert_eq!(
-            deepseek_harness_official_pair(Some(&entry(
+            crate::session_env_deepseek::deepseek_harness_official_pair(Some(&entry(
                 "https://agentdoctor.cn/api/v1/official",
                 "lic-1"
             ))),
@@ -1453,9 +1387,12 @@ mod tests {
         );
         // No row, or a row without a license (not signed in / not purchased):
         // nothing to inject, dsh falls back to its own sign-in.
-        assert_eq!(deepseek_harness_official_pair(None), None);
         assert_eq!(
-            deepseek_harness_official_pair(Some(&entry(
+            crate::session_env_deepseek::deepseek_harness_official_pair(None),
+            None
+        );
+        assert_eq!(
+            crate::session_env_deepseek::deepseek_harness_official_pair(Some(&entry(
                 "https://agentdoctor.cn/api/v1/official",
                 "  "
             ))),
@@ -1514,59 +1451,65 @@ mod tests {
         let _guard = LOCK.lock().unwrap();
         let dir = tempfile::TempDir::new().unwrap();
         let previous = std::env::var_os("DSH_HOME");
-        let set_home = |value: Option<std::ffi::OsString>| {
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match value {
-                Some(value) => unsafe { std::env::set_var("DSH_HOME", value) },
-                None => unsafe { std::env::remove_var("DSH_HOME") },
-            }))
-            .unwrap();
+        unsafe { std::env::set_var("DSH_HOME", dir.path()) };
+        let patch = DeepSeekHarnessAdapter::cordis_patch_path();
+        let pinned = |overlay: &HashMap<String, String>| {
+            let mut cmd = Command::new("dsh");
+            let run = apply_deepseek_harness_env(&mut cmd, overlay);
+            let args: Vec<String> = cmd
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let model = run
+                .path()
+                .map(|p| DeepSeekHarnessAdapter::patched_model(p).unwrap());
+            if let Some(path) = run.path() {
+                assert_eq!(
+                    args,
+                    vec!["--patch".to_string(), path.display().to_string()]
+                );
+            } else {
+                assert!(args.is_empty(), "no model pin means no --patch");
+            }
+            assert_eq!(
+                DeepSeekHarnessAdapter::patched_model(&patch).unwrap(),
+                None,
+                "home patch stays clean"
+            );
+            model.flatten()
         };
-        set_home(Some(dir.path().into()));
-        let patch = crate::adapters::DeepSeekHarnessAdapter::cordis_patch_path();
 
         let mut overlay = HashMap::new();
-        overlay.insert(MODEL_ENV.to_string(), "my-deepseek-model".to_string());
+        overlay.insert(MODEL_ENV.to_string(), "my-custom-model".to_string());
         overlay.insert("DEEPSEEK_API_KEY".to_string(), "ds-key".to_string());
-        let mut cmd = Command::new("dsh");
-        apply_deepseek_harness_env(&mut cmd, &overlay);
-        assert_eq!(
-            cmd.get_envs()
-                .find(|(key, _)| *key == "DEEPSEEK_API_KEY")
-                .and_then(|(_, value)| value)
-                .and_then(std::ffi::OsStr::to_str),
-            Some("ds-key")
+        overlay.insert(
+            "DEEPSEEK_BASE_URL".to_string(),
+            "https://relay.example/v1".to_string(),
         );
         assert_eq!(
-            DeepSeekHarnessAdapter::patched_model(&patch)
-                .unwrap()
-                .as_deref(),
-            Some("my-deepseek-model"),
-            "a custom id reaches dsh's patch layer"
+            pinned(&overlay).as_deref(),
+            Some("my-custom-model"),
+            "custom gateway passes any id"
         );
 
-        overlay.insert(MODEL_ENV.to_string(), "glm-5.3".to_string());
-        let mut cmd = Command::new("dsh");
-        apply_deepseek_harness_env(&mut cmd, &overlay);
+        overlay.remove("DEEPSEEK_BASE_URL");
+        overlay.insert(MODEL_ENV.to_string(), "hy4std".to_string());
         assert_eq!(
-            DeepSeekHarnessAdapter::patched_model(&patch)
-                .unwrap()
-                .as_deref(),
-            Some("my-deepseek-model"),
-            "a foreign vendor id left on the chat must not be written down"
+            pinned(&overlay),
+            None,
+            "foreign id on the official endpoint is not pinned"
         );
+
+        overlay.insert(MODEL_ENV.to_string(), "deepseek-v4-pro".to_string());
+        assert_eq!(pinned(&overlay).as_deref(), Some("deepseek-v4-pro"));
 
         overlay.remove(MODEL_ENV);
-        let mut cmd = Command::new("dsh");
-        apply_deepseek_harness_env(&mut cmd, &overlay);
-        assert_eq!(
-            DeepSeekHarnessAdapter::patched_model(&patch)
-                .unwrap()
-                .as_deref(),
-            Some("my-deepseek-model"),
-            "a turn without a model choice leaves the pin alone"
-        );
+        assert_eq!(pinned(&overlay), None);
 
-        set_home(previous);
+        match previous {
+            Some(value) => unsafe { std::env::set_var("DSH_HOME", value) },
+            None => unsafe { std::env::remove_var("DSH_HOME") },
+        }
     }
 
     #[test]

@@ -370,7 +370,7 @@ pub fn yaml_has_tag(raw: &str) -> bool {
             0 => true,
             _ => matches!(
                 bytes[index - 1],
-                b' ' | b'\t' | b'\n' | b'-' | b':' | b'[' | b','
+                b' ' | b'\t' | b'\n' | b'\r' | b'-' | b':' | b'[' | b','
             ),
         }
     })

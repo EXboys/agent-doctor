@@ -1,3 +1,4 @@
+import { releaseStaleModelScopes } from "./model-scope";
 import { listen } from "@tauri-apps/api/event";
 import type { AskRuntime } from "../ask-resources";
 import { appState, applyNativeAccounts } from "../app-state";
@@ -432,7 +433,7 @@ export function releaseStalePins(
   activeId: string | null | undefined,
 ): boolean {
   if (!activeId) return false;
-  let touched = false;
+  releaseStaleModelScopes(activeId); let touched = false;
   for (const session of sessions) {
     if (!session.providerId || session.providerId === activeId) continue;
     if (isNativeProviderId(session.providerId)) continue;
@@ -626,12 +627,10 @@ export function createModelPickerController(deps: ModelPickerDeps) {
 
   function chosenModel(): { provider: PersonalProviderListItem; model: string } | null {
     const allowed = compatibleSavedProviders();
-    const session = deps.activeSession();
+    const rawSession = deps.activeSession();
+    const session = rawSession?.runtime === deps.selectedRuntime() ? rawSession : null;
     const pinnedId = session?.providerId?.trim() ?? "";
-    const pinned =
-      pinnedId && !isNativeProviderId(pinnedId)
-        ? allowed.find((item) => item.id === pinnedId)
-        : undefined;
+    const pinned = pinnedId && !isNativeProviderId(pinnedId) ? allowed.find((item) => item.id === pinnedId) : undefined;
     const wiredRaw = deps.getWiredProvider();
     const wired = wiredRaw ? allowed.find((item) => item.id === wiredRaw.id) ?? null : null;
     const provider = pinned || wired || allowed[0] || null;

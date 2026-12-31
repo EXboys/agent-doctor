@@ -1,3 +1,4 @@
+import { resolveScopedModelForTurn } from "./model-scope";
 
 import {
   AskMentionMenuController,
@@ -805,9 +806,8 @@ export function createSendController(deps: SendDeps) {
     // 官方模型行（购买额度）——模型按钮显示的就是这一轮真正扣的池。
     const doctorFallback =
       runtimeForTurn === "doctor" ? deps.doctorOfficialFallback?.() ?? null : null;
-    const effectiveProviderId =
-      sendSession.providerId?.trim() || doctorFallback?.providerId || null;
-    const effectiveModel = sendSession.model?.trim() || doctorFallback?.model || null;
+    const { providerId: effectiveProviderId, model: effectiveModel } =
+      resolveScopedModelForTurn(sendSession, runtimeForTurn, doctorFallback);
 
     const pictureInputs = await readPictures(
       attachments.filter((item) => item.kind === "image"),

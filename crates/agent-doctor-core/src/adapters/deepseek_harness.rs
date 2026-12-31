@@ -8,7 +8,8 @@ use crate::adapter::{
     AdapterDiscovery, ApplyReport, RuntimeAdapter, RuntimeModelPreset, RuntimeModelState,
     RuntimeProfile,
 };
-use crate::adapters::util::{discover_binary, home_join, yaml_has_tag};
+use crate::adapters::deepseek_harness_patch;
+use crate::adapters::util::{discover_binary, home_join};
 
 pub const DEEPSEEK_HARNESS_RUNTIME_ID: &str = "deepseek-harness";
 pub const DEEPSEEK_HARNESS_CLI: &str = "dsh";
@@ -26,14 +27,6 @@ pub const DEEPSEEK_OFFICIAL_PROVIDER_ROUTE: &str = "deepseek-official";
 /// Endpoint dsh defaults to when neither the environment nor its settings
 /// carry a base URL.
 pub const DEEPSEEK_OFFICIAL_BASE_URL: &str = "https://api.deepseek.com";
-
-/// cordis patch entries that pin the default model. `agent-default-model`
-/// owns the agent-facing selection; the `acp` app layer pins its own model
-/// for ACP sessions, so both are overridden together. The home patch file is
-/// the last layer of the composed tree, so these entries win over the
-/// shipped defaults.
-const AGENT_DEFAULT_MODEL_PATCH_ID: &str = "agent-default-model";
-const ACP_SESSION_PATCH_ID: &str = "acp";
 
 pub struct DeepSeekHarnessAdapter;
 
@@ -81,16 +74,19 @@ impl DeepSeekHarnessAdapter {
         }
         let raw = fs::read_to_string(path)
             .with_context(|| format!("failed to read {}", path.display()))?;
-        Ok(raw.lines().any(|line| {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                return false;
-            }
-            let assignment = line.strip_prefix("export ").unwrap_or(line);
-            assignment.split_once('=').is_some_and(|(name, value)| {
-                name.trim() == key && !value.trim().trim_matches('"').trim_matches('\'').is_empty()
-            })
-        }))
+        Ok(deepseek_harness_patch::strip_utf8_bom(&raw)
+            .lines()
+            .any(|line| {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    return false;
+                }
+                let assignment = line.strip_prefix("export ").unwrap_or(line);
+                assignment.split_once('=').is_some_and(|(name, value)| {
+                    name.trim() == key
+                        && !value.trim().trim_matches('"').trim_matches('\'').is_empty()
+                })
+            }))
     }
 
     fn yaml_paths() -> [PathBuf; 3] {
@@ -101,130 +97,27 @@ impl DeepSeekHarnessAdapter {
         ]
     }
 
-    /// Read the home patch file the way dsh does: a top-level YAML array.
-    ///
-    /// Same contract as the MCP wiring's reader: tagged files must be edited
-    /// by hand (a rewrite would silently drop their `!!js` expressions), an
-    /// unknown shape is refused instead of clobbered, and a missing file is
-    /// just an empty patch list.
-    fn read_patch_list(path: &Path) -> Result<Vec<Value>> {
-        if !path.exists() {
-            return Ok(Vec::new());
-        }
-        let raw = fs::read_to_string(path)
-            .with_context(|| format!("failed to read {}", path.display()))?;
-        if yaml_has_tag(&raw) {
-            anyhow::bail!(
-                "{} uses YAML tags (like !!js) that Agent Doctor cannot rewrite without dropping them; edit that file by hand",
-                path.display()
-            );
-        }
-        let root: Value = serde_yaml::from_str(&raw).with_context(|| {
-            format!(
-                "{} is not valid YAML; fix or remove that file by hand so Agent Doctor does not overwrite your edits",
-                path.display()
-            )
-        })?;
-        match root {
-            Value::Sequence(sequence) => Ok(sequence),
-            Value::Null => Ok(Vec::new()),
-            _ => anyhow::bail!(
-                "{} must be a top-level YAML array of patch entries",
-                path.display()
-            ),
-        }
-    }
-
-    fn patch_entry_id(entry: &Value) -> Option<&str> {
-        entry
-            .as_mapping()?
-            .get(Value::String("id".into()))?
-            .as_str()
-    }
-
     /// The model id the patch layer pins, `agent-default-model` first.
     pub fn patched_model(path: &Path) -> Result<Option<String>> {
-        for id in [AGENT_DEFAULT_MODEL_PATCH_ID, ACP_SESSION_PATCH_ID] {
-            for entry in Self::read_patch_list(path)? {
-                if Self::patch_entry_id(&entry) != Some(id) {
-                    continue;
-                }
-                let model = entry
-                    .as_mapping()
-                    .and_then(|map| map.get(Value::String("config".into())))
-                    .and_then(|config| config.get(Value::String("model".into())))
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|model| !model.is_empty());
-                if let Some(model) = model {
-                    return Ok(Some(model.to_string()));
-                }
-            }
-        }
-        Ok(None)
+        deepseek_harness_patch::patched_model(path)
     }
 
     /// Pin (or, with an empty id, unpin) the default model in the home patch
     /// file. Entries the rest of Agent Doctor wrote — the MCP plugin inserts,
     /// mostly — are preserved untouched.
     pub fn apply_model_patch(path: &Path, model: &str) -> Result<()> {
-        let model = model.trim();
-        let mut patches = Self::read_patch_list(path)?;
-        let mut changed = false;
-        if model.is_empty() {
-            let before = patches.len();
-            patches.retain(|entry| {
-                !matches!(
-                    Self::patch_entry_id(entry),
-                    Some(AGENT_DEFAULT_MODEL_PATCH_ID) | Some(ACP_SESSION_PATCH_ID)
-                )
-            });
-            changed = patches.len() != before;
-        } else {
-            let desired = |id: &str| -> Value {
-                let mut config = serde_yaml::Mapping::new();
-                config.insert(
-                    Value::String("provider".into()),
-                    Value::String(DEEPSEEK_OFFICIAL_PROVIDER_ROUTE.into()),
-                );
-                config.insert(Value::String("model".into()), Value::String(model.into()));
-                let mut entry = serde_yaml::Mapping::new();
-                entry.insert(Value::String("id".into()), Value::String(id.into()));
-                entry.insert(Value::String("config".into()), Value::Mapping(config));
-                Value::Mapping(entry)
-            };
-            for id in [AGENT_DEFAULT_MODEL_PATCH_ID, ACP_SESSION_PATCH_ID] {
-                let entry = desired(id);
-                if let Some(slot) = patches
-                    .iter_mut()
-                    .find(|entry| Self::patch_entry_id(entry) == Some(id))
-                {
-                    if *slot != entry {
-                        *slot = entry;
-                        changed = true;
-                    }
-                } else {
-                    patches.push(entry);
-                    changed = true;
-                }
-            }
-        }
-        if !changed {
-            return Ok(());
-        }
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("failed to create {}", parent.display()))?;
-        }
-        let rendered = serde_yaml::to_string(&Value::Sequence(patches))
-            .with_context(|| format!("failed to serialize {}", path.display()))?;
-        fs::write(path, rendered).with_context(|| format!("failed to write {}", path.display()))
+        deepseek_harness_patch::apply_model_patch(path, model)
     }
 
     /// Keep the chat's chosen model in dsh's patch layer. A no-op when the
     /// patch already carries it, so a turn costs no write.
     pub fn ensure_model_patch(&self, model: &str) -> Result<()> {
         Self::apply_model_patch(&Self::cordis_patch_path(), model)
+    }
+
+    /// Remove any pinned model entries so dsh falls back to its own default.
+    pub fn clear_model_patch(&self) -> Result<()> {
+        deepseek_harness_patch::clear_model_patch(&Self::cordis_patch_path())
     }
 }
 
@@ -378,11 +271,11 @@ mod tests {
             "managed inserts survive: {raw}"
         );
         assert!(raw.contains("my-model"), "{raw}");
-        let list = DeepSeekHarnessAdapter::read_patch_list(&path).unwrap();
+        let list = deepseek_harness_patch::read_patch_list(&path).unwrap();
         let model_entry = list
             .iter()
             .find(|entry| {
-                DeepSeekHarnessAdapter::patch_entry_id(entry) == Some("agent-default-model")
+                deepseek_harness_patch::patch_entry_id(entry) == Some("agent-default-model")
             })
             .unwrap();
         let config = model_entry
@@ -404,7 +297,7 @@ mod tests {
         );
         assert!(list
             .iter()
-            .any(|entry| DeepSeekHarnessAdapter::patch_entry_id(entry) == Some("acp")));
+            .any(|entry| deepseek_harness_patch::patch_entry_id(entry) == Some("acp")));
     }
 
     #[test]

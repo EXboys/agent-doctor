@@ -49,6 +49,7 @@ pub mod send_image;
 /// Overlay env computation for spawning agent CLIs. Lives below
 /// `agent-doctor-prompt` because setup/merge and session_launch need it too.
 pub mod session_env;
+mod session_env_deepseek;
 pub mod session_launch;
 pub mod setup;
 pub mod skills;
