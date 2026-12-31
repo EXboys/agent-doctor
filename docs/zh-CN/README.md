@@ -79,6 +79,38 @@ tar -xzf agent-doctor-*-macos-arm64.tar.gz && chmod +x agent-doctor
 ./agent-doctor doctor
 ```
 
+<details>
+<summary>交给 Coding Agent 安装并体检（Claude Code / Codex / Cursor）</summary>
+
+将下面这段提示词复制给你的 Coding Agent。加入校验支持后发布的新版本会附带 `SHA256SUMS`；已有版本（包括 v0.1.102 及更早版本）没有该文件，缺少时提示词会要求停止安装。
+
+```text
+Install & verify Agent Doctor
+
+1. 检测这台电脑的操作系统和 CPU 架构。在 macOS 上，即使当前 Shell 运行在 Rosetta 下，也要检查 hw.optional.arm64，确认实际是否为 Apple Silicon。
+2. 从 https://github.com/EXboys/agent-doctor/releases/latest 找到最新稳定版，后续所有文件都从同一个 Release 标签下载。如果我明确指定了某个 beta 版本，则改用 https://github.com/EXboys/agent-doctor/releases 中我指定的那个版本。
+3. 选择对应平台的 CLI 压缩包，其中 <version> 是去掉开头 v 的版本号：
+   - macOS Apple Silicon：agent-doctor-<version>-macos-arm64.tar.gz
+   - macOS Intel：agent-doctor-<version>-macos-x86_64.tar.gz
+   - Linux x86_64：agent-doctor-<version>-linux-x86_64.tar.gz
+   - Windows x86_64：agent-doctor-<version>-windows-x86_64.zip
+   如果我还需要桌面应用，只选择个人版：
+   - macOS Apple Silicon：Agent.Doctor_<version>_aarch64.dmg
+   - Windows x86_64：Agent.Doctor_<version>_x64-setup.exe
+   - Linux x86_64：Agent.Doctor_<version>_amd64.AppImage 或 Agent.Doctor_<version>_amd64.deb
+   Intel Mac 只提供 CLI 发布包。如果没有匹配的安装包，停止并告诉我。
+4. 从同一个 Release 下载所选文件和 SHA256SUMS，放入一个新建的临时目录。计算 SHA-256（macOS：shasum -a 256 <文件>；Linux：sha256sum <文件>；Windows PowerShell：Get-FileHash <文件> -Algorithm SHA256），与 SHA256SUMS 中文件名完全一致的唯一一条记录比对。如果缺少 SHA256SUMS 或对应记录，或者任何校验值不一致，立即停止，不要解压或运行下载的文件。
+5. 校验成功后才解压并安装 CLI：
+   - macOS/Linux：将 agent-doctor 放到 ~/.local/bin/agent-doctor，并添加可执行权限。
+   - Windows：将 agent-doctor.exe 放到 %LOCALAPPDATA%\Programs\agent-doctor\agent-doctor.exe。
+   如果已经安装过，替换前先询问我。可选的桌面应用：macOS 上把已校验 DMG 中的 Agent Doctor.app 复制到 /Applications 或 ~/Applications；Windows/Linux 上使用正常的安装程序或可执行文件。使用管理员权限或永久修改 PATH 前先询问我。
+6. 不要绕过系统安全提示：不要删除 macOS 隔离属性、不要关闭 Gatekeeper 或 SmartScreen、不要修改执行策略。如果系统阻止安装，停止并告诉我。不要读取、输出或上传本地密钥、API Key、.env 文件、钥匙串内容或其他凭据。
+7. 运行安装好的 agent-doctor doctor（如果所在目录不在 PATH 中，使用完整路径），检查发现了哪些运行时。运行 agent-doctor mcp status 检查浏览器 MCP，并检查当前 Coding Agent 是否已列出 Agent Doctor 的 computer 或 browser MCP 服务，过程中不要读取或显示凭据。未经我同意，不要执行修复、初始设置或修改 MCP 配置。
+8. 汇报安装的版本和位置、校验结果、发现的运行时、MCP 接入状态，以及需要我处理的事项。无法确认的内容标记为未知。最后删除临时下载目录。
+```
+
+</details>
+
 管好你的 AI：
 
 ```bash

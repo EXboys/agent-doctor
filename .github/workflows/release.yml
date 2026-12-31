@@ -782,3 +782,30 @@ jobs:
             done < ./oss-prune.txt
             echo "Pruned $(grep -c . ./oss-prune.txt || true) old installer file(s) from oss://${OSS_BUCKET}/${PREFIX}/"
           fi
+
+  publish-checksums:
+    name: Publish SHA256SUMS
+    needs:
+      - attach-cli
+      - build-desktop
+      - upload-desktop-to-release
+      - publish-updater-manifest
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Generate and upload SHA256SUMS
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          checksum_dir="$(mktemp -d)"
+          trap 'rm -rf "$checksum_dir"' EXIT
+          gh release download "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --dir "$checksum_dir"
+          bash scripts/release.sh --sha256sums "$checksum_dir"
+          (cd "$checksum_dir" && sha256sum -c SHA256SUMS)
+          gh release upload "${GITHUB_REF_NAME}" "$checksum_dir/SHA256SUMS" --repo "${GITHUB_REPOSITORY}" --clobber

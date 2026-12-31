@@ -70,6 +70,32 @@ gh release view --repo EXboys/agent-doctor --json assets --jq '.assets[].name'
 gh release download --repo EXboys/agent-doctor --pattern '*.dmg'
 ```
 
+## Verify downloads
+
+Releases built with checksum support include `SHA256SUMS`, containing SHA-256 hashes of the release assets under their exact GitHub asset names. Older releases, including v0.1.102, do not include this file. Download the chosen asset and `SHA256SUMS` from the **same** release tag into a new directory:
+
+```bash
+tag=vX.Y.Z   # replace with the actual release tag, e.g. a release that contains SHA256SUMS
+asset=agent-doctor-${tag#v}-macos-arm64.tar.gz
+gh release download "$tag" --repo EXboys/agent-doctor --pattern "$asset" --pattern SHA256SUMS &&
+awk -v f="$asset" '$2 == f { n++; print } END { if (n != 1) exit 1 }' SHA256SUMS > SHA256SUMS.selected &&
+if [ "$(uname -s)" = Darwin ]; then
+  shasum -a 256 -c SHA256SUMS.selected
+else
+  sha256sum -c SHA256SUMS.selected
+fi
+```
+
+If the checksum file or matching entry is missing, or verification fails, do not install the download. On Windows PowerShell, compare `(Get-FileHash .\<file> -Algorithm SHA256).Hash` with the hash on the corresponding line of `SHA256SUMS`.
+
+To generate the file locally for a flat directory of already collected release assets (rerunning replaces the previous file):
+
+```bash
+./scripts/release.sh --sha256sums ./release-assets
+```
+
+The Release workflow does this automatically after all CLI, desktop, and updater assets have been uploaded, and attaches `SHA256SUMS` to the GitHub release.
+
 ## Build from source
 
 ```bash
@@ -106,3 +132,7 @@ See **[docs/release.md](./release.md)**. Local fmt/clippy/test must pass **befor
 ```
 
 Release CI still re-runs `fmt` + `clippy` online as a backstop. Do not push `v*` tags without the local gate.
+
+## Homebrew Cask (maintainers)
+
+Homebrew installation is not available yet: the `EXboys/homebrew-tap` repository has not been created. The template and activation steps are in [packaging/homebrew/README.md](../packaging/homebrew/README.md).

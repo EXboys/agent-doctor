@@ -85,6 +85,38 @@ tar -xzf agent-doctor-*-macos-arm64.tar.gz && chmod +x agent-doctor
 ./agent-doctor doctor
 ```
 
+<details>
+<summary>Install &amp; verify with a coding agent (Claude Code / Codex / Cursor)</summary>
+
+Copy this prompt to your coding agent. `SHA256SUMS` is published starting with releases built after checksum support was added; existing releases (including v0.1.102 and earlier) do not have it, and the prompt stops if it is missing.
+
+```text
+Install & verify Agent Doctor
+
+1. Detect this computer's operating system and CPU architecture. On macOS, check for Apple Silicon (hw.optional.arm64), even if the shell is running under Rosetta.
+2. Find the latest stable release at https://github.com/EXboys/agent-doctor/releases/latest and pin all downloads to that same release tag. If I explicitly requested a beta, use the exact beta release I named from https://github.com/EXboys/agent-doctor/releases instead.
+3. Select the CLI archive for this platform, where <version> is the tag without the leading v:
+   - macOS Apple Silicon: agent-doctor-<version>-macos-arm64.tar.gz
+   - macOS Intel: agent-doctor-<version>-macos-x86_64.tar.gz
+   - Linux x86_64: agent-doctor-<version>-linux-x86_64.tar.gz
+   - Windows x86_64: agent-doctor-<version>-windows-x86_64.zip
+   If I also want the desktop app, choose only the personal edition:
+   - macOS Apple Silicon: Agent.Doctor_<version>_aarch64.dmg
+   - Windows x86_64: Agent.Doctor_<version>_x64-setup.exe
+   - Linux x86_64: Agent.Doctor_<version>_amd64.AppImage or Agent.Doctor_<version>_amd64.deb
+   Intel Macs have a CLI release only. If no matching asset exists, stop and tell me.
+4. Download the selected files and SHA256SUMS from that same release into a new temporary directory. Compute SHA-256 (macOS: shasum -a 256 <file>; Linux: sha256sum <file>; Windows PowerShell: Get-FileHash <file> -Algorithm SHA256) and compare each file with the single SHA256SUMS entry whose filename exactly matches it. If SHA256SUMS or the entry is missing, or any checksum differs, stop immediately without extracting or running the downloads.
+5. Only after successful verification, extract and install the CLI:
+   - macOS/Linux: put agent-doctor in ~/.local/bin/agent-doctor and make it executable.
+   - Windows: put agent-doctor.exe in %LOCALAPPDATA%\Programs\agent-doctor\agent-doctor.exe.
+   If an installation already exists, ask me before replacing it. For the optional desktop app, copy Agent Doctor.app from the verified DMG to /Applications or ~/Applications on macOS, or use the normal installer or executable on Windows/Linux. Ask before using administrator privileges or permanently changing PATH.
+6. Do not bypass system security prompts: do not remove macOS quarantine attributes, disable Gatekeeper or SmartScreen, or change execution policies. If the system blocks the installation, stop and tell me. Do not read, print, or upload local secrets, API keys, .env files, keychain items, or credential stores.
+7. Run the installed agent-doctor doctor (use its full path if its directory is not on PATH) to check which runtimes were discovered. Run agent-doctor mcp status to check browser MCP, and check whether the current coding client already lists Agent Doctor's computer or browser MCP servers, without reading or displaying credentials. Do not run repairs, setup, or MCP configuration changes without asking me.
+8. Report the installed version and locations, checksum verification results, discovered runtimes, MCP connection status, and anything that needs my attention. Mark anything you could not verify as unknown. Then remove the temporary download directory.
+```
+
+</details>
+
 Manage your agents:
 
 ```bash
@@ -258,6 +290,8 @@ cd desktop && npm install && npm run tauri:dev:personal
 See [docs/development.md](docs/development.md), [docs/ROADMAP.md](docs/ROADMAP.md), [docs/install.md](docs/install.md), [cli/README.md](cli/README.md), [desktop/README.md](desktop/README.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Install
+
+To let a coding agent install and verify Agent Doctor, use the prompt in [Quick start](#quick-start). Checksums and verification are described in [docs/install.md](docs/install.md#verify-downloads).
 
 Prebuilt CLI and desktop bundles are published to [GitHub Releases](https://github.com/EXboys/agent-doctor/releases). Mainland China auto-update prefers the CDN endpoint — see [docs/desktop-auto-update.md](docs/desktop-auto-update.md).
 
