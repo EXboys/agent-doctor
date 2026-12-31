@@ -1,0 +1,77 @@
+/* Toolbox opened from the side capsule: unfold out of the dock edge. */
+html.dock-unfold-prep body {
+  opacity: 0;
+}
+
+html.dock-unfolding body {
+  animation: dock-toolbox-unfold 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: 50% 40%;
+  will-change: transform, opacity;
+}
+
+html.dock-unfolding.dock-from-left body {
+  transform-origin: left center;
+  --dock-unfold-shift: -18px;
+}
+
+html.dock-unfolding.dock-from-right body {
+  transform-origin: right center;
+  --dock-unfold-shift: 18px;
+}
+
+html.dock-folding body {
+  animation: dock-toolbox-fold 170ms cubic-bezier(0.4, 0, 1, 1) both;
+  transform-origin: 50% 40%;
+  will-change: transform, opacity;
+}
+
+html.dock-folding.dock-from-left body {
+  transform-origin: left center;
+  --dock-unfold-shift: -14px;
+}
+
+html.dock-folding.dock-from-right body {
+  transform-origin: right center;
+  --dock-unfold-shift: 14px;
+}
+
+@keyframes dock-toolbox-unfold {
+  from {
+    opacity: 0;
+    transform: translateX(var(--dock-unfold-shift, 0px)) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dock-toolbox-fold {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateX(var(--dock-unfold-shift, 0px)) scale(0.96);
+  }
+}
+
+/* Mouse or window activation must not leave a focus ring; Tab still shows one. */
+html.is-opaque-shell :focus:not(:focus-visible) {
+  outline: none;
+}
+
+html.dock-opened-by-pointer :focus:not(input):not(textarea):not(select):not([contenteditable="true"]) {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.dock-unfolding body,
+  html.dock-folding body {
+    animation: none;
+  }
+  html.dock-unfold-prep body {
+    opacity: 1;
+  }
+}

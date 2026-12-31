@@ -10,6 +10,7 @@ mod commands;
 mod computer_esc_stop;
 mod computer_point_overlay;
 mod dock;
+mod dock_anchor;
 #[cfg(target_os = "macos")]
 mod drag_pasteboard;
 mod island;
@@ -196,6 +197,7 @@ pub fn run() {
             wire_computer_mcp_command,
             rewire_current_mode_command,
             run_doctor_command,
+            cached_doctor_report_command,
             list_installed_ask_agents_command,
             check_runtime_versions_command,
             list_profiles_command,

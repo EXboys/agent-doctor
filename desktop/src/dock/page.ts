@@ -18,7 +18,6 @@ import type { DoctorReport, TaskRun } from "../types";
 import {
   buildDockAgents,
   computeDockWindowHeight,
-  visibleDockAgents,
   type DockAgentItem,
   type DockCatalogEntry,
 } from "./state";
@@ -106,8 +105,9 @@ function paint(): void {
     zh,
   });
 
-  const visible = visibleDockAgents(items, collapsed);
-  agentsEl.replaceChildren(...visible.map(renderItem));
+  const prevScrollTop = collapsed ? agentsEl.scrollTop : 0;
+  agentsEl.replaceChildren(...items.map(renderItem));
+  agentsEl.scrollTop = collapsed ? prevScrollTop : 0;
   capsuleEl?.classList.toggle("is-collapsed", collapsed);
   if (foldBtn) {
     const label = collapsed ? (zh ? "展开智能体列表" : "Expand agent list") : (zh ? "收起智能体列表" : "Collapse agent list");
@@ -227,7 +227,8 @@ async function boot(): Promise<void> {
   void refreshContextUsage();
   foldBtn?.addEventListener("click", toggleCollapsed);
 
-  toolboxBtn?.addEventListener("click", () => {
+  toolboxBtn?.addEventListener("click", (event) => {
+    if (event.detail > 0) toolboxBtn.blur();
     void dockToggleMain()
       .then(() => syncToolboxButton())
       .catch(() => {});

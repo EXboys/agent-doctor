@@ -191,6 +191,7 @@ pub(crate) fn set_screen_indicator(app: &tauri::AppHandle, active: bool) {
 }
 
 fn publish_doctor_report(app: &tauri::AppHandle, report: &DoctorReport) {
+    crate::commands::remember_doctor_report(report);
     show_main_window(app);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.emit("doctor-report", report);

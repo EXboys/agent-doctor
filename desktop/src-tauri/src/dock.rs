@@ -311,11 +311,14 @@ pub async fn dock_toggle_main_command(app: AppHandle) -> Result<bool, String> {
     crate::windows::run_on_main_thread(&app, move || {
         if control::main_open(&app_for_ui) {
             if let Some(main) = app_for_ui.get_webview_window("main") {
-                control::close_main(&main);
+                crate::dock_anchor::close_main_animated(&main);
                 return Ok(false);
             }
         }
+        crate::dock_anchor::prepare_unfold(&app_for_ui);
         crate::windows::show_main_window(&app_for_ui);
+        let side = crate::dock_anchor::place_main_beside_dock(&app_for_ui);
+        crate::dock_anchor::emit_unfold(&app_for_ui, side);
         Ok(true)
     })
     .await

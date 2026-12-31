@@ -83,7 +83,7 @@ const runtimeTabsEl = document.querySelector<HTMLElement>("#runtime-tabs")!;
 const runtimeTabsMoreEl = document.querySelector<HTMLButtonElement>("#runtime-tabs-more")!;
 const runtimeSectionEl = document.querySelector<HTMLElement>(".runtime-section")!;
 let runtimeTabsExpanded = false;
-let runtimeTabsUserCollapsed = false;
+let runtimeTabsUserCollapsed = true;
 /** Tiles currently in the DOM, with the active state stripped out. */
 let lastTabSkeleton = "";
 /** Markup currently in the card slot. */
@@ -416,7 +416,7 @@ async function loadHermesModel(): Promise<void> {
 }
 
 function setLoading(loading: boolean) {
-  refreshBtn.disabled = loading;
+  if (loading && appState.lastReport && document.documentElement.dataset.doctorQuiet === "1") return; refreshBtn.disabled = loading;
   refreshBtn.classList.toggle("is-loading", loading);
   spinnerEl.hidden = !loading;
   runtimesEl.classList.toggle("is-loading", loading);

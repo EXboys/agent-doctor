@@ -1,5 +1,4 @@
 import type { MessageKey } from "./en";
-
 /** Chinese UI copy for Agent Doctor desktop. */
 export const zh = {
     "app.eyebrow": "Agent Doctor",
@@ -617,6 +616,7 @@ export const zh = {
     "chat.settingsPhoneDownloadStep1": "用手机相机扫这个码",
     "chat.settingsPhoneDownloadStep2": "打开下载页，装上手机 App",
     "chat.settingsPhoneDownloadStep3": "登录同一个账号",
+    "chat.toolbox": "工具箱",
     "chat.settingsChannel": "手机控制",
     "chat.settingsChannelHint": "打开后，手机 App 和飞书可以把任务发给这台电脑，并取回结果。关掉就彻底断开。",
     "chat.settingsChannelSwitch": "手机控制",

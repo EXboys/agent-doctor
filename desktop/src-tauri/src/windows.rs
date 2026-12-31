@@ -1638,7 +1638,7 @@ pub async fn hide_main_window_command(app: AppHandle) -> Result<(), String> {
     let app_for_ui = app.clone();
     run_on_main_thread(&app, move || {
         if let Some(window) = app_for_ui.get_webview_window("main") {
-            crate::dock::close_main(&window);
+            crate::dock_anchor::close_main_animated(&window);
         }
         Ok(())
     })

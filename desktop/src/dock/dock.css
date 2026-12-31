@@ -14,6 +14,7 @@
   --dock-muted: rgba(226, 232, 240, 0.62);
 }
 
+
 *,
 *::before,
 *::after {
@@ -318,6 +319,31 @@ html body .dock-root,
   transform: rotate(180deg);
 }
 
+/* Collapsed capsule keeps 3-slot height while letting all agents scroll
+   vertically on both macOS (WebKit) and Windows (WebView2/Chromium). */
+.dock-capsule.is-collapsed .dock-agents {
+  width: 54px;
+  margin: 0 -6px;
+  padding: 2px 6px;
+  max-height: 146px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scroll-snap-type: y proximity;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.dock-capsule.is-collapsed .dock-agents::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.dock-capsule.is-collapsed .dock-agent-btn {
+  scroll-snap-align: start;
+}
+
 
 .dock-agent-btn,
 .dock-divider,
@@ -381,3 +407,13 @@ html body .dock-root,
   background: rgba(248, 250, 252, 0.92);
   transform: translateY(-50%);
 }
+
+.dock-toolbox-btn:focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+.dock-toolbox-btn:focus-visible {
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.75);
+}
+

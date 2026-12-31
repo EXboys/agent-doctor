@@ -166,6 +166,10 @@ export function runDoctor(): Promise<DoctorReport> {
   return invoke("run_doctor_command");
 }
 
+export function cachedDoctorReport(): Promise<DoctorReport | null> {
+  return invoke("cached_doctor_report_command");
+}
+
 export function checkRuntimeVersions(args: {
   installed: Array<{ runtimeId: string; version: string | null }>;
 }): Promise<RuntimeVersionStatus[]> {

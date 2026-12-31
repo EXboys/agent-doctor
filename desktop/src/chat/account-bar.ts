@@ -1,7 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { teamupsLoginFailure } from "../friendly-error";
 import { t } from "../i18n";
-import { openBrowserUrl, signOutTeamups, startTeamupsLogin, teamupsAccountStatus } from "../ipc";
+import { focusMainTab, openBrowserUrl, signOutTeamups, startTeamupsLogin, teamupsAccountStatus } from "../ipc";
 import {
   setTeamupsBaseUrl,
   teamupsAccountPageUrl,
@@ -55,12 +55,17 @@ function paintAccount(signedInName: string, signedIn = false): void {
 
 export function syncAccountBarLabels(): void {
   const update = document.querySelector<HTMLButtonElement>("#chat-update");
+  const toolbox = document.querySelector<HTMLButtonElement>("#chat-toolbox-open");
   const phone = document.querySelector<HTMLButtonElement>("#chat-phone-open");
   const settings = document.querySelector<HTMLButtonElement>("#chat-settings-open");
   const nameEl = document.querySelector<HTMLElement>("#chat-account-name");
   if (update) {
     update.textContent = t("chat.updateReady");
     update.title = t("chat.updateReadyHint");
+  }
+  if (toolbox) {
+    toolbox.title = t("chat.toolbox");
+    toolbox.setAttribute("aria-label", t("chat.toolbox"));
   }
   if (phone) {
     phone.title = t("chat.settingsChannel");
@@ -154,6 +159,11 @@ export function bindAccountBar(): void {
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") closeAccountMenu();
+  });
+  const toolbox = document.querySelector<HTMLButtonElement>("#chat-toolbox-open");
+  toolbox?.addEventListener("click", () => {
+    toolbox.blur();
+    void focusMainTab({ tab: null }).catch(() => {});
   });
   update?.addEventListener("click", () => {
     void checkForAppUpdates({ interactive: true });

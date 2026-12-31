@@ -40,6 +40,7 @@ pub async fn run_doctor_command(app: tauri::AppHandle) -> Result<DoctorReport, S
         .map_err(|error| error.to_string())?;
     crate::tray::remember_tray_health(&app, &report);
     crate::tray::update_tray_tooltip(&app);
+    remember_doctor_report(&report);
     // The resources window scans on its own. Push that result to the home so a
     // newly installed agent shows up without another click on 扫描.
     if let Some(window) = app.get_webview_window("main") {
@@ -267,4 +268,18 @@ pub async fn report_feedback_command(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+static LAST_DOCTOR_REPORT: std::sync::Mutex<Option<DoctorReport>> = std::sync::Mutex::new(None);
+
+pub(crate) fn remember_doctor_report(report: &DoctorReport) {
+    if let Ok(mut slot) = LAST_DOCTOR_REPORT.lock() {
+        *slot = Some(report.clone());
+    }
+}
+
+/// Last finished doctor scan, so the toolbox can paint agents immediately.
+#[tauri::command]
+pub fn cached_doctor_report_command() -> Option<DoctorReport> {
+    LAST_DOCTOR_REPORT.lock().ok().and_then(|slot| slot.clone())
 }

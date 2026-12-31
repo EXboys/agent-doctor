@@ -105,7 +105,7 @@ pub(crate) fn close_main_event(window: &tauri::WebviewWindow, event: &WindowEven
         WindowEvent::CloseRequested { api, .. } => {
             // Keep the process alive for tray + Ask; recreate is expensive on WebView2.
             api.prevent_close();
-            close_main(window);
+            crate::dock_anchor::close_main_animated(window);
         }
         WindowEvent::Destroyed => main_hidden(window.app_handle()),
         WindowEvent::Focused(true) => main_shown(window.app_handle()),
@@ -116,7 +116,7 @@ pub(crate) fn close_main_event(window: &tauri::WebviewWindow, event: &WindowEven
 pub(super) fn toggle_from_tray(app: &AppHandle) -> bool {
     if main_is_open(app) {
         if let Some(main) = app.get_webview_window("main") {
-            close_main(&main);
+            crate::dock_anchor::close_main_animated(&main);
             return true;
         }
     }

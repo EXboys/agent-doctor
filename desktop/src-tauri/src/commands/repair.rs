@@ -309,6 +309,7 @@ pub async fn run_repair_execute_command(
     tauri::async_runtime::spawn_blocking(move || {
         let doctor = run_doctor();
         remember_tray_health(&app_tray, &doctor);
+        crate::commands::remember_doctor_report(&doctor);
         update_tray_tooltip(&app_tray);
     });
     Ok(build_repair_preview_response(
@@ -366,6 +367,7 @@ pub async fn run_repair_rollback_command(
     tauri::async_runtime::spawn_blocking(move || {
         let doctor = run_doctor();
         remember_tray_health(&app_tray, &doctor);
+        crate::commands::remember_doctor_report(&doctor);
         update_tray_tooltip(&app_tray);
     });
     Ok(RestoreSummary::from(&report))
@@ -384,6 +386,7 @@ pub async fn uninstall_runtime_command(app: AppHandle, runtime: String) -> Resul
         agent_doctor_core::refresh_managed_runtime_path();
         let doctor = run_doctor();
         remember_tray_health(&app_tray, &doctor);
+        crate::commands::remember_doctor_report(&doctor);
         update_tray_tooltip(&app_tray);
         if let Some(window) = app_tray.get_webview_window("main") {
             let _ = window.emit("doctor-report", &doctor);
@@ -447,6 +450,7 @@ pub async fn install_runtime_command(
         agent_doctor_core::refresh_managed_runtime_path();
         let doctor = run_doctor();
         remember_tray_health(&app_tray, &doctor);
+        crate::commands::remember_doctor_report(&doctor);
         update_tray_tooltip(&app_tray);
         if let Some(window) = app_tray.get_webview_window("main") {
             let _ = window.emit("doctor-report", &doctor);

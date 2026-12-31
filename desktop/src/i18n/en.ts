@@ -617,6 +617,7 @@ export const en = {
     "chat.settingsPhoneDownloadStep1": "Scan this code with the phone camera",
     "chat.settingsPhoneDownloadStep2": "Open the download page and install the app",
     "chat.settingsPhoneDownloadStep3": "Sign in with the same account",
+    "chat.toolbox": "Toolbox",
     "chat.settingsChannel": "Phone control",
     "chat.settingsChannelHint": "When this is on, the phone app and Feishu can send tasks to this computer and get results back. Turn it off to disconnect fully.",
     "chat.settingsChannelSwitch": "Phone control",
@@ -2055,7 +2056,6 @@ export const en = {
     "repair.gatewayUnreachableTitle": "The service address cannot be reached",
     "repair.gatewayUnreachableDesc": "Changing settings cannot clear this. Check the address under Provider.",
     "repair.gatewayUnreachableNext": "Check the address",
-
     "repair.check.details": "Details",
     "repair.check.genericOkTitle": "This check looks fine",
     "repair.check.genericOkDesc": "Nothing to fix here.",

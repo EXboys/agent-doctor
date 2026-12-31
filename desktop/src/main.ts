@@ -17,6 +17,8 @@ import { initWorkspaceUi } from "./workspace-ui";
 import { initResourcesHub } from "./resources-hub";
 import { initFirstRunUi } from "./first-run-ui";
 import { initHomeTasks } from "./home-tasks";
+import { bindToolboxUnfold } from "./dock/toolbox-unfold";
+import { cachedDoctorReport } from "./ipc";
 import { loadRuntimeCatalog } from "./runtime-catalog";
 import type { DoctorReport, MainTabId } from "./types";
 
@@ -217,9 +219,30 @@ refs.wiring.applyProviderPreset("deepseek");
 refs.wiring.showPersonalListView();
 
 function afterFirstPaint(task: () => void): void {
+  // A hidden toolbox (dock startup) may not get animation frames until it is
+  // shown, so a timer also starts the boot work while the window stays hidden.
+  let started = false;
+  const run = () => {
+    if (started) return;
+    started = true;
+    task();
+  };
   requestAnimationFrame(() => {
-    requestAnimationFrame(task);
+    requestAnimationFrame(run);
   });
+  window.setTimeout(run, 32);
+}
+
+bindToolboxUnfold();
+
+async function seedCachedDoctorReport(): Promise<void> {
+  if (appState.lastReport) return;
+  try {
+    const cached = await cachedDoctorReport();
+    if (cached && !appState.lastReport) await bootAgents.renderReport(cached);
+  } catch {
+    /* no cached scan yet */
+  }
 }
 
 // A webview reload can preserve the native width from an open diagnose panel
@@ -245,7 +268,13 @@ afterFirstPaint(() => {
   void refs.resources?.loadSkillsInventory({ remoteStats: false });
   bootFirstRun.initPersonalFirstRun();
   if (bootFirstRun.getPhase() === "hidden") {
-    void bootAgents.refresh();
+    void seedCachedDoctorReport().finally(() => {
+      const quiet = Boolean(appState.lastReport);
+      if (quiet) document.documentElement.dataset.doctorQuiet = "1";
+      void bootAgents.refresh().finally(() => {
+        delete document.documentElement.dataset.doctorQuiet;
+      });
+    });
   }
   void initUpdaterUi({ versionEl: appVersionEl, checkBtn: checkUpdateEl });
 });
