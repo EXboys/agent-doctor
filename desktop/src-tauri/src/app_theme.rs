@@ -3,7 +3,9 @@
 //! traffic lights stay visible on its pale header; a dark toolbox needs the
 //! dark appearance instead, otherwise those lights turn into pale grey dots.
 
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
+#[cfg(target_os = "macos")]
+use tauri::Manager;
 
 #[tauri::command]
 pub fn set_app_theme_command(app: AppHandle, preference: String) -> Result<(), String> {
