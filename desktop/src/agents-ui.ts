@@ -424,12 +424,6 @@ function agentHomeBlurb(runtimeId: string): string {
   return tRuntimeBlurb(runtimeId);
 }
 
-/** Full duty line on the detail card. The tile only has room for the start of it. */
-function dutyHtml(runtimeId: string): string {
-  const duty = tRuntimeBlurb(runtimeId);
-  return duty ? `<p class="footnote">${escapeHtml(duty)}</p>` : "";
-}
-
 function renderSoloHero(runtime: RuntimeDoctorResult): string {
   const blurb = agentHomeBlurb(runtime.id);
   return `
@@ -491,7 +485,6 @@ export function renderHermesCard(
         <h2 class="runtime-tab-title">${escapeHtml(runtime.display_name)}</h2>
         <span class="badge ${badgeClass}">${badgeText}</span>
       </div>
-      ${hero ? "" : dutyHtml(runtime.id)}
       ${summaryMeta ? `<div class="meta-grid">${summaryMeta}</div>` : ""}
       ${actionsHtml ? `<div class="card-actions">${actionsHtml}</div>` : ""}
       ${relatedResourcesHtml}
@@ -546,7 +539,6 @@ export function renderRuntimeCard(
           <span class="badge ${badgeClass}">${state}</span>
         </span>
       </div>
-      ${hero ? "" : dutyHtml(runtime.id)}
       ${summaryMeta ? `<div class="meta-grid">${summaryMeta}</div>` : ""}
       ${actionsHtml ? `<div class="card-actions">${actionsHtml}</div>` : ""}
       ${relatedResourcesHtml}

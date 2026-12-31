@@ -4,6 +4,25 @@
 #[path = "dock_anchor_macos.rs"]
 mod macos;
 
+#[cfg(not(target_os = "macos"))]
+#[path = "dock_anchor_css.rs"]
+mod css;
+
+#[cfg(not(target_os = "macos"))]
+#[path = "dock_anchor_overlay.rs"]
+mod overlay;
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn overlay_unfold_pending() -> bool {
+    overlay::unfold_pending()
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) use overlay::{
+    defer_main_show as defer_main_show_for_overlay, dock_toolbox_overlay_done,
+    dock_toolbox_overlay_ready, dock_toolbox_snapshot_result, main_show_deferred,
+};
+
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 #[cfg(not(target_os = "macos"))]
@@ -11,6 +30,8 @@ use tauri::Emitter;
 use tauri::{AppHandle, LogicalPosition, Manager, WebviewWindow};
 
 const ANCHOR_GAP: f64 = 12.0;
+/// Transparent margin between the dock window edge and the visible capsule.
+const CAPSULE_INSET: f64 = 8.0;
 const FOLD_MS: u64 = 180;
 
 #[derive(Clone, Copy, Debug)]
@@ -90,8 +111,20 @@ fn apply_beside_dock(app: &AppHandle, label: &str) -> Option<bool> {
     let dock_rect = logical_outer(&dock)?;
     let target_rect = logical_outer(&target)?;
     let work = work_area(&dock).or_else(|| work_area(&target))?;
-    let (x, y, dock_on_left) =
+    let (mut x, y, dock_on_left) =
         anchor_toolbox_beside_dock(dock_rect, target_rect.w, target_rect.h, work);
+    // The toolbox grows out of the capsule itself, so its capsule-facing edge
+    // lines up with the capsule's visible edge (the dock window has a
+    // transparent margin around the pill). The capsule hides while it is open.
+    if label == "main" {
+        x = if dock_on_left {
+            dock_rect.x + CAPSULE_INSET
+        } else {
+            dock_rect.x + dock_rect.w - CAPSULE_INSET - target_rect.w
+        };
+        let max_x = (work.x + work.w - target_rect.w).max(work.x);
+        x = x.clamp(work.x, max_x);
+    }
     let _ = target.set_position(LogicalPosition::new(x, y));
     Some(dock_on_left)
 }
@@ -159,7 +192,7 @@ static ASK: AnchorSlot = AnchorSlot {
 };
 
 #[cfg(target_os = "macos")]
-const CLEAR_FOCUS_JS: &str = "(function(){var r=document.documentElement;r.classList.remove('dock-unfold-prep','dock-unfolding','dock-folding');r.classList.add('dock-opened-by-pointer');var a=document.activeElement;if(a instanceof HTMLElement&&a!==document.body&&!a.matches('input,textarea,select,[contenteditable=true],:focus-visible'))a.blur();})()";
+pub(super) const CLEAR_FOCUS_JS: &str = "(function(){var r=document.documentElement;r.classList.remove('dock-unfold-prep','dock-unfolding','dock-folding');r.classList.add('dock-opened-by-pointer');var a=document.activeElement;if(a instanceof HTMLElement&&a!==document.body&&!a.matches('input,textarea,select,[contenteditable=true],:focus-visible'))a.blur();})()";
 
 impl AnchorTarget {
     fn slot(self) -> &'static AnchorSlot {
@@ -204,6 +237,11 @@ impl AnchorTarget {
         slot.gen.fetch_add(1, Ordering::SeqCst);
         slot.folding.store(false, Ordering::SeqCst);
         #[cfg(not(target_os = "macos"))]
+        if self == Self::Main {
+            overlay::cancel(app);
+            overlay::prewarm(app);
+        }
+        #[cfg(not(target_os = "macos"))]
         if self == Self::Ask {
             set_pending(None);
         }
@@ -233,6 +271,15 @@ impl AnchorTarget {
         }
         #[cfg(not(target_os = "macos"))]
         {
+            if self == Self::Main && overlay::request_unfold(app, dock_on_left) {
+                return;
+            }
+            // The capsule open kept the toolbox hidden for the overlay. When the
+            // overlay does not take over, show it now for the CSS unfold.
+            if self == Self::Main && !window.is_visible().unwrap_or(true) {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
             emit_css(&window, slot.events.0, dock_on_left);
             let _ = window.eval(
                 "setTimeout(function(){document.documentElement.classList.remove('dock-unfold-prep')},400)",
@@ -244,6 +291,12 @@ impl AnchorTarget {
     pub(crate) fn close(self, window: &WebviewWindow) {
         let slot = self.slot();
         if self == Self::Main && !window.is_visible().unwrap_or(false) {
+            // A Windows/Linux overlay unfold keeps the toolbox hidden until it ends.
+            // During an overlay fold the toolbox is already hidden; let that shrink finish.
+            #[cfg(not(target_os = "macos"))]
+            if !overlay::fold_pending() {
+                overlay::cancel(window.app_handle());
+            }
             (slot.hide)(window);
             return;
         }
@@ -252,10 +305,23 @@ impl AnchorTarget {
         #[cfg(target_os = "macos")]
         macos::animate_fold(window, dock_side_of(window));
         #[cfg(not(target_os = "macos"))]
-        let _ = window.emit(slot.events.1, ());
+        let overlay_fold = self == Self::Main && overlay::request_fold(window);
+        #[cfg(not(target_os = "macos"))]
+        if !overlay_fold {
+            if self == Self::Main {
+                let payload = serde_json::json!({ "capsule": css::capsule_payload(window) });
+                let _ = window.emit(slot.events.1, payload);
+            } else {
+                let _ = window.emit(slot.events.1, ());
+            }
+        }
         let window = window.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(FOLD_MS));
+            #[cfg(not(target_os = "macos"))]
+            if overlay_fold {
+                return;
+            }
             if slot.gen.load(Ordering::SeqCst) != gen {
                 return;
             }
@@ -280,6 +346,12 @@ fn dock_side_of(window: &WebviewWindow) -> Option<bool> {
     let target = logical_outer(window)?;
     Some(dock.x + dock.w * 0.5 <= target.x + target.w * 0.5)
 }
+#[cfg(not(target_os = "macos"))]
+fn dock_close_main(window: &WebviewWindow) {
+    MAIN.folding.store(false, Ordering::SeqCst);
+    (MAIN.hide)(window);
+}
+
 /// Make sure a window shown from the tray, menu or a shortcut is opaque,
 /// even if an earlier capsule fold left it transparent.
 pub(crate) fn ensure_visible_alpha(window: &WebviewWindow) {
@@ -307,7 +379,11 @@ fn emit_css(window: &WebviewWindow, event: &str, side: Option<bool>) {
         Some(false) => "right",
         None => "none",
     };
-    let _ = window.emit(event, serde_json::json!({ "dockSide": side }));
+    let mut payload = serde_json::json!({ "dockSide": side });
+    if window.label() == MAIN.label {
+        payload["capsule"] = css::capsule_payload(window).unwrap_or(serde_json::Value::Null);
+    }
+    let _ = window.emit(event, payload);
 }
 
 /// Replay a recent unfold when a freshly created Ask webview finishes booting.
@@ -381,3 +457,15 @@ mod tests {
         assert_eq!(x, 100.0 + ANCHOR_GAP);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn dock_toolbox_overlay_ready() {}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn dock_toolbox_snapshot_result() {}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub fn dock_toolbox_overlay_done() {}

@@ -13,6 +13,7 @@ mod computer_point_overlay;
 mod dock;
 mod dock_anchor;
 mod dock_context;
+mod dock_drag;
 #[cfg(target_os = "macos")]
 mod drag_pasteboard;
 mod island;
@@ -430,6 +431,11 @@ pub fn run() {
             channel_link::teamups_channel_note_command,
             dock::dock_toggle_command,
             dock::dock_toggle_main_command,
+            dock_anchor::dock_toolbox_overlay_ready,
+            dock_anchor::dock_toolbox_snapshot_result,
+            dock_anchor::dock_toolbox_overlay_done,
+            commands::dock_preflight_command,
+            commands::dock_open_repair_preview_command,
             dock::dock_companion_state_command,
             dock::dock_open_ask_command,
             dock_context::capture_frontmost_context_command,
@@ -438,6 +444,10 @@ pub fn run() {
             dock_context::take_pending_dock_prefill_command,
             dock::dock_resize_command,
             dock::dock_snap_edge_command,
+            dock_drag::dock_drag_begin_command,
+            dock_drag::dock_drag_move_command,
+            dock_drag::dock_drag_end_command,
+            dock_drag::dock_drag_cancel_command,
             dock::mark_first_run_done_command
         ])
         .build(tauri::generate_context!())

@@ -23,6 +23,11 @@ pub(crate) fn on_exit() {
 }
 
 fn main_is_open(app: &AppHandle) -> bool {
+    // Windows/Linux overlay unfold: the toolbox is open but still hidden.
+    #[cfg(not(target_os = "macos"))]
+    if crate::dock_anchor::overlay_unfold_pending() {
+        return true;
+    }
     window_on_screen(app, "main")
 }
 

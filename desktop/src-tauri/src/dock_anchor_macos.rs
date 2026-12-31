@@ -4,12 +4,22 @@
 //! before macOS shows it, so a CSS opacity animation flashes the opaque
 //! window first. Animating the NSWindow's own alpha and frame is composited
 //! by WindowServer, so the window is transparent before it ever appears.
+//!
+//! The Ask window slides a short distance out of the capsule edge. The
+//! toolbox (`main`) grows out of the capsule with a GPU layer transform:
+//! the NSWindow stays at its final full frame, so WKWebView never resizes,
+//! reflows or shows untiled white gaps while the content scales.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use block2::RcBlock;
 use objc2::msg_send;
 use objc2::runtime::{AnyClass, AnyObject};
+
+#[path = "dock_anchor_grow.rs"]
+mod grow;
+use grow::{grow_fold, grow_unfold, is_toolbox, settle_growth};
 use objc2_app_kit::NSWindow;
 use objc2_foundation::NSRect;
 
@@ -18,7 +28,7 @@ const FOLD_SECS: f64 = 0.16;
 const UNFOLD_SHIFT: f64 = 28.0;
 const FOLD_SHIFT: f64 = 22.0;
 
-/// Resting (unshifted) frame of each window, so an interrupted fold never
+/// Resting (unshifted) frame of each Ask window, so an interrupted fold never
 /// leaves the next open offset toward the capsule.
 static REST_FRAMES: Mutex<Option<HashMap<String, NSRect>>> = Mutex::new(None);
 
@@ -74,7 +84,13 @@ fn take_rest(label: &str) -> Option<NSRect> {
 }
 
 /// Run `body` with the animator proxy inside an NSAnimationContext group.
-fn animate_group(ns: &NSWindow, duration: f64, body: impl FnOnce(*mut AnyObject)) {
+fn animate_group(
+    ns: &NSWindow,
+    duration: f64,
+    ease_out: bool,
+    body: impl FnOnce(*mut AnyObject),
+    completion: Option<RcBlock<dyn Fn()>>,
+) {
     let Some(cls) = AnyClass::get(c"NSAnimationContext") else {
         return;
     };
@@ -83,6 +99,18 @@ fn animate_group(ns: &NSWindow, duration: f64, body: impl FnOnce(*mut AnyObject)
         let context: *mut AnyObject = msg_send![cls, currentContext];
         if !context.is_null() {
             let _: () = msg_send![context, setDuration: duration];
+            if ease_out {
+                if let Some(timing_cls) = AnyClass::get(c"CAMediaTimingFunction") {
+                    let name = objc2_foundation::NSString::from_str("easeOut");
+                    let timing: *mut AnyObject = msg_send![timing_cls, functionWithName: &*name];
+                    if !timing.is_null() {
+                        let _: () = msg_send![context, setTimingFunction: timing];
+                    }
+                }
+            }
+            if let Some(block) = completion.as_ref() {
+                let _: () = msg_send![context, setCompletionHandler: &**block];
+            }
         }
         let animator: *mut AnyObject = msg_send![ns, animator];
         if !animator.is_null() {
@@ -90,6 +118,10 @@ fn animate_group(ns: &NSWindow, duration: f64, body: impl FnOnce(*mut AnyObject)
         }
         let _: () = msg_send![cls, endGrouping];
     }
+}
+
+fn slide_group(ns: &NSWindow, duration: f64, body: impl FnOnce(*mut AnyObject)) {
+    animate_group(ns, duration, false, body, None);
 }
 
 /// Logical (point) size of the AppKit window frame.
@@ -103,13 +135,13 @@ pub(super) fn frame_size(window: &tauri::WebviewWindow) -> (f64, f64) {
     }
 }
 
-/// Make the window fully transparent while it is still hidden, before `show()`.
-/// Also puts back the resting frame if a fold was interrupted mid-slide.
 pub(super) fn prepare_hidden_alpha(window: &tauri::WebviewWindow) {
     let Some(ns) = ns_window(window) else {
         return;
     };
-    if let Some(rest) = take_rest(window.label()) {
+    if is_toolbox(window) {
+        settle_growth(ns);
+    } else if let Some(rest) = take_rest(window.label()) {
         ns.setFrame_display(rest, false);
     }
     ns.setAlphaValue(0.0);
@@ -121,14 +153,21 @@ pub(super) fn restore_alpha(window: &tauri::WebviewWindow) {
     let Some(ns) = ns_window(window) else {
         return;
     };
-    if let Some(rest) = take_rest(window.label()) {
+    if is_toolbox(window) {
+        settle_growth(ns);
+    } else if let Some(rest) = take_rest(window.label()) {
         ns.setFrame_display(rest, false);
     }
     ns.setAlphaValue(1.0);
 }
 
 /// Slide and fade the window in from the capsule edge into its current frame.
+/// The toolbox grows from the capsule instead.
 pub(super) fn animate_unfold(window: &tauri::WebviewWindow, dock_on_left: Option<bool>) {
+    if is_toolbox(window) {
+        grow_unfold(window);
+        return;
+    }
     let Some(ns) = ns_window(window) else {
         return;
     };
@@ -142,7 +181,7 @@ pub(super) fn animate_unfold(window: &tauri::WebviewWindow, dock_on_left: Option
     let start = shifted(target, shift_for(dock_on_left, UNFOLD_SHIFT));
     ns.setFrame_display(start, false);
     ns.setAlphaValue(0.0);
-    animate_group(ns, UNFOLD_SECS, |animator| unsafe {
+    slide_group(ns, UNFOLD_SECS, |animator| unsafe {
         let _: () = msg_send![animator, setAlphaValue: 1.0_f64];
         let _: () = msg_send![animator, setFrame: target, display: true];
     });
@@ -151,6 +190,10 @@ pub(super) fn animate_unfold(window: &tauri::WebviewWindow, dock_on_left: Option
 /// Slide and fade the window toward the capsule edge. The caller hides it
 /// afterwards and then calls `restore_alpha`.
 pub(super) fn animate_fold(window: &tauri::WebviewWindow, dock_on_left: Option<bool>) {
+    if is_toolbox(window) {
+        grow_fold(window);
+        return;
+    }
     let Some(ns) = ns_window(window) else {
         return;
     };
@@ -161,7 +204,7 @@ pub(super) fn animate_fold(window: &tauri::WebviewWindow, dock_on_left: Option<b
         return;
     }
     let end = shifted(start, shift_for(dock_on_left, FOLD_SHIFT));
-    animate_group(ns, FOLD_SECS, |animator| unsafe {
+    slide_group(ns, FOLD_SECS, |animator| unsafe {
         let _: () = msg_send![animator, setAlphaValue: 0.0_f64];
         let _: () = msg_send![animator, setFrame: end, display: true];
     });

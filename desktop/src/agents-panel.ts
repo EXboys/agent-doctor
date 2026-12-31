@@ -27,7 +27,6 @@ import { createAgentsDiagnose, MAIN_COMPACT_WIDTH } from "./agents-diagnose";
 import { createAgentsInstall } from "./agents-install";
 import { createAgentsPresets } from "./agents-presets";
 import { createAgentsSessions } from "./agents-sessions";
-import { createAgentsWorkspaceChip } from "./agents-workspace-chip";
 import { agentCatalogRank } from "./agent-catalog-groups";
 import { agentTileShouldSwitchChat, DOCTOR_RUNTIME_ID, planAgentTiles } from "./agent-tiles";
 import { resetHomeHero, syncHomeHero } from "./home-hero";
@@ -38,7 +37,6 @@ import type {
   RepairStatusFilter,
   RuntimeDoctorResult,
   WindowSizeReport,
-  WorkspacesDocument,
 } from "./types";
 import { getHermesModel, runDoctor, checkRuntimeVersions, openResourcesWindow } from "./ipc";
 import { readActiveSessionRuntime } from "./chat/store";
@@ -67,8 +65,6 @@ export interface AgentsPanelApi {
   openAskWindowForVerify: (runtime: string) => Promise<void>;
   loadProfiles: () => Promise<void>;
   renderProfiles: (doc: ProfilesDocument) => void;
-  updateAgentsWorkspaceChip: (doc: WorkspacesDocument) => void;
-  closeAgentsWsPicker: () => void;
   closePresetMenu: () => void;
   setMainWindowWidth: (width: number) => Promise<WindowSizeReport>;
   reloadLocale: () => Promise<void>;
@@ -374,11 +370,6 @@ function doctorCardHtml(solo = false): string {
         </span>
       </div>
       ${hero}
-      ${
-        solo
-          ? ""
-          : `<p class="footnote">${tRuntimeBlurb(DOCTOR_RUNTIME_ID) || t("runtime.doctorTileMeta")}</p>`
-      }
       <div class="meta-grid">
         ${serviceHtml}
         <div class="meta-row">
@@ -500,14 +491,6 @@ export function initAgentsPanel(d: AgentsPanelDeps): AgentsPanelApi {
   }
 
   const presets = createAgentsPresets({ refresh });
-  const workspaceChip = createAgentsWorkspaceChip({
-    setMainTab: (tab) => deps.setMainTab(tab),
-    loadWorkspaces: () => deps.loadWorkspaces(),
-    addProject: () => deps.addProject(),
-    refreshRuntimeCardActions: diagnose.refreshRuntimeCardActions,
-    getActiveRuntimeId: () => appState.activeRuntimeId,
-    getRuntimesEl: () => runtimesEl,
-  });
 
   function buildRuntimeCardHtml(runtime: RuntimeDoctorResult): string {
     const preview = repairPreviewByRuntime.get(runtime.id);
@@ -887,7 +870,7 @@ export function initAgentsPanel(d: AgentsPanelDeps): AgentsPanelApi {
         deps.addProject();
         return;
       }
-      workspaceChip.toggleAgentsWsPicker();
+      deps.setMainTab("workspace");
       return;
     }
 
@@ -948,19 +931,11 @@ export function initAgentsPanel(d: AgentsPanelDeps): AgentsPanelApi {
     if (appState.presetMenuOpen && !presets.presetPickerEl.contains(target)) {
       presets.closePresetMenu();
     }
-    if (
-      appState.agentsWsPickerOpen &&
-      !workspaceChip.agentsWsChipEl.contains(target) &&
-      !workspaceChip.agentsWsPickerEl.contains(target)
-    ) {
-      workspaceChip.closeAgentsWsPicker();
-    }
   });
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       presets.closePresetMenu();
-      workspaceChip.closeAgentsWsPicker();
     }
   });
 
@@ -974,14 +949,11 @@ export function initAgentsPanel(d: AgentsPanelDeps): AgentsPanelApi {
     openAskWindowForVerify: sessions.openAskWindowForVerify,
     loadProfiles: presets.loadProfiles,
     renderProfiles: presets.renderProfiles,
-    updateAgentsWorkspaceChip: workspaceChip.updateAgentsWorkspaceChip,
-    closeAgentsWsPicker: workspaceChip.closeAgentsWsPicker,
     closePresetMenu: presets.closePresetMenu,
     setMainWindowWidth: diagnose.setMainWindowWidth,
     MAIN_COMPACT_WIDTH,
     reloadLocale: async () => {
       if (appState.lastWorkspaces) {
-        workspaceChip.updateAgentsWorkspaceChip(appState.lastWorkspaces);
       }
       if (appState.lastProfiles) {
         presets.renderProfiles(appState.lastProfiles);

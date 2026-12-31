@@ -1,52 +1,4 @@
-/* Dock quick context-ask button and native file drag-and-drop highlights. */
-.dock-context-btn {
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--dock-muted);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background 140ms ease, color 140ms ease, transform 140ms ease, opacity 140ms ease;
-  outline: none;
-}
-
-.dock-context-btn svg {
-  width: 18px;
-  height: 18px;
-  display: block;
-}
-
-.dock-context-btn:hover {
-  background: var(--dock-icon-bg-hover);
-  color: var(--dock-text);
-  transform: scale(1.06);
-}
-
-.dock-context-btn:active {
-  transform: scale(0.95);
-}
-
-.dock-context-btn:focus:not(:focus-visible) {
-  outline: none;
-  box-shadow: none;
-}
-
-.dock-context-btn:focus-visible {
-  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.75);
-}
-
-.dock-context-btn.is-busy {
-  opacity: 0.6;
-  cursor: wait;
-  color: var(--dock-running);
-}
-
+/* Dock native file drag-and-drop highlights and silent diagnostic badges. */
 .dock-capsule.is-file-drop-active {
   border-color: rgba(56, 189, 248, 0.68);
   box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
@@ -63,12 +15,115 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dock-context-btn,
   .dock-agent-btn {
     transition: none;
   }
-  .dock-agent-btn.is-drop-target,
-  .dock-context-btn:hover {
+  .dock-agent-btn.is-drop-target {
     transform: none;
   }
+}
+
+.dock-agent-btn {
+  position: relative;
+}
+
+/* Keep the parent agent button steady while hovering or pressing the diagnostic badge. */
+.dock-agent-btn:has(.dock-preflight-badge:hover),
+.dock-agent-btn:has(.dock-preflight-badge:active) {
+  transform: none;
+  background: var(--dock-icon-bg);
+}
+
+/* 18x18 invisible hit area around the 9x9 dot so it's easy to click without opening chat. */
+.dock-preflight-badge {
+  position: absolute;
+  z-index: 3;
+  top: -3px;
+  right: -3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  pointer-events: auto;
+  outline: none;
+}
+
+.dock-preflight-badge::before {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--dock-bg);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 150ms ease;
+}
+
+.dock-preflight-badge::after {
+  content: "!";
+  position: absolute;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  opacity: 0;
+  transform: scale(0.75);
+  transition: opacity 130ms ease, transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.dock-agent-btn[data-preflight="warn"] .dock-preflight-badge::before {
+  background: var(--dock-warning);
+}
+
+.dock-agent-btn[data-preflight="warn"] .dock-preflight-badge::after {
+  color: #1f1703;
+}
+
+.dock-agent-btn[data-preflight="error"] .dock-preflight-badge::before {
+  background: #ff5a52;
+}
+
+.dock-agent-btn[data-preflight="error"] .dock-preflight-badge::after {
+  color: #ffffff;
+}
+
+.dock-preflight-badge:hover::before,
+.dock-preflight-badge:focus-visible::before {
+  transform: scale(1.42);
+}
+
+.dock-preflight-badge:hover::after,
+.dock-preflight-badge:focus-visible::after {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.dock-agent-btn[data-preflight="warn"] .dock-preflight-badge:hover::before,
+.dock-agent-btn[data-preflight="warn"] .dock-preflight-badge:focus-visible::before {
+  box-shadow: 0 0 0 1.5px var(--dock-bg), 0 0 0 4px rgba(255, 198, 41, 0.28);
+}
+
+.dock-agent-btn[data-preflight="error"] .dock-preflight-badge:hover::before,
+.dock-agent-btn[data-preflight="error"] .dock-preflight-badge:focus-visible::before {
+  box-shadow: 0 0 0 1.5px var(--dock-bg), 0 0 0 4px rgba(255, 90, 82, 0.32);
+}
+
+.dock-preflight-badge:active::before {
+  transform: scale(1.18);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-preflight-badge::before,
+  .dock-preflight-badge::after {
+    transition: none;
+  }
+}
+
+.dock-agent-btn[data-preflight="warn"] .dock-ring-arc {
+  stroke: color-mix(in srgb, var(--dock-warning) 70%, var(--dock-ready));
+}
+
+.dock-agent-btn[data-preflight="error"] .dock-ring-arc {
+  stroke: color-mix(in srgb, #ff5a52 80%, var(--dock-track));
 }

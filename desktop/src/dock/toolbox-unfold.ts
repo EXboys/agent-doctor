@@ -1,6 +1,12 @@
+import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
+import { captureToolboxSnapshot } from "./toolbox-snapshot";
+import { capsuleTransform, type CapsuleFraction } from "./toolbox-geometry";
 
-type UnfoldPayload = { dockSide?: "left" | "right" | "none" };
+type UnfoldPayload = {
+  dockSide?: "left" | "right" | "none";
+  capsule?: CapsuleFraction | null;
+};
 
 const root = document.documentElement;
 
@@ -43,7 +49,21 @@ export function bindAskUnfold(): void {
   }
 }
 
+/** Place the CSS animation on the capsule's current position (Windows/Linux). */
+function applyCapsuleGeometry(payload: UnfoldPayload | null | undefined): void {
+  const body = document.body;
+  const transform = capsuleTransform(payload?.capsule, body.offsetWidth, body.offsetHeight);
+  root.classList.toggle("dock-from-capsule", transform !== null);
+  if (transform !== null) {
+    root.style.setProperty("--dock-capsule-transform", transform);
+  } else {
+    root.style.removeProperty("--dock-capsule-transform");
+  }
+}
+
 function bindDockUnfold(unfoldEvent: string, foldEvent: string): Promise<unknown> {
+  const toolbox = unfoldEvent === "dock-toolbox-unfold";
+  let foldTimer = 0;
   let unfoldRaf = 0;
   const unfoldReady = listen<UnfoldPayload>(unfoldEvent, (event) => {
     const side = event.payload?.dockSide ?? "none";
@@ -51,22 +71,30 @@ function bindDockUnfold(unfoldEvent: string, foldEvent: string): Promise<unknown
     root.classList.toggle("dock-from-right", side === "right");
     root.classList.add("dock-opened-by-pointer");
     if (unfoldRaf) cancelAnimationFrame(unfoldRaf);
+    if (toolbox) applyCapsuleGeometry(event.payload);
     root.classList.add("dock-unfold-prep");
     root.classList.remove("dock-unfolding", "dock-folding");
     unfoldRaf = requestAnimationFrame(() => {
       unfoldRaf = 0;
+      if (toolbox) applyCapsuleGeometry(event.payload);
       root.classList.remove("dock-unfold-prep");
       restartAnimation("dock-unfolding");
       clearSoon();
     });
   }).catch(() => {});
 
-  void listen(foldEvent, () => {
+  void listen<UnfoldPayload | null>(foldEvent, (event) => {
+    if (toolbox) {
+      if (unfoldRaf) cancelAnimationFrame(unfoldRaf);
+      unfoldRaf = 0;
+      applyCapsuleGeometry(event.payload);
+    }
     root.classList.remove("dock-unfold-prep");
     restartAnimation("dock-folding");
     // Drop the folded state after the window hides so the next open
     // from the tray or menu is not left transparent.
-    window.setTimeout(() => root.classList.remove("dock-folding"), 240);
+    if (toolbox && foldTimer) window.clearTimeout(foldTimer);
+    foldTimer = window.setTimeout(() => root.classList.remove("dock-folding"), 240);
   }).catch(() => {});
 
   window.addEventListener("keydown", (event) => {
@@ -75,8 +103,23 @@ function bindDockUnfold(unfoldEvent: string, foldEvent: string): Promise<unknown
 
   const done = (event: AnimationEvent) => {
     if (event.target !== document.body) return;
-    if (event.animationName === "dock-toolbox-unfold") root.classList.remove("dock-unfolding");
+    if (event.animationName === "dock-toolbox-unfold" || event.animationName === "dock-toolbox-grow") {
+      root.classList.remove("dock-unfolding");
+    }
   };
   document.body.addEventListener("animationend", done);
   return unfoldReady;
+}
+
+type SnapshotRequest = { id: number; mode: "unfold" | "fold" };
+
+/** Windows/Linux: hand a picture of this page to the transparent overlay. */
+export function bindToolboxSnapshot(): void {
+  if (/Mac/i.test(navigator.userAgent)) return;
+  void listen<SnapshotRequest>("dock-toolbox-snapshot", async (event) => {
+    const { id } = event.payload;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const image = reduced ? null : await captureToolboxSnapshot();
+    await invoke("dock_toolbox_snapshot_result", { id, image, reducedMotion: reduced }).catch(() => {});
+  }).catch(() => {});
 }

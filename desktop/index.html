@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" class="dock-toolbox-shell">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -66,7 +66,6 @@
           <span class="status-meta-item" id="mcp-stat" hidden><span data-i18n="summary.mcp">工具</span> <strong id="mcp-count">0</strong></span>
         </div>
       </section>
-      <section class="home-tasks" id="home-tasks" hidden aria-live="polite"></section>
 
       <div class="widget-body">
       <div class="widget-primary">
@@ -100,20 +99,6 @@
             </section>
 
             <div class="agents-main" id="agents-main">
-            <div class="ws-chip" id="agents-ws-chip">
-              <span class="ws-chip-label">
-                <span data-i18n="agents.wsCurrent">当前项目</span>
-                <strong id="agents-ws-name">—</strong>
-              </span>
-              <span class="ws-chip-actions">
-                <button id="agents-ws-quick" type="button" class="ws-chip-btn" data-i18n="agents.wsQuickSwitch">切换 ▾</button>
-                <button id="agents-ws-manage" type="button" class="ws-chip-btn ws-chip-btn-muted" data-i18n="workspaces.manage">管理</button>
-              </span>
-            </div>
-            <div class="ws-quick-picker" id="agents-ws-picker" hidden>
-              <ul id="agents-ws-list" class="ws-quick-list" role="listbox" aria-label="项目"></ul>
-              <p class="ws-quick-footnote" data-i18n="agents.wsQuickHint">切换项目</p>
-            </div>
 
             <section class="health-card agents-security-overview" id="agents-security-overview" aria-live="polite">
               <div class="health-card-ring agents-readiness-ring" id="agents-readiness-ring">

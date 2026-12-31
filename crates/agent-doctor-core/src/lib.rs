@@ -23,6 +23,7 @@ pub mod computer_prefs;
 pub mod computer_safety;
 /// Shared JSON config-syntax suggestions and fixes used by every runtime playbook.
 pub mod config_syntax;
+pub mod dock_preflight;
 pub mod doctor;
 pub mod edition;
 pub mod exec;

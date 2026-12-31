@@ -223,6 +223,10 @@ pub(crate) fn ensure_dock_window(app: &AppHandle) -> Result<tauri::WebviewWindow
         }
         WindowEvent::Focused(_) => control::dock_event(&app_move, event),
         WindowEvent::Moved(pos) => {
+            // Dragging persists once, after the release snap.
+            if crate::dock_drag::is_dragging() {
+                return;
+            }
             if let Ok(scale) = win_move.scale_factor() {
                 if scale > 0.0 {
                     write_dock_place(&app_move, pos.x as f64 / scale, pos.y as f64 / scale);
@@ -320,7 +324,11 @@ pub async fn dock_toggle_main_command(app: AppHandle) -> Result<bool, String> {
             }
         }
         crate::dock_anchor::AnchorTarget::Main.prepare(&app_for_ui);
+        #[cfg(not(target_os = "macos"))]
+        crate::dock_anchor::defer_main_show_for_overlay(true);
         crate::windows::show_main_window(&app_for_ui);
+        #[cfg(not(target_os = "macos"))]
+        crate::dock_anchor::defer_main_show_for_overlay(false);
         let side = crate::dock_anchor::AnchorTarget::Main.place(&app_for_ui);
         crate::dock_anchor::AnchorTarget::Main.unfold(&app_for_ui, side);
         Ok(true)
@@ -354,6 +362,10 @@ pub async fn dock_resize_command(app: AppHandle, height: f64) -> Result<(), Stri
             return Ok(());
         };
         let _ = window.set_size(LogicalSize::new(DOCK_WIDTH, clamped));
+        // While the capsule is being dragged the pointer owns its position.
+        if crate::dock_drag::is_dragging() {
+            return Ok(());
+        }
         if let Some((work_x, work_y, work_w, work_h, scale)) = monitor_work_area(&window) {
             if let Ok(pos) = window.outer_position() {
                 let (x, y) = clamp_dock_position(
@@ -379,12 +391,15 @@ pub async fn dock_snap_edge_command(app: AppHandle) -> Result<(), String> {
     let app_for_ui = app.clone();
     crate::windows::run_on_main_thread(&app, move || {
         let Some(window) = app_for_ui.get_webview_window(DOCK_WINDOW_LABEL) else {
+            crate::dock_drag::finish_drag();
             return Ok(());
         };
         let Some((work_x, work_y, work_w, work_h, scale)) = monitor_work_area(&window) else {
+            crate::dock_drag::finish_drag();
             return Ok(());
         };
         let Ok(pos) = window.outer_position() else {
+            crate::dock_drag::finish_drag();
             return Ok(());
         };
         let height = window
@@ -403,6 +418,7 @@ pub async fn dock_snap_edge_command(app: AppHandle) -> Result<(), String> {
         );
         let _ = window.set_position(LogicalPosition::new(x, y));
         write_dock_place(&app_for_ui, x, y);
+        crate::dock_drag::finish_drag();
         Ok(())
     })
     .await

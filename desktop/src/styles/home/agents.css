@@ -7,6 +7,14 @@
   box-shadow: var(--shadow-soft);
 }
 
+.widget-section.provider-panel {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
 .health-card,
 .agents-security-overview {
   display: grid;

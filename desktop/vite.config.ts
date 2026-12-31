@@ -40,6 +40,7 @@ export default defineConfig(async () => ({
         island: resolve(__dirname, "island.html"),
         dock: resolve(__dirname, "dock.html"),
         screenshot: resolve(__dirname, "screenshot.html"),
+        toolboxOverlay: resolve(__dirname, "toolbox-overlay.html"),
       },
     },
   },

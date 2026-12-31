@@ -30,7 +30,6 @@ export const appState = {
   runtimeVersions: new Map<string, RuntimeVersionStatus>(),
   workspaceBusy: false,
   presetMenuOpen: false,
-  agentsWsPickerOpen: false,
 };
 
 export const repairPreviewByRuntime = new Map<string, RepairPreviewResponse>();

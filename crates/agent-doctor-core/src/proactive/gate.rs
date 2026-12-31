@@ -189,6 +189,86 @@ fn hash_git_metadata(workspace: &Path) -> Option<(String, String)> {
     Some((fingerprint, summary))
 }
 
+/// Fingerprint an explicit file list (size + mtime + path).
+///
+/// Used by Dock agent preflight so ignored workspace dirs like `.claude` /
+/// `.dsh` still participate when they are named config paths.
+pub fn evaluate_paths_fingerprint(
+    paths: &[PathBuf],
+    previous_fingerprint: Option<&str>,
+) -> ChangeSignal {
+    let mut files: Vec<(String, u64, u64)> = Vec::new();
+    for path in paths {
+        let Ok(meta) = fs::symlink_metadata(path) else {
+            // Missing path still affects the fingerprint so create/delete is visible.
+            files.push((path.to_string_lossy().replace('\\', "/"), 0, 0));
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_file() {
+            files.push((
+                path.to_string_lossy().replace('\\', "/"),
+                meta.len(),
+                mtime_ms(&meta),
+            ));
+        } else if meta.is_dir() {
+            // Directory presence/mtime only — do not recurse (callers pass files).
+            files.push((
+                format!("{}/", path.to_string_lossy().replace('\\', "/")),
+                0,
+                mtime_ms(&meta),
+            ));
+        }
+    }
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    files.dedup_by(|a, b| a.0 == b.0);
+
+    let mut hasher = Sha256::new();
+    for (rel, size, mt) in &files {
+        hasher.update(rel.as_bytes());
+        hasher.update(b"\0");
+        hasher.update(size.to_le_bytes());
+        hasher.update(mt.to_le_bytes());
+    }
+    let fingerprint = format!("{:x}", hasher.finalize());
+    let sample: Vec<String> = files
+        .iter()
+        .take(MAX_DELTA_NAMES)
+        .map(|(rel, _, _)| rel.clone())
+        .collect();
+    let delta_summary = if sample.is_empty() {
+        String::new()
+    } else {
+        format!("配置文件 {} 个：{}", files.len(), sample.join("、"))
+    };
+
+    if let Some(prev) = previous_fingerprint.filter(|s| !s.is_empty()) {
+        if prev == fingerprint {
+            return ChangeSignal {
+                changed: false,
+                fingerprint,
+                reason: "unchanged".to_string(),
+                delta_summary: String::new(),
+            };
+        }
+        return ChangeSignal {
+            changed: true,
+            fingerprint,
+            reason: "changed".to_string(),
+            delta_summary,
+        };
+    }
+
+    ChangeSignal {
+        changed: true,
+        fingerprint,
+        reason: "first_run".to_string(),
+        delta_summary,
+    }
+}
+
 /// Evaluate a gate against a previous fingerprint without touching any database.
 pub fn evaluate_gate(
     kind: GateKind,
@@ -361,5 +441,23 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&db_dir);
+    }
+
+    #[test]
+    fn paths_fingerprint_detects_create_and_update() {
+        let dir = temp_dir("paths");
+        let file = dir.join("agent.json");
+        let missing = evaluate_paths_fingerprint(std::slice::from_ref(&file), None);
+        assert!(missing.changed);
+        fs::write(&file, "{}").unwrap();
+        let s1 = evaluate_paths_fingerprint(std::slice::from_ref(&file), None);
+        let s2 = evaluate_paths_fingerprint(std::slice::from_ref(&file), Some(&s1.fingerprint));
+        assert!(!s2.changed);
+        fs::write(&file, "{\"a\":1}").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(&file, "{\"a\":2}").unwrap();
+        let s3 = evaluate_paths_fingerprint(std::slice::from_ref(&file), Some(&s2.fingerprint));
+        assert!(s3.changed);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

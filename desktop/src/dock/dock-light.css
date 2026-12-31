@@ -53,9 +53,6 @@ html:not([data-theme="dark"]) .dock-agent-btn.is-chat-active::before {
   background: rgba(15, 23, 42, 0.85);
 }
 
-html:not([data-theme="dark"]) .dock-context-btn:hover {
-  background: rgba(15, 23, 42, 0.08);
-}
 
 html:not([data-theme="dark"]) .dock-capsule.is-file-drop-active {
   border-color: rgba(2, 132, 199, 0.65);
@@ -65,4 +62,28 @@ html:not([data-theme="dark"]) .dock-capsule.is-file-drop-active {
 html:not([data-theme="dark"]) .dock-agent-btn.is-drop-target {
   background: rgba(2, 132, 199, 0.16);
   box-shadow: 0 0 0 2px var(--dock-running);
+}
+
+html:not([data-theme="dark"]) .dock-agent-btn[data-preflight="warn"] .dock-preflight-badge::before {
+  background: #e0a800;
+  box-shadow: 0 0 0 1.5px #ffffff;
+}
+
+html:not([data-theme="dark"]) .dock-agent-btn[data-preflight="error"] .dock-preflight-badge::before {
+  background: #dc2626;
+  box-shadow: 0 0 0 1.5px #ffffff;
+}
+
+html:not([data-theme="dark"]) .dock-agent-btn[data-preflight="warn"] .dock-preflight-badge:hover::before,
+html:not([data-theme="dark"]) .dock-agent-btn[data-preflight="warn"] .dock-preflight-badge:focus-visible::before {
+  box-shadow: 0 0 0 1.5px #ffffff, 0 0 0 4px rgba(224, 168, 0, 0.28);
+}
+
+html:not([data-theme="dark"]) .dock-agent-btn[data-preflight="error"] .dock-preflight-badge:hover::before,
+html:not([data-theme="dark"]) .dock-agent-btn[data-preflight="error"] .dock-preflight-badge:focus-visible::before {
+  box-shadow: 0 0 0 1.5px #ffffff, 0 0 0 4px rgba(220, 38, 38, 0.26);
+}
+
+html:not([data-theme="dark"]) .dock-agent-btn[data-preflight="error"] .dock-ring-arc {
+  stroke: color-mix(in srgb, #dc2626 80%, var(--dock-track));
 }

@@ -118,7 +118,6 @@
   "crates/agent-doctor-core/src/setup/native_login/tests.rs": 541,
   "crates/agent-doctor-core/src/setup/personal.rs": 1357,
   "crates/agent-doctor-core/src/setup/pipeline.rs": 1198,
-  "crates/agent-doctor-core/src/setup/provider_failover.rs": 694,
   "crates/agent-doctor-core/src/skills/install.rs": 539,
   "crates/agent-doctor-core/src/skills/inventory/mod.rs": 757,
   "crates/agent-doctor-core/src/skills/publish.rs": 765,

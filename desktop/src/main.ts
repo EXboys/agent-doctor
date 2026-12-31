@@ -16,8 +16,7 @@ import { initWiringUi } from "./wiring-ui";
 import { initWorkspaceUi } from "./workspace-ui";
 import { initResourcesHub } from "./resources-hub";
 import { initFirstRunUi } from "./first-run-ui";
-import { initHomeTasks } from "./home-tasks";
-import { bindToolboxUnfold } from "./dock/toolbox-unfold";
+import { bindToolboxSnapshot, bindToolboxUnfold } from "./dock/toolbox-unfold";
 import { bindAppTheme } from "./theme";
 import { bindThemeToggle } from "./theme-toggle";
 import { cachedDoctorReport } from "./ipc";
@@ -46,7 +45,6 @@ type ModuleRefs = {
   workspace: ReturnType<typeof initWorkspaceUi> | null;
   resources: ReturnType<typeof initResourcesHub> | null;
   firstRun: ReturnType<typeof initFirstRunUi> | null;
-  tasks: ReturnType<typeof initHomeTasks> | null;
 };
 
 const refs: ModuleRefs = {
@@ -55,7 +53,6 @@ const refs: ModuleRefs = {
   workspace: null,
   resources: null,
   firstRun: null,
-  tasks: null,
 };
 
 function setMainTab(tab: MainTabId) {
@@ -104,7 +101,6 @@ function applyMainLocale() {
   if (refs.firstRun && refs.firstRun.getPhase() !== "hidden" && refs.firstRun.getPhase() !== "awaitingWiring") {
     refs.firstRun.renderFirstRunUi();
   }
-  refs.tasks?.reloadLocale();
   refs.workspace?.reloadLocale();
   refs.resources?.reloadLocale();
   void refs.agents?.reloadLocale();
@@ -135,13 +131,10 @@ refs.wiring = initWiringUi({
 });
 
 refs.workspace = initWorkspaceUi({
-  onWorkspacesChanged: (doc) => {
-    refs.agents!.updateAgentsWorkspaceChip(doc);
-  },
+  onWorkspacesChanged: () => {},
 });
 
 refs.resources = initResourcesHub();
-refs.tasks = initHomeTasks();
 
 refs.firstRun = initFirstRunUi({
   panelDiagnoseEl: refs.agents.panelDiagnoseEl,
@@ -238,6 +231,7 @@ function afterFirstPaint(task: () => void): void {
 }
 
 bindToolboxUnfold();
+bindToolboxSnapshot();
 
 async function seedCachedDoctorReport(): Promise<void> {
   if (appState.lastReport) return;

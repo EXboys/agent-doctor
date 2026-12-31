@@ -11,7 +11,8 @@
     "llama-board",
     "island*",
     "screenshot-*",
-    "dock"
+    "dock",
+    "toolbox-overlay"
   ],
   "permissions": [
     "core:default",

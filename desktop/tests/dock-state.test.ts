@@ -82,9 +82,9 @@ describe("dock state", () => {
   });
 
   it("clamps dock window height to safe bounds", () => {
-    assert.equal(computeDockWindowHeight(7, true), 340);
+    assert.equal(computeDockWindowHeight(7, true), 298);
     assert.ok(computeDockWindowHeight(1, false) >= 96);
-    assert.ok(computeDockWindowHeight(7, false) <= 600);
+    assert.ok(computeDockWindowHeight(7, false) <= 560);
   });
 
   it("collapses to at most three top agents and restores the full list", () => {

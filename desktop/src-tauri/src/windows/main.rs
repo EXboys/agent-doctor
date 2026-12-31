@@ -40,7 +40,15 @@ pub(crate) fn show_main_window(app: &tauri::AppHandle) {
         layout();
     }
     let _ = window.unminimize();
-    let _ = window.show();
+    // Windows/Linux capsule opens keep the toolbox hidden until the overlay
+    // animation finishes, so the full window never flashes first.
+    #[cfg(not(target_os = "macos"))]
+    let defer_show = crate::dock_anchor::main_show_deferred();
+    #[cfg(target_os = "macos")]
+    let defer_show = false;
+    if !defer_show {
+        let _ = window.show();
+    }
     if !had_monitor {
         layout();
     }
@@ -49,7 +57,9 @@ pub(crate) fn show_main_window(app: &tauri::AppHandle) {
         let _ = window.set_focus();
     });
     #[cfg(not(target_os = "macos"))]
-    let _ = window.set_focus();
+    if !defer_show {
+        let _ = window.set_focus();
+    }
     // Showing the window can put the system title back on the transparent bar.
     apply_content_window_chrome(&window);
     // WebView2 / undecorated windows on Windows sometimes stay behind after

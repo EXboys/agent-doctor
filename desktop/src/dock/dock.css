@@ -74,6 +74,7 @@ html body .dock-root,
   background: var(--dock-bg);
   border: 1px solid var(--dock-border);
   box-shadow: none;
+  cursor: grab;
   /* WebKit backdrop filters can paint the bounds of a transparent webview. */
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -81,17 +82,30 @@ html body .dock-root,
 
 .dock-grip {
   width: 100%;
-  height: 10px;
+  height: 18px;
+  /* Negative margins and padding enlarge the hit area without moving the bar. */
+  margin-top: -6px;
+  margin-bottom: -2px;
+  padding-top: 4px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: grab;
+  touch-action: none;
   border-radius: 999px;
 }
 
-.dock-grip:active {
+.dock-capsule.is-dragging,
+.dock-capsule.is-dragging .dock-grip,
+.dock-grip:active,
+.dock-grip.is-dragging {
   cursor: grabbing;
+}
+
+.dock-capsule button,
+.dock-capsule button * {
+  cursor: pointer;
 }
 
 .dock-grip-bar {
@@ -320,7 +334,10 @@ html body .dock-root,
 }
 
 .dock-capsule.is-collapsed .dock-grip {
-  height: 8px;
+  height: 14px;
+  margin-top: -4px;
+  margin-bottom: -2px;
+  padding-top: 2px;
 }
 
 .dock-capsule.is-collapsed .dock-fold-btn svg {

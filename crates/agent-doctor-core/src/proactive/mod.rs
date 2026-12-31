@@ -13,7 +13,9 @@ pub use dispatch::{
     DispatchPermission, DispatchRequest, SpecialistSlot, TaskKind, BRAIN_CONFIG_META_KEY,
     DEFAULT_BRAIN_RUNTIME,
 };
-pub use gate::{check_and_record_gate, evaluate_gate, ChangeSignal, GateKind};
+pub use gate::{
+    check_and_record_gate, evaluate_gate, evaluate_paths_fingerprint, ChangeSignal, GateKind,
+};
 pub use state::{
     load_dispatch_ledger, load_proactive_local_state, load_schedule_bindings, save_dispatch_ledger,
     save_schedule_bindings, DispatchLedgerEntry, ProactiveLocalState, ScheduleBindingRecord,

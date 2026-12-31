@@ -494,11 +494,11 @@
 }
 
 .provider-avatar.is-brand {
-  width: 22px;
-  height: 22px;
-  padding: 0;
+  width: 24px;
+  height: 24px;
+  padding: 2px;
   overflow: hidden;
-  border-radius: 0;
+  border-radius: 6px;
   background: transparent;
   color: #1f2937;
   box-shadow: none;

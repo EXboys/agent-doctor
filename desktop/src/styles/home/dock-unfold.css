@@ -75,3 +75,56 @@ html.dock-opened-by-pointer :focus:not(input):not(textarea):not(select):not([con
     opacity: 1;
   }
 }
+
+/* Toolbox (main) grows out of the capsule. Ask keeps the slide above. */
+html.dock-toolbox-shell.dock-unfolding body {
+  animation-name: dock-toolbox-grow;
+  animation-duration: 220ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html.dock-toolbox-shell.dock-folding body {
+  animation-name: dock-toolbox-shrink;
+  animation-duration: 180ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html.dock-toolbox-shell.dock-unfolding:not(.dock-from-left):not(.dock-from-right) body,
+html.dock-toolbox-shell.dock-folding:not(.dock-from-left):not(.dock-from-right) body {
+  transform-origin: center center;
+}
+
+/* The native side sends the capsule's live rectangle on every open and close. */
+html.dock-toolbox-shell.dock-from-capsule.dock-unfolding body,
+html.dock-toolbox-shell.dock-from-capsule.dock-folding body {
+  transform-origin: 0 0;
+}
+
+@keyframes dock-toolbox-grow {
+  from {
+    opacity: 0;
+    transform: var(--dock-capsule-transform, scale(0.3, 0.4));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dock-toolbox-shrink {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: var(--dock-capsule-transform, scale(0.3, 0.4));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.dock-toolbox-shell.dock-unfolding body,
+  html.dock-toolbox-shell.dock-folding body {
+    animation: none;
+  }
+}

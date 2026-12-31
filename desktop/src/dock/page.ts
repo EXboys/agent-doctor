@@ -8,7 +8,6 @@ import { bindDockFileDrop } from "./file-drop";
 import { listen } from "@tauri-apps/api/event";
 import { setAgentBrandIcon } from "../agent-brand";
 import {
-  dockAskWithContext,
   dockCompanionState,
   dockDropFiles,
   dockOpenAsk,
@@ -17,6 +16,7 @@ import {
   fetchRuntimeCatalog,
   runDoctor,
 } from "../ipc";
+import { createDockPreflight } from "./preflight";
 import { listChatStore, loadChatSession } from "../ipc/chat";
 import { contextUsagePercent } from "../chat/context";
 import type { DockCompanionState } from "../ipc/dock";
@@ -35,7 +35,6 @@ const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 const isZh = (): boolean => (navigator.language || "zh").toLowerCase().startsWith("zh");
 
 const agentsEl = document.querySelector<HTMLElement>("#dock-agents");
-const contextAskBtn = document.querySelector<HTMLButtonElement>("#dock-context-ask");
 const toolboxBtn = document.querySelector<HTMLButtonElement>("#dock-toolbox");
 const gripEl = document.querySelector<HTMLElement>("#dock-grip");
 const foldBtn = document.querySelector<HTMLButtonElement>("#dock-fold");
@@ -62,6 +61,12 @@ let activeAskRuntime: string | null = null;
 let askOpen = false;
 let lastHeight = 0;
 
+const preflight = createDockPreflight({
+  onChange: () => {
+    paint();
+  },
+});
+
 function ringSvg(progress: number): string {
   const clamped = Math.max(0.08, Math.min(1, progress));
   const offset = RING_CIRCUMFERENCE * (1 - clamped);
@@ -86,9 +91,48 @@ function renderItem(item: DockAgentItem): HTMLButtonElement {
   btn.dataset.status = item.status;
   btn.classList.toggle("is-empty", item.progress <= 0);
   btn.classList.toggle("is-chat-active", askOpen && activeAskRuntime === item.id);
-  btn.title = item.tooltip;
-  btn.setAttribute("aria-label", item.tooltip);
+  const mark = preflight.getMarks()[item.id];
+  let preflightReason = "";
+  if (mark) {
+    btn.dataset.preflight = mark;
+    preflightReason = preflight.getReasons()[item.id] ||
+      (mark === "error"
+        ? (isZh() ? "这个智能体目前无法正常使用" : "This agent currently cannot run")
+        : (isZh() ? "这个智能体的设置可能有问题" : "This agent may have a configuration issue"));
+    btn.title = `${item.tooltip} · ${preflightReason}`;
+    btn.setAttribute("aria-label", btn.title);
+  } else {
+    delete btn.dataset.preflight;
+    btn.title = item.tooltip;
+    btn.setAttribute("aria-label", item.tooltip);
+  }
   btn.innerHTML = ringSvg(item.progress);
+  if (mark) {
+    const badge = document.createElement("span");
+    badge.className = "dock-preflight-badge";
+    badge.setAttribute("role", "button");
+    badge.tabIndex = 0;
+    const badgeTip = isZh()
+      ? `${preflightReason}（点击查看诊断列表）`
+      : `${preflightReason} (click to view diagnostics)`;
+    badge.title = badgeTip;
+    badge.setAttribute("aria-label", badgeTip);
+    const openDiagnostics = (event: Event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void preflight.openRepair(item.id).catch(() => {});
+    };
+    badge.addEventListener("mousedown", (event) => {
+      event.stopPropagation();
+    });
+    badge.addEventListener("click", openDiagnostics);
+    badge.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        openDiagnostics(event);
+      }
+    });
+    btn.appendChild(badge);
+  }
 
   const iconWrap = document.createElement("span");
   iconWrap.className = "dock-icon";
@@ -197,10 +241,11 @@ function applyCompanionState(state: DockCompanionState): void {
   syncActiveIndicator(askOpen && (opened || runtimeChanged));
 
   if (toolboxBtn) {
-    toolboxBtn.classList.toggle("is-active", state.mainVisible);
-    toolboxBtn.setAttribute("aria-pressed", state.mainVisible ? "true" : "false");
+    const toolsOpen = state.mainVisible;
+    toolboxBtn.classList.toggle("is-active", toolsOpen);
+    toolboxBtn.setAttribute("aria-pressed", toolsOpen ? "true" : "false");
     const label = state.mainVisible
-      ? (isZh() ? "收起工具箱" : "Hide toolbox")
+      ? (isZh() ? "主面板已打开" : "Main panel open")
       : (isZh() ? "展开工具箱" : "Open toolbox");
     toolboxBtn.title = label;
     toolboxBtn.setAttribute("aria-label", label);
@@ -274,31 +319,9 @@ async function refreshContextUsage(): Promise<void> {
 }
 
 async function boot(): Promise<void> {
-  bindDockDrag(gripEl, isZh, toggleCollapsed);
+  bindDockDrag(gripEl, isZh, toggleCollapsed, capsuleEl);
   void refreshContextUsage();
   foldBtn?.addEventListener("click", toggleCollapsed);
-
-  if (contextAskBtn) {
-    const label = isZh() ? "带当前窗口提问" : "Ask with current window";
-    contextAskBtn.title = label;
-    contextAskBtn.setAttribute("aria-label", label);
-    let capturing = false;
-    contextAskBtn.addEventListener("click", (event) => {
-      if (event.detail > 0) contextAskBtn.blur();
-      if (capturing) return;
-      capturing = true;
-      contextAskBtn.classList.add("is-busy");
-      contextAskBtn.disabled = true;
-      void dockAskWithContext(activeAskRuntime)
-        .catch(() => {})
-        .finally(() => {
-          capturing = false;
-          contextAskBtn.classList.remove("is-busy");
-          contextAskBtn.disabled = false;
-          void fetchCompanionState();
-        });
-    });
-  }
 
   void bindDockFileDrop({
     capsuleEl,
@@ -323,6 +346,12 @@ async function boot(): Promise<void> {
     },
   });
 
+  preflight.startAutoCheck();
+  window.addEventListener("pagehide", () => preflight.stopAutoCheck());
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) preflight.startAutoCheck();
+  });
+  import.meta.hot?.dispose(() => preflight.stopAutoCheck());
   toolboxBtn?.addEventListener("click", (event) => {
     if (event.detail > 0) toolboxBtn.blur();
     void dockToggleMain()
