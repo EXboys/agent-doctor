@@ -1,7 +1,6 @@
 import { activeSession, cancelAsk, flushPendingTextSync, publishActiveRuntime, renderActiveMessages, renderSessionList, resolveSendWorkspace, saveStore, selectedRuntime, setActiveSessionAutoApprove, setStatus, updateContextMeter } from "../chat";
 import { perfMark } from "../chat/perf-probe";
-import { cancelPromptSession, listInstalledAskAgents, listPersonalProviders, nativeAccountStatus, refreshSubscriptionModels, teamupsAccountStatus, teamupsChannelChats, teamupsChannelConnected, teamupsChannelImage, teamupsChannelInventory, teamupsChannelNote, teamupsChannelPref, teamupsChannelReply, teamupsChannelSetEnabled, teamupsChannelSetNodeEnabled, teamupsChannelSetNodeRelax, teamupsChannelSetTranscriptEnabled, teamupsChannelSince } from "../ipc";
-import type { ChannelReplyImage } from "../ipc";
+import { cancelPromptSession, listInstalledAskAgents, listPersonalProviders, nativeAccountStatus, refreshSubscriptionModels, teamupsAccountStatus, teamupsChannelChats, teamupsChannelConnected, teamupsChannelImage, teamupsChannelInventory, teamupsChannelNote, teamupsChannelPref, teamupsChannelReply, teamupsChannelSetEnabled, teamupsChannelSetNodeEnabled, teamupsChannelSetNodeRelax, teamupsChannelSetTranscriptEnabled, teamupsChannelSince, type ChannelReplyImage } from "../ipc";
 import { applyChannelSync, bindChannelSync, channelSyncSince } from "../chat/channel-sync";
 import { chatState } from "../chat-state";
 import { t } from "../i18n";
@@ -15,8 +14,7 @@ import { listen } from "@tauri-apps/api/event";
 import { createChannelLedger } from "../chat/channel-ledger";
 import type { ChatSession } from "../chat/types";
 import { decidePhoneStop } from "../chat/channel-stop";
-import { advanceChannelCursor, assistantForChannelTurn, channelConfirmAction, channelDelta, channelProgressCue, channelQueueLength, channelTurnSteps, channelTurnTrace, dropChannelJob, enqueueChannelJob, setChannelSessionIdle, settleChannelAnswer, takeNextChannelJob, unshiftChannelJob } from "../chat/channel-lane";
-import type { ChannelQueued } from "../chat/channel-lane";
+import { advanceChannelCursor, assistantForChannelTurn, channelConfirmAction, channelDelta, channelProgressCue, channelQueueLength, channelTurnSteps, channelTurnTrace, dropChannelJob, enqueueChannelJob, setChannelSessionIdle, settleChannelAnswer, takeNextChannelJob, unshiftChannelJob, type ChannelQueued } from "../chat/channel-lane";
 import { readAutoApproveDefault } from "../chat/confirm-pref";
 import { accountSupportsModelList, nativeAccountLabel } from "../chat/model-picker";
 import { agentRows, applyPick, modelRows, phoneInventoryProviders, pickOf } from "../chat/phone-agents";
@@ -26,13 +24,12 @@ import { createEmptySession } from "../chat/store";
 import { finalizeProactiveTurn, inferTaskSpecFromScheduleJob, isScheduleChannel, prepareProactiveTurn, tryInterceptFeishuPlanReply } from "../chat/proactive/orchestrator";
 import { getScheduleBindingForChat } from "../chat/proactive/schedule-bindings";
 import { isAskRuntime } from "../chat/runtime";
-import { channelSessionTitle, placeChannelSession } from "../chat/channel-route";
+import { channelSessionTitle, deskChatIdOf, findChannelSession, placeChannelChat } from "../chat/channel-route";
 import type { SendAskResult } from "../chat/send";
 import { takeBackupFailure } from "../chat/task-backup";
 import { refreshProactiveSurfacesLazy } from "../chat/schedule-lazy";
 import { contextLimitForModel, estimateTokens, sessionContextText } from "../chat/context";
 import { collectChannelReplyImages } from "../chat/channel-images";
-
 export function transcriptOf(session: ReturnType<typeof activeSession>): { title: string; text: string } | null {
   const lines = session.messages
     .filter((message) => (message.role === "user" || message.role === "assistant") && message.content.trim())
@@ -47,7 +44,6 @@ export function pushChannelSince(): void {
   perfMark("channel-since");
   void teamupsChannelSince(channelSyncSince(chatState.store?.sessions ?? [])).catch(() => {});
 }
-
 export function bindPhoneChannel(): { paintChannel: () => void } {
   let channelOn = false;
   let channelEnabled = true;
@@ -203,17 +199,18 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
   };
   bindPhoneChats(() => {
     const sessions = chatState.store?.sessions ?? [];
+    const doc = chatState.workspaceDoc;
     const chats: {
       chat: string;
       title: string;
       state: "running" | "waiting" | "done" | "failed";
       updatedAt: number;
       folder?: string;
+      project?: string;
     }[] = [];
     for (const session of sessions) {
       const key = session.channelKey?.trim() ?? "";
-      // 手机发起的会话用它的 phone: key；纯本地的会话冠以 desk: 上报，
-      // 手机列表才看得到这台电脑上都聊了什么（内容是否上传由同步开关另管）。
+      // 手机发起的会话用它的 phone: key；纯本地的会话冠以 desk: 上报，手机列表才看得到这台电脑上都聊了什么（内容是否上传由同步开关另管）。
       const chat = key.startsWith("phone:")
         ? key
         : key
@@ -228,15 +225,17 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
             ? "failed"
             : "done";
       const folder = phoneFolder(session);
+      // 会话所属项目（workspace 名，与下面 projects 的 name 同口径）：手机据此把会话归到项目下，点名「这个项目里的这条会话」接着聊。
+      const project = sessionWorkspaceName(session, doc)?.trim().slice(0, 80) || "";
       chats.push({
         chat,
         title: (session.title || "新会话").slice(0, 40),
         state,
         updatedAt: session.updatedAt || 0,
         ...(folder ? { folder } : {}),
+        ...(project ? { project } : {}),
       });
     }
-    const doc = chatState.workspaceDoc;
     const projects = doc
       ? orderedProjectNames(doc)
           .slice(0, 40)
@@ -341,10 +340,8 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
       }
       return;
     }
-    // Nothing runs for this sentence here. The site may still hold the job
-    // open because its finishing reply was lost — answer from the ledger if it
-    // has one. Claiming a stop would bury the real result of a turn that turns
-    // out to be alive after all.
+    // Nothing runs for this sentence here. The site may still hold the job open because its finishing reply was lost — answer from the ledger if it has one.
+    // Claiming a stop would bury the real result of a turn that turns out to be alive after all.
     const chat = sessionId ? phoneChatKey(sessionId) : "";
     if (decision.action === "replay") {
       teamupsChannelNote(jobId, "stop asked, answer from ledger");
@@ -372,16 +369,15 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
     const id = event.payload?.id?.trim() ?? "";
     if (id) void stopAsked(id);
   });
-  // The phone changed how one chat confirms tool calls. A chat that already
-  // exists follows at once; a chat created by a later job picks it up from
-  // the job frame (runChannelJob). `on` missing means "follow the computer's
-  // setting": the per-chat override goes back to the personal default.
+  // The phone changed how one chat confirms tool calls. A chat that already exists follows at once; a chat created by a later job picks it up from the job frame (runChannelJob).
+  // `on` missing means "follow the computer's setting": the per-chat override goes back to the personal default.
   void listen<{ chat?: string; on?: boolean | null }>("teamups-channel-auto-allow", (event) => {
     const chat = event.payload?.chat?.trim() ?? "";
     const on = event.payload?.on;
     const store = chatState.store;
     if (!chat || !store) return;
-    const session = store.sessions.find((item) => item.channelKey === chat);
+    // `desk:<id>` names one of this computer's own chats; it has no channelKey.
+    const session = findChannelSession(store.sessions, chat);
     if (!session) return;
     const next = on === true || on === false ? on : readAutoApproveDefault();
     if (session.autoApprove === next) return;
@@ -489,10 +485,8 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
     store: () => chatState.store,
     createSession: () => createEmptySession(selectedRuntime()),
     ownClientId: () => channelClientId,
-    // A live phone run fires replays continuously; without coalescing, each
-    // one paid a full save + session-list render + chat re-render per event
-    // and buried the main thread (the freeze on the 16G M1). One pass per
-    // 400ms keeps the UI current at a fraction of the cost.
+    // A live phone run fires replays continuously; without coalescing, each one paid a full save + session-list render + chat re-render per event
+    // and buried the main thread (the freeze on the 16G M1). One pass per 400ms keeps the UI current at a fraction of the cost.
     applied: coalesceChannelApplied,
   });
   void listen<unknown>("teamups-channel-sync", (event) => {
@@ -559,7 +553,7 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
         ? effectiveProject
         : defaultWorkspaceName(doc);
     const named = isAskRuntime(effectiveRuntime) ? effectiveRuntime : "";
-    const placed = placeChannelSession(store.sessions, chat, () => {
+    const placed = placeChannelChat(store.sessions, chat, () => {
       const session = createEmptySession(named || selectedRuntime(), pinned);
       session.title = channelSessionTitle(text);
       return session;
@@ -571,7 +565,13 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
         placed.session.runtimeThreadId = null;
         changed = true;
       }
-      if (effectiveProject && doc?.workspaces[effectiveProject] && placed.session.workspaceName !== effectiveProject) {
+      // A chat the phone named by id keeps the project it already has.
+      if (
+        !placed.byId &&
+        effectiveProject &&
+        doc?.workspaces[effectiveProject] &&
+        placed.session.workspaceName !== effectiveProject
+      ) {
         placed.session.workspaceName = effectiveProject;
         placed.session.runtimeThreadId = null;
         changed = true;
@@ -851,10 +851,11 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
       return;
     }
     try {
-      const sessionId = sessionForChannel(chat, text, project, runtime);
-      pinChannelWorkspace(sessionId, project);
-      // The phone may also have named a model. Apply it before the turn so the
-      // answer comes from what the owner picked, not the last desktop choice.
+      // A chat the phone named by id (desk:<id>) keeps its own project. A project the phone picked belongs to its own conversations, not this one.
+      const jobProject = deskChatIdOf(chat) ? "" : project;
+      const sessionId = sessionForChannel(chat, text, jobProject, runtime);
+      pinChannelWorkspace(sessionId, jobProject);
+      // The phone may also have named a model. Apply it before the turn so the answer comes from what the owner picked, not the last desktop choice.
       if (model) {
         const pickedSession = chatState.store?.sessions.find((item) => item.id === sessionId);
         if (
@@ -869,8 +870,7 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
           updateContextMeter();
         }
       }
-      // The phone may also have said how this chat confirms. Applied before
-      // the turn, so the first ask already follows the phone's choice.
+      // The phone may also have said how this chat confirms. Applied before the turn, so the first ask already follows the phone's choice.
       if (autoAllow !== undefined) {
         const allowedSession = chatState.store?.sessions.find((item) => item.id === sessionId);
         if (allowedSession && allowedSession.autoApprove !== autoAllow) {
@@ -887,7 +887,7 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
         noticed: false,
         chat,
         files,
-        ...(project ? { project } : {}),
+        ...(jobProject ? { project: jobProject } : {}),
         ...(runtime ? { runtime } : {}),
       };
       const busy = isChatRunning(sessionId) || channelQueueLength(sessionId) > 0;

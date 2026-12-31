@@ -45,7 +45,8 @@
 3. **停止必须真正到达任务；重复停止幂等。** 手机在界面安静时会反复发停止，一次生效就够。（7382c44）
 4. **找不到任务时不许撒谎。** 不能替别的电脑宣布「停了」，也不能替还活着的回合关掉任务；账本里有答案就补发答案，没有就明说「这台电脑上没找到」并保持任务开放。（channel-stop）
 5. **每句话恰好答复一次。** 断线重发、应用重启，都由账本（channel-ledger）兜底；跑一半关机的句子重启后不重跑。（`channel-ledger.test.ts`）
-6. **手机列表带上下文。** 项目、状态、步骤跟着发，手机上才看得懂进度。（65ee48b、fdc4c94）
+6. **手机列表带上下文。** 项目、状态、步骤跟着发，手机上才看得懂进度。（65ee48b、fdc4c94）每条会话还带它所属的项目（`project`），手机才能按「项目 → 会话」列出来。
+7. **手机点名 `desk:<sessionId>` 的句子进那条本地会话，绝不另起一条、也不改它的项目。** 本地会话没有 channelKey，按 key 找只会新建——那正是手机上「接着电脑会话聊，电脑却多出一条」的来历。会话已被删除才允许按同一个 key 开一条；之后仍落在这一条里。（`channel-route.ts` 的 `placeChannelChat`，纯函数）
 
 **看护：** `desktop/tests/channel-stop.test.ts`、`channel-ask.test.ts`、`channel-ledger.test.ts`、`channel-session.test.ts`。停止的判定表在 `desktop/src/chat/channel-stop.ts`，是纯函数——改停止行为先改判定表，再让 chat-boot 接线。
 

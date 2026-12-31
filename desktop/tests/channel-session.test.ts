@@ -18,7 +18,13 @@ import {
   takeNextChannelJob,
   unshiftChannelJob,
 } from "../src/chat/channel-lane";
-import { channelKeyOf, placeChannelSession } from "../src/chat/channel-route";
+import {
+  channelKeyOf,
+  deskChatIdOf,
+  findChannelSession,
+  placeChannelChat,
+  placeChannelSession,
+} from "../src/chat/channel-route";
 import { beginLiveRun, busyGenFor, endLiveRun } from "../src/chat/live-runs";
 
 function assert(cond: boolean, message: string): void {
@@ -38,6 +44,45 @@ assert(!again.created && again.session.id === "s1", "the same conversation stays
 const next = placeChannelSession(again.sessions, "oc_b", () => ({ id: "s3", title: "另一件" }));
 assert(next.created && next.session.id === "s3", "another conversation opens another chat");
 assert(next.sessions[1]?.id === "s1", "the first chat is still there");
+
+// The phone names one of this computer's own chats with desk:<sessionId>.
+assert(deskChatIdOf("desk:s-local") === "s-local", "a desk key names a chat by id");
+assert(deskChatIdOf(" desk:s-local ") === "s-local", "a desk key is trimmed");
+assert(deskChatIdOf("phone:desk:s-local") === "", "a phone: key is not a pointer at a local chat");
+assert(deskChatIdOf("desk:") === "", "a desk key without an id names nothing");
+assert(deskChatIdOf("phone:conv-1") === "" && deskChatIdOf("") === "" && deskChatIdOf(undefined) === "", "other keys name nothing");
+
+{
+  const local: Session = { id: "s-local", title: "电脑上的重构" };
+  const byKey: Session = { id: "s-key", channelKey: "phone:conv-1", title: "手机发起的" };
+  const mine = [local, byKey];
+  let created = 0;
+  const open = (): Session => {
+    created += 1;
+    return { id: `new-${created}`, title: "新建" };
+  };
+  const pointed = placeChannelChat(mine, "desk:s-local", open);
+  assert(
+    pointed.session === local && !pointed.created && pointed.byId && pointed.sessions === mine,
+    "a desk key answers in the local chat it names and opens nothing",
+  );
+  assert(created === 0, "naming an existing local chat never creates a chat");
+  const gone = placeChannelChat(mine, "desk:s-deleted", open);
+  assert(
+    gone.created && gone.byId && gone.session.channelKey === "desk:s-deleted" && created === 1,
+    "a desk key whose chat was deleted opens one chat under the same key",
+  );
+  const landed = placeChannelChat(gone.sessions, "desk:s-deleted", open);
+  assert(!landed.created && landed.session.id === gone.session.id && created === 1, "the next sentence lands in that same chat");
+  const keyed = placeChannelChat(mine, "phone:conv-1", open);
+  assert(keyed.session === byKey && !keyed.byId && !keyed.created, "any other key still matches by channelKey");
+  const feishu = placeChannelChat(mine, "oc_new", open);
+  assert(feishu.created && !feishu.byId, "other keys keep opening one chat per conversation");
+  assert(findChannelSession(mine, "desk:s-local") === local, "findChannelSession answers a desk key with the local chat");
+  assert(findChannelSession(mine, "desk:s-gone") === null, "findChannelSession finds no chat for a deleted id");
+  assert(findChannelSession(mine, "phone:conv-1") === byKey, "findChannelSession still matches by channelKey");
+  assert(findChannelSession(mine, "phone:none") === null, "findChannelSession finds nothing for an unknown key");
+}
 
 const sessionId = "s1";
 let idle = "";

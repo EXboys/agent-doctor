@@ -425,13 +425,13 @@ export function teamupsChannelReply(
 }
 
 export type PhoneChatState = "running" | "waiting" | "done" | "failed";
-
 export type PhoneChatSnapshot = {
   chat: string;
   title: string;
   state: PhoneChatState;
   updatedAt: number;
   folder?: string;
+  project?: string; // Registered project this chat belongs to (a projects[].name).
 };
 
 /** Tell the phone how each of its chats is doing, and which projects it can use. */
