@@ -156,3 +156,32 @@
   opacity: 0.55;
   cursor: default;
 }
+
+.home-task-status.is-interrupted {
+  color: #b45309;
+  opacity: 1;
+}
+
+.home-tasks-bar.has-interrupted .home-tasks-dot {
+  background: #d97706;
+}
+
+.home-task-resume {
+  flex-shrink: 0;
+  border: 1px solid rgba(37, 99, 235, 0.35);
+  background: rgba(37, 99, 235, 0.08);
+  color: #2563eb;
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.home-task-resume:hover:not(:disabled) {
+  background: rgba(37, 99, 235, 0.16);
+}
+
+.home-task-resume:disabled {
+  opacity: 0.55;
+  cursor: default;
+}

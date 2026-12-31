@@ -108,19 +108,29 @@ export interface HomeTasksSummary {
   visible: boolean;
   active: TaskRun[];
   waiting: TaskRun[];
+  /** Tasks that were running when the app stopped. Never resumed automatically. */
+  interrupted: TaskRun[];
   recent: TaskRun[];
   rows: TaskRun[];
+}
+
+export function isTaskRunInterrupted(run: Pick<TaskRun, "status"> | null | undefined): boolean {
+  return Boolean(run && run.status === "interrupted");
 }
 
 export function summarizeHomeTasks(runs: readonly TaskRun[]): HomeTasksSummary {
   const active = runs.filter(isTaskRunActive);
   const waiting = active.filter((run) => run.status === "waiting_approval");
-  const recent = runs.filter((run) => !isTaskRunActive(run)).slice(0, MAX_HOME_RECENT_RUNS);
-  const rows = [...active, ...recent];
+  const interrupted = runs.filter(isTaskRunInterrupted);
+  const recent = runs
+    .filter((run) => !isTaskRunActive(run) && !isTaskRunInterrupted(run))
+    .slice(0, MAX_HOME_RECENT_RUNS);
+  const rows = [...active, ...interrupted, ...recent];
   return {
     visible: rows.length > 0,
     active,
     waiting,
+    interrupted,
     recent,
     rows,
   };

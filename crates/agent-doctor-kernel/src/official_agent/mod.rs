@@ -275,6 +275,7 @@ mod tests {
             protocol: agent_doctor_core::repair_types::LlmProtocol::OpenAi,
             turn_id: None,
             fast_turn: false,
+            effort: None,
         };
         let server = std::thread::spawn(move || {
             let mut seen = Vec::new();

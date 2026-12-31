@@ -85,7 +85,13 @@ fn run_zcode(
         .map(str::trim)
         .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case("auto"));
 
-    let mut cmd = build_zcode_command(prompt, &cwd, resume_session_id, requested_model)?;
+    let mut cmd = build_zcode_command(
+        prompt,
+        &cwd,
+        resume_session_id,
+        requested_model,
+        options.think_level,
+    )?;
     let command_display = format_command_display(&cmd);
     on_event(PromptSessionEvent::Started {
         session_id: session_id.clone(),
@@ -266,6 +272,7 @@ fn build_zcode_command(
     cwd: &Path,
     resume_session_id: Option<&str>,
     requested_model: Option<&str>,
+    think_level: Option<super::ThinkLevel>,
 ) -> Result<Command> {
     let launch = if let Some(bin) = std::env::var_os("AGENT_DOCTOR_ZCODE_BIN") {
         agent_doctor_core::adapters::ZcodeHeadless {
@@ -277,7 +284,12 @@ fn build_zcode_command(
     };
     let mut cmd = zcode_headless_command(&launch);
     scrub_subscription_gateway_env(&mut cmd);
-    let selection = agent_doctor_core::resolve_zcode_account_launch(requested_model);
+    let mut selection = agent_doctor_core::resolve_zcode_account_launch(requested_model);
+    if let Some((_, model, level)) = selection.as_mut() {
+        if let Some(effort) = super::think_level::zcode_effort(Some(model), think_level) {
+            *level = effort;
+        }
+    }
     let cfg_path = write_zcode_ask_provider_config(
         selection
             .as_ref()

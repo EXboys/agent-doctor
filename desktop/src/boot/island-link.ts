@@ -7,12 +7,24 @@ import { MAX_PARALLEL_RUNS, backgroundChoiceCount, isChatRunning, liveRun, runni
 import { startIslandPublisher } from "../island/publish";
 import { promptEl } from "../chat-dom";
 import { islandProjectLabel, sessionWorkspaceName } from "../chat/session-workspace";
+import { TASK_RUN_RESUME_EVENT, type TaskRunResumeRequest } from "../task-resume";
 
 export function bindIslandLink(): void {
   void listen<string>("island-open-session", (event) => {
     const id = event.payload;
     if (!id || !chatState.sessions?.openSessionFromIsland) return;
     chatState.sessions.openSessionFromIsland(id);
+  });
+  // Home "Continue" on a task interrupted by an app restart. Only sent after
+  // the user clicks; nothing resumes on its own.
+  void listen<TaskRunResumeRequest>(TASK_RUN_RESUME_EVENT, (event) => {
+    const sessionId = event.payload?.sessionId?.trim() ?? "";
+    const text = event.payload?.text?.trim() ?? "";
+    if (!sessionId || !text || !chatState.send) return;
+    if (!chatState.store?.sessions?.some((session) => session.id === sessionId)) return;
+    chatState.sessions?.openSessionFromIsland?.(sessionId);
+    const draft = { id: crypto.randomUUID(), sessionId, text, attachments: [], mentions: [] };
+    void chatState.send.sendAsk({ draft });
   });
   void listen<LiveTaskRequest>("live-task-request", (event) => {
     const { id } = event.payload;

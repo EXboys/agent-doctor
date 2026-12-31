@@ -5,6 +5,7 @@ mod hermes;
 mod openclaw;
 mod pi;
 mod qoder;
+mod thinking;
 mod workbuddy;
 
 pub use ask_tools::*;
@@ -14,6 +15,7 @@ pub use hermes::*;
 pub use openclaw::*;
 pub use pi::*;
 pub use qoder::*;
+pub use thinking::*;
 pub use workbuddy::*;
 
 /// Legacy single-slot id (migrated away; removed when writing additive slots).

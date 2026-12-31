@@ -37,6 +37,10 @@ export type LiveTaskDeps = {
   report: (state: LiveTaskState, text: string, speech: string) => void;
   wait?: (ms: number) => Promise<void>;
   now?: () => number;
+  /** Local zero-model fast path. handled: false when it does not apply. */
+  tryInstant?: (request: string) => Promise<{ handled: boolean; answer: string }>;
+  /** Writes a finished local action into the chat so the person can see it. */
+  recordInstant?: (sessionId: string, request: string, answer: string) => void;
 };
 
 export type LiveTaskStep = {
@@ -456,9 +460,94 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     return latest > 0 && elapsed >= 0 && elapsed <= DIRECT_FOLLOW_UP_MS;
   }
 
+  function sessionIsEmpty(sessionId: string): boolean {
+    const session = deps.sessionById(sessionId);
+    return (
+      session !== undefined &&
+      (session.messages?.length ?? 0) === 0 &&
+      !session.runtimeThreadId?.trim() &&
+      !deps.isRunning(sessionId) &&
+      !openTaskIn(sessionId) &&
+      deps.queuedCount(sessionId) === 0 &&
+      (session.messageCount ?? 0) === 0 &&
+      !(session.bodyLoaded === false && session.messageCount !== 0) &&
+      !session.channelKey &&
+      !session.interrupted
+    );
+  }
+
+  function isContinuation(sessionId: string, request: string, mode: "new" | "continue" | "direct"): boolean {
+    return mode === "continue" || (mode === "direct" && continuesRecentSession(sessionId, request));
+  }
+
+  /**
+   * Where a finished local action is written. Mirrors the chat a normal new
+   * voice task would use, but never fails the job: when no new chat can open,
+   * the note goes into the current chat.
+   */
+  function placeInstantRecord(request: string, mode: "new" | "continue" | "direct"): string {
+    const active = deps.activeId();
+    if (!deps.createSession) return active;
+    if (sessionIsEmpty(active) || isContinuation(active, request, mode)) return active;
+    if (deps.atCapacity?.()) return active;
+    try {
+      const created = deps.createSession(active);
+      return created && created !== active ? created : active;
+    } catch {
+      return active;
+    }
+  }
+
+  /** Runs the local fast path. Any error means "not handled". */
+  async function tryInstant(request: string): Promise<string | null> {
+    if (!deps.tryInstant) return null;
+    if (request.includes("\n") || Array.from(request).length > 160) return null;
+    try {
+      const result = await deps.tryInstant(request);
+      const answer = result?.answer?.trim() ?? "";
+      return result?.handled && answer ? answer : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function finishInstant(
+    request: string,
+    answer: string,
+    mode: "new" | "continue" | "direct",
+  ): LiveTaskReply {
+    const sessionId = placeInstantRecord(request, mode);
+    try {
+      deps.recordInstant?.(sessionId, request, answer);
+    } catch {
+      /* the spoken answer still goes back */
+    }
+    const task = track(sessionId, request);
+    task.state = "done";
+    task.result = answer;
+    task.endedAt = nowMs();
+    task.steps = [{ id: task.id + "-instant", label: answer, status: "done", at: nowMs() }];
+    // Direct voice drops tool results, so the computer says the answer itself.
+    publish(task, mode === "direct" ? answer : "");
+    return {
+      output: {
+        status: "done",
+        result: answer,
+        runtime: "instant-local",
+        note: "Done locally without a model. Tell the user this result in one short sentence.",
+      },
+    };
+  }
+
   async function start(request: string, mode: "new" | "continue" | "direct" = "new"): Promise<LiveTaskReply> {
     if (!request) return { output: { status: "empty", note: "Ask the user what they want done." }, isError: true };
     let sessionId = deps.activeId();
+    // Zero-model fast path first, for every runtime. Only independent new jobs,
+    // and never while another voice job is still running on this computer.
+    if (!isContinuation(sessionId, request, mode) && !current() && !deps.isRunning(sessionId)) {
+      const instantAnswer = await tryInstant(request);
+      if (instantAnswer) return finishInstant(request, instantAnswer, mode);
+    }
     if (deps.createSession) {
       const session = deps.sessionById(sessionId);
       const empty =

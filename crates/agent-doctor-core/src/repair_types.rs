@@ -512,6 +512,8 @@ pub struct LlmConfig {
     pub turn_id: Option<String>,
     /// Voice-led turn: prefer low thinking / fast response over deep reasoning.
     pub fast_turn: bool,
+    /// Reasoning effort for every request of this turn.
+    pub effort: Option<String>,
 }
 
 impl std::fmt::Debug for LlmConfig {
@@ -542,6 +544,7 @@ impl LlmConfig {
             protocol: LlmProtocol::OpenAi,
             turn_id: None,
             fast_turn: false,
+            effort: None,
         }
     }
 
@@ -555,6 +558,7 @@ impl LlmConfig {
             protocol: LlmProtocol::Anthropic,
             turn_id: None,
             fast_turn: false,
+            effort: None,
         }
     }
 
@@ -576,6 +580,7 @@ impl LlmConfig {
             protocol: LlmProtocol::OpenAi,
             turn_id: None,
             fast_turn: false,
+            effort: None,
         })
     }
 }

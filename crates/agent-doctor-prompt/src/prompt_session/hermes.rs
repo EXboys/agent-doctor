@@ -137,6 +137,10 @@ fn run_hermes(
     let prompt_text = hands.prompt(prompt);
 
     let mut cmd = build_hermes_command(&prompt_text, &cwd, resume_session_id, yolo, &overlay)?;
+    let effort = super::think_level::hermes_effort(options, &overlay);
+    if let Some(effort) = &effort {
+        cmd.arg("--reasoning").arg(effort);
+    }
     let command_display = format_command_display(&cmd);
 
     on_event(PromptSessionEvent::Started {
@@ -189,6 +193,9 @@ fn run_hermes(
             let _ = child.wait();
             let mut retry_cmd =
                 build_hermes_command(&prompt_text, &cwd, resume_session_id, yolo, &overlay)?;
+            if let Some(effort) = &effort {
+                retry_cmd.arg("--reasoning").arg(effort);
+            }
             child = retry_cmd.spawn().context("failed to spawn hermes")?;
             result = super::pump::pump_oneshot(
                 &session_id,

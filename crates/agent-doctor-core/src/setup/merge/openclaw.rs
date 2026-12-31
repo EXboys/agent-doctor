@@ -71,6 +71,12 @@ pub fn apply_openclaw_slot(
         // Drop legacy exclusive slot so UI/status shows additive ids only.
         providers_obj.remove(OPENCLAW_PROVIDER_ID);
 
+        let mut entry = json!({
+            "id": model,
+            "name": model,
+            "input": ["text"]
+        });
+        add_openclaw_thinking(&mut entry, gateway_url, model);
         providers_obj.insert(
             slot.clone(),
             json!({
@@ -81,11 +87,7 @@ pub fn apply_openclaw_slot(
                     "provider": "default",
                     "id": "OPENAI_API_KEY"
                 },
-                "models": [{
-                    "id": model,
-                    "name": model,
-                    "input": ["text"]
-                }]
+                "models": [entry]
             }),
         );
 

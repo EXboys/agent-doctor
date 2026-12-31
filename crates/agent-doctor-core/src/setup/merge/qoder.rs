@@ -69,6 +69,8 @@ pub fn qoder_provider_settings(
         ("openai", "bearer")
     };
     let model_ref = qoder_model_ref(model_id);
+    let mut capabilities = json!({ "tools": true, "vision": true });
+    super::add_qoder_thinking(&mut capabilities, &url, model_id);
     Some(json!({
         "providers": {
             QODER_PROVIDER_SLOT: {
@@ -83,10 +85,7 @@ pub fn qoder_provider_settings(
                     {
                         "model": model_id,
                         "displayName": model_id,
-                        "capabilities": {
-                            "tools": true,
-                            "vision": true
-                        }
+                        "capabilities": capabilities
                     }
                 ]
             }
@@ -211,6 +210,45 @@ pub fn apply_qoder_in_dir(
     })
 }
 
+/// A new Qoder session takes the effort of a custom model only from this file.
+/// `None` drops what an earlier turn left there.
+pub fn set_qoder_effort(model_id: &str, effort: Option<&str>) -> AnyhowResult<()> {
+    set_qoder_effort_in_dir(&crate::adapters::qoder_config_dir(), model_id, effort)
+}
+
+fn set_qoder_effort_in_dir(
+    qoder_dir: &Path,
+    model_id: &str,
+    effort: Option<&str>,
+) -> AnyhowResult<()> {
+    let path = qoder_dir.join("settings.json");
+    let mut root: Value = serde_json::from_str(&fs::read_to_string(&path)?)?;
+    let before = root.clone();
+    let Some(model) = root.get_mut("model").and_then(Value::as_object_mut) else {
+        return Ok(());
+    };
+    let key = qoder_model_ref(model_id);
+    match effort {
+        Some(effort) => {
+            let prefs = model.entry("preferences").or_insert_with(|| json!({}));
+            if !prefs.is_object() {
+                *prefs = json!({});
+            }
+            prefs[key] = json!({ "reasoning": { "effort": effort } });
+        }
+        None => {
+            if let Some(prefs) = model.get_mut("preferences").and_then(Value::as_object_mut) {
+                prefs.remove(&key);
+            }
+        }
+    }
+    if root != before {
+        fs::write(&path, serde_json::to_string_pretty(&root)?)
+            .with_context(|| format!("write {}", path.display()))?;
+    }
+    Ok(())
+}
+
 /// Remove Agent Doctor's custom provider override so Qoder uses its own login.
 pub fn clear_qoder_provider_override_in_dir(qoder_dir: &Path) -> AnyhowResult<bool> {
     let settings_path = qoder_dir.join("settings.json");
@@ -262,6 +300,32 @@ pub fn clear_qoder_provider_override_in_dir(qoder_dir: &Path) -> AnyhowResult<bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn effort_is_kept_per_model_and_can_be_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = "https://agentdoctor.cn/api/v1/official";
+        apply_qoder_in_dir(dir.path(), url, "k", "openai", Some("m")).unwrap();
+        let read = || -> Value {
+            serde_json::from_str(&fs::read_to_string(dir.path().join("settings.json")).unwrap())
+                .unwrap()
+        };
+        set_qoder_effort_in_dir(dir.path(), "m", Some("max")).unwrap();
+        let saved = read();
+        assert_eq!(
+            saved["model"]["preferences"]["agent-doctor/m"]["reasoning"]["effort"],
+            "max"
+        );
+        assert_eq!(
+            saved["providers"]["agent-doctor"]["models"][0]["capabilities"]["thinking"]
+                ["supportsEffort"],
+            true
+        );
+        set_qoder_effort_in_dir(dir.path(), "m", None).unwrap();
+        assert!(read()["model"]["preferences"]
+            .get("agent-doctor/m")
+            .is_none());
+    }
 
     #[test]
     fn writes_and_clears_qoder_custom_provider() {

@@ -19,6 +19,24 @@ use tauri::{AppHandle, Emitter};
 pub const MAX_FINISHED_RUNS: usize = 20;
 /// Cap per-run tool step history to bound snapshot payload size.
 pub const MAX_STEPS_PER_RUN: usize = 200;
+/// Characters of the original prompt kept in `prompt_preview`.
+pub const PROMPT_PREVIEW_CHARS: usize = 240;
+
+/// Collapse whitespace and cut a prompt to at most `PROMPT_PREVIEW_CHARS` characters.
+pub fn prompt_preview(prompt: &str) -> Option<String> {
+    let normalized = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.is_empty() {
+        return None;
+    }
+    Some(normalized.chars().take(PROMPT_PREVIEW_CHARS).collect())
+}
+
+/// Prefer the user's original text over the assembled prompt sent to the model.
+pub fn select_prompt_preview(original: Option<String>, prompt: &str) -> String {
+    original
+        .filter(|text| !text.trim().is_empty())
+        .unwrap_or_else(|| prompt.to_string())
+}
 
 pub const TASK_RUNS_CHANGED_EVENT: &str = "task-runs-changed";
 const KNOWLEDGE_RUN_PREFIX: &str = "knowledge:";
@@ -73,6 +91,9 @@ pub enum TaskStatus {
     Failed,
     Cancelled,
     TimedOut,
+    /// Was still running when the app stopped. Never restarted automatically;
+    /// the user decides whether to continue.
+    Interrupted,
 }
 
 impl TaskStatus {
@@ -127,6 +148,9 @@ pub struct TaskRun {
     pub artifacts: Vec<TaskArtifact>,
     pub pending: Vec<PendingApproval>,
     pub summary: String,
+    /// First characters of the task prompt, for display and resume after restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_preview: Option<String>,
     pub started_at_ms: u64,
     pub updated_at_ms: u64,
     pub finished_at_ms: Option<u64>,
@@ -138,10 +162,25 @@ pub struct TaskRunSnapshot {
     pub runs: Vec<TaskRun>,
 }
 
-/// Extension boundary for future durable long-running task persistence.
-/// Currently backed by `NoopTaskRunStore` (memory-only, zero disk I/O).
+/// Durable task persistence boundary. The desktop app backs it with
+/// `SqliteTaskRunStore`; `NoopTaskRunStore` keeps everything in memory.
+/// Implementations must never panic: a failed write is logged and ignored.
 pub trait TaskRunStore: Send + Sync {
     fn record_finished(&self, run: &TaskRun);
+
+    /// Persist a key state transition (start, plan/step change, approval, finish).
+    fn upsert(&self, _run: &TaskRun) {}
+
+    /// Most recently updated runs, newest first.
+    fn load_recent(&self, _limit: usize) -> Vec<TaskRun> {
+        Vec::new()
+    }
+
+    /// Mark runs left `running` / `waiting_approval` by a previous process as
+    /// `interrupted`. Returns how many rows changed. Never restarts anything.
+    fn mark_interrupted_on_boot(&self, _now_ms: u64) -> usize {
+        0
+    }
 }
 
 #[derive(Debug, Default)]
@@ -180,11 +219,17 @@ impl Default for TaskRunRegistry {
 }
 
 impl TaskRunRegistry {
+    /// Build a registry on `store`, mark runs the previous process left active
+    /// as `interrupted`, and preload recent runs so every window sees them on
+    /// its first `list_task_runs_command`. Nothing is restarted.
     pub fn with_store(store: Arc<dyn TaskRunStore>) -> Self {
-        Self {
+        store.mark_interrupted_on_boot(now_ms());
+        let registry = Self {
             inner: Mutex::new(RegistryInner::default()),
             store,
-        }
+        };
+        registry.restore_recent();
+        registry
     }
 
     pub fn snapshot(&self) -> TaskRunSnapshot {
@@ -222,13 +267,59 @@ impl TaskRunRegistry {
             artifacts: Vec::new(),
             pending: Vec::new(),
             summary: String::new(),
+            prompt_preview: None,
             started_at_ms: now_ms,
             updated_at_ms: now_ms,
             finished_at_ms: None,
         };
+        let started = run.clone();
         guard.runs.insert(id, run);
         guard.version = guard.version.saturating_add(1);
-        build_snapshot(&guard)
+        let snapshot = build_snapshot(&guard);
+        drop(guard);
+        self.store.upsert(&started);
+        snapshot
+    }
+
+    /// Remember the beginning of the task prompt (bounded).
+    pub fn set_prompt_preview(&self, id: &str, prompt: &str) {
+        let Some(preview) = prompt_preview(prompt) else {
+            return;
+        };
+        let updated = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(run) = guard.runs.get_mut(id.trim()) else {
+                return;
+            };
+            if run.prompt_preview.as_deref() == Some(preview.as_str()) {
+                return;
+            }
+            run.prompt_preview = Some(preview);
+            run.clone()
+        };
+        self.store.upsert(&updated);
+    }
+
+    /// Load runs persisted by a previous process. Existing in-memory runs win.
+    fn restore_recent(&self) {
+        let loaded = self.store.load_recent(MAX_FINISHED_RUNS);
+        if loaded.is_empty() {
+            return;
+        }
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        for mut run in loaded {
+            if run.id.trim().is_empty() || guard.runs.contains_key(&run.id) {
+                continue;
+            }
+            // Defensive: never surface a phantom "running" task from a dead process.
+            if run.status.is_active() {
+                run.status = TaskStatus::Interrupted;
+                run.phase = "interrupted".to_string();
+                run.pending.clear();
+            }
+            guard.runs.insert(run.id.clone(), run);
+        }
+        prune_finished(&mut guard);
     }
 
     /// Reduce one `PromptSessionEvent` into registry state.
@@ -252,6 +343,15 @@ impl TaskRunRegistry {
         }
 
         let mut finished_to_record: Option<TaskRun> = None;
+        let mut changed_to_persist: Option<TaskRun> = None;
+        let persist_transition = matches!(
+            event,
+            PromptSessionEvent::Started { .. }
+                | PromptSessionEvent::Plan { .. }
+                | PromptSessionEvent::Tool { .. }
+                | PromptSessionEvent::PermissionRequest { .. }
+                | PromptSessionEvent::PermissionResolved { .. }
+        );
         let snapshot = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let run_id = resolve_run_id(&guard, client_run_id, event)?;
@@ -283,6 +383,7 @@ impl TaskRunRegistry {
                         artifacts: Vec::new(),
                         pending: Vec::new(),
                         summary: String::new(),
+                        prompt_preview: None,
                         started_at_ms: now_ms,
                         updated_at_ms: now_ms,
                         finished_at_ms: None,
@@ -405,10 +506,16 @@ impl TaskRunRegistry {
                 | PromptSessionEvent::ProviderSwitched { .. } => return None,
             }
 
+            if persist_transition {
+                changed_to_persist = guard.runs.get(&run_id).cloned();
+            }
             guard.version = guard.version.saturating_add(1);
             build_snapshot(&guard)
         };
 
+        if let Some(run) = changed_to_persist {
+            self.store.upsert(&run);
+        }
         if let Some(run) = finished_to_record {
             self.store.record_finished(&run);
         }

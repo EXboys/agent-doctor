@@ -37,6 +37,7 @@ mod link_prompt;
 mod link_remote;
 mod link_session;
 mod live_duplex;
+mod live_instant;
 mod live_tasks;
 #[cfg(target_os = "macos")]
 mod macos_activation;
@@ -46,6 +47,7 @@ mod quit;
 mod speech;
 mod state;
 mod task_runs;
+mod task_runs_store;
 mod teamups_login;
 mod tray;
 mod voice_ptt;
@@ -438,6 +440,7 @@ async fn start_prompt_session_command(
     resume_fallback: Option<String>,
     think_level: Option<agent_doctor_prompt::ThinkLevel>,
     source: Option<String>,
+    prompt_preview: Option<String>,
 ) -> Result<PromptSessionReport, String> {
     let owner_label = window.label().to_string();
     // Chat sessions pass their own id so several can run together. Callers
@@ -447,6 +450,7 @@ async fn start_prompt_session_command(
         .filter(|id| !id.is_empty())
         .unwrap_or_else(|| owner_label.clone());
     let task_source = TaskSource::from_opt(source.as_deref());
+    let preview_source = task_runs::select_prompt_preview(prompt_preview, &prompt);
     let registry_cwd = cwd.clone().unwrap_or_default();
     let registry_ws = workspace_name.clone();
 
@@ -470,6 +474,7 @@ async fn start_prompt_session_command(
                 task_runs::now_ms(),
             );
             task_runs::emit_changed(&app, &snap);
+            registry.set_prompt_preview(&client_key, &preview_source);
         }
 
         let link_sessions = (*link_sessions).clone();
@@ -662,6 +667,7 @@ async fn start_prompt_session_command(
             task_runs::now_ms(),
         );
         task_runs::emit_changed(&app, &snap);
+        registry.set_prompt_preview(&client_key, &preview_source);
     }
     computer_esc_stop::on_run_started(computer_use_active);
     if computer_use_active {
@@ -1132,7 +1138,9 @@ pub fn run() {
             let link_session_state = LinkSessionState::default();
             app.manage(Mutex::new(tray::TrayCompactState::default()));
             app.manage(PromptSessionState::default());
-            app.manage(TaskRunRegistry::default());
+            app.manage(TaskRunRegistry::with_store(
+                task_runs_store::open_default_store(),
+            ));
             app.manage(link_session_state.clone());
             app.manage(LinkedPromptIndex::default());
             if let Ok(dir) = app.path().app_log_dir() {
@@ -1434,6 +1442,7 @@ pub fn run() {
             steer_prompt_session_command,
             list_prompt_runs_command,
             list_task_runs_command,
+            live_instant::try_instant_live_task_command,
             cancel_task_run_command,
             replay_prompt_asks_command,
             resolve_permission_session_command,

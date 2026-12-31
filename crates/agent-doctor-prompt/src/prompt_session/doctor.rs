@@ -120,12 +120,27 @@ struct ParkedDoctor {
 
 static DOCTOR_PARK: Mutex<Vec<(String, ParkedDoctor)>> = Mutex::new(Vec::new());
 
-fn doctor_thread_id(resume: Option<&str>) -> String {
+pub(super) fn doctor_thread_id(resume: Option<&str>) -> String {
     let existing = resume.unwrap_or("").trim();
     if existing.starts_with("ad-doc-") {
         return existing.to_string();
     }
-    format!("ad-doc-{}", next_session_id())
+    // Session counters restart with every process, but parked transcripts live
+    // on disk. Give each process its own part so a new chat never reuses the
+    // id of a chat from before a restart.
+    static PROCESS_PART: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let process = PROCESS_PART.get_or_init(|| {
+        use std::hash::{BuildHasher, Hasher};
+        let random = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish();
+        format!(
+            "{:x}-{:x}-{random:016x}",
+            super::doctor_park::now_unix_ms(),
+            std::process::id()
+        )
+    });
+    format!("ad-doc-{}-{process}", next_session_id())
 }
 
 fn doctor_fingerprint(options: &PromptSessionOptions, cwd: &Path) -> String {
@@ -171,18 +186,43 @@ fn load_parked(id: &str, fingerprint: &str) -> Option<Vec<serde_json::Value>> {
     let mut pool = DOCTOR_PARK.lock().unwrap_or_else(|err| err.into_inner());
     let now = Instant::now();
     pool.retain(|(_, parked)| now.saturating_duration_since(parked.touched) < DOCTOR_PARK_IDLE);
-    pool.iter()
+    if let Some(messages) = pool
+        .iter()
         .find(|(key, parked)| key == id && parked.fingerprint == fingerprint)
         .map(|(_, parked)| parked.messages.clone())
+    {
+        return Some(messages);
+    }
+    // Same chat parked in memory under another model/provider: do not revive
+    // an older disk copy either.
+    if pool.iter().any(|(key, _)| key == id) {
+        return None;
+    }
+    drop(pool);
+    // Memory miss (for example after an app restart): try the disk copy.
+    let messages = super::doctor_park::load(id, fingerprint)?;
+    let mut pool = DOCTOR_PARK.lock().unwrap_or_else(|err| err.into_inner());
+    if !pool.iter().any(|(key, _)| key == id) {
+        pool.push((
+            id.to_string(),
+            ParkedDoctor {
+                fingerprint: fingerprint.to_string(),
+                messages: messages.clone(),
+                touched: Instant::now(),
+            },
+        ));
+    }
+    Some(messages)
 }
 
 fn save_parked(id: &str, fingerprint: String, messages: Vec<serde_json::Value>) {
     let mut pool = DOCTOR_PARK.lock().unwrap_or_else(|err| err.into_inner());
     let parked = ParkedDoctor {
-        fingerprint,
-        messages,
+        fingerprint: fingerprint.clone(),
+        messages: messages.clone(),
         touched: Instant::now(),
     };
+    super::doctor_park::save(id, &fingerprint, &messages);
     let now = Instant::now();
     pool.retain(|(_, item)| now.saturating_duration_since(item.touched) < DOCTOR_PARK_IDLE);
     if let Some(slot) = pool.iter_mut().find(|(key, _)| key == id) {
@@ -195,11 +235,15 @@ fn save_parked(id: &str, fingerprint: String, messages: Vec<serde_json::Value>) 
 pub(crate) fn release_all_parked() {
     let mut pool = DOCTOR_PARK.lock().unwrap_or_else(|err| err.into_inner());
     pool.clear();
+    drop(pool);
+    super::doctor_park::forget_all();
 }
 
 pub(crate) fn forget_parked(id: &str) {
     let mut pool = DOCTOR_PARK.lock().unwrap_or_else(|err| err.into_inner());
     pool.retain(|(key, _)| key != id);
+    drop(pool);
+    super::doctor_park::forget(id);
 }
 
 fn run_doctor(
@@ -332,7 +376,7 @@ fn run_doctor(
         // the monthly gift once per turn, not once per LLM round.
         let mut config = config;
         config.turn_id = Some(session_id.clone());
-        config.fast_turn = options.think_level == Some(super::ThinkLevel::Quick);
+        super::think_level::apply_doctor_effort(&mut config, options.think_level);
         gate.control.open_notes();
         let result = run_official_agent_turn(
             &agent_options,

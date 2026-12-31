@@ -189,6 +189,7 @@ pub async fn dispatch_advanced_job(
             crate::task_runs::now_ms(),
         );
         crate::task_runs::emit_changed(&app, &snap);
+        registry.set_prompt_preview(&run_key, prompt);
     }
     emit(
         &app,

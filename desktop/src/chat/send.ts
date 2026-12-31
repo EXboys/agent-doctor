@@ -840,6 +840,7 @@ export function createSendController(deps: SendDeps) {
     const startRound = (turn: PictureTurn | undefined) =>
       startPromptSession({
         runtime: runtimeForTurn,
+        promptPreview: userText,
         prompt:
           runtimeForTurn === "doctor"
             ? buildDoctorPrompt(promptWithKnowledge, attachments, sendSession, turn)

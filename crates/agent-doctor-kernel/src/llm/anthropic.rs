@@ -132,6 +132,9 @@ fn build_request_body(config: &LlmConfig, messages: &[Value], tools: Option<&Val
 
     let max_tokens = if config.fast_turn {
         MAX_TOKENS.min(1024)
+    } else if config.effort.as_deref() == Some("max") {
+        // Thinking and the answer share this budget.
+        MAX_TOKENS * 4
     } else {
         MAX_TOKENS
     };
@@ -141,6 +144,9 @@ fn build_request_body(config: &LlmConfig, messages: &[Value], tools: Option<&Val
         "temperature": 0.1,
         "messages": merged,
     });
+    if let Some(effort) = &config.effort {
+        body["output_config"] = json!({ "effort": effort });
+    }
     if !system_parts.is_empty() {
         body["system"] = json!(system_parts.join("\n\n"));
     }
@@ -361,6 +367,18 @@ mod tests {
             messages_url("https://host/v1/messages"),
             "https://host/v1/messages"
         );
+    }
+
+    #[test]
+    fn request_body_carries_the_effort() {
+        let mut config = LlmConfig::from_anthropic_gateway("https://x.test", "k", "m");
+        assert!(build_request_body(&config, &[], None)
+            .get("output_config")
+            .is_none());
+        config.effort = Some("max".into());
+        let body = build_request_body(&config, &[], None);
+        assert_eq!(body["output_config"]["effort"], "max");
+        assert_eq!(body["max_tokens"], MAX_TOKENS * 4);
     }
 
     #[test]

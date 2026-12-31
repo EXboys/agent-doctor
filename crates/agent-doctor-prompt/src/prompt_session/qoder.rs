@@ -68,6 +68,7 @@ struct QoderLaunch<'a> {
     computer_mcp: bool,
     attachments: &'a [PathBuf],
     overlay: &'a HashMap<String, String>,
+    effort: Option<&'a str>,
 }
 
 struct QoderAttemptOutcome {
@@ -122,7 +123,9 @@ fn run_qoder(
     let _ = agent_doctor_core::forget_project_computer_mcp(&cwd);
     let prepared_images = prepare_turn_images(RUNTIME_ID, &options.image_paths, &overlay);
 
+    let effort = super::think_level::qoder_effort(options, &overlay);
     let launch = QoderLaunch {
+        effort: effort.as_deref(),
         binary: &binary,
         cwd: &cwd,
         skip_permissions,
@@ -414,7 +417,9 @@ fn build_qoder_command(
     }
 
     let mut ask_settings = serde_json::Map::new();
-    if let Some((url, key, chosen, proto)) = resolve_qoder_overlay(launch.overlay) {
+    let custom = resolve_qoder_overlay(launch.overlay);
+    let custom_model = custom.as_ref().map(|(_, _, chosen, _)| chosen.clone());
+    if let Some((url, key, chosen, proto)) = custom {
         if let Some(serde_json::Value::Object(provider_map)) =
             qoder_provider_settings(&url, &key, proto, Some(&chosen))
         {
@@ -422,13 +427,19 @@ fn build_qoder_command(
                 ask_settings.insert(k, v);
             }
         }
-    } else if let Some(account_model) = launch
-        .overlay
-        .get(MODEL_ENV)
-        .map(|m| m.trim())
-        .filter(|m| !m.is_empty())
-    {
-        cmd.arg("-m").arg(account_model);
+    } else {
+        if let Some(account_model) = launch
+            .overlay
+            .get(MODEL_ENV)
+            .map(|m| m.trim())
+            .filter(|m| !m.is_empty())
+        {
+            cmd.arg("-m").arg(account_model);
+        }
+    }
+    // This flag wins over the effort a resumed session remembers.
+    if let Some(effort) = launch.effort {
+        cmd.arg("--reasoning-effort").arg(effort);
     }
 
     let mut guidance = String::from(CLAUDE_STAY_ON_REQUEST);
@@ -470,6 +481,9 @@ fn build_qoder_command(
     cmd.arg("--").arg(prompt);
     apply_overlay_env(&mut cmd, launch.overlay);
     apply_qoder_env(&mut cmd, launch.overlay);
+    if let Some(model) = custom_model {
+        let _ = agent_doctor_core::setup::merge::set_qoder_effort(&model, launch.effort);
+    }
     Ok(cmd)
 }
 

@@ -524,6 +524,9 @@ fn chat_openai(config: &LlmConfig, messages: &[Value], tools: Option<&Value>) ->
         "messages": messages,
         "temperature": 0.1,
     });
+    if let Some(effort) = &config.effort {
+        body["reasoning_effort"] = json!(effort);
+    }
     if let Some(tools) = tools {
         body["tools"] = tools.clone();
         body["tool_choice"] = json!("auto");

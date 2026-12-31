@@ -25,9 +25,9 @@ export function writeThinkLevel(level: ThinkLevel): void {
   }
 }
 
-/** The built-in assistant does not take a chosen level yet. */
-export function supportsThinkLevel(runtime: string): boolean {
-  return runtime === "claude-code" || runtime === "codex";
+/** Every assistant may take a level. The backend says which ones its route offers. */
+export function supportsThinkLevel(runtime: string | null | undefined): boolean {
+  return Boolean(runtime?.trim());
 }
 
 export function knownThinkLevels(value: unknown): ThinkLevel[] {

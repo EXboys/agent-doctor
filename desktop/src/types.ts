@@ -808,7 +808,8 @@ export type TaskStatus =
   | "succeeded"
   | "failed"
   | "cancelled"
-  | "timed_out";
+  | "timed_out"
+  | "interrupted";
 
 export interface TaskArtifact {
   path: string;
@@ -867,6 +868,7 @@ export interface TaskRun {
   artifacts: TaskArtifact[];
   pending: TaskPendingApproval[];
   summary: string;
+  prompt_preview?: string | null;
   started_at_ms: number;
   updated_at_ms: number;
   finished_at_ms: number | null;

@@ -102,6 +102,9 @@ fn run_openclaw(
         timeout_sec,
         &overlay,
     )?;
+    if let Some(effort) = super::think_level::openclaw_effort(options, &overlay) {
+        cmd.arg("--thinking").arg(effort);
+    }
     let command_display = format_command_display(&cmd);
 
     on_event(PromptSessionEvent::Started {
@@ -319,33 +322,11 @@ fn sync_openclaw_personal_slot(overlay: &std::collections::HashMap<String, Strin
     if cfg!(test) {
         return;
     }
-    let personal = overlay
-        .get(agent_doctor_core::profile::PROVIDER_KIND_ENV)
-        .is_some_and(|kind| {
-            kind.eq_ignore_ascii_case(agent_doctor_core::profile::PROVIDER_KIND_PERSONAL)
-        });
-    if !personal {
-        return;
-    }
-    let protocol = overlay
-        .get(agent_doctor_core::setup::PROVIDER_PROTOCOL_ENV)
-        .map(|p| agent_doctor_core::setup::normalize_protocol(p));
-    let Some((saved_url, key, Some(model))) =
-        agent_doctor_core::session_env::resolve_hermes_overlay(overlay)
-    else {
+    let Some((url, key, model)) = personal_slot_target(overlay) else {
         return;
     };
-    let (url, dual) = agent_doctor_core::setup::openai_gateway_for_provider_url(&saved_url);
-    if protocol.as_deref() == Some(agent_doctor_core::setup::PROTOCOL_ANTHROPIC) && !dual {
-        return;
-    }
     let slot = agent_doctor_core::setup::OPENCLAW_PERSONAL_SLOT;
-    let config: Value = fs::read_to_string(agent_doctor_core::adapters::util::home_join(
-        ".openclaw/openclaw.json",
-    ))
-    .ok()
-    .and_then(|raw| serde_json::from_str(&raw).ok())
-    .unwrap_or(Value::Null);
+    let config = read_openclaw_config();
     let wired_url = config
         .pointer(&format!("/models/providers/{slot}/baseUrl"))
         .and_then(Value::as_str)
@@ -366,8 +347,12 @@ fn sync_openclaw_personal_slot(overlay: &std::collections::HashMap<String, Strin
         })
     })
     .unwrap_or_default();
-    let config_stale =
-        wired_url.trim_end_matches('/') != url || wired_primary != format!("{slot}/{model}");
+    let entry = config
+        .pointer(&format!("/models/providers/{slot}/models/0"))
+        .unwrap_or(&Value::Null);
+    let config_stale = wired_url.trim_end_matches('/') != url
+        || wired_primary != format!("{slot}/{model}")
+        || agent_doctor_core::setup::merge::openclaw_thinking_stale(entry, &url, &model);
     let key_stale = wired_key.trim() != key;
     if !config_stale && !key_stale {
         return;
@@ -378,6 +363,92 @@ fn sync_openclaw_personal_slot(overlay: &std::collections::HashMap<String, Strin
         Some(&model),
         Some(slot),
     );
+}
+
+fn read_openclaw_config() -> Value {
+    fs::read_to_string(agent_doctor_core::adapters::util::home_join(
+        ".openclaw/openclaw.json",
+    ))
+    .ok()
+    .and_then(|raw| serde_json::from_str(&raw).ok())
+    .unwrap_or(Value::Null)
+}
+
+/// The model this agent runs and its entry, when Agent Doctor wrote that entry.
+fn wired_route<'a>(config: &'a Value, agent: &str) -> Option<(String, String, &'a Value)> {
+    let primary = |model: &'a Value| {
+        model
+            .as_str()
+            .or_else(|| model.get("primary").and_then(Value::as_str))
+    };
+    let own = config
+        .get("agents")
+        .and_then(|agents| agents.get("entries"))
+        .and_then(|entries| entries.get(agent))
+        .and_then(|entry| entry.get("model"))
+        .and_then(primary);
+    let wired = own.or_else(|| config.pointer("/agents/defaults/model").and_then(primary))?;
+    let (slot, model) = wired.split_once('/')?;
+    if ![
+        agent_doctor_core::setup::OPENCLAW_PERSONAL_SLOT,
+        agent_doctor_core::setup::OPENCLAW_TEAM_SLOT,
+    ]
+    .contains(&slot)
+    {
+        return None;
+    }
+    let provider = config.pointer(&format!("/models/providers/{slot}"))?;
+    let entry = provider
+        .get("models")?
+        .as_array()?
+        .iter()
+        .find(|entry| entry.get("id").and_then(Value::as_str) == Some(model))?;
+    let url = provider.get("baseUrl")?.as_str()?;
+    Some((url.to_string(), model.to_string(), entry))
+}
+
+/// The route the next turn takes, once its settings are brought up to date.
+pub(crate) fn openclaw_next_route(
+    overlay: &std::collections::HashMap<String, String>,
+) -> Option<(String, String)> {
+    match personal_slot_target(overlay) {
+        Some((url, _, model)) => Some((url, model)),
+        None => openclaw_ready_route(overlay),
+    }
+}
+
+/// The route on disk, when its entry accepts an effort. OpenClaw fails the
+/// turn over an effort the entry does not declare.
+pub(crate) fn openclaw_ready_route(
+    overlay: &std::collections::HashMap<String, String>,
+) -> Option<(String, String)> {
+    let config = read_openclaw_config();
+    let (url, model, entry) = wired_route(&config, &resolve_openclaw_agent(overlay))?;
+    (!agent_doctor_core::setup::merge::openclaw_thinking_stale(entry, &url, &model))
+        .then_some((url, model))
+}
+
+fn personal_slot_target(
+    overlay: &std::collections::HashMap<String, String>,
+) -> Option<(String, String, String)> {
+    let personal = overlay
+        .get(agent_doctor_core::profile::PROVIDER_KIND_ENV)
+        .is_some_and(|kind| {
+            kind.eq_ignore_ascii_case(agent_doctor_core::profile::PROVIDER_KIND_PERSONAL)
+        });
+    if !personal {
+        return None;
+    }
+    let protocol = overlay
+        .get(agent_doctor_core::setup::PROVIDER_PROTOCOL_ENV)
+        .map(|p| agent_doctor_core::setup::normalize_protocol(p));
+    let (saved_url, key, model) = agent_doctor_core::session_env::resolve_hermes_overlay(overlay)?;
+    let model = model?;
+    let (url, dual) = agent_doctor_core::setup::openai_gateway_for_provider_url(&saved_url);
+    if protocol.as_deref() == Some(agent_doctor_core::setup::PROTOCOL_ANTHROPIC) && !dual {
+        return None;
+    }
+    Some((url, key, model))
 }
 
 /// Drop legacy `agents.list` before Ask. OpenClaw rejects the file and exits
@@ -1083,6 +1154,20 @@ fn value_to_text_depth(value: &Value, depth: usize) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wired_route_follows_the_agents_own_model() {
+        let config = serde_json::json!({
+            "models": { "providers": { "personal": { "baseUrl": "https://x.test", "models": [{ "id": "a/b" }] } } },
+            "agents": {
+                "defaults": { "model": { "primary": "personal/a/b" } },
+                "entries": { "own": { "model": "openai/gpt" } }
+            }
+        });
+        let (url, model, _) = wired_route(&config, "main").unwrap();
+        assert_eq!((url.as_str(), model.as_str()), ("https://x.test", "a/b"));
+        assert!(wired_route(&config, "own").is_none());
+    }
     #[cfg(unix)]
     use crate::prompt_session::util::TEST_ENV_LOCK;
     use std::fs;

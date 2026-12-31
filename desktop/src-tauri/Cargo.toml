@@ -17,6 +17,7 @@ tauri-build = { version = "2", features = [] }
 agent-doctor-cluster.workspace = true
 agent-doctor-computer.workspace = true
 agent-doctor-core.workspace = true
+agent-doctor-kernel.workspace = true
 agent-doctor-live.workspace = true
 uuid.workspace = true
 agent-doctor-mcp.workspace = true
@@ -28,6 +29,7 @@ anyhow.workspace = true
 base64 = "0.23"
 calamine = "0.39"
 dirs.workspace = true
+rusqlite.workspace = true
 futures-util = "0.3"
 tokio = { version = "1", features = ["macros", "rt", "sync", "time", "net"] }
 serde.workspace = true
@@ -77,3 +79,6 @@ objc2 = { version = "0.6", features = ["exception"] }
 block2 = "0.6"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSGeometry"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSAppearance", "NSEvent", "NSWindow", "NSPanel", "NSResponder", "NSScreen", "NSView"] }
+
+[dev-dependencies]
+tempfile = "3"

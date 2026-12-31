@@ -204,7 +204,7 @@ fn upsert_workbuddy_models_file(
     let obj = root
         .as_object_mut()
         .context("models.json root must be an object")?;
-    let entry = json!({
+    let mut entry = json!({
         "id": model_id,
         "name": model_id,
         "vendor": "AgentDoctor",
@@ -214,6 +214,7 @@ fn upsert_workbuddy_models_file(
         "supportsToolCall": true,
         "supportsImages": true,
     });
+    super::add_workbuddy_thinking(&mut entry, chat_url, model_id);
 
     let models = obj
         .entry("models")

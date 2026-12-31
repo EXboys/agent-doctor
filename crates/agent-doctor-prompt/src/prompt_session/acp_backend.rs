@@ -153,7 +153,8 @@ fn run_generic_acp(
             None,
             resume_session_id.as_deref(),
             auto_allow,
-            AcpProfile::generic(),
+            AcpProfile::generic()
+                .thinking(super::think_level::acp_think(RUNTIME_ID, options, &overlay)),
             &mut emit,
         )
     };

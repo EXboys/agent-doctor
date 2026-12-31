@@ -1,4 +1,5 @@
-import { focusMainTab, liveTaskReport, voiceSpeak } from "./ipc";
+import { focusMainTab, liveTaskReport, tryInstantLiveTask, voiceSpeak } from "./ipc";
+import { readComputerUseEnabled } from "./chat/hands-pref";
 import { enqueueFollowUp, followUpsFor } from "./chat/follow-queue";
 import { createLiveTasks } from "./chat/live-tasks";
 import { getLocale } from "./i18n";
@@ -1038,6 +1039,19 @@ export function wireChatControllers(): void {
     steer: (id, text) => chatState.send.steerAsk(id, text, { fromVoice: true }),
     stop: (id) => chatState.send.stopChat(id),
     report: (state, text, speech) => void liveTaskReport(state, text, speech).catch(() => {}),
+    tryInstant: (request) =>
+      tryInstantLiveTask({ text: request, computerUseEnabled: readComputerUseEnabled() }),
+    recordInstant: (sessionId, request, answer) => {
+      const session = sessionById(sessionId);
+      if (!session) return;
+      const at = Date.now();
+      session.messages.push({ id: crypto.randomUUID(), role: "user", content: request, at });
+      session.messages.push({ id: crypto.randomUUID(), role: "assistant", content: answer, at: at + 1 });
+      session.updatedAt = at;
+      saveStore();
+      if (chatState.store?.activeId === sessionId) renderActiveMessages();
+      chatState.sessions?.renderSessionList();
+    },
   });
 
   chatState.hosted = createHostedController({

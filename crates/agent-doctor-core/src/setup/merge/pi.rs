@@ -103,6 +103,8 @@ pub fn apply_pi_in_dir(
     let _auth_backup = backup_file(&auth_path)?;
     let _settings_backup = backup_file(&settings_path)?;
 
+    let mut entry = json!({ "id": model_id, "name": model_id });
+    super::add_pi_thinking(&mut entry, &url, model_id, api == "anthropic-messages");
     let mut models = read_object(&models_path)?;
     let providers = object_entry(&mut models, "providers");
     providers.insert(
@@ -111,7 +113,7 @@ pub fn apply_pi_in_dir(
             "baseUrl": url,
             "api": api,
             "apiKey": key,
-            "models": [{ "id": model_id, "name": model_id }]
+            "models": [entry]
         }),
     );
     write_json(&models_path, &Value::Object(models))?;

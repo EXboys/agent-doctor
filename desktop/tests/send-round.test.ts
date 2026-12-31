@@ -89,6 +89,7 @@ Object.defineProperty(globalThis, "window", {
 const { createSendController } = await import("../src/chat/send.ts");
 const { MAX_PARALLEL_RUNS } = await import("../src/chat/live-runs.ts");
 const { consumeDrainIntent } = await import("../src/chat/follow-queue.ts");
+const { buildPromptWithHistory: realBuildPrompt } = await import("../src/chat/context.ts");
 const { t } = await import("../src/i18n.ts");
 
 let failures = 0;
@@ -155,6 +156,7 @@ function newController(opts: {
   runtime?: string;
   elevated?: boolean;
   providerTag?: string;
+  realPrompt?: boolean;
   runningCount?: number;
   attachments?: Array<{ id: string; path: string; name: string; kind: "image" | "file" }>;
 }) {
@@ -229,7 +231,8 @@ function newController(opts: {
     },
     autoResizePrompt: () => {},
     renderPendingAttachments: () => {},
-    buildPromptWithHistory: (text: string) => text,
+    buildPromptWithHistory: (text: string) =>
+      opts.realPrompt ? realBuildPrompt(text, [], sessions[0] as never) : text,
     setDisplayedCwd: (cwd: string) => {
       state.displayedCwd.push(cwd);
     },
@@ -712,13 +715,63 @@ await check("ordinary chats are not copied", async () => {
 });
 
 await check("a send carries the chosen thinking level", async () => {
-  reset();
-  storage.set("agent-doctor-think-level", "deep");
-  const { api, promptEl } = newController({ sessions: [makeSession("s-think")] });
-  promptEl.value = "hi";
-  await api.sendAsk();
-  storage.delete("agent-doctor-think-level");
-  eq(roundCalls()[0].args.thinkLevel, "deep", "level sent");
+  for (const runtime of ["claude-code", "doctor", "openclaw", "cursor"]) {
+    reset();
+    storage.set("agent-doctor-think-level", "deep");
+    const { api, promptEl } = newController({ runtime, sessions: [makeSession("s-think", { runtime })] });
+    promptEl.value = "hi";
+    await api.sendAsk();
+    storage.delete("agent-doctor-think-level");
+    eq(roundCalls()[0].args.runtime, runtime, "runtime sent");
+    eq(roundCalls()[0].args.thinkLevel, "deep", `${runtime} level sent`);
+  }
+});
+
+await check("the original user input is kept for resuming an interrupted task", async () => {
+  const { buildResumePrompt } = await import("../src/task-resume.ts");
+  for (const runtime of ["claude-code", "doctor"]) {
+    reset();
+    const session = makeSession("s-preview", { runtime });
+    const { api, promptEl } = newController({
+      runtime,
+      sessions: [session],
+      realPrompt: true,
+    });
+    const original = "修复登录页的样式";
+    promptEl.value = original;
+    await api.sendAsk();
+
+    eq(roundCalls().length, 1, runtime + " started one round");
+    const sent = roundCalls()[0].args;
+    ok(String(sent.prompt).startsWith("Response style:"), runtime + " model prompt keeps its style prefix");
+    ok(String(sent.prompt).includes(original), runtime + " model prompt keeps the user input");
+    eq(sent.promptPreview, original, runtime + " sends the original input separately");
+
+    const resumed = buildResumePrompt({
+      id: session.id,
+      backend_session_id: null,
+      owner: "ask",
+      kind: "chat",
+      runtime,
+      cwd: "/tmp/ws",
+      workspace_name: "default",
+      source: "chat",
+      status: "interrupted",
+      phase: "interrupted",
+      detail: "",
+      plan: [],
+      steps: [],
+      artifacts: [],
+      pending: [],
+      summary: "",
+      prompt_preview: String(sent.promptPreview ?? sent.prompt),
+      started_at_ms: 1000,
+      updated_at_ms: 1000,
+      finished_at_ms: null,
+    }, "zh");
+    ok(resumed.includes("原任务：" + original), runtime + " resume prompt names the original task");
+    ok(!resumed.includes("Response style:"), runtime + " resume prompt omits the style prefix");
+  }
 });
 
 console.log("");

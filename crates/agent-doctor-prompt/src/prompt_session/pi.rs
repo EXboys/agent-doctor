@@ -97,6 +97,9 @@ fn run_pi(
         slot_ready,
         &options.image_paths,
     );
+    if let Some(effort) = super::think_level::pi_effort(options, &overlay) {
+        cmd.arg("--thinking").arg(effort);
+    }
     apply_overlay_env(&mut cmd, &overlay);
     let command_display = format_command_display(&cmd);
     on_event(PromptSessionEvent::Started {
@@ -396,6 +399,16 @@ struct PiTurnTarget {
     key: String,
     protocol: String,
     model: String,
+}
+
+/// Address and model of the saved provider this chat uses.
+pub(crate) fn pi_turn_route(
+    overlay: &std::collections::HashMap<String, String>,
+    model: Option<&str>,
+) -> Option<(String, String)> {
+    let target = pi_turn_target(overlay, model)?;
+    let url = agent_doctor_core::setup::merge::pi_base_url(&target.url, &target.protocol);
+    Some((url, target.model))
 }
 
 /// Saved provider for this chat, when one is already filled in.

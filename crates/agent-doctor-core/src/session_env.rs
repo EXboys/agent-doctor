@@ -701,29 +701,40 @@ pub fn apply_workbuddy_env(cmd: &mut Command, overlay: &HashMap<String, String>)
         );
         return;
     }
-    if let Some((url, key, model)) = resolve_hermes_overlay(overlay) {
-        let protocol = overlay
-            .get(PROVIDER_PROTOCOL_ENV)
-            .map(String::as_str)
-            .unwrap_or(crate::setup::PROTOCOL_OPENAI);
-        // Pure Anthropic-only gateways without a known OpenAI twin cannot feed
-        // CodeBuddy's OpenAI custom-model client.
-        if protocol.eq_ignore_ascii_case(PROTOCOL_ANTHROPIC)
-            && crate::setup::merge::hermes_chat_base_url(&url) == url.trim().trim_end_matches('/')
-        {
-            return;
-        }
-        let chosen = model
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .unwrap_or("deepseek-v4.1-flash");
+    if let Some((url, key, chosen)) = resolve_workbuddy_overlay(overlay) {
         cmd.env("CODEBUDDY_API_KEY", &key);
         cmd.env("CODEBUDDY_BASE_URL", &url);
-        cmd.env("CODEBUDDY_MODEL", chosen);
+        cmd.env("CODEBUDDY_MODEL", &chosen);
         cmd.env("CODEBUDDY_SKIP_BUILTIN_MARKETPLACE", "1");
-        let _ = crate::setup::merge::apply_workbuddy_with_model(&url, &key, Some(chosen));
+        let _ = crate::setup::merge::apply_workbuddy_with_model(&url, &key, Some(&chosen));
     }
+}
+
+/// `(gateway_url, api_key, model_id)` of the saved service WorkBuddy uses.
+/// `None` when it runs on its own account.
+pub fn resolve_workbuddy_overlay(
+    overlay: &HashMap<String, String>,
+) -> Option<(String, String, String)> {
+    if overlay_uses_native_account(overlay) {
+        return None;
+    }
+    let (url, key, model) = resolve_hermes_overlay(overlay)?;
+    let protocol = overlay
+        .get(PROVIDER_PROTOCOL_ENV)
+        .map(String::as_str)
+        .unwrap_or(crate::setup::PROTOCOL_OPENAI);
+    // Pure Anthropic-only gateways without a known OpenAI twin cannot feed
+    // CodeBuddy's OpenAI custom-model client.
+    if protocol.eq_ignore_ascii_case(PROTOCOL_ANTHROPIC)
+        && crate::setup::merge::hermes_chat_base_url(&url) == url.trim().trim_end_matches('/')
+    {
+        return None;
+    }
+    let chosen = model
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| "deepseek-v4.1-flash".into());
+    Some((url, key, chosen))
 }
 
 pub fn apply_deepseek_harness_env(cmd: &mut Command, overlay: &HashMap<String, String>) {

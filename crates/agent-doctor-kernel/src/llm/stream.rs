@@ -261,7 +261,8 @@ fn openai_feed_data(
     Ok(false)
 }
 
-fn supports_reasoning_effort(api_url: &str, model: &str) -> bool {
+/// Services that accept `reasoning_effort` on the chat wire.
+pub fn supports_reasoning_effort(api_url: &str, model: &str) -> bool {
     let url = api_url.to_ascii_lowercase();
     let m = model.to_ascii_lowercase();
     url.contains("api.openai.com")
@@ -291,7 +292,9 @@ fn openai_chat_stream(
         // field ignore it, and MiniMax-style ones send usage regardless.
         "stream_options": { "include_usage": true },
     });
-    if config.fast_turn && supports_reasoning_effort(&config.api_url, &config.model) {
+    if let Some(effort) = &config.effort {
+        body["reasoning_effort"] = json!(effort);
+    } else if config.fast_turn && supports_reasoning_effort(&config.api_url, &config.model) {
         body["reasoning_effort"] = json!("low");
     }
     if let Some(tools) = tools {

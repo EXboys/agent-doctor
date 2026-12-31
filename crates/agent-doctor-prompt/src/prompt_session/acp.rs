@@ -20,6 +20,7 @@ use anyhow::{Context, Result};
 use serde_json::{json, Value};
 
 use super::control::PromptSessionControl;
+use super::think_probe::AcpThink;
 use super::tool_step::{tool_result_text, tool_step, tool_step_result};
 use super::util::{
     force_stop_child, format_tool_status, is_runtime_stderr_noise, tool_activity_detail,
@@ -46,6 +47,15 @@ pub(crate) struct AcpProfile {
     pub auth_on_demand: Option<&'static str>,
     /// Wire method for continuing a saved session (`"session/resume"` or `"session/load"`).
     pub resume_method: &'static str,
+    /// Effort to set before the prompt.
+    pub think: Option<AcpThink>,
+}
+
+impl AcpProfile {
+    pub(crate) fn thinking(mut self, think: Option<AcpThink>) -> Self {
+        self.think = think;
+        self
+    }
 }
 
 impl AcpProfile {
@@ -60,6 +70,7 @@ impl AcpProfile {
             auth_method: None,
             auth_on_demand: None,
             resume_method: "session/resume",
+            think: None,
         }
     }
 
@@ -74,6 +85,7 @@ impl AcpProfile {
             auth_method: None,
             auth_on_demand: None,
             resume_method: "session/resume",
+            think: None,
         }
     }
 }
@@ -93,6 +105,7 @@ pub(crate) enum Waiting {
     Authenticate,
     Resume,
     NewSession,
+    SetEffort,
     Prompt,
 }
 
@@ -115,6 +128,9 @@ pub(crate) struct AcpState {
     /// `initialize` said `promptCapabilities.image`.
     pub takes_images: bool,
     pub profile: AcpProfile,
+    /// Answer that opened the session. Absent on a session kept open.
+    pub opened: Option<Value>,
+    pub effort_since: Option<Instant>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -154,26 +170,37 @@ where
         images,
         takes_images: false,
         profile,
+        opened: None,
+        effort_since: None,
     };
     let mut clock = SessionClock::new(timeout_sec);
     let mut timeout_note = None;
     let mut stderr_text = String::new();
 
     if let Some(sid) = already_open {
-        queue_prompt(control, &mut state, &sid, prompt)?;
+        start_turn(control, &mut state, &sid, prompt)?;
     } else {
+        let mut params = json!({
+            "protocolVersion": 1,
+            "clientInfo": {
+                "name": "agent_doctor",
+                "version": env!("CARGO_PKG_VERSION"),
+            }
+        });
+        if let Some(capabilities) = state
+            .profile
+            .think
+            .as_ref()
+            .and_then(AcpThink::client_capabilities)
+        {
+            params["clientCapabilities"] = capabilities;
+        }
         queue_rpc(
             control,
             &mut state,
             Waiting::Initialize,
             "initialize",
-            json!({
-                "protocolVersion": 1,
-                "clientInfo": {
-                    "name": "agent_doctor",
-                    "version": env!("CARGO_PKG_VERSION"),
-                }
-            }),
+            params,
         )?;
     }
 
@@ -364,8 +391,18 @@ fn advance_handshake(
         }
         return Ok(());
     }
+    // An agent that never answers about the effort must not hold the turn.
+    if state
+        .effort_since
+        .is_some_and(|since| since.elapsed() > EFFORT_WAIT)
+    {
+        state.waiting.retain(|_, kind| *kind != Waiting::SetEffort);
+    }
     if state.acp_session.is_some()
-        && !state.waiting.values().any(|kind| *kind == Waiting::Prompt)
+        && !state
+            .waiting
+            .values()
+            .any(|kind| matches!(kind, Waiting::Prompt | Waiting::SetEffort))
         && !state.prompt_done
         && !state.waiting.values().any(|kind| {
             matches!(
@@ -375,9 +412,36 @@ fn advance_handshake(
         })
     {
         let sid = state.acp_session.clone().unwrap_or_default();
-        queue_prompt(control, state, &sid, prompt)?;
+        start_turn(control, state, &sid, prompt)?;
     }
     Ok(())
+}
+
+const EFFORT_WAIT: Duration = Duration::from_secs(5);
+
+/// Set the effort first when there is one, then send the prompt.
+fn start_turn(
+    control: &PromptSessionControl,
+    state: &mut AcpState,
+    sid: &str,
+    prompt: &str,
+) -> Result<()> {
+    let choice = state
+        .profile
+        .think
+        .take()
+        .and_then(|think| think.choice(sid, state.opened.as_ref()));
+    let Some((id, effort)) = choice else {
+        return queue_prompt(control, state, sid, prompt);
+    };
+    state.effort_since = Some(Instant::now());
+    queue_rpc(
+        control,
+        state,
+        Waiting::SetEffort,
+        "session/set_config_option",
+        json!({ "sessionId": sid, "configId": id, "value": effort }),
+    )
 }
 
 fn queue_prompt(
@@ -468,6 +532,10 @@ fn handle_acp_message<F>(
     let Some(kind) = state.waiting.remove(&id) else {
         return;
     };
+    if kind == Waiting::SetEffort {
+        // A refused effort leaves the turn at the agent's own.
+        return;
+    }
     if let Some(error) = message.get("error") {
         let text = error
             .get("message")
@@ -522,6 +590,7 @@ fn handle_acp_message<F>(
                 });
             }
         }
+        Waiting::SetEffort => {}
         Waiting::Authenticate => {
             state.authenticated = true;
         }
@@ -540,6 +609,7 @@ fn handle_acp_message<F>(
                 });
             if let Some(sid) = sid {
                 state.acp_session = Some(sid);
+                state.opened = Some(result);
             } else {
                 state.failed = Some(state.profile.no_session.clone());
             }

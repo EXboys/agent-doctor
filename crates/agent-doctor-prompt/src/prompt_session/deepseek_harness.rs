@@ -251,7 +251,11 @@ fn run_deepseek_harness(
             already_open,
             resume_session_id.as_deref(),
             auto_allow,
-            AcpProfile::deepseek(),
+            AcpProfile::deepseek().thinking(super::think_level::acp_think(
+                "deepseek-harness",
+                options,
+                &overlay,
+            )),
             &mut emit,
         )
     };
@@ -507,6 +511,8 @@ mod tests {
             images: Vec::new(),
             takes_images: false,
             profile: AcpProfile::deepseek(),
+            opened: None,
+            effort_since: None,
         }
     }
 
@@ -1003,6 +1009,73 @@ for raw in sys.stdin:
         assert_eq!(pids.len(), 1, "{calls}");
         assert_eq!(calls.matches("session/prompt").count(), 2, "{calls}");
         assert_eq!(calls.matches("initialize").count(), 1, "{calls}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn effort_goes_before_the_prompt_and_a_refusal_is_harmless() {
+        let _guard = TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let dir = tempdir().unwrap();
+        let log_path = dir.path().join("calls.txt");
+        let script = FAKE_ACP
+            .replace(
+                r#"{"sessionId": "sess-1"}"#,
+                r#"{"sessionId": "sess-effort", "configOptions": [{"id": "reasoning_effort", "category": "thought_level", "currentValue": "high", "options": [{"value": "low"}, {"value": "high"}, {"value": "max"}]}]}"#,
+            )
+            .replace(
+                "    elif method == \"session/prompt\":",
+                "    elif method == \"session/set_config_option\":\n        log(\"effort=\" + msg[\"params\"][\"value\"])\n        send({\"jsonrpc\": \"2.0\", \"id\": mid, \"error\": {\"code\": -32602, \"message\": \"no\"}})
+    elif method == \"session/prompt\":",
+            );
+        let binary = write_fake(dir.path(), "fake-dsh", &script);
+        std::env::set_var("AGENT_DOCTOR_DSH_BIN", &binary);
+        std::env::set_var("AD_DSH_LOG", &log_path);
+        warm::enable_warm_sessions();
+        let mut first = options(dir.path(), "hello", None);
+        first.think_level = Some(crate::ThinkLevel::Deep);
+        let run = |opts: &PromptSessionOptions| {
+            DeepSeekHarnessAskBackend
+                .run(opts, PromptSessionCancel::new(), None, &mut |_| {})
+                .unwrap()
+        };
+        let one = run(&first);
+        let two = run(&options(
+            dir.path(),
+            "again",
+            one.runtime_thread_id.as_deref(),
+        ));
+        warm::shutdown_warm_sessions();
+        warm::disable_for_test();
+        std::env::remove_var("AGENT_DOCTOR_DSH_BIN");
+        std::env::remove_var("AD_DSH_LOG");
+        assert_eq!(
+            one.status,
+            PromptSessionStatus::Succeeded,
+            "{}",
+            one.summary
+        );
+        assert_eq!(
+            two.status,
+            PromptSessionStatus::Succeeded,
+            "{}",
+            two.summary
+        );
+        let calls = fs::read_to_string(log_path).unwrap();
+        let order: Vec<_> = calls
+            .lines()
+            .filter(|l| l.starts_with("effort=") || *l == "session/prompt")
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "effort=max",
+                "session/prompt",
+                "effort=high",
+                "session/prompt"
+            ]
+        );
     }
 
     #[cfg(unix)]

@@ -63,6 +63,7 @@ fn cursor_profile(logged_in: bool, has_api_key: bool) -> AcpProfile {
         auth_method: (!preauthed).then_some("cursor_login"),
         auth_on_demand: preauthed.then_some("cursor_login"),
         resume_method: "session/load",
+        think: None,
     }
 }
 
@@ -183,7 +184,8 @@ fn run_cursor(
             None,
             resume_session_id.as_deref(),
             auto_allow,
-            cursor_profile(logged_in, has_cursor_key),
+            cursor_profile(logged_in, has_cursor_key)
+                .thinking(super::think_level::acp_think(RUNTIME_ID, options, &overlay)),
             &mut emit,
         )
     };

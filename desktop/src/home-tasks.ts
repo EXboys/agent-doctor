@@ -1,6 +1,8 @@
 import { getLocale } from "./i18n";
+import { emit } from "@tauri-apps/api/event";
 import { cancelTaskRun, islandOpenSession } from "./ipc";
-import { isTaskRunActive, subscribeTaskRuns, summarizeHomeTasks, type HomeTasksSummary } from "./task-runs-client";
+import { isTaskRunActive, isTaskRunInterrupted, subscribeTaskRuns, summarizeHomeTasks, type HomeTasksSummary } from "./task-runs-client";
+import { buildResumePrompt, TASK_RUN_RESUME_EVENT } from "./task-resume";
 export { summarizeHomeTasks, type HomeTasksSummary };
 import type { TaskRun } from "./types";
 
@@ -39,10 +41,17 @@ function statusText(status: TaskRun["status"], en: boolean): string {
       return en ? "Stopped" : "已停止";
     case "timed_out":
       return en ? "Timed out" : "已超时";
+    case "interrupted":
+      return en ? "Interrupted" : "已中断";
   }
 }
 
 function summaryHeading(summary: HomeTasksSummary, en: boolean): string {
+  if (summary.active.length === 0 && summary.interrupted.length > 0) {
+    return en
+      ? `${summary.interrupted.length} interrupted by restart`
+      : `${summary.interrupted.length} 个任务因重启中断`;
+  }
   if (summary.active.length > 0) {
     const runningText = en
       ? `${summary.active.length} running`
@@ -80,6 +89,7 @@ export function initHomeTasks() {
   let runs: TaskRun[] = [];
   let expanded = false;
   const stopping = new Set<string>();
+  const resuming = new Set<string>();
 
   function render(): void {
     if (!root) return;
@@ -97,6 +107,7 @@ export function initHomeTasks() {
     bar.className = "home-tasks-bar";
     bar.setAttribute("aria-expanded", String(expanded));
     if (summary.waiting.length > 0) bar.classList.add("has-waiting");
+    else if (summary.active.length === 0 && summary.interrupted.length > 0) bar.classList.add("has-interrupted");
     else if (summary.active.length > 0) bar.classList.add("has-active");
 
     const dot = document.createElement("span");
@@ -161,6 +172,38 @@ export function initHomeTasks() {
 
         main.append(top, desc);
         li.append(main);
+
+        // Node-pool tasks reuse chat sessions, but continuing them here would
+        // send a local chat message. Keep their kind so every window still
+        // projects them into the same chat.
+        if (isTaskRunInterrupted(run) && run.kind === "chat" && run.runtime !== "node-pool") {
+          const resume = document.createElement("button");
+          resume.type = "button";
+          resume.className = "home-task-resume";
+          resume.disabled = resuming.has(run.id);
+          resume.textContent = en ? "Continue" : "继续";
+          resume.title = en
+            ? "Open this chat and continue from where it stopped"
+            : "打开该对话并从中断处继续";
+          resume.addEventListener("click", (event) => {
+            event.stopPropagation();
+            if (resuming.has(run.id)) return;
+            resuming.add(run.id);
+            render();
+            const text = buildResumePrompt(run, en ? "en" : "zh");
+            void islandOpenSession(run.id)
+              .catch(() => {})
+              .then(() => emit(TASK_RUN_RESUME_EVENT, { sessionId: run.id, text }))
+              .catch(() => {})
+              .finally(() => {
+                window.setTimeout(() => {
+                  resuming.delete(run.id);
+                  render();
+                }, 1500);
+              });
+          });
+          li.append(resume);
+        }
 
         if (isTaskRunActive(run)) {
           const stop = document.createElement("button");

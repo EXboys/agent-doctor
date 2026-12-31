@@ -11,6 +11,8 @@ export type ImageTextReport = {
 export type StartPromptSessionArgs = {
   runtime: string;
   prompt: string;
+  /** The user's original input, kept to describe and resume this task. */
+  promptPreview?: string | null;
   cwd?: string | null;
   workspaceName?: string | null;
   timeoutSec?: number | null;
@@ -305,4 +307,18 @@ export async function openBrowserUrl(url: string): Promise<void> {
     const { openUrl } = await import("@tauri-apps/plugin-opener");
     await openUrl(url);
   }
+}
+
+export type InstantLiveTaskResult = {
+  /** True only when the local zero-model fast path matched and ran the action. */
+  handled: boolean;
+  answer: string;
+};
+
+/** Local zero-model fast path for a voice job. Never throws into the caller. */
+export function tryInstantLiveTask(args: { text: string; computerUseEnabled: boolean }): Promise<InstantLiveTaskResult> {
+  return invoke("try_instant_live_task_command", {
+    text: args.text,
+    computerUseEnabled: args.computerUseEnabled,
+  });
 }

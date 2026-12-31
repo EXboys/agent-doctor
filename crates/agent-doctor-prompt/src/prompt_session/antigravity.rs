@@ -58,6 +58,7 @@ fn antigravity_profile() -> AcpProfile {
         auth_method: None,
         auth_on_demand: None,
         resume_method: "session/resume",
+        think: None,
     }
 }
 
@@ -158,7 +159,8 @@ fn run_antigravity(
             None,
             resume_session_id.as_deref(),
             auto_allow,
-            antigravity_profile(),
+            antigravity_profile()
+                .thinking(super::think_level::acp_think(RUNTIME_ID, options, &overlay)),
             &mut emit,
         )
     };

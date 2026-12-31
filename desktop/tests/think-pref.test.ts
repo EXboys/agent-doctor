@@ -22,7 +22,11 @@ assert.equal(thinkLevelForTurn("claude-code", true), "quick", "voice stays quick
 saved.set("agent-doctor-think-level", "quick");
 assert.equal(thinkLevelForTurn("claude-code", false), "quick", "the earlier quick choice is kept");
 assert.equal(thinkLevelForTurn("codex", false), "quick");
-assert.equal(thinkLevelForTurn("doctor", false), null, "an assistant without the choice ignores it");
+for (const runtime of ["doctor", "openclaw", "hermes", "deepseek-harness", "acp", "zcode", "qoder", "cursor", "workbuddy", "pi", "antigravity"]) {
+  assert.equal(thinkLevelForTurn(runtime, false), "quick", `${runtime} takes the level`);
+}
+assert.equal(thinkLevelForTurn("", false), null, "no assistant, no level");
+assert.equal(thinkLevelForTurn(undefined as unknown as string, false), null, "a chat saved without one still sends");
 assert.equal(thinkLevelForTurn("doctor", true), "quick");
 
 writeThinkLevel("max");

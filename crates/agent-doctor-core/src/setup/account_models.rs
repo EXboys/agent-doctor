@@ -42,7 +42,7 @@ pub struct AccountModelList {
     /// The short list the Cursor client shows, not every model the account can run.
     #[serde(default, skip_serializing_if = "is_false")]
     pub picker: bool,
-    /// Thinking efforts each Codex model accepts, by model id.
+    /// Thinking efforts each model accepts, by model id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub efforts: BTreeMap<String, ModelEfforts>,
 }
@@ -1180,6 +1180,68 @@ pub fn resolve_zcode_account_launch(model: Option<&str>) -> Option<(String, Stri
     resolve_zcode_account_launch_in_dir(&zcode_v2, builtin.as_ref(), model)
 }
 
+/// Efforts the ZCode model of this turn accepts. ZCode drops the whole model
+/// choice when told an effort the model does not list.
+pub fn zcode_model_efforts(model: Option<&str>) -> Option<ModelEfforts> {
+    let zcode_v2 = home_join(".zcode/v2");
+    let builtin = load_zcode_builtin_json(&zcode_v2);
+    let (provider, model, default) =
+        resolve_zcode_account_launch_in_dir(&zcode_v2, builtin.as_ref(), model)?;
+    let supported = zcode_reasoning_levels(&provider, &model, builtin.as_ref()?)?;
+    supported
+        .contains(&default)
+        .then_some(ModelEfforts { default, supported })
+}
+
+/// The last matching rule wins, as in ZCode.
+fn zcode_reasoning_levels(
+    provider_id: &str,
+    model_id: &str,
+    builtin: &Value,
+) -> Option<Vec<String>> {
+    let rules = |name: &str| {
+        builtin
+            .pointer(&format!("/config/modelConfigRules/{name}"))
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    };
+    let values = |rule: &Value| -> Option<Vec<String>> {
+        Some(
+            rule.pointer("/config/optionSpecs/reasoningLevel/values")?
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+        )
+    };
+    let exact = rules("builtinProviderModelRules")
+        .iter()
+        .rev()
+        .find_map(|rule| {
+            let hit = rule.get("providerId").and_then(Value::as_str) == Some(provider_id)
+                && rule
+                    .get("modelId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|m| m.eq_ignore_ascii_case(model_id));
+            hit.then(|| values(rule)).flatten()
+        });
+    if exact.is_some() {
+        return exact;
+    }
+    for rule in rules("modelRules").iter().rev() {
+        let Some(found) = values(rule) else { continue };
+        let pattern = rule.get("modelMatch").and_then(Value::as_str)?;
+        // A pattern this engine cannot read might be the one that applies.
+        let pattern = regex::Regex::new(&format!("(?i)^(?:{pattern})$")).ok()?;
+        if pattern.is_match(model_id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 fn run_cli_with_timeout(mut cmd: std::process::Command, timeout: Duration) -> Result<String> {
     let mut child = cmd.spawn().context("failed to spawn model list command")?;
     let stdout = child.stdout.take().context("missing stdout")?;
@@ -1709,6 +1771,7 @@ fn workbuddy_catalog_from_data(data: &Value) -> Option<AccountModelList> {
         .or_else(|| agents.first())?;
     let ids = agent.get("models")?.as_array()?;
     let mut names = std::collections::HashMap::<String, (String, bool)>::new();
+    let mut efforts = BTreeMap::new();
     for item in catalog {
         let Some(id) = item
             .get("id")
@@ -1726,6 +1789,14 @@ fn workbuddy_catalog_from_data(data: &Value) -> Option<AccountModelList> {
             .to_string();
         let default_marked = item.get("isDefault").and_then(Value::as_bool) == Some(true);
         names.insert(id.to_string(), (name, default_marked));
+        if let Some(found) = model_efforts(
+            item.pointer("/reasoning/defaultEffort")
+                .or_else(|| item.pointer("/reasoning/effort")),
+            item.pointer("/reasoning/supportedEfforts"),
+            "",
+        ) {
+            efforts.insert(id.to_string(), found);
+        }
     }
     let mut models = Vec::new();
     let mut labels = Vec::new();
@@ -1751,11 +1822,13 @@ fn workbuddy_catalog_from_data(data: &Value) -> Option<AccountModelList> {
         .iter()
         .map(|id| workbuddy_section(id).to_string())
         .collect();
+    efforts.retain(|id, _| models.contains(id));
     Some(AccountModelList {
         models,
         default_model,
         labels,
         sections,
+        efforts,
         ..Default::default()
     })
 }
@@ -2166,6 +2239,40 @@ pub fn account_model_allowed(allowed: &[String], model: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn zcode_levels_come_from_the_last_matching_rule() {
+        let rule = |pattern: &str, values: Value| json!({ "modelMatch": pattern, "config": { "optionSpecs": { "reasoningLevel": { "values": values } } } });
+        let builtin = json!({ "config": { "modelConfigRules": { "modelRules": [
+            rule(".*", json!(["disabled", "enabled"])),
+            rule("(?:.*/)?glm[^/]*", json!(["low", "high", "max"])),
+            rule(".*GLM-5\\.2.*", json!(["disabled", "high", "max"])),
+            rule("(?:.*/)?glm-5(?:-[0-9]{6,8})?", json!(["disabled", "enabled"])),
+        ] } } });
+        let levels = |model: &str| zcode_reasoning_levels("p", model, &builtin).unwrap();
+        assert_eq!(levels("GLM-5.3"), ["low", "high", "max"]);
+        assert_eq!(levels("glm-5.2"), ["disabled", "high", "max"]);
+        assert_eq!(levels("GLM-5"), ["disabled", "enabled"]);
+        let odd = json!({ "config": { "modelConfigRules": { "modelRules": [
+            rule(".*", json!(["low"])),
+            rule("glm(?!x).*", json!(["high"])),
+        ] } } });
+        assert!(zcode_reasoning_levels("p", "glm-5", &odd).is_none());
+    }
+
+    #[test]
+    fn workbuddy_catalog_keeps_efforts() {
+        let list = workbuddy_catalog_from_data(&json!({
+            "agents": [{ "name": "cli", "models": ["a", "b"] }],
+            "models": [
+                { "id": "a", "reasoning": { "defaultEffort": "high", "supportedEfforts": ["low", "high"] } },
+                { "id": "b", "reasoning": { "effort": "medium" } },
+            ]
+        }))
+        .unwrap();
+        assert_eq!(list.efforts["a"].default, "high");
+        assert!(!list.efforts.contains_key("b"));
+    }
 
     #[test]
     fn codex_lists_keep_each_models_efforts() {

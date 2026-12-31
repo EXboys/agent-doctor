@@ -63,6 +63,7 @@ fn workbuddy_profile() -> AcpProfile {
         // invoked when `session/new` says the CLI is not signed in yet.
         auth_on_demand: Some("internal"),
         resume_method: "session/resume",
+        think: None,
     }
 }
 
@@ -297,7 +298,8 @@ fn run_workbuddy(
             already_open,
             resume_session_id.as_deref(),
             auto_allow,
-            workbuddy_profile(),
+            workbuddy_profile()
+                .thinking(super::think_level::acp_think(RUNTIME_ID, options, &overlay)),
             &mut emit,
         )
     };

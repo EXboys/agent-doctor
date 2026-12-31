@@ -649,15 +649,42 @@ export function createModelPickerController(deps: ModelPickerDeps) {
 
   const thinkLevels = new Map<string, { levels: ThinkLevel[]; at: number }>();
 
+  function doctorOfficialFallback(): { providerId: string; model: string } | null {
+    if (deps.selectedRuntime() !== "doctor") return null;
+    if (deps.activeSession()?.providerId?.trim()) return null;
+    const quota = officialQuotaState(officialStatus);
+    if (!quota.signedIn) {
+      const fallback = chosenModel();
+      if (!fallback || fallback.provider.id === OFFICIAL_PROVIDER_ID) return null;
+      return {
+        providerId: fallback.provider.id,
+        model: fallback.model === "—" ? fallback.provider.model : fallback.model,
+      };
+    }
+    const giftLeft = quota.free?.left ?? 0;
+    if (giftLeft > 0) return null;
+    const paidLeft = quota.paid?.tokens ?? 0;
+    if (paidLeft <= 0) return null;
+    const officialRow =
+      deps.getProviders().find((item) => item.id === OFFICIAL_PROVIDER_ID) ??
+      deps.getWiredProvider();
+    if (!officialRow || officialRow.id !== OFFICIAL_PROVIDER_ID) return null;
+    return {
+      providerId: OFFICIAL_PROVIDER_ID,
+      model: officialRow.model || "deepseek-flash",
+    };
+  }
+
   /** Levels for the route the next message takes. Asked in the background. */
   function offeredThinkLevels(): ThinkLevel[] {
     const runtime = deps.selectedRuntime();
     if (!supportsThinkLevel(runtime) || askPoolOn()) return [];
     const session = deps.activeSession();
+    const fallback = doctorOfficialFallback();
     const args = {
       runtime,
-      providerId: session?.providerId?.trim() || null,
-      model: session?.model?.trim() || null,
+      providerId: session?.providerId?.trim() || fallback?.providerId || null,
+      model: session?.model?.trim() || fallback?.model || null,
       workspaceName: (session && deps.workspaceName?.(session)?.trim()) || null,
     };
     // The label covers changes that leave the chat's own fields alone.
@@ -683,8 +710,11 @@ export function createModelPickerController(deps: ModelPickerDeps) {
 
   function renderModelPickerLabel(): void {
     paintModelLabel();
-    const level = effectiveThinkLevel(readThinkLevel(), offeredThinkLevels());
+    const offered = offeredThinkLevels();
+    const level = effectiveThinkLevel(readThinkLevel(), offered);
     deps.modelBtnEl.classList.toggle("is-quick", level === "quick");
+    // An assistant with no levels to pick from shows no icon.
+    deps.modelBtnEl.classList.toggle("is-standard", level === "standard" && offered.length > 1);
     deps.modelBtnEl.classList.toggle("is-deep", level === "deep" || level === "max");
     if (level !== "standard") {
       const note = `${t("chat.thinkLevel")} ${t(THINK_TEXT[level][0])}`;
@@ -700,6 +730,8 @@ export function createModelPickerController(deps: ModelPickerDeps) {
     const current = effectiveThinkLevel(readThinkLevel(), offered);
     const row = document.createElement("div");
     row.className = "chat-think-row";
+    const head = document.createElement("div");
+    head.className = "chat-think-head";
     const label = document.createElement("span");
     label.className = "chat-think-label";
     label.textContent = t("chat.thinkLevel");
@@ -713,7 +745,7 @@ export function createModelPickerController(deps: ModelPickerDeps) {
     const buttons = offered.map((level) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "chat-model-tab";
+      btn.className = "chat-think-choice";
       btn.textContent = t(THINK_TEXT[level][0]);
       btn.title = t(THINK_TEXT[level][1]);
       btn.addEventListener("click", (event) => {
@@ -735,7 +767,8 @@ export function createModelPickerController(deps: ModelPickerDeps) {
       hint.textContent = t(THINK_TEXT[selected][1]);
     };
     paint(current);
-    row.append(label, choices, hint);
+    head.append(label, hint);
+    row.append(head, choices);
     deps.modelMenuEl.appendChild(row);
   }
 
@@ -1779,31 +1812,7 @@ export function createModelPickerController(deps: ModelPickerDeps) {
       selectSessionModel(wired, model);
     },
     updateRuntimeLabel,
-    doctorOfficialFallback: () => {
-      if (deps.selectedRuntime() !== "doctor") return null;
-      if (deps.activeSession()?.providerId?.trim()) return null;
-      const quota = officialQuotaState(officialStatus);
-      if (!quota.signedIn) {
-        const fallback = chosenModel();
-        if (!fallback || fallback.provider.id === OFFICIAL_PROVIDER_ID) return null;
-        return {
-          providerId: fallback.provider.id,
-          model: fallback.model === "—" ? fallback.provider.model : fallback.model,
-        };
-      }
-      const giftLeft = quota.free?.left ?? 0;
-      if (giftLeft > 0) return null;
-      const paidLeft = quota.paid?.tokens ?? 0;
-      if (paidLeft <= 0) return null;
-      const officialRow =
-        deps.getProviders().find((item) => item.id === OFFICIAL_PROVIDER_ID) ??
-        deps.getWiredProvider();
-      if (!officialRow || officialRow.id !== OFFICIAL_PROVIDER_ID) return null;
-      return {
-        providerId: OFFICIAL_PROVIDER_ID,
-        model: officialRow.model || "deepseek-flash",
-      };
-    },
+    doctorOfficialFallback,
     refreshOfficialQuota: () => {
       officialFetchedAt = 0;
       void refreshOfficialStatus().then(repaintAfterOfficialRefresh);
