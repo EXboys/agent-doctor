@@ -4,15 +4,10 @@ import { t } from "../i18n";
 import { highlightCode } from "./code-highlight";
 import {
   findWorkspacePath,
-  linkedListProjectDir,
-  linkedReadFile,
-  linkedWriteFile,
-  listWorkspaceDir,
-  readWorkspaceFile,
-  writeWorkspaceFile,
   type WorkspaceDirEntry,
   type WorkspaceSheet,
 } from "../ipc";
+import { listDirForPanel, readFileForPanel, writeFileForPanel } from "./files-panel-io";
 import { fileChangeFor, hasFileChange, type FileChangePreview } from "./file-changes";
 import { inlineFileDiff, type DiffLine } from "./file-diff";
 import { pageAddress, wrapHtmlForPreview, type UiStep, type UiStepKind } from "./page-preview";
@@ -52,64 +47,8 @@ export type FilesPanelDeps = {
 
 type PanelMode = "closed" | "list" | "file";
 type FilesLayout = "cover" | "split";
-
 const LAYOUT_KEY = "agent-doctor-ask-files-layout";
 const TREE_KEY = "agent-doctor-ask-files-tree";
-
-async function listDirForPanel(
-  hostId: string | null | undefined,
-  root: string,
-  relative: string | null,
-): Promise<WorkspaceDirEntry[]> {
-  if (hostId?.trim()) {
-    const rows = await linkedListProjectDir({
-      hostId: hostId.trim(),
-      root,
-      relative,
-    });
-    return rows.map((entry) => ({
-      name: entry.name,
-      relativePath: entry.relative_path,
-      isDir: entry.is_dir,
-    }));
-  }
-  return listWorkspaceDir({ root, relative });
-}
-
-async function readFileForPanel(
-  hostId: string | null | undefined,
-  root: string,
-  relative: string,
-) {
-  if (hostId?.trim()) {
-    const file = await linkedReadFile({ hostId: hostId.trim(), root, relative });
-    return {
-      relativePath: file.relative_path,
-      name: file.name,
-      content: file.content,
-      language: file.language,
-      editable: file.editable,
-      isImage: file.is_image,
-      absolutePath: file.absolute_path,
-      sheets: null as WorkspaceSheet[] | null,
-      sizeBytes: file.size_bytes,
-    };
-  }
-  return readWorkspaceFile({ root, relative });
-}
-
-async function writeFileForPanel(
-  hostId: string | null | undefined,
-  root: string,
-  relative: string,
-  content: string,
-): Promise<void> {
-  if (hostId?.trim()) {
-    await linkedWriteFile({ hostId: hostId.trim(), root, relative, content });
-    return;
-  }
-  await writeWorkspaceFile({ root, relative, content });
-}
 
 function readFilesLayout(): FilesLayout {
   return localStorage.getItem(LAYOUT_KEY) === "split" ? "split" : "cover";
@@ -121,6 +60,7 @@ export function createFilesPanel(deps: FilesPanelDeps) {
   let treeCollapsed = localStorage.getItem(TREE_KEY) === "hidden";
   let listRelative = "";
   let listedRoot = "";
+  let listedHost = "";
   let listGeneration = 0;
   let openFileRelative = "";
   let openFileLanguage = "text";
@@ -154,10 +94,19 @@ export function createFilesPanel(deps: FilesPanelDeps) {
   /** Folder of a file opened from outside the project, such as /tmp. */
   let outsideRoot: string | null = null;
   let openTabs: OpenFileTab[] = [];
+  const titleEl = deps.fileNameEl.parentElement;
+  const viewHeadEl = titleEl?.parentElement ?? null;
   const tabsEl = document.createElement("div");
   tabsEl.className = "chat-files-tabs";
   tabsEl.setAttribute("role", "tablist");
-  deps.breadcrumbEl.before(tabsEl);
+  tabsEl.addEventListener("wheel", (event) => {
+    if (tabsEl.scrollWidth <= tabsEl.clientWidth) return;
+    if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+      event.preventDefault();
+      tabsEl.scrollLeft += event.deltaY;
+    }
+  }, { passive: false });
+  titleEl?.before(tabsEl);
 
   function rootOrWarn(): string | null {
     if (outsideRoot) return outsideRoot;
@@ -203,10 +152,16 @@ export function createFilesPanel(deps: FilesPanelDeps) {
 
   function paintTabs(): void {
     const active = tabKey(currentRootKey(), openFileRelative);
+    const hasTabs = openTabs.length > 0;
+    viewHeadEl?.classList.toggle("has-tabs", hasTabs);
+    if (titleEl) titleEl.hidden = hasTabs;
     tabsEl.replaceChildren();
+    let activeEl: HTMLElement | null = null;
     for (const tab of openTabs) {
+      const isOn = tab.key === active;
       const item = document.createElement("div");
-      item.className = `chat-files-tab${tab.key === active ? " is-on" : ""}`;
+      item.className = `chat-files-tab${isOn ? " is-on" : ""}`;
+      if (isOn) activeEl = item;
       item.setAttribute("role", "tab");
       item.setAttribute("aria-selected", tab.key === active ? "true" : "false");
       const open = document.createElement("button");
@@ -228,6 +183,7 @@ export function createFilesPanel(deps: FilesPanelDeps) {
       item.append(open, close);
       tabsEl.append(item);
     }
+    activeEl?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }
 
   function noteOpenTab(name: string, relative: string): void {
@@ -245,9 +201,10 @@ export function createFilesPanel(deps: FilesPanelDeps) {
   function clearOpenFile(): void {
     openFileRelative = "";
     dirty = false;
-    deps.viewEl.hidden = true;
+    deps.viewEl.hidden = false;
     deps.placeholderEl.hidden = false;
-    deps.fileNameEl.hidden = true;
+    deps.fileNameEl.hidden = false;
+    deps.fileNameEl.textContent = t("chat.filesPreviewTitle");
     deps.codeEl.hidden = true;
     deps.imageEl.hidden = true;
     deps.sheetEl.hidden = true;
@@ -683,6 +640,7 @@ export function createFilesPanel(deps: FilesPanelDeps) {
     const generation = ++listGeneration;
     deps.breadcrumbEl.textContent = breadcrumbLabel(listRelative);
     listedRoot = currentRootKey();
+    listedHost = deps.getHostId?.()?.trim() || "";
     for (const item of deps.listEl.querySelectorAll(".chat-files-item, .chat-files-nest")) item.remove();
     deps.emptyEl.hidden = true;
 
@@ -846,7 +804,6 @@ export function createFilesPanel(deps: FilesPanelDeps) {
       }
       deps.fileNameEl.hidden = false;
       deps.fileNameEl.textContent = file.name;
-      deps.breadcrumbEl.textContent = file.relativePath;
       const shown = hasFileChange(change) ? change : fileChangeFor(file.relativePath);
       previewOn = canPreview(file.language);
       if (diffEl) diffEl.hidden = true;
@@ -1029,6 +986,7 @@ export function createFilesPanel(deps: FilesPanelDeps) {
       deps.toggleEl.setAttribute("aria-label", t("chat.filesToggle"));
       deps.closeEl.title = t("chat.filesClose");
       deps.closeEl.setAttribute("aria-label", t("chat.filesClose"));
+      if (!openFileRelative) deps.fileNameEl.textContent = t("chat.filesPreviewTitle");
       if (modeEl) modeEl.setAttribute("aria-label", t("chat.filesPreview"));
       if (modePreviewEl) modePreviewEl.textContent = t("chat.filesPreview");
       if (modeSourceEl) modeSourceEl.textContent = t("chat.filesSource");
@@ -1043,6 +1001,28 @@ export function createFilesPanel(deps: FilesPanelDeps) {
       syncLayoutButton();
       syncTreeButton();
       paintTabs();
+    },
+    syncRoot() {
+      if (mode === "closed") return;
+      const next = deps.getRoot().trim();
+      const host = deps.getHostId?.()?.trim() || "";
+      if (!next || next === "—") {
+        if (!listedRoot) return;
+        listedRoot = "";
+        listedHost = "";
+        outsideRoot = null;
+        listRelative = "";
+        if (openFileRelative) clearOpenFile();
+        for (const item of deps.listEl.querySelectorAll(".chat-files-item, .chat-files-nest")) item.remove();
+        deps.emptyEl.hidden = false;
+        deps.emptyEl.textContent = t("chat.filesNoFolder");
+        return;
+      }
+      if (next === listedRoot && host === listedHost) return;
+      outsideRoot = null;
+      listRelative = "";
+      if (openFileRelative) clearOpenFile();
+      showList();
     },
     isOpen: () => mode !== "closed",
     close: () => setOpen(false),
