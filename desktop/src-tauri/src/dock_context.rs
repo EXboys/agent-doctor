@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
+#[cfg(target_os = "macos")]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter, Manager};
@@ -15,7 +16,7 @@ use tauri::{AppHandle, Emitter, Manager};
 mod platform;
 
 pub(crate) const DOCK_PREFILL_ASK_EVENT: &str = "dock:prefill-ask";
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 pub(crate) const MAX_SELECTED_TEXT_CHARS: usize = 4000;
 
 static NEXT_PREFILL_ID: AtomicU64 = AtomicU64::new(1);
