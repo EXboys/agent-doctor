@@ -12,11 +12,8 @@ import {
   sessionWorkspaceName,
 } from "../session-workspace";
 import { askDeleteChat } from "../confirm-dialog";
-import {
-  captureReadingAnchor,
-  forgetReadingAnchor,
-  saveReadingAnchor,
-} from "../reading-position";
+import { forgetReadingAnchor, saveReadingAnchor } from "../reading-position";
+import { anchorToPersist } from "../reading-state";
 import { isSchedulePageOpen, leaveChatOverlayPages } from "../overlay-pages";
 import { closeChatSettings } from "../settings-page";
 import { syncSubagentNames } from "../resources-page";
@@ -143,7 +140,7 @@ export function createSessionLifecycle(
     const session = deps.getStore().sessions.find((s) => s.id === id);
     if (!session) return;
     saveComposerDraft(deps.getStore().activeId);
-    const leavingAnchor = captureReadingAnchor(deps.logEl);
+    const leavingAnchor = anchorToPersist(deps.logEl, deps.getStore().activeId);
     if (leavingAnchor) saveReadingAnchor(deps.getStore().activeId, leavingAnchor);
 
     const leavingRunning = isChatRunning(deps.getStore().activeId);

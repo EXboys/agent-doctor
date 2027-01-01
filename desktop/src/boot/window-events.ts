@@ -4,7 +4,8 @@ import { activeSession, applyI18n, applyVerifyDraftIfAny, ensureRuntimeSession, 
 import { showQuitPromptIfNeeded } from "../chat/quit-guard";
 import { chatState } from "../chat-state";
 import { logEl, promptEl } from "../chat-dom";
-import { captureReadingAnchor, saveReadingAnchor } from "../chat/reading-position";
+import { saveReadingAnchor } from "../chat/reading-position";
+import { anchorToPersist } from "../chat/reading-state";
 import { installChatFileActions } from "../chat/file-actions";
 import { fileLinkRoot } from "../chat/file-links";
 import { syncKnowledgeFolder } from "../chat/knowledge-sync";
@@ -67,7 +68,7 @@ export function bindWindowEvents(): void {
   });
 
   window.addEventListener("beforeunload", () => {
-    const anchor = captureReadingAnchor(logEl);
+    const anchor = anchorToPersist(logEl, chatState.store.activeId);
     if (anchor) saveReadingAnchor(chatState.store.activeId, anchor);
     flushStorePersist();
   });
