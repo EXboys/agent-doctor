@@ -97,6 +97,10 @@ pub(super) fn ensure_overlay_panel(host: &objc2_app_kit::NSWindow) -> *mut objc2
         // so a later frame update does not abort.
         host.setContentView(Some(&NSView::new(mtm)));
     }
+    // A freshly made panel starts at AppKit's default origin, the bottom-left
+    // of the screen. Copy the host window's already-placed top frame before
+    // this panel can be ordered front.
+    panel_win.setFrame_display(host.frame(), false);
     host.orderOut(None);
     let ptr = Retained::into_raw(panel);
     lock_overlays().push(OverlayPanel {
