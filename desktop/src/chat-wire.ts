@@ -1,6 +1,7 @@
 import { rememberRuntimeModelSelection } from "./chat/model-scope";
-import { focusMainTab, liveTaskReport, tryInstantLiveTask, voiceSpeak } from "./ipc";
+import { focusMainTab, liveTaskReport, resolvePermissionSession, tryInstantLiveTask, voiceSpeak } from "./ipc";
 import { readComputerUseEnabled } from "./chat/hands-pref";
+import { readAutoApproveDefault } from "./chat/confirm-pref";
 import { enqueueFollowUp, followUpsFor } from "./chat/follow-queue";
 import { createLiveTasks } from "./chat/live-tasks";
 import { getLocale } from "./i18n";
@@ -1030,7 +1031,21 @@ export function wireChatControllers(): void {
     atCapacity: () => runningCount() >= MAX_PARALLEL_RUNS,
     sessionById: (id) => sessionById(id),
     isRunning: (id) => isChatRunning(id),
-    send: (draft) => chatState.send.sendAsk({ draft, fromVoice: true }),
+    send: (draft) => {
+      const session = sessionById(draft.sessionId);
+      // An unused chat is the new conversation for this call, so it follows the personal default.
+      if (
+        session &&
+        session.autoApprove !== true &&
+        readAutoApproveDefault() &&
+        (session.messages?.length ?? 0) === 0 &&
+        !session.runtimeThreadId?.trim()
+      ) {
+        session.autoApprove = true;
+        saveStore();
+      }
+      return chatState.send.sendAsk({ draft, fromVoice: true });
+    },
     queue: (draft) => {
       enqueueFollowUp(draft.sessionId, draft);
       syncComposerUi();
@@ -1051,6 +1066,28 @@ export function wireChatControllers(): void {
       saveStore();
       if (chatState.store?.activeId === sessionId) renderActiveMessages();
       chatState.sessions?.renderSessionList();
+    },
+    resolvePermission: async (sessionId, requestId, allow, text) => {
+      const session = sessionById(sessionId);
+      const message = session?.messages.find(
+        (entry) => entry.role === "permission" && entry.permission?.requestId === requestId,
+      );
+      const backend = message?.permission?.backendSessionId?.trim();
+      if (!backend) return false;
+      await resolvePermissionSession({
+        sessionId: backend,
+        requestId,
+        allow,
+        text: text ?? null,
+      });
+      if (message?.permission) {
+        message.permission.allowed = allow;
+        if (text) message.permission.answer = text;
+        saveStore();
+      }
+      if (chatState.store?.activeId === sessionId) markPermissionResolved(requestId, allow);
+      chatState.sessions?.renderSessionList();
+      return true;
     },
   });
 

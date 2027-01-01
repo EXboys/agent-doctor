@@ -14,7 +14,7 @@ export type LiveTaskRequest = {
   id: string;
   action: string;
   request: string;
-  /** Only an explicit follow-up continues the current chat. */
+  /** Only an explicit follow-up continues the current chat for start_task. */
   continueCurrent?: boolean;
   continue_current?: boolean;
 };
@@ -41,7 +41,38 @@ export type LiveTaskDeps = {
   tryInstant?: (request: string) => Promise<{ handled: boolean; answer: string }>;
   /** Writes a finished local action into the chat so the person can see it. */
   recordInstant?: (sessionId: string, request: string, answer: string) => void;
+  /** Answers a waiting permission card. `sessionId` is the chat, not the backend run. */
+  resolvePermission?: (
+    sessionId: string,
+    requestId: string,
+    allow: boolean,
+    text?: string,
+  ) => Promise<boolean>;
 };
+
+/** Spoken allow / deny while a live task is waiting on a confirmation card. */
+export function voicePermissionDecision(request: string): "allow" | "deny" | null {
+  const compact = request
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\s，。！？、；：,.!?;…]+/g, "");
+  const stripped = compact.replace(/^(?:嗯|那么|那|请你|请|麻烦你|麻烦|那就)+/, "");
+  const spoken = stripped || compact;
+  if (!spoken) return null;
+  if (
+    /^(?:拒绝|不要|不行|不可以|别做|别打开|取消|否|不用|先不要|不要了)$/.test(spoken) ||
+    /^(?:no|deny|reject|don't|donot|cancel)$/.test(spoken)
+  ) {
+    return "deny";
+  }
+  if (
+    /^(?:确认|允许|同意|可以|好|好的|好吧|行|是|是的|继续|做吧|批准|全部允许|都允许|允许全部)$/.test(spoken) ||
+    /^(?:yes|ok|okay|allow|confirm|goahead|approve)$/.test(spoken)
+  ) {
+    return "allow";
+  }
+  return null;
+}
 
 export type LiveTaskStep = {
   id: string;
@@ -265,17 +296,22 @@ export function isProgressCheckQuery(request: string): boolean {
 const DIRECT_FOLLOW_UP_MS = 5 * 60_000;
 const DIRECT_FOLLOW_UP_MAX_CHARS = 60;
 
+/** The person asked to leave the current chat and start a separate one. */
+export function asksForNewVoiceChat(request: string): boolean {
+  const text = request.normalize("NFKC").trim().toLowerCase();
+  if (!text) return false;
+  return (
+    /新任务|新的任务|另一个任务|另外一个任务|新会话|新的会话|新对话|新的对话|换个话题|另起|不要继续|别继续|不用继续/.test(text) ||
+    /\b(new task|another task|new chat|new conversation|different topic|separate task)\b/.test(text)
+  );
+}
+
 /** Direct voice has no model flag, so only short, explicit references continue a job. */
 export function isDirectVoiceFollowUp(request: string): boolean {
   const raw = request.normalize("NFKC").trim();
   if (!raw || Array.from(raw).length > DIRECT_FOLLOW_UP_MAX_CHARS) return false;
   const text = raw.toLowerCase();
-  if (
-    /新任务|新的任务|另一个任务|另外一个任务|新会话|新的会话|新对话|新的对话|换个话题|另起|不要继续|别继续|不用继续/.test(text) ||
-    /\b(new task|another task|new chat|new conversation|different topic|separate task)\b/.test(text)
-  ) {
-    return false;
-  }
+  if (asksForNewVoiceChat(raw)) return false;
   const compact = text.replace(/[\s，。！？、；：,.!?;…]+/g, "");
   const zh = compact.replace(/^(?:好的|好吧|嗯|那么|那|请你|请|麻烦你|麻烦)+/, "");
   if (/^(?:继续|接着|再帮我|刚才|刚刚那个|刚刚的|把刚才|将刚才|把刚刚|上面|把上面|将上面|把结果|将结果|顺便|解释一下刚才|解释一下上面)/.test(zh)) {
@@ -440,8 +476,7 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     return { id: crypto.randomUUID(), sessionId, text, attachments: [], mentions: [], fromVoice: true };
   }
 
-  function continuesRecentSession(sessionId: string, request: string): boolean {
-    if (!isDirectVoiceFollowUp(request) || deps.isRunning(sessionId)) return false;
+  function sessionRecentlyActive(sessionId: string): boolean {
     const session = deps.sessionById(sessionId);
     if (!session) return false;
     let latest = 0;
@@ -458,6 +493,13 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     if (!latest) latest = session.updatedAt ?? 0;
     const elapsed = nowMs() - latest;
     return latest > 0 && elapsed >= 0 && elapsed <= DIRECT_FOLLOW_UP_MS;
+  }
+
+  function continuesRecentSession(sessionId: string, request: string): boolean {
+    // A live call keeps talking in the same chat. Only an explicit new-chat
+    // request, a still-running job, or a long pause opens another session.
+    if (asksForNewVoiceChat(request) || deps.isRunning(sessionId)) return false;
+    return sessionRecentlyActive(sessionId);
   }
 
   function sessionIsEmpty(sessionId: string): boolean {
@@ -706,7 +748,9 @@ export function createLiveTasks(deps: LiveTaskDeps) {
           : {}),
         ...(isOpen(task) && currentStep ? { current_step: currentStep } : {}),
         ...(isOpen(task) ? { latest: latestReply(session) } : { result: task.result }),
-        ...(task.state === "needs_you" ? { note: "It waits for a click in the chat window. Only the user can do that." } : {}),
+        ...(task.state === "needs_you"
+          ? { note: "It waits for the user to allow or deny. They can say 允许 or 拒绝, or click in the chat." }
+          : {}),
       };
     });
     if (listed.length === 0 && deps.isRunning(deps.activeId())) {
@@ -819,8 +863,60 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     }
   }
 
+  function pendingPermissions(sessionId: string) {
+    return (deps.sessionById(sessionId)?.messages ?? []).filter(
+      (message) => message.role === "permission" && message.permission && message.permission.allowed == null,
+    );
+  }
+
+  async function answerPending(request: string): Promise<LiveTaskReply | null> {
+    const task = current();
+    if (!task || task.state !== "needs_you" || !deps.resolvePermission) return null;
+    const pending = pendingPermissions(task.sessionId);
+    if (pending.length === 0) return null;
+    const decision = voicePermissionDecision(request);
+    const typed = pending.filter((message) => {
+      const mode = message.permission?.inputMode;
+      return mode === "line" || mode === "options";
+    });
+    const secret = pending.some((message) => message.permission?.inputMode === "secret");
+    if (secret && !decision) {
+      return {
+        output: { status: "needs_you", note: "That answer has to be typed on the computer." },
+        isError: true,
+      };
+    }
+    if (!decision && typed.length === 0) return null;
+    const targets = decision ? pending.filter((message) => message.permission?.inputMode !== "secret") : typed;
+    if (targets.length === 0) return null;
+    let ok = true;
+    for (const message of targets) {
+      const requestId = message.permission?.requestId;
+      if (!requestId) continue;
+      const allow = decision !== "deny";
+      const text = decision ? undefined : request;
+      try {
+        const resolved = await deps.resolvePermission(task.sessionId, requestId, allow, text);
+        if (!resolved) ok = false;
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok) {
+      publish(task, t("chat.permissionAllowMissed"));
+      return { output: { status: "needs_you", note: "The confirmation did not go through." }, isError: true };
+    }
+    task.waitingFor = null;
+    task.state = "running";
+    const speech = decision === "deny" ? t("chat.permissionDenied") : t("chat.permissionContinuing");
+    publish(task, speech);
+    return { output: { status: decision === "deny" ? "denied" : "allowed" } };
+  }
+
   async function speak(request: string): Promise<LiveTaskReply> {
     if (!request) return { output: { status: "empty", note: "Ask the user what they want done." }, isError: true };
+    const answered = await answerPending(request);
+    if (answered) return answered;
     if (targetId()) {
       if (isProgressCheckQuery(request)) return check();
       const reply = await change(request);

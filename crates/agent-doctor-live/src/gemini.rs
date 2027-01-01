@@ -105,82 +105,8 @@ impl GeminiConfig {
 enum Inbound {
     Audio(Vec<u8>),
     Event(LiveServerEvent),
-    UserStart(String),
-    UserEnd(String, String),
-}
-
-/// Only the explicit voice-task mode forwards speech. Gemini can split one
-/// utterance across caption streams. Wait for their stops and a short pause,
-/// never for a model acknowledgement (which may not include a tool call).
-#[derive(Default)]
-struct AgentTurns {
-    active: Vec<String>,
-    finished: VecDeque<String>,
-    pending: String,
-    stopped: Option<Instant>,
-    model_replied: bool,
-    muted: bool,
-}
-
-impl AgentTurns {
-    fn start(&mut self, id: String) {
-        if !self.muted
-            && !id.is_empty()
-            && !self.active.contains(&id)
-            && !self.finished.contains(&id)
-        {
-            self.active.push(id);
-            self.model_replied = false;
-        }
-    }
-
-    fn end(&mut self, id: String, text: String, now: Instant) {
-        let Some(index) = self.active.iter().position(|key| key == &id) else {
-            return;
-        };
-        self.active.remove(index);
-        self.finished.push_back(id);
-        if self.finished.len() > 128 {
-            self.finished.pop_front();
-        }
-        let piece = crate::tasks::tidy_spoken_request(&text);
-        if !piece.is_empty() {
-            if !self.pending.is_empty() {
-                self.pending.push(' ');
-            }
-            self.pending.push_str(&piece);
-            self.pending = crate::tasks::tidy_spoken_request(&self.pending);
-            self.stopped = Some(now);
-        }
-    }
-
-    fn note_model_reply(&mut self) {
-        if self.active.is_empty() && !self.pending.is_empty() {
-            self.model_replied = true;
-        }
-    }
-
-    fn discard(&mut self) {
-        self.active.clear();
-        self.pending.clear();
-        self.stopped = None;
-        self.model_replied = false;
-    }
-
-    fn take_request(&mut self, now: Instant) -> Option<LiveServerEvent> {
-        let ready =
-            self.model_replied || now.duration_since(self.stopped?) >= Duration::from_millis(350);
-        if !self.active.is_empty() || !ready {
-            return None;
-        }
-        self.stopped = None;
-        self.model_replied = false;
-        Some(LiveServerEvent::ToolCall {
-            call_id: uuid::Uuid::new_v4().to_string(),
-            name: crate::tasks::TOOL_SPEAK.into(),
-            arguments: json!({ "request": crate::tasks::tidy_spoken_request(&std::mem::take(&mut self.pending)) }),
-        })
-    }
+    UserStart,
+    UserEnd(String),
 }
 
 type Inbox = Arc<Mutex<VecDeque<Inbound>>>;
@@ -192,7 +118,7 @@ pub struct GeminiDuplexAdapter {
     playout: Playout,
     started: Instant,
     tool_names: HashMap<String, String>,
-    agent_turns: Option<AgentTurns>,
+    agent_mode: bool,
 }
 
 impl GeminiDuplexAdapter {
@@ -204,7 +130,7 @@ impl GeminiDuplexAdapter {
             playout: Playout::new(GEMINI_OUTPUT_SAMPLE_RATE),
             started: Instant::now(),
             tool_names: HashMap::new(),
-            agent_turns: None,
+            agent_mode: false,
         }
     }
 
@@ -222,14 +148,14 @@ If the user speaks again, answer once more in one short sentence. \
 Never read file paths or raw errors."
             .into();
         let mut adapter = Self::new(config);
-        adapter.agent_turns = Some(AgentTurns::default());
+        adapter.agent_mode = true;
         adapter
     }
 }
 
 impl LiveAdapter for GeminiDuplexAdapter {
     fn id(&self) -> &'static str {
-        if self.agent_turns.is_some() {
+        if self.agent_mode {
             "gemini-live-agent"
         } else {
             "gemini-live-duplex"
@@ -268,18 +194,9 @@ impl LiveAdapter for GeminiDuplexAdapter {
     }
 
     fn send(&mut self, event: LiveClientEvent) -> Result<()> {
-        if let Some(turns) = &mut self.agent_turns {
-            match &event {
-                // Local handoffs have no corresponding Gemini function_call.
-                LiveClientEvent::ToolResult { .. } => return Ok(()),
-                LiveClientEvent::MuteChanged { muted } => {
-                    turns.muted = *muted;
-                    if *muted {
-                        turns.discard();
-                    }
-                }
-                _ => {}
-            }
+        if self.agent_mode && matches!(event, LiveClientEvent::ToolResult { .. }) {
+            // Local handoffs have no corresponding Gemini function_call.
+            return Ok(());
         }
         let outbound = match event {
             LiveClientEvent::AudioFrame {
@@ -338,50 +255,29 @@ impl LiveAdapter for GeminiDuplexAdapter {
         let mut out = Vec::new();
         for item in incoming {
             match item {
-                Inbound::UserStart(id) => {
-                    if let Some(turns) = &mut self.agent_turns {
-                        turns.start(id);
+                Inbound::UserStart => {}
+                Inbound::UserEnd(line) => {
+                    let text = line.trim().to_string();
+                    if !text.is_empty() {
+                        out.push(LiveServerEvent::UserTranscript {
+                            text,
+                            is_final: true,
+                        });
                     }
                 }
-                Inbound::UserEnd(id, text) => {
-                    if let Some(turns) = &mut self.agent_turns {
-                        turns.end(id, text, Instant::now());
-                    }
-                }
-                // The finished sentence is handed over locally. A late Gemini
-                // tool call would start the same job twice.
-                Inbound::Event(LiveServerEvent::ToolCall { .. }) if self.agent_turns.is_some() => {
-                    continue
-                }
+                // The finished sentence is handed over by the session. A late
+                // Gemini tool call would start the same job twice.
+                Inbound::Event(LiveServerEvent::ToolCall { .. }) if self.agent_mode => continue,
                 Inbound::Audio(pcm16) => {
-                    if let Some(turns) = &mut self.agent_turns {
-                        turns.note_model_reply();
-                    }
                     self.playout.push(&pcm16);
                 }
                 Inbound::Event(event) => {
-                    if matches!(event, LiveServerEvent::AssistantTranscript { .. }) {
-                        if let Some(turns) = &mut self.agent_turns {
-                            turns.note_model_reply();
-                        }
-                    }
-                    if matches!(
-                        event,
-                        LiveServerEvent::Reconnecting | LiveServerEvent::Error { .. }
-                    ) {
-                        if let Some(turns) = &mut self.agent_turns {
-                            turns.discard();
-                        }
-                    }
                     if let LiveServerEvent::ToolCall { call_id, name, .. } = &event {
                         self.tool_names.insert(call_id.clone(), name.clone());
                     }
                     out.push(event);
                 }
             }
-        }
-        if let Some(turns) = &mut self.agent_turns {
-            out.extend(turns.take_request(Instant::now()));
         }
         let step = self.playout.poll(self.started.elapsed().as_millis() as u64);
         if !step.pcm16.is_empty() {
@@ -927,7 +823,7 @@ impl Decoder {
                 self.transcripts
                     .insert(id.clone(), (from_user, String::new()));
                 if from_user {
-                    return Some(Decoded::Item(Inbound::UserStart(id)));
+                    return Some(Decoded::Item(Inbound::UserStart));
                 }
                 return None;
             }
@@ -937,14 +833,16 @@ impl Decoder {
                 }
                 let (from_user, so_far) = self.transcripts.get_mut(text("transcript_id"))?;
                 so_far.push_str(text("text"));
-                // `is_final` replaces the shown line, so each delta sends all of it.
+                let piece = text("text").trim().to_string();
                 let text = so_far.trim().to_string();
                 Inbound::Event(if *from_user {
+                    // Interim pieces append. The stop event sends the finished line.
                     LiveServerEvent::UserTranscript {
-                        text,
-                        is_final: true,
+                        text: piece,
+                        is_final: false,
                     }
                 } else {
+                    // `is_final` replaces the shown line, so each delta sends all of it.
                     LiveServerEvent::AssistantTranscript {
                         text,
                         is_final: true,
@@ -960,10 +858,7 @@ impl Decoder {
                     }
                 }
                 if from_user {
-                    return Some(Decoded::Item(Inbound::UserEnd(
-                        text("transcript_id").to_string(),
-                        line,
-                    )));
+                    return Some(Decoded::Item(Inbound::UserEnd(line)));
                 }
                 return None;
             }
@@ -1124,7 +1019,8 @@ mod tests {
         let mut decoder = Decoder::default();
         let mut adapter = GeminiDuplexAdapter::for_agent("k".into(), false);
         assert!(adapter.config.tools.is_empty());
-        let mut session = crate::LiveSession::new(adapter.region(), adapter.id(), false);
+        let mut session = crate::LiveSession::new(adapter.region(), adapter.id(), false)
+            .with_direct_handoff(true);
         let batch = json!({"events": [
             {"event_type":"interaction.connected"},
             {"event_type":"output.transcript.start","source":"user","transcript_id":"u"},
@@ -1143,18 +1039,19 @@ mod tests {
                 adapter.inbox.lock().unwrap().push_back(item);
             }
         }
+        let mut effects = Vec::new();
         for event in adapter.poll() {
-            let _ = session.on_server_event(event);
+            effects.extend(session.on_server_event(event));
         }
         assert_eq!(session.snapshot().user_transcript, "打开一下计算器");
         assert_eq!(session.snapshot().assistant_transcript, "正在打开，请稍等");
-        adapter.agent_turns.as_mut().unwrap().stopped =
-            Some(Instant::now() - Duration::from_secs(1));
-        let effects: Vec<_> = adapter
-            .poll()
-            .into_iter()
-            .flat_map(|event| session.on_server_event(event))
-            .collect();
+        if effects
+            .iter()
+            .all(|effect| !matches!(effect, crate::LiveEffect::RunTool { .. }))
+        {
+            thread::sleep(Duration::from_millis(350));
+            effects.extend(session.poll_direct_handoff());
+        }
         let handoffs: Vec<_> = effects
             .iter()
             .filter(|effect| matches!(effect, crate::LiveEffect::RunTool { .. }))
@@ -1199,33 +1096,44 @@ mod tests {
 
     #[test]
     fn voice_task_waits_for_the_last_fragment_and_discards_muted_speech() {
-        let now = Instant::now();
-        let mut turns = AgentTurns::default();
-        turns.start("a".into());
-        turns.end("a".into(), "open".into(), now);
-        turns.start("b".into());
-        assert!(turns.take_request(now + Duration::from_secs(2)).is_none());
-        turns.end("b".into(), "it".into(), now + Duration::from_secs(2));
-        let later = now + Duration::from_secs(3);
-        assert!(
-            matches!(turns.take_request(later), Some(LiveServerEvent::ToolCall { arguments, .. }) if arguments["request"] == "open it")
-        );
-        turns.start("b".into());
-        turns.end("b".into(), "it".into(), now);
-        assert!(turns.take_request(later).is_none());
-        turns.start("d".into());
-        turns.end("d".into(), "帮忙 打开 一下 计算器".into(), now);
-        assert!(
-            matches!(turns.take_request(later), Some(LiveServerEvent::ToolCall { arguments, .. }) if arguments["request"] == "帮忙打开一下计算器")
-        );
-        let mut adapter = GeminiDuplexAdapter::for_agent("k".into(), false);
-        adapter
-            .send(LiveClientEvent::MuteChanged { muted: true })
-            .unwrap();
-        let turns = adapter.agent_turns.as_mut().unwrap();
-        turns.start("c".into());
-        turns.end("c".into(), "not sent".into(), now);
-        assert!(turns.take_request(later).is_none());
+        let mut session = crate::LiveSession::new(LiveRegion::Overseas, "gemini-live-agent", false)
+            .with_direct_handoff(true);
+        session.on_server_event(LiveServerEvent::UserTranscript {
+            text: "open".into(),
+            is_final: false,
+        });
+        session.on_server_event(LiveServerEvent::UserTranscript {
+            text: "it".into(),
+            is_final: false,
+        });
+        assert!(session.poll_direct_handoff().is_empty());
+        let effects = session.on_server_event(LiveServerEvent::UserTranscript {
+            text: "open it".into(),
+            is_final: true,
+        });
+        assert!(effects
+            .iter()
+            .all(|effect| !matches!(effect, crate::LiveEffect::RunTool { .. })));
+        let handed = session.on_server_event(LiveServerEvent::AssistantTranscript {
+            text: "On it.".into(),
+            is_final: true,
+        });
+        assert!(handed.iter().any(|effect| matches!(
+            effect,
+            crate::LiveEffect::RunTool { name, arguments, .. }
+                if name == "speak_task" && crate::tasks::request_text(arguments) == "open it"
+        )));
+
+        session.set_muted(true);
+        session.on_server_event(LiveServerEvent::UserTranscript {
+            text: "not sent".into(),
+            is_final: true,
+        });
+        session.on_server_event(LiveServerEvent::AssistantTranscript {
+            text: "Okay.".into(),
+            is_final: true,
+        });
+        assert!(session.poll_direct_handoff().is_empty());
     }
 
     #[test]

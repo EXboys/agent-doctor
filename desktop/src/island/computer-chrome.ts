@@ -59,15 +59,17 @@ export type IslandLiveKeyStatus = {
   qwen?: boolean;
   gemini?: boolean;
   openai?: boolean;
+  official?: boolean;
 };
 
-/** Live talk can start only after the person turns it on and saves the key for that line. */
+/** Live talk can start after it is turned on, on the selected official or custom line. */
 export function islandLiveDuplexReady(
   enabled: boolean,
   region: string,
   keys: IslandLiveKeyStatus,
 ): boolean {
   if (!enabled) return false;
+  if (region === "official") return Boolean(keys.official);
   if (region === "overseas") return Boolean(keys.gemini || keys.openai);
   return Boolean(keys.doubao || keys.qwen);
 }

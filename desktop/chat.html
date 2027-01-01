@@ -640,6 +640,7 @@
                     <div class="chat-settings-live-line">
                       <span class="chat-settings-live-label" data-i18n="chat.liveDuplexRegion">线路</span>
                       <div class="chat-mode chat-settings-tabs" role="tablist" data-i18n-aria="chat.liveDuplexRegion" aria-label="线路">
+                        <button type="button" class="chat-mode-btn" role="tab" data-live-region="official" aria-selected="false" data-i18n="chat.liveDuplexRegionOfficial">官方</button>
                         <button type="button" class="chat-mode-btn is-on" role="tab" data-live-region="domestic" aria-selected="true" data-i18n="chat.liveDuplexRegionDomestic">国内</button>
                         <button type="button" class="chat-mode-btn" role="tab" data-live-region="overseas" aria-selected="false" data-i18n="chat.liveDuplexRegionOverseas">国外</button>
                       </div>
@@ -1281,10 +1282,11 @@
                     <span data-i18n="chat.liveTabHeroAction">开始语音对话</span>
                   </button>
                   <p class="chat-live-hero-meta" aria-hidden="true">随时打断 · 边听边执行 · 结果实时同步</p>
+                  <p id="chat-live-idle-notice" class="chat-live-idle-notice" role="status" hidden></p>
                 </div>
                 <div id="chat-live-recent" class="chat-live-recent" hidden>
                   <div class="chat-live-recent-head">
-                    <span data-i18n="chat.liveTabRecentTasks">最近通话生成的任务</span>
+                    <span data-i18n="chat.liveTabRecentTasks">最近任务</span>
                   </div>
                   <div id="chat-live-recent-list" class="chat-live-tasks-body"></div>
                 </div>

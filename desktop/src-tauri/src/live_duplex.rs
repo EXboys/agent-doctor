@@ -11,10 +11,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use agent_doctor_live::{
-    live_key_status, load_live_api_key, load_live_prefs, save_live_api_key, save_live_prefs,
-    DoubaoConfig, DoubaoRealtimeAdapter, GeminiConfig, GeminiDuplexAdapter, LiveAdapter,
-    LiveClientEvent, LiveEffect, LiveKeyStatus, LivePhase, LivePrefs, LiveRegion, LiveServerEvent,
-    LiveSession, LiveSnapshot, LiveTask, LiveTaskState, LoopbackAdapter, VENDOR_DOUBAO,
+    live_key_status, load_live_api_key, load_live_prefs, official_live_enabled, save_live_api_key,
+    save_live_prefs, teamups_live_auth, DoubaoConfig, DoubaoRealtimeAdapter, GeminiConfig,
+    GeminiDuplexAdapter, LiveAdapter, LiveClientEvent, LiveEffect, LivePhase, LivePrefs,
+    LiveRegion, LiveServerEvent, LiveSession, LiveSnapshot, LiveTask, LiveTaskState,
+    LoopbackAdapter, TeamupsLiveAdapter, TeamupsLiveConfig, TeamupsLiveMode, VENDOR_DOUBAO,
     VENDOR_GEMINI,
 };
 use agent_doctor_voice::{
@@ -102,12 +103,29 @@ pub fn get_prefs() -> LivePrefs {
     load_live_prefs()
 }
 
-pub fn key_status() -> LiveKeyStatus {
-    live_key_status()
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveDuplexAccess {
+    pub doubao: bool,
+    pub qwen: bool,
+    pub gemini: bool,
+    pub openai: bool,
+    pub official: bool,
 }
 
-pub fn save_key(app: &AppHandle, vendor: &str, api_key: &str) -> Result<LiveKeyStatus, String> {
-    let status = save_live_api_key(vendor, api_key).map_err(|err| err.to_string())?;
+pub fn key_status() -> LiveDuplexAccess {
+    let keys = live_key_status();
+    LiveDuplexAccess {
+        doubao: keys.doubao,
+        qwen: keys.qwen,
+        gemini: keys.gemini,
+        openai: keys.openai,
+        official: official_live_enabled(),
+    }
+}
+
+pub fn save_key(app: &AppHandle, vendor: &str, api_key: &str) -> Result<LiveDuplexAccess, String> {
+    save_live_api_key(vendor, api_key).map_err(|err| err.to_string())?;
     let snap = current_state();
     if !snap.active && !snap.error.is_empty() {
         // The last failure was about the previous key.
@@ -119,7 +137,7 @@ pub fn save_key(app: &AppHandle, vendor: &str, api_key: &str) -> Result<LiveKeyS
             },
         );
     }
-    Ok(status)
+    Ok(key_status())
 }
 
 pub fn set_prefs(app: &AppHandle, prefs: LivePrefs) -> Result<LivePrefs, String> {
@@ -212,7 +230,31 @@ fn open(
     })?;
 
     let aec_active = audio.aec_active();
+    // The official tab uses the relay. Domestic and overseas stay on the
+    // user's own keys. The relay currently accepts domestic starts only.
     let mut adapter: Box<dyn LiveAdapter> = match region {
+        LiveRegion::Official => {
+            if !official_live_enabled() {
+                audio.stop();
+                return Err("live_disabled".into());
+            }
+            let (url, license) = teamups_live_auth()
+                .ok()
+                .flatten()
+                .ok_or_else(|| "live_unauthorized".to_string())?;
+            Box::new(TeamupsLiveAdapter::new(TeamupsLiveConfig {
+                url,
+                license,
+                region: LiveRegion::Domestic,
+                mode: if direct_to_agent {
+                    TeamupsLiveMode::Agent
+                } else {
+                    TeamupsLiveMode::Task
+                },
+                aec: prefs.aec_enabled,
+                session_id: None,
+            }))
+        }
         LiveRegion::Domestic => {
             if let Some(key) = load_live_api_key(VENDOR_DOUBAO) {
                 if direct_to_agent {
@@ -271,6 +313,7 @@ fn open(
     let mut session = LiveSession::new(region, adapter.id(), aec_active)
         .with_model_led_turns(adapter.model_led_turns())
         .with_metered(adapter.metered())
+        .with_direct_handoff(direct_to_agent)
         .with_idle_timeout_secs(prefs.idle_timeout_secs);
     // The session loop must handle even the first batch: it may contain work.
     if let Some(task) = open_task() {
@@ -382,6 +425,8 @@ fn open(
                     let effects = session.on_server_event(event);
                     apply_effects(&effects, adapter.as_mut(), &audio);
                 }
+                let handoff = session.poll_direct_handoff();
+                apply_effects(&handoff, adapter.as_mut(), &audio);
                 if !session.is_active() {
                     break;
                 }
@@ -688,7 +733,7 @@ fn speak_live_notice(speech: String) {
         return;
     }
     match snap.region {
-        LiveRegion::Domestic => {
+        LiveRegion::Domestic | LiveRegion::Official => {
             send_control(ControlCmd::SpeakText(speech));
         }
         LiveRegion::Overseas => {

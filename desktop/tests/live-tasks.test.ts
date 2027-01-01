@@ -13,7 +13,7 @@ Object.defineProperty(globalThis, "localStorage", {
 });
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: { language: "zh-CN" } });
 
-const { createLiveTasks, isProgressCheckQuery, isDirectVoiceFollowUp } = await import("../src/chat/live-tasks.ts");
+const { createLiveTasks, isProgressCheckQuery, isDirectVoiceFollowUp, asksForNewVoiceChat, voicePermissionDecision } = await import("../src/chat/live-tasks.ts");
 const { t } = await import("../src/i18n.ts");
 
 type Message = Record<string, unknown>;
@@ -33,6 +33,7 @@ function setup() {
     queued: [] as string[],
     steered: [] as string[],
     stopped: [] as string[],
+    resolved: [] as string[],
     reports: [] as { state: string; text: string; speech: string }[],
   };
   const api = createLiveTasks({
@@ -58,6 +59,14 @@ function setup() {
     },
     report: (taskState, text, speech) => void state.reports.push({ state: taskState, text, speech }),
     wait: () => new Promise((done) => setTimeout(done, 0)),
+    resolvePermission: async (_sessionId, requestId, allow) => {
+      state.resolved.push(`${requestId}:${allow ? "allow" : "deny"}`);
+      const message = sessions.a!.messages.find((item) => (item.permission as { requestId?: string } | undefined)?.requestId === requestId);
+      if (message?.permission && typeof message.permission === "object") {
+        (message.permission as { allowed: boolean | null }).allowed = allow;
+      }
+      return true;
+    },
   });
   const say = (action: string, request = "") => api.handle({ id: "x", action, request });
   const end = (id: string, status: string, reply = "") => {
@@ -502,15 +511,37 @@ for (const action of ["start_task", "speak_task"]) {
   assert.equal(v.state.active, "a");
   assert.deepEqual(v.state.sent, ["a:打开计算器"]);
   v.end("a");
+}
 
-  // The next independent job starts in a fresh chat and leaves the old one intact.
+{
+  // start_task still opens a fresh chat for the next independent job.
+  const v = voiceSessions();
+  await v.say("start_task", "打开计算器");
+  v.end("a");
   const previous = structuredClone(v.sessions.a);
-  assert.equal((await v.say(action, "查一下明天的天气")).output.status, "started");
+  assert.equal((await v.say("start_task", "查一下明天的天气")).output.status, "started");
   assert.equal(v.state.created, 1);
   assert.equal(v.state.active, "new-1");
   assert.equal(v.state.sent.at(-1), "new-1:查一下明天的天气");
   assert.equal(v.api.list()[0]?.sessionId, "new-1");
   assert.deepEqual(v.sessions.a, previous);
+}
+
+{
+  // Direct speech in the same live call stays in the chat that just finished.
+  const v = voiceSessions();
+  await v.say("speak_task", "先说第一句。");
+  v.end("a");
+  v.state.clock += 60_000;
+  assert.equal((await v.say("speak_task", "然后第三句。")).output.status, "started");
+  assert.equal(v.state.created, 0);
+  assert.equal(v.state.active, "a");
+  assert.equal(v.state.sent.at(-1), "a:然后第三句。");
+  v.end("a");
+  v.state.clock += 60_000;
+  assert.equal((await v.say("speak_task", "还有第五句。")).output.status, "started");
+  assert.equal(v.state.created, 0);
+  assert.equal(v.state.sent.at(-1), "a:还有第五句。");
 }
 
 // A native thread, an unread transcript, a running chat, or an external channel is not an empty chat.
@@ -560,13 +591,13 @@ for (const existing of [
   assert.equal(v.state.sent.at(-1), "new-1:继续解释");
 }
 
-// Direct voice continues only clear follow-ups within five minutes after the last job.
+// Direct voice stays in the same chat for five minutes after the last job.
 for (const phrase of [
   "继续", "接着说", "再帮我改一下", "刚才那个再解释一下", "上面的内容保存下来",
   "把结果发给我", "顺便再检查一下", "把刚才的文件重命名", "好的，继续吧",
   "Continue with the next step", "Save the result",
+  "打开浏览器", "查一下天气", "先说第一句。", "open the browser",
 ]) {
-  assert.equal(isDirectVoiceFollowUp(phrase), true, phrase);
   const v = voiceSessions();
   await v.say("speak_task", "打开计算器");
   v.state.clock += 20 * 60_000; // A long job is recent once it ends.
@@ -577,10 +608,26 @@ for (const phrase of [
   assert.equal(v.state.sent.at(-1), "a:" + phrase);
 }
 for (const phrase of [
+  "继续", "接着说", "再帮我改一下", "刚才那个再解释一下", "上面的内容保存下来",
+  "把结果发给我", "顺便再检查一下", "把刚才的文件重命名", "好的，继续吧",
+  "Continue with the next step", "Save the result",
+]) {
+  assert.equal(isDirectVoiceFollowUp(phrase), true, phrase);
+}
+for (const phrase of [
   "打开浏览器", "查一下天气", "继续讨论新任务", "开始一个新任务", "顺便开个新的对话",
   "open the browser", "don't continue", "继续" + "说明".repeat(31),
 ]) {
   assert.equal(isDirectVoiceFollowUp(phrase), false, phrase);
+}
+for (const phrase of ["继续讨论新任务", "开始一个新任务", "顺便开个新的对话", "new chat"]) {
+  assert.equal(asksForNewVoiceChat(phrase), true, phrase);
+  const v = voiceSessions();
+  await v.say("speak_task", "打开计算器");
+  v.end("a");
+  await v.say("speak_task", phrase);
+  assert.equal(v.state.created, 1, phrase);
+  assert.equal(v.state.sent.at(-1), "new-1:" + phrase);
 }
 {
   const v = voiceSessions();
@@ -590,6 +637,15 @@ for (const phrase of [
   await v.say("speak_task", "继续");
   assert.equal(v.state.created, 1);
   assert.equal(v.state.sent.at(-1), "new-1:继续");
+}
+{
+  const v = voiceSessions();
+  await v.say("speak_task", "打开计算器");
+  v.end("a");
+  v.state.clock += 5 * 60_000 + 1;
+  await v.say("speak_task", "查一下天气");
+  assert.equal(v.state.created, 1);
+  assert.equal(v.state.sent.at(-1), "new-1:查一下天气");
 }
 {
   // After reopening the app, the saved chat still tells whether it is recent.
@@ -660,6 +716,30 @@ for (const phrase of [
   assert.equal(failed.output.status, "failed");
   assert.equal(failed.isError, true);
   assert.deepEqual(v.state.sent, []);
+}
+
+assert.equal(voicePermissionDecision("确认。"), "allow");
+assert.equal(voicePermissionDecision("允许"), "allow");
+assert.equal(voicePermissionDecision("拒绝"), "deny");
+assert.equal(voicePermissionDecision("打开计算器"), null);
+
+// A waiting confirmation can be answered by voice.
+{
+  const { say, sessions, api, last, state } = setup();
+  await say("start_task", "打开计算器");
+  sessions.a!.messages.push({
+    role: "permission",
+    content: "",
+    permission: { requestId: "open-calc", allowed: null, inputMode: "choice" },
+  });
+  api.onChatEvent("a", { type: "permission_request", session_id: "s", request_id: "open-calc" } as never);
+  await tick();
+  assert.equal(last().state, "needs_you");
+  const reply = await say("speak_task", "确认。");
+  assert.equal(reply.output.status, "allowed");
+  assert.deepEqual(state.resolved, ["open-calc:allow"]);
+  assert.equal(state.steered.length, 0);
+  assert.equal(api.list()[0]?.state, "running");
 }
 
 console.log("live tasks: ok");

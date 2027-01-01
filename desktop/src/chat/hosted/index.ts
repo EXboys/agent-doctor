@@ -675,7 +675,9 @@ export function createHostedController(deps: HostedDeps) {
       return;
     }
     const keys = await liveDuplexKeyStatus().catch(() => null);
-    const hasDuplexKey = Boolean(keys && (keys.doubao || keys.qwen || keys.gemini || keys.openai));
+    const hasDuplexKey = Boolean(
+      keys && (keys.doubao || keys.qwen || keys.gemini || keys.openai || keys.official),
+    );
     if (hasDuplexKey) {
       await deps.stopDictation().catch(() => {});
       try {

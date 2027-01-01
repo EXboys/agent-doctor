@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use agent_doctor_voice::BargeAction;
 use serde_json::Value;
 
+use crate::agent_turns::{is_local_handoff, DirectHandoff};
 use crate::barge::{LiveBargeDetector, AEC_SPEECH_RMS};
 use crate::types::{
     LiveClientEvent, LivePhase, LiveRegion, LiveServerEvent, LiveSnapshot, LiveTask,
@@ -17,6 +18,32 @@ use crate::types::{
 
 /// Minimum RMS considered "user activity" for resetting the idle timer.
 const ACTIVITY_RMS: f32 = 0.015;
+
+/// Gemini partials are the next fragment. Every other live line resends the
+/// utterance so far, so appending those partials repeats the sentence.
+fn cumulative_user_partials(adapter: &str) -> bool {
+    !adapter.starts_with("gemini")
+}
+
+fn merge_user_transcript(
+    current: &str,
+    incoming: &str,
+    is_final: bool,
+    utterance_open: bool,
+    cumulative: bool,
+) -> String {
+    let piece = incoming.trim();
+    if piece.is_empty() {
+        return current.to_string();
+    }
+    if is_final || !utterance_open || cumulative {
+        return piece.to_string();
+    }
+    if current.ends_with(piece) {
+        return current.to_string();
+    }
+    format!("{current}{piece}")
+}
 
 /// Sustained mic speech above this level unlocks a new model turn while a task runs.
 const SPEECH_UNLOCK_RMS: f32 = 0.025;
@@ -89,6 +116,10 @@ pub struct LiveSession {
     idle_timeout_ms: u64,
     barge_count: u64,
     user_transcript: String,
+    /// Doubao and the official relay resend the whole utterance on each partial.
+    /// Gemini sends only the next piece. After a final line, the next partial
+    /// starts a new utterance either way.
+    user_utterance_open: bool,
     assistant_transcript: String,
     error: String,
     barge: LiveBargeDetector,
@@ -120,6 +151,9 @@ pub struct LiveSession {
     suppressing_reply: bool,
     /// Sustained user voice duration while idle, used to unlock the floor early.
     user_voice_ms: u64,
+    /// Direct voice hands every finished sentence to the desktop agent.
+    direct_handoff: bool,
+    handoff: DirectHandoff,
 }
 
 impl LiveSession {
@@ -137,6 +171,7 @@ impl LiveSession {
             idle_timeout_ms: DEFAULT_IDLE_TIMEOUT_SECS * 1000,
             barge_count: 0,
             user_transcript: String::new(),
+            user_utterance_open: false,
             assistant_transcript: String::new(),
             error: String::new(),
             barge: LiveBargeDetector::new(aec_active),
@@ -159,7 +194,15 @@ impl LiveSession {
             replied_since_user_spoke: false,
             suppressing_reply: false,
             user_voice_ms: 0,
+            direct_handoff: false,
+            handoff: DirectHandoff::default(),
         }
+    }
+
+    /// The voice model only talks. Finished sentences go to the desktop agent.
+    pub fn with_direct_handoff(mut self, enabled: bool) -> Self {
+        self.direct_handoff = enabled;
+        self
     }
 
     /// See [`crate::LiveAdapter::model_led_turns`].
@@ -257,9 +300,37 @@ impl LiveSession {
         }
         self.muted = muted;
         self.mic_rms = 0.0;
+        self.handoff.set_muted(muted);
         vec![LiveEffect::SendClient(LiveClientEvent::MuteChanged {
             muted,
         })]
+    }
+
+    /// Hand off a finished sentence once the pause or the model's reply says so.
+    pub fn poll_direct_handoff(&mut self) -> Vec<LiveEffect> {
+        if !self.active || !self.direct_handoff {
+            return Vec::new();
+        }
+        self.take_handoff()
+    }
+
+    fn take_handoff(&mut self) -> Vec<LiveEffect> {
+        let Some(LiveServerEvent::ToolCall {
+            call_id,
+            name,
+            arguments,
+        }) = self.handoff.take_request(std::time::Instant::now())
+        else {
+            return Vec::new();
+        };
+        self.idle_ms = 0;
+        self.phase = LivePhase::Working;
+        self.active_tool_call = Some(call_id.clone());
+        vec![LiveEffect::RunTool {
+            call_id,
+            name,
+            arguments,
+        }]
     }
 
     /// Process one captured microphone frame (typically 20 ms).
@@ -478,6 +549,7 @@ impl LiveSession {
                 self.active_tool_call = None;
                 self.suppressing_reply = false;
                 self.reply_had_speech = false;
+                self.handoff.discard();
             }
             LiveServerEvent::ResponseStarted => {
                 // The answer to what they just said replaces the old sentence.
@@ -493,10 +565,17 @@ impl LiveSession {
                 self.phase = LivePhase::Speaking;
                 self.assistant_transcript.clear();
                 self.barge.reset_for_playback();
+                if self.direct_handoff {
+                    self.handoff.note_model_reply();
+                }
             }
             LiveServerEvent::AudioOut { pcm16, sample_rate } => {
                 self.idle_ms = 0;
+                if self.direct_handoff {
+                    self.handoff.note_model_reply();
+                }
                 if self.yield_ms > 0 {
+                    effects.extend(self.take_handoff_if_direct());
                     return effects;
                 }
                 self.reply_had_speech = true;
@@ -533,6 +612,10 @@ impl LiveSession {
                 name,
                 arguments,
             } => {
+                // Direct voice already hands the sentence over locally.
+                if self.direct_handoff {
+                    return effects;
+                }
                 self.idle_ms = 0;
                 self.phase = LivePhase::Working;
                 self.active_tool_call = Some(call_id.clone());
@@ -549,13 +632,18 @@ impl LiveSession {
                     self.suppressing_reply = false;
                 }
                 self.heard_during_tail |= self.reply_over && !text.trim().is_empty();
-                if is_final {
-                    if !text.is_empty() {
-                        self.user_transcript = text;
-                    }
-                } else {
-                    self.user_transcript.push_str(&text);
+                if self.direct_handoff {
+                    self.handoff
+                        .on_transcript(&text, is_final, std::time::Instant::now());
                 }
+                self.user_transcript = merge_user_transcript(
+                    &self.user_transcript,
+                    &text,
+                    is_final,
+                    self.user_utterance_open,
+                    cumulative_user_partials(&self.adapter),
+                );
+                self.user_utterance_open = !is_final && !self.user_transcript.is_empty();
             }
             LiveServerEvent::AssistantTranscript { text, is_final } => {
                 self.idle_ms = 0;
@@ -569,12 +657,16 @@ impl LiveSession {
                 } else {
                     self.assistant_transcript.push_str(&text);
                 }
+                if self.direct_handoff {
+                    self.handoff.note_model_reply();
+                }
             }
             LiveServerEvent::Error {
                 message,
                 recoverable,
             } => {
                 self.error = message.clone();
+                self.handoff.discard();
                 if !recoverable {
                     self.active = false;
                     self.phase = LivePhase::Error;
@@ -583,7 +675,16 @@ impl LiveSession {
                 }
             }
         }
+        effects.extend(self.take_handoff_if_direct());
         effects
+    }
+
+    fn take_handoff_if_direct(&mut self) -> Vec<LiveEffect> {
+        if self.direct_handoff {
+            self.take_handoff()
+        } else {
+            Vec::new()
+        }
     }
 
     pub fn on_tool_finished(
@@ -600,6 +701,9 @@ impl LiveSession {
             if self.phase == LivePhase::Working {
                 self.phase = LivePhase::Listening;
             }
+        }
+        if is_local_handoff(&call_id) {
+            return Vec::new();
         }
         vec![LiveEffect::SendClient(LiveClientEvent::ToolResult {
             call_id,
@@ -1129,6 +1233,101 @@ mod tests {
         assert!(audio
             .iter()
             .any(|eff| matches!(eff, LiveEffect::PlayAudio { .. })));
+    }
+
+    #[test]
+    fn cumulative_partials_replace_the_line_and_the_next_sentence_starts_fresh() {
+        let mut session = LiveSession::new(LiveRegion::Official, "teamups-live", true);
+        session.on_server_event(LiveServerEvent::SessionReady {
+            session_id: "s".into(),
+        });
+        for partial in ["你", "你好", "你好，打开", "你好，打开计算器"] {
+            session.on_server_event(LiveServerEvent::UserTranscript {
+                text: partial.into(),
+                is_final: false,
+            });
+        }
+        assert_eq!(session.snapshot().user_transcript, "你好，打开计算器");
+        session.on_server_event(LiveServerEvent::UserTranscript {
+            text: "你好，打开计算器。".into(),
+            is_final: true,
+        });
+        session.on_server_event(LiveServerEvent::UserTranscript {
+            text: "确认".into(),
+            is_final: false,
+        });
+        assert_eq!(session.snapshot().user_transcript, "确认");
+    }
+
+    #[test]
+    fn gemini_partials_still_append_within_one_sentence() {
+        let mut session = LiveSession::new(LiveRegion::Overseas, "gemini-live-agent", true);
+        session.on_server_event(LiveServerEvent::SessionReady {
+            session_id: "s".into(),
+        });
+        session.on_server_event(LiveServerEvent::UserTranscript {
+            text: "打开".into(),
+            is_final: false,
+        });
+        session.on_server_event(LiveServerEvent::UserTranscript {
+            text: "一下".into(),
+            is_final: false,
+        });
+        assert_eq!(session.snapshot().user_transcript, "打开一下");
+        session.on_server_event(LiveServerEvent::UserTranscript {
+            text: "打开一下计算器".into(),
+            is_final: true,
+        });
+        session.on_server_event(LiveServerEvent::UserTranscript {
+            text: "确认".into(),
+            is_final: true,
+        });
+        assert_eq!(session.snapshot().user_transcript, "确认");
+    }
+
+    #[test]
+    fn direct_handoff_passes_the_finished_sentence_to_the_desktop_agent() {
+        let mut session = LiveSession::new(LiveRegion::Official, "teamups-live", true)
+            .with_model_led_turns(true)
+            .with_direct_handoff(true);
+        session.on_server_event(LiveServerEvent::SessionReady {
+            session_id: "s".into(),
+        });
+        session.on_server_event(LiveServerEvent::UserTranscript {
+            text: "帮忙打开一下计算器".into(),
+            is_final: true,
+        });
+        let started = session.on_server_event(LiveServerEvent::ResponseStarted);
+        let effects = if started
+            .iter()
+            .any(|effect| matches!(effect, LiveEffect::RunTool { .. }))
+        {
+            started
+        } else {
+            session.poll_direct_handoff()
+        };
+        let handoff = effects.iter().find_map(|effect| match effect {
+            LiveEffect::RunTool {
+                call_id,
+                name,
+                arguments,
+            } => Some((call_id.clone(), name.clone(), arguments.clone())),
+            _ => None,
+        });
+        let (call_id, name, arguments) = handoff.expect("finished sentence is handed off");
+        assert_eq!(name, "speak_task");
+        assert_eq!(crate::tasks::request_text(&arguments), "帮忙打开一下计算器");
+        assert!(session
+            .on_tool_finished(call_id, r#"{"status":"started"}"#.into(), false)
+            .is_empty());
+        let late = session.on_server_event(LiveServerEvent::ToolCall {
+            call_id: "vendor".into(),
+            name: "start_task".into(),
+            arguments: serde_json::json!({"request": "重复"}),
+        });
+        assert!(late
+            .iter()
+            .all(|effect| !matches!(effect, LiveEffect::RunTool { .. })));
     }
 
     #[test]

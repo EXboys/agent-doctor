@@ -20,9 +20,11 @@ import {
   liveDuplexStart,
   liveDuplexState,
   liveDuplexStop,
+  teamupsAccountStatus,
   type LiveSnapshot,
 } from "../../ipc";
-import { liveCost, liveElapsed } from "../../live-copy";
+import { liveAnyReady, liveLineReady } from "../../live-access";
+import { liveCost, liveElapsed, liveErrorText } from "../../live-copy";
 import type { LiveTaskView } from "../live-tasks";
 import { openChatSettings } from "../settings-page";
 import { paintFlowSections, selectSessionCard } from "./board";
@@ -34,6 +36,7 @@ type VoiceTurn = {
   speaker: "user" | "assistant" | "task";
   text: string;
   live: boolean;
+  at: number;
   sessionId?: string;
   taskId?: string;
 };
@@ -56,6 +59,7 @@ let renderedIdleTasksSig: string | null = null;
 let lastUserText = "";
 let lastAssistantText = "";
 let lastErrorShown = "";
+let idleNotice = "";
 let seenTaskIds = new Set<string>();
 let liveDuplexAvailable = false;
 let repaintHandle: (() => void) | null = null;
@@ -67,6 +71,26 @@ function isContinuation(prev: string, next: string): boolean {
   const probe = prev.slice(0, Math.min(8, prev.length));
   return probe.length >= 3 && next.startsWith(probe);
 }
+
+function spokenKey(text: string): string {
+  return text.replace(/[\s，。！？、；：,.!?;…]/g, "");
+}
+
+/** ASR often revises the same sentence after the assistant has already started answering. */
+function sameSpokenLine(prev: string, next: string): boolean {
+  if (isContinuation(prev, next)) return true;
+  const a = spokenKey(prev);
+  const b = spokenKey(next);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length >= 4 && b.length >= 4 && (b.includes(a) || a.includes(b))) return true;
+  const shorter = a.length <= b.length ? a : b;
+  const longer = a.length <= b.length ? b : a;
+  if (shorter.length < 6 || longer.length - shorter.length > 8) return false;
+  return longer.includes(shorter.slice(-6));
+}
+
+const SPOKEN_REVISION_MS = 3000;
 
 function finalizeLiveTurns(exceptSpeaker?: "user" | "assistant"): void {
   let changed = false;
@@ -102,14 +126,38 @@ function upsertSpeakerTurn(speaker: "user" | "assistant", rawText: string, isLiv
   const text = cleanTranscriptText(rawText);
   if (!text) return;
   finalizeLiveTurns(speaker);
+  const now = Date.now();
   const last = turns[turns.length - 1];
-  if (last && last.speaker === speaker && (last.live || isContinuation(last.text, text))) {
+  if (last && last.speaker === speaker && (last.live || sameSpokenLine(last.text, text))) {
     if (last.text !== text || last.live !== isLive) {
       last.text = text;
       last.live = isLive;
+      last.at = now;
       transcriptVersion += 1;
     }
     return;
+  }
+  if (speaker === "user") {
+    let prevUser: VoiceTurn | undefined;
+    for (let i = turns.length - 1; i >= 0; i -= 1) {
+      const turn = turns[i];
+      if (!turn || turn.speaker === "task") continue;
+      if (turn.speaker === "user") {
+        prevUser = turn;
+        break;
+      }
+    }
+    if (
+      prevUser &&
+      now - prevUser.at <= SPOKEN_REVISION_MS &&
+      sameSpokenLine(prevUser.text, text)
+    ) {
+      prevUser.text = text;
+      prevUser.live = isLive;
+      prevUser.at = now;
+      transcriptVersion += 1;
+      return;
+    }
   }
   turnSeq += 1;
   turns.push({
@@ -117,6 +165,7 @@ function upsertSpeakerTurn(speaker: "user" | "assistant", rawText: string, isLiv
     speaker,
     text,
     live: isLive,
+    at: now,
   });
   if (turns.length > MAX_TURNS) {
     turns = turns.slice(-MAX_TURNS);
@@ -132,6 +181,7 @@ function appendTaskChip(task: LiveTaskView): void {
     speaker: "task",
     text: task.request,
     live: false,
+    at: Date.now(),
     sessionId: task.sessionId,
     taskId: task.id,
   });
@@ -155,6 +205,11 @@ function relevantTasks(): LiveTaskView[] {
   );
 }
 
+/** Idle live page shows the latest three voice tasks, newest first. */
+function recentIdleTasks(): LiveTaskView[] {
+  return (scheduleState.deps.liveTasks?.() ?? []).slice(0, 3);
+}
+
 function syncNewTaskChips(items: LiveTaskView[]): void {
   const ordered = [...items].reverse();
   for (const item of ordered) {
@@ -173,6 +228,7 @@ function absorbSnapshot(snap: LiveSnapshot): void {
   duplexConnecting = Boolean(snap.active && snap.phase === "connecting");
 
   if (!wasActive && duplexActive) {
+    idleNotice = "";
     callStartedAt = Date.now();
     turns = [];
     transcriptVersion += 1;
@@ -188,7 +244,8 @@ function absorbSnapshot(snap: LiveSnapshot): void {
 
   if (snap.phase === "error" && snap.error && snap.error !== lastErrorShown) {
     lastErrorShown = snap.error;
-    scheduleState.deps.setStatus(snap.error, "error");
+    idleNotice = liveErrorText(snap.error);
+    scheduleState.deps.setStatus(idleNotice, "error");
   }
 
   if (!duplexActive) {
@@ -560,7 +617,28 @@ export function bindVoiceWorkspace(): void {
   const liveTabBtn = document.querySelector<HTMLButtonElement>('[data-assistant-tab="live"]');
   const tabDot = document.querySelector<HTMLElement>("#chat-assistant-live-dot");
   const deliveryNotice = document.querySelector<HTMLElement>("#chat-live-delivery-notice");
+  const liveIdleNotice = document.querySelector<HTMLElement>("#chat-live-idle-notice");
+  const liveHeroMeta = document.querySelector<HTMLElement>(".chat-live-hero-meta");
   let availabilityVersion = 0;
+  let officialSecondsLeft: number | null = null;
+
+  const officialLeftText = (seconds: number): string => {
+    const time =
+      seconds >= 60
+        ? t("chat.liveTabOfficialMinutes", { count: String(Math.floor(seconds / 60)) })
+        : t("chat.liveTabOfficialSeconds", { count: String(seconds) });
+    return t("chat.liveTabOfficialLeft", { time });
+  };
+
+  const refreshOfficialQuota = () => {
+    void teamupsAccountStatus()
+      .then((account) => {
+        const left = account.live?.seconds_left;
+        officialSecondsLeft = typeof left === "number" ? left : null;
+        paint();
+      })
+      .catch(() => {});
+  };
 
   const applyLiveTabVisibility = () => {
     const show = liveDuplexAvailable || duplexActive || duplexConnecting;
@@ -573,10 +651,9 @@ export function bindVoiceWorkspace(): void {
   const refreshAvailability = () => {
     const version = ++availabilityVersion;
     void Promise.all([liveDuplexGetPrefs(), liveDuplexKeyStatus()])
-      .then(([prefs, keys]) => {
+      .then(([, keys]) => {
         if (version !== availabilityVersion) return;
-        const gemini = prefs.region === "overseas";
-        liveDuplexAvailable = gemini ? keys.gemini : keys.doubao;
+        liveDuplexAvailable = liveAnyReady(keys);
         applyLiveTabVisibility();
       })
       .catch(() => {
@@ -732,11 +809,25 @@ export function bindVoiceWorkspace(): void {
     if (liveStudio) liveStudio.hidden = !on;
 
     if (!on) {
+      if (liveIdleNotice) {
+        liveIdleNotice.hidden = !idleNotice;
+        liveIdleNotice.textContent = idleNotice;
+      }
+      if (liveHeroMeta && officialSecondsLeft !== null && officialSecondsLeft > 0) {
+        liveHeroMeta.textContent = officialLeftText(officialSecondsLeft);
+      }
+      const recent = recentIdleTasks();
+      const recentSig = recent
+        .map(
+          (item) =>
+            `${item.id}:${item.state}:${item.sending}:${item.step}:${item.result}:${item.queued.length}`,
+        )
+        .join("|");
       if (liveRecentWrap && liveRecentList) {
-        liveRecentWrap.hidden = items.length === 0;
-        if (items.length > 0 && tasksSig !== renderedIdleTasksSig) {
-          renderedIdleTasksSig = tasksSig;
-          renderTaskList(liveRecentList, null, items, "");
+        liveRecentWrap.hidden = recent.length === 0;
+        if (recent.length > 0 && recentSig !== renderedIdleTasksSig) {
+          renderedIdleTasksSig = recentSig;
+          renderTaskList(liveRecentList, null, recent, "");
         }
       }
       return;
@@ -783,7 +874,10 @@ export function bindVoiceWorkspace(): void {
     railManualOpen = false;
     paint();
     void liveDuplexStop()
-      .then((snap) => paint(snap))
+      .then((snap) => {
+        paint(snap);
+        refreshOfficialQuota();
+      })
       .catch(() => {});
   };
 
@@ -792,21 +886,35 @@ export function bindVoiceWorkspace(): void {
     if (deliveryNotice) deliveryNotice.hidden = true;
     startingCall = true;
     railManualOpen = false;
-    duplexConnecting = true;
+    idleNotice = "";
     paint();
     void (async () => {
       try {
         const [prefs, keys] = await Promise.all([liveDuplexGetPrefs(), liveDuplexKeyStatus()]);
         if (!startingCall) return;
-        const hasKey = prefs.region === "overseas" ? keys.gemini : keys.doubao;
+        const hasKey = liveLineReady(prefs.region, keys);
         if (!hasKey) {
           startingCall = false;
-          duplexConnecting = false;
           paint();
           scheduleState.deps.setStatus(t("chat.autonomyVoiceNeedsKey"), "warn");
           openChatSettings("voice", "live");
           return;
         }
+        if (prefs.region === "official") {
+          const account = await teamupsAccountStatus().catch(() => null);
+          if (!startingCall) return;
+          const left = account?.live?.seconds_left;
+          if (typeof left === "number") officialSecondsLeft = left;
+          if (left === 0) {
+            idleNotice = t("live.errOfficialExhausted");
+            startingCall = false;
+            paint();
+            scheduleState.deps.setStatus(idleNotice, "warn");
+            return;
+          }
+        }
+        duplexConnecting = true;
+        paint();
         scheduleState.deps.prewarmChat?.({ fastTurn: true });
         const snap = await liveDuplexStart(prefs.region, true);
         if (!startingCall) return;
@@ -814,11 +922,14 @@ export function bindVoiceWorkspace(): void {
       } catch (err) {
         duplexActive = false;
         duplexConnecting = false;
+        idleNotice =
+          err instanceof Error
+            ? err.message.startsWith("live_") || err.message.startsWith("doubao_") || err.message.startsWith("gemini_") || err.message.startsWith("mic_")
+              ? liveErrorText(err.message)
+              : err.message
+            : t("chat.hostedFailed");
         paint();
-        scheduleState.deps.setStatus(
-          err instanceof Error ? err.message : t("chat.hostedFailed"),
-          "error",
-        );
+        scheduleState.deps.setStatus(idleNotice, "error");
       } finally {
         startingCall = false;
       }
@@ -851,16 +962,28 @@ export function bindVoiceWorkspace(): void {
   });
 
   window.addEventListener("live-duplex-availability-changed", refreshAvailability);
+  void listen("teamups-account-changed", () => refreshAvailability());
   void listen<string>("live-task-delivery", ({ payload }) => {
     if (!deliveryNotice || !duplexActive) return;
-    deliveryNotice.hidden = payload === "started" || payload === "queued" || payload === "changed";
+    const delivered =
+      payload === "started" ||
+      payload === "queued" ||
+      payload === "changed" ||
+      payload === "allowed" ||
+      payload === "denied";
+    deliveryNotice.hidden = delivered;
     if (!deliveryNotice.hidden) {
-      deliveryNotice.textContent = t(payload === "needs_switch" ? "chat.liveAgentBlocked"
+      deliveryNotice.textContent = t(
+        payload === "needs_switch" ? "chat.liveAgentBlocked"
         : payload === "too_many" ? "chat.liveAgentBusy"
-        : payload === "no_answer" ? "chat.liveAgentUnknown" : "chat.liveAgentFailed");
+        : payload === "no_answer" ? "chat.liveAgentUnknown"
+        : payload === "needs_you" ? "chat.permissionAllowMissed"
+        : "chat.liveAgentFailed",
+      );
     }
   }).catch(() => {});
   refreshAvailability();
+  refreshOfficialQuota();
 
   void liveDuplexState()
     .then((snap) => paint(snap))

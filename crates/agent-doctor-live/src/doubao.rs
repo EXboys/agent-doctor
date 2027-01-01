@@ -89,78 +89,11 @@ fn agent_instructions() -> &'static str {
 对方再次开口时再简短回一句。不要念路径或英文报错。"
 }
 
-/// Collects completed user transcripts in direct-to-agent mode and forwards
-/// each finished utterance locally via `speak_task`.
-#[derive(Default)]
-struct DoubaoAgentTurns {
-    speaking: bool,
-    pending: String,
-    stopped: Option<Instant>,
-    model_replied: bool,
-    muted: bool,
-}
-
-impl DoubaoAgentTurns {
-    fn on_transcript(&mut self, text: &str, is_final: bool, now: Instant) {
-        if self.muted {
-            return;
-        }
-        let piece = crate::tasks::tidy_spoken_request(text);
-        if is_final {
-            self.speaking = false;
-            if !piece.is_empty() {
-                if !self.pending.is_empty() {
-                    self.pending.push(' ');
-                }
-                self.pending.push_str(&piece);
-                self.pending = crate::tasks::tidy_spoken_request(&self.pending);
-                self.stopped = Some(now);
-            }
-        } else if !piece.is_empty() {
-            self.speaking = true;
-            self.stopped = None;
-            self.model_replied = false;
-        }
-    }
-
-    fn note_model_reply(&mut self) {
-        if !self.speaking && !self.pending.is_empty() {
-            self.model_replied = true;
-        }
-    }
-
-    fn discard(&mut self) {
-        self.speaking = false;
-        self.pending.clear();
-        self.stopped = None;
-        self.model_replied = false;
-    }
-
-    fn take_request(&mut self, now: Instant) -> Option<LiveServerEvent> {
-        let ready =
-            self.model_replied || now.duration_since(self.stopped?) >= Duration::from_millis(300);
-        if self.speaking || !ready {
-            return None;
-        }
-        self.stopped = None;
-        self.model_replied = false;
-        let request = crate::tasks::tidy_spoken_request(&std::mem::take(&mut self.pending));
-        if request.is_empty() {
-            return None;
-        }
-        Some(LiveServerEvent::ToolCall {
-            call_id: Uuid::new_v4().to_string(),
-            name: crate::tasks::TOOL_SPEAK.into(),
-            arguments: json!({ "request": request }),
-        })
-    }
-}
-
 pub struct DoubaoRealtimeAdapter {
     config: DoubaoConfig,
     outbound: Option<Sender<Outbound>>,
     inbox: Inbox,
-    agent_turns: Option<DoubaoAgentTurns>,
+    agent_mode: bool,
 }
 
 impl DoubaoRealtimeAdapter {
@@ -169,7 +102,7 @@ impl DoubaoRealtimeAdapter {
             config,
             outbound: None,
             inbox: Inbox::default(),
-            agent_turns: None,
+            agent_mode: false,
         }
     }
 
@@ -179,14 +112,14 @@ impl DoubaoRealtimeAdapter {
         let mut config = DoubaoConfig::new(api_key);
         config.instructions = agent_instructions().to_string();
         let mut adapter = Self::new(config);
-        adapter.agent_turns = Some(DoubaoAgentTurns::default());
+        adapter.agent_mode = true;
         adapter
     }
 }
 
 impl LiveAdapter for DoubaoRealtimeAdapter {
     fn id(&self) -> &'static str {
-        if self.agent_turns.is_some() {
+        if self.agent_mode {
             "doubao-live-agent"
         } else {
             "doubao-seed-realtime"
@@ -220,17 +153,10 @@ impl LiveAdapter for DoubaoRealtimeAdapter {
     }
 
     fn send(&mut self, event: LiveClientEvent) -> Result<()> {
-        if let Some(turns) = &mut self.agent_turns {
-            match &event {
-                // Local handoffs have no corresponding Doubao function_call.
-                LiveClientEvent::ToolResult { .. } => return Ok(()),
-                LiveClientEvent::MuteChanged { muted } => {
-                    turns.muted = *muted;
-                    if *muted {
-                        turns.discard();
-                    }
-                }
-                _ => {}
+        if self.agent_mode {
+            // Local handoffs have no corresponding Doubao function_call.
+            if matches!(event, LiveClientEvent::ToolResult { .. }) {
+                return Ok(());
             }
         }
         match event {
@@ -265,29 +191,13 @@ impl LiveAdapter for DoubaoRealtimeAdapter {
             Ok(mut guard) => guard.drain(..).collect(),
             Err(_) => Vec::new(),
         };
-        let Some(turns) = &mut self.agent_turns else {
+        if !self.agent_mode {
             return incoming;
-        };
-        let now = Instant::now();
-        let mut out = Vec::with_capacity(incoming.len() + 1);
-        for event in incoming {
-            match &event {
-                LiveServerEvent::ToolCall { .. } => continue,
-                LiveServerEvent::Reconnecting | LiveServerEvent::Error { .. } => {
-                    turns.discard();
-                }
-                LiveServerEvent::UserTranscript { text, is_final } => {
-                    turns.on_transcript(text, *is_final, now);
-                }
-                LiveServerEvent::ResponseStarted => {
-                    turns.note_model_reply();
-                }
-                _ => {}
-            }
-            out.push(event);
         }
-        out.extend(turns.take_request(now));
-        out
+        incoming
+            .into_iter()
+            .filter(|event| !matches!(event, LiveServerEvent::ToolCall { .. }))
+            .collect()
     }
 }
 
@@ -967,7 +877,8 @@ mod tests {
         let mut adapter = DoubaoRealtimeAdapter::for_agent("k");
         assert_eq!(adapter.id(), "doubao-live-agent");
         assert!(adapter.config.tools.is_empty());
-        let mut session = crate::LiveSession::new(adapter.region(), adapter.id(), true);
+        let mut session =
+            crate::LiveSession::new(adapter.region(), adapter.id(), true).with_direct_handoff(true);
         {
             let mut inbox = adapter.inbox.lock().unwrap();
             inbox.push_back(LiveServerEvent::SessionReady {
@@ -1019,9 +930,7 @@ mod tests {
             "local replies are not Doubao function results"
         );
 
-        adapter
-            .send(LiveClientEvent::MuteChanged { muted: true })
-            .unwrap();
+        session.set_muted(true);
         adapter
             .inbox
             .lock()
@@ -1030,10 +939,15 @@ mod tests {
                 text: "静音后不发送".into(),
                 is_final: true,
             });
-        let _ = adapter.poll();
-        adapter.agent_turns.as_mut().unwrap().stopped =
-            Some(Instant::now() - Duration::from_secs(1));
-        assert!(adapter.poll().is_empty());
+        let muted: Vec<_> = adapter
+            .poll()
+            .into_iter()
+            .flat_map(|event| session.on_server_event(event))
+            .collect();
+        assert!(muted
+            .iter()
+            .all(|effect| !matches!(effect, crate::LiveEffect::RunTool { .. })));
+        assert!(session.poll_direct_handoff().is_empty());
     }
 
     #[test]

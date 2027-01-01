@@ -70,6 +70,18 @@ const keysNone = { doubao: false, qwen: false, gemini: false, openai: false };
 assert(islandLiveDuplexReady(true, "domestic", keysDomestic), "domestic live talk needs a saved key");
 assert(!islandLiveDuplexReady(false, "domestic", keysDomestic), "live talk stays off until it is turned on");
 assert(!islandLiveDuplexReady(true, "domestic", keysNone), "live talk stays hidden without a key");
+assert(
+  islandLiveDuplexReady(true, "official", { ...keysNone, official: true }),
+  "official live talk starts from the official tab",
+);
+assert(
+  !islandLiveDuplexReady(true, "domestic", { ...keysNone, official: true }),
+  "the China tab still needs its own key",
+);
+assert(
+  !islandLiveDuplexReady(true, "overseas", { ...keysNone, official: true }),
+  "the Global tab still needs its own key",
+);
 assert(islandLiveDuplexReady(true, "overseas", { gemini: true }), "overseas live talk uses the overseas key");
 assert(!islandLiveDuplexReady(true, "overseas", keysDomestic), "overseas live talk ignores a domestic-only key");
 

@@ -695,7 +695,9 @@ function createDuplexStartButton(): HTMLButtonElement {
     event.stopPropagation();
     void liveDuplexKeyStatus()
       .then((keys) => {
-        const hasKey = Boolean(keys.doubao || keys.qwen || keys.gemini || keys.openai);
+        const hasKey = Boolean(
+          keys.doubao || keys.qwen || keys.gemini || keys.openai || keys.official,
+        );
         if (!hasKey) {
           showDuplexNotice(t("island.liveDuplexNeedsSetup"));
           return;
