@@ -27,8 +27,14 @@ use super::util::{
     SessionClock,
 };
 use super::vision::EncodedImage;
+
+#[path = "acp_mcp.rs"]
+mod mcp;
+use mcp::session_params;
+
 use super::warm::LivePipes;
 use super::{PromptSessionEvent, PromptSessionStatus, TimeoutNote};
+pub(crate) use mcp::managed_browser_mcp_servers;
 
 /// Copy shown to the user when this agent speaks. Every string the protocol
 /// layer emits comes from here, so agents keep their own voice.
@@ -128,6 +134,8 @@ pub(crate) struct AcpState {
     /// `initialize` said `promptCapabilities.image`.
     pub takes_images: bool,
     pub profile: AcpProfile,
+    /// MCP servers handed to `session/new` / `session/resume` / `session/load`.
+    pub mcp_servers: Value,
     /// Answer that opened the session. Absent on a session kept open.
     pub opened: Option<Value>,
     pub effort_since: Option<Instant>,
@@ -148,6 +156,7 @@ pub(crate) fn pump_acp<F>(
     resume_id: Option<&str>,
     auto_allow: bool,
     profile: AcpProfile,
+    mcp_servers: Value,
     on_event: &mut F,
 ) -> Result<TurnOutcome>
 where
@@ -170,6 +179,7 @@ where
         images,
         takes_images: false,
         profile,
+        mcp_servers,
         opened: None,
         effort_since: None,
     };
@@ -371,11 +381,7 @@ fn advance_handshake(
                 state,
                 Waiting::Resume,
                 method,
-                json!({
-                    "sessionId": sid,
-                    "cwd": acp_cwd(cwd),
-                    "mcpServers": [],
-                }),
+                session_params(cwd, Some(sid), &state.mcp_servers),
             )?;
         } else {
             queue_rpc(
@@ -383,10 +389,7 @@ fn advance_handshake(
                 state,
                 Waiting::NewSession,
                 "session/new",
-                json!({
-                    "cwd": acp_cwd(cwd),
-                    "mcpServers": [],
-                }),
+                session_params(cwd, None, &state.mcp_servers),
             )?;
         }
         return Ok(());
@@ -1003,30 +1006,5 @@ fn chunk_text(update: &Value) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn drain_waits_for_quiet_or_the_cap() {
-        assert!(!acp_drain_finished(
-            Duration::from_millis(40),
-            Duration::from_millis(40),
-            true
-        ));
-        assert!(acp_drain_finished(
-            Duration::from_millis(200),
-            Duration::from_millis(240),
-            true
-        ));
-        assert!(!acp_drain_finished(
-            Duration::from_millis(400),
-            Duration::from_millis(400),
-            false
-        ));
-        assert!(acp_drain_finished(
-            Duration::from_millis(10),
-            Duration::from_millis(1500),
-            false
-        ));
-    }
-}
+#[path = "acp_tests.rs"]
+mod tests;

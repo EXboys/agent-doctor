@@ -156,6 +156,7 @@ fn run_generic_acp(
             auto_allow,
             AcpProfile::generic()
                 .thinking(super::think_level::acp_think(RUNTIME_ID, options, &overlay)),
+            super::acp::managed_browser_mcp_servers(options),
             &mut emit,
         )
     };

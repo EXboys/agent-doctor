@@ -185,6 +185,7 @@ fn run_cursor(
             auto_allow,
             cursor_profile(logged_in, has_cursor_key)
                 .thinking(super::think_level::acp_think(RUNTIME_ID, options, &overlay)),
+            super::acp::managed_browser_mcp_servers(options),
             &mut emit,
         )
     };

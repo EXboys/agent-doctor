@@ -61,10 +61,12 @@ fn create_ask_window(
     #[cfg(target_os = "macos")]
     apply_content_window_chrome(&window);
     attach_ask_window_close_behavior(&window);
-    crate::ask_place::attach_ask_place_save(&window);
+    // Restore before listening: the moves and resizes of the restore itself
+    // must not overwrite the saved rectangle.
     if !crate::ask_place::restore_ask_place(&window) {
         crate::ask_place::place_ask_half_screen(&window);
     }
+    crate::ask_place::attach_ask_place_save(&window);
     Ok(window)
 }
 
