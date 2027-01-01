@@ -1,8 +1,7 @@
 use std::collections::BTreeMap;
-use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::{fs, sync::Mutex};
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -26,6 +25,7 @@ pub mod claude_mcp;
 pub mod fix;
 pub mod gateway;
 pub mod hook_status;
+mod managed_cli;
 pub mod matrix;
 pub mod mcp_inventory;
 pub mod path;

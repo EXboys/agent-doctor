@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
@@ -1158,12 +1158,7 @@ fn install_host_from(cli: &Path, source: &Path) -> Option<PathBuf> {
     if same_launchable_file(source, &host) {
         return host.is_file().then_some(host);
     }
-    if let Some(parent) = host.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent).ok()?;
-        }
-    }
-    fs::copy(source, &host).ok()?;
+    super::managed_cli::atomic_copy_executable(source, &host).ok()?;
     host.is_file().then_some(host)
 }
 
@@ -1226,32 +1221,17 @@ pub fn ensure_stable_agent_doctor_cli(resolved: &Path) -> Result<PathBuf> {
         return finish(resolved.to_path_buf());
     };
     if same_launchable_file(resolved, &dest) {
-        return finish(dest);
-    }
-    if !should_refresh_managed_cli(resolved, &dest) {
-        // Prefer the managed path when it already tracks the same-or-newer CLI,
-        // so runtime configs converge on one refreshable command.
-        if dest.is_file() {
+        if super::managed_cli::is_runnable_agent_doctor_cli(&dest) {
             return finish(dest);
         }
-        return finish(resolved.to_path_buf());
-    }
-
-    let bin_dir = dest.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(bin_dir).with_context(|| format!("create {}", bin_dir.display()))?;
-    fs::copy(resolved, &dest).with_context(|| {
-        format!(
-            "copy {} → {} for stable MCP command",
-            resolved.display(),
+        anyhow::bail!(
+            "managed Agent Doctor CLI at {} could not start (`--version` failed)",
             dest.display()
-        )
-    })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&dest, fs::Permissions::from_mode(0o755))?;
+        );
     }
-    finish(dest)
+    let refresh = should_refresh_managed_cli(resolved, &dest);
+    let chosen = super::managed_cli::sync_managed_cli(resolved, &dest, refresh)?;
+    finish(chosen)
 }
 
 fn looks_like_desktop_gui(path: &Path) -> bool {

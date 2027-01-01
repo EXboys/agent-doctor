@@ -509,13 +509,13 @@ fn resolve_computer_mcp_binary() -> anyhow::Result<PathBuf> {
                 "agent-doctor"
             });
             if candidate.is_file() && binary_supports_computer(&candidate) {
-                let stable =
+                if let Ok(stable) =
                     agent_doctor_core::workspace::ensure_stable_agent_doctor_cli(&candidate)
-                        .unwrap_or_else(|_| candidate.clone());
-                if binary_supports_computer(&stable) {
-                    return Ok(stable);
+                {
+                    if binary_supports_computer(&stable) {
+                        return Ok(stable);
+                    }
                 }
-                return Ok(candidate);
             }
             dir = current.parent().map(std::path::Path::to_path_buf);
         }
