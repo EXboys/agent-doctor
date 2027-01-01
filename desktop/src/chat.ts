@@ -12,18 +12,15 @@ import { syncSidebarCollapseLabels } from "./chat/session-sidebar";
 import { syncAccountBarLabels } from "./chat/account-bar";
 import { syncMoreLabels } from "./chat/more-menu";
 import { openKnowledgePage, syncKnowledgeLabels } from "./chat/knowledge-page";
-import { KNOWLEDGE_RUN_PREFIX } from "./chat/knowledge-wiki";
 import { openSkillsManagePage, syncResourcesPageLabels, syncSubagentNames } from "./chat/resources-page";
 import { syncScheduleLabelsLazy as syncScheduleLabels } from "./chat/schedule-lazy";
-import type { PromptSessionEvent, ToolStep } from "./chat/types";
+import type { ToolStep } from "./chat/types";
 import {
   beginLiveRun,
-  bindBackendSession,
   chatIdForBackend,
   endLiveRun,
   isChatRunning,
   liveRun,
-  liveRuns,
   runningCount,
 } from "./chat/live-runs";
 import { chatState } from "./chat-state";
@@ -524,24 +521,7 @@ export function isViewingRunningSession(): boolean {
   return isChatRunning(chatState.store?.activeId);
 }
 
-/** Bind a backend prompt-session id to the chat that started it. */
-export function resolveEventChatId(payload: PromptSessionEvent): string | null {
-  if (payload.type === "started") {
-    const clientId = payload.client_run_id?.trim();
-    if (clientId?.startsWith(KNOWLEDGE_RUN_PREFIX)) return null;
-    if (clientId && isChatRunning(clientId)) {
-      bindBackendSession(clientId, payload.session_id);
-      return clientId;
-    }
-    const waiting = [...liveRuns()].filter((run) => !run.backendSessionId);
-    if (waiting.length === 1) {
-      bindBackendSession(waiting[0].chatSessionId, payload.session_id);
-      return waiting[0].chatSessionId;
-    }
-  }
-  const mapped = chatIdForBackend(payload.session_id);
-  return mapped && isChatRunning(mapped) ? mapped : null;
-}
+export { resolveEventChatId, resolveEventRoute } from "./chat/event-route";
 
 /** Composer/send locks only while a run is busy and that chat is open. */
 export function isComposerLocked(): boolean {

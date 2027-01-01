@@ -65,7 +65,13 @@ import {
 } from "./ui-custom";
 import { sealBackgroundReply } from "./background-run";
 import { askPoolComputerId, askPoolNodes, askPoolOn } from "./node-pool";
-import { applyTaskRunSnapshot, bindBackendSession, MAX_PARALLEL_RUNS } from "./live-runs";
+import {
+  applyTaskRunSnapshot,
+  bindBackendSession,
+  liveRun,
+  MAX_PARALLEL_RUNS,
+  setLiveRunTurnId,
+} from "./live-runs";
 import { isTaskRunActive } from "../task-runs-client";
 import { planPictures, type PictureInput, type PictureTurn } from "./picture-route";
 import {
@@ -682,6 +688,8 @@ export function createSendController(deps: SendDeps) {
     // The running clock starts with this message, not the previous one.
     if (foreground) markTurnStarted();
     deps.setBusy(true, chatSessionId);
+    const turnId = crypto.randomUUID();
+    setLiveRunTurnId(chatSessionId, turnId);
     const turnGen = deps.runBusyGen?.(chatSessionId) ?? deps.getBusyGen();
     let backedUp = false;
     try {
@@ -865,6 +873,7 @@ export function createSendController(deps: SendDeps) {
         selectedMcps,
         imagePaths: turn?.sendPaths ?? [],
         clientRunId: chatSessionId,
+        turnId,
         providerId: effectiveProviderId,
         model: effectiveModel,
       });
@@ -1073,6 +1082,9 @@ export function createSendController(deps: SendDeps) {
 
   async function settleAdopted(done: PromptSessionFinished): Promise<void> {
     const chatSessionId = done.client_run_id;
+    const eventTurnId = done.turn_id?.trim() || null;
+    const currentTurnId = liveRun(chatSessionId)?.turnId?.trim() || null;
+    if (eventTurnId && currentTurnId && eventTurnId !== currentTurnId) return;
     if (!adopted.delete(chatSessionId)) return;
     await noteTaskFinished(chatSessionId);
     const session = deps.sessionById(chatSessionId);
@@ -1101,7 +1113,8 @@ export function createSendController(deps: SendDeps) {
    */
   async function adoptLiveRuns(opts?: { only?: string; force?: boolean }): Promise<number> {
     await Promise.all([deps.ensureListener(), listenForFinished()]);
-    let runs: Array<{ client_run_id: string; session_id: string | null }> = [];
+    let runs: Array<{ client_run_id: string; session_id: string | null; turn_id?: string | null }> =
+      [];
     try {
       const snap = await listTaskRuns();
       if (snap && Array.isArray(snap.runs)) {
@@ -1111,6 +1124,7 @@ export function createSendController(deps: SendDeps) {
           .map((run) => ({
             client_run_id: run.id,
             session_id: run.backend_session_id,
+            turn_id: run.turn_id,
           }));
       }
     } catch {
@@ -1131,6 +1145,7 @@ export function createSendController(deps: SendDeps) {
       if (!opts?.force && (adopted.has(id) || deps.isChatRunning?.(id))) continue;
       adopted.add(id);
       deps.setBusy(true, id);
+      if (run.turn_id?.trim()) setLiveRunTurnId(id, run.turn_id.trim());
       if (run.session_id) bindBackendSession(id, run.session_id);
       if (deps.getStore().activeId === id) {
         deps.setStatus(t("chat.resumedRun"), "muted");

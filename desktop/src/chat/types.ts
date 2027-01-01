@@ -20,6 +20,11 @@ export interface PromptSessionReport {
   runtime_thread_id?: string | null;
 }
 
+export type TurnEnvelope = {
+  client_run_id?: string;
+  turn_id?: string;
+};
+
 export type PromptSessionEvent =
   | {
       type: "started";
@@ -28,6 +33,7 @@ export type PromptSessionEvent =
       cwd: string;
       command: string;
       client_run_id?: string;
+      turn_id?: string;
     }
   | { type: "status"; session_id: string; phase: string; message: string }
   | { type: "delta"; session_id: string; text: string }
@@ -77,6 +83,8 @@ export type PromptSessionEvent =
       model: string;
       notice?: string;
     };
+
+export type RoutedPromptSessionEvent = PromptSessionEvent & TurnEnvelope;
 
 /** One tool call as fixed fields. A later event with the same id adds the result. */
 export interface ToolStep {

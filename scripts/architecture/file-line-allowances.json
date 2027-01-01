@@ -25,7 +25,7 @@
   "desktop/src/chat/schedule/proactive-ui.ts": 1402,
   "desktop/src/chat/schedule/roles-ui.ts": 1076,
   "desktop/src/chat/schedule/voice-workspace.ts": 875,
-  "desktop/src/chat/send.ts": 1151,
+  "desktop/src/chat/send.ts": 1166,
   "desktop/src/chat/settings-page.ts": 704,
   "desktop/src/chat/store.ts": 802,
   "desktop/src/chat/ui-custom.ts": 599,

@@ -17,6 +17,8 @@ export const STALE_RUN_IDLE_MS = 12 * 60_000;
 export type LiveRun = {
   chatSessionId: string;
   backendSessionId: string | null;
+  /** Client-generated id for this turn; routes prompt-session events. */
+  turnId: string | null;
   busyGen: number;
   startedAtMs: number;
   lastEventAtMs: number;
@@ -36,6 +38,9 @@ export type LiveRun = {
 
 const runs = new Map<string, LiveRun>();
 const backendToChat = new Map<string, string>();
+const retiredTurnIdsByChat = new Map<string, string[]>();
+const retiredTurnIdGlobal = new Set<string>();
+const MAX_RETIRED_TURNS_PER_SESSION = 8;
 let registryStore = createTaskRunStore();
 
 /**
@@ -67,6 +72,55 @@ export function applyTaskRunSnapshot(snapshot: TaskRunSnapshot | null | undefine
 /** Reset the registry projection (used by isolated unit tests). */
 export function resetTaskRunProjection(): void {
   registryStore = createTaskRunStore();
+}
+
+/** Reset live-run buffers and retired-turn memory (unit tests only). */
+export function resetLiveRunBuffersForTests(): void {
+  runs.clear();
+  backendToChat.clear();
+  retiredTurnIdsByChat.clear();
+  retiredTurnIdGlobal.clear();
+}
+
+export function recordRetiredTurn(chatSessionId: string, turnId: string | null | undefined): void {
+  const id = turnId?.trim();
+  if (!id) return;
+  retiredTurnIdGlobal.add(id);
+  const list = retiredTurnIdsByChat.get(chatSessionId) ?? [];
+  if (!list.includes(id)) {
+    list.push(id);
+    while (list.length > MAX_RETIRED_TURNS_PER_SESSION) {
+      const dropped = list.shift();
+      if (dropped) retiredTurnIdGlobal.delete(dropped);
+    }
+    retiredTurnIdsByChat.set(chatSessionId, list);
+  }
+}
+
+export function isTurnRetired(turnId: string): boolean {
+  return retiredTurnIdGlobal.has(turnId);
+}
+
+export function retiredTurnIdsFor(chatSessionId: string): readonly string[] {
+  return retiredTurnIdsByChat.get(chatSessionId) ?? [];
+}
+
+export function setLiveRunTurnId(chatSessionId: string, turnId: string): void {
+  const run = runs.get(chatSessionId);
+  if (run) run.turnId = turnId;
+}
+
+export function liveRunByTurnId(turnId: string): LiveRun | undefined {
+  for (const run of runs.values()) {
+    if (run.turnId === turnId) return run;
+  }
+  return undefined;
+}
+
+export function taskRunByTurnId(turnId: string): TaskRun | undefined {
+  const key = turnId.trim();
+  if (!key) return undefined;
+  return registryStore.runs().find((run) => run.kind === "chat" && run.turn_id === key);
 }
 
 export function taskRunVersion(): number {
@@ -130,6 +184,7 @@ export function beginLiveRun(id: string, nowMs = Date.now()): LiveRun {
   const run: LiveRun = {
     chatSessionId: id,
     backendSessionId: reg?.backend_session_id ?? null,
+    turnId: reg?.turn_id?.trim() || null,
     busyGen: 0,
     startedAtMs: reg?.started_at_ms ?? nowMs,
     lastEventAtMs: Math.max(nowMs, reg?.updated_at_ms ?? 0),
@@ -182,6 +237,7 @@ export function findStaleRuns(
 export function endLiveRun(id: string): void {
   const run = runs.get(id);
   if (!run) return;
+  recordRetiredTurn(id, run.turnId);
   if (run.backendSessionId) backendToChat.delete(run.backendSessionId);
   runs.delete(id);
 }
