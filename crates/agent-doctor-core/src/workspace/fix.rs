@@ -156,6 +156,7 @@ fn format_migration_detail(migration: &super::claude_mcp::ClaudeMcpMigrationRepo
 }
 
 pub fn remove_workspace(name: &str, purge_data: bool) -> Result<()> {
+    let _registry_lock = crate::store::atomic_file::FileLock::acquire(&super::workspaces_path()?)?;
     let mut doc = load_workspaces()?;
     if !doc.workspaces.contains_key(name) {
         anyhow::bail!("workspace '{name}' not found");

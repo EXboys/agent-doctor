@@ -30,6 +30,7 @@ pub mod matrix;
 pub mod mcp_inventory;
 pub mod path;
 pub mod paths_check;
+pub mod registry;
 pub mod repairs;
 pub mod shell;
 pub mod snapshot;
@@ -194,14 +195,7 @@ pub fn workspace_data_root(name: &str) -> Result<PathBuf> {
         .context("could not resolve config directory")
 }
 
-pub fn load_workspaces() -> Result<WorkspacesDocument> {
-    let path = workspaces_path()?;
-    if !path.exists() {
-        return Ok(WorkspacesDocument::default());
-    }
-    let raw = fs::read_to_string(&path)?;
-    serde_yaml::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))
-}
+pub use registry::load_workspaces;
 
 fn default_workspace_project_path() -> PathBuf {
     // Prefer $HOME only. Resolving `dirs::document_dir()` on macOS can pop the
@@ -215,6 +209,8 @@ pub fn ensure_default_workspace() -> Result<WorkspacesDocument> {
     let _guard = ENSURE_DEFAULT
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
+    // Serialize with other processes too; init/use below re-enter this lock.
+    let _registry_lock = crate::store::atomic_file::FileLock::acquire(&workspaces_path()?)?;
 
     let doc = load_workspaces()?;
     if let Some(active) = doc.active.as_deref() {
@@ -256,24 +252,18 @@ pub fn normalize_workspace_title(raw: &str) -> Result<String> {
 /// Change the name shown for a project. Does not rename the folder or the project key.
 pub fn set_workspace_title(name: &str, title: &str) -> Result<WorkspacesDocument> {
     let title = normalize_workspace_title(title)?;
-    let mut doc = load_workspaces()?;
-    let entry = doc
-        .workspaces
-        .get_mut(name)
-        .with_context(|| format!("workspace '{name}' not found"))?;
-    entry.title = title;
-    save_workspaces(&doc)?;
-    Ok(doc)
+    update_workspaces(|doc| {
+        let entry = doc
+            .workspaces
+            .get_mut(name)
+            .with_context(|| format!("workspace '{name}' not found"))?;
+        entry.title = title;
+        Ok((true, doc.clone()))
+    })
 }
 
-pub fn save_workspaces(doc: &WorkspacesDocument) -> Result<PathBuf> {
-    let path = workspaces_path()?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(&path, serde_yaml::to_string(doc)?)?;
-    Ok(path)
-}
+pub use registry::save_workspaces;
+use registry::update_workspaces;
 
 pub fn init_workspace(
     path: Option<PathBuf>,
@@ -281,6 +271,9 @@ pub fn init_workspace(
     prefer_git_root: bool,
 ) -> Result<InitWorkspaceReport> {
     let project_path = resolve_project_path(path, prefer_git_root)?;
+    // Hold the registry lock from the duplicate/name check through the save,
+    // so a concurrent init cannot pick the same name or lose this entry.
+    let _registry_lock = crate::store::atomic_file::FileLock::acquire(&workspaces_path()?)?;
     let mut doc = load_workspaces()?;
 
     if let Some((existing_name, _)) = doc
@@ -392,6 +385,7 @@ pub fn use_workspace_with_options(
     name: &str,
     options: &UseWorkspaceOptions,
 ) -> Result<UseWorkspaceReport> {
+    let _registry_lock = crate::store::atomic_file::FileLock::acquire(&workspaces_path()?)?;
     let mut doc = load_workspaces()?;
     let entry = doc
         .workspaces

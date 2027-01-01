@@ -3,6 +3,7 @@
 //! Default secrets backend: `secrets.json` (Unix) or DPAPI `secrets.dpapi` (Windows).
 //! Opt into OS keyring with `AGENT_DOCTOR_SECRETS_BACKEND=keyring`.
 
+pub mod atomic_file;
 pub mod chats;
 pub mod db;
 pub mod desktop_context;

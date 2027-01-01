@@ -808,6 +808,7 @@ export const zh = {
     "chat.removeProjectConfirm": "从列表拿掉「{name}」？文件夹还在，只是这里不再显示。",
     "chat.removeProjectDone": "已从列表拿掉「{name}」",
     "chat.removeProjectFailed": "没能拿掉这个项目",
+    "chat.removeProjectStoreNotReady": "聊天记录还在加载，稍后再拿掉这个项目。",
     "chat.removeProjectBusy": "这个项目里还有对话在进行，等它结束再拿掉。",
     "chat.untitled": "新会话",
     "chat.newSessionReady": "已新建会话。",
@@ -2053,7 +2054,6 @@ export const zh = {
     "repair.gatewayUnreachableTitle": "服务地址连不上",
     "repair.gatewayUnreachableDesc": "改设置也通不了。到「服务商」里核对这个地址。",
     "repair.gatewayUnreachableNext": "去核对地址",
-
     "repair.check.details": "详情",
     "repair.check.genericOkTitle": "这一项正常",
     "repair.check.genericOkDesc": "没有发现问题。",
