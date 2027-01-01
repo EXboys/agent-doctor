@@ -24,7 +24,7 @@ fn blur(s: &mut AutoFold, now: Instant, c: Context) -> bool {
 #[test]
 fn only_capsule_opens_enable_auto_fold() {
     let (mut s, now, later) = opened();
-    assert!(blur(&mut AutoFold::default(), later, external()) == false);
+    assert!(!blur(&mut AutoFold::default(), later, external()));
     assert!(blur(&mut s, later, external()));
     s.open(false, Some((8.0, 40.0)), now);
     assert!(!blur(&mut s, later, external()));
