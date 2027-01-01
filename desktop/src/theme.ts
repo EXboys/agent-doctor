@@ -3,6 +3,7 @@
  * and the side capsule. The key is the one Ask already used ("ad.ask.theme"),
  * so an existing choice carries over. Each window paints
  * html[data-theme="light" | "dark"] (resolved when the preference is "system").
+ * A missing or unknown value starts in dark.
  */
 export const APP_THEME_KEY = "ad.ask.theme";
 export const APP_THEME_EVENT = "app-theme-changed";
@@ -10,8 +11,10 @@ export const APP_THEME_EVENT = "app-theme-changed";
 export type ThemePreference = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";
 
+export const DEFAULT_THEME_PREFERENCE: ThemePreference = "dark";
+
 export function normalizeThemePreference(value: unknown): ThemePreference {
-  return value === "light" || value === "dark" || value === "system" ? value : "system";
+  return value === "light" || value === "dark" || value === "system" ? value : DEFAULT_THEME_PREFERENCE;
 }
 
 export function resolveTheme(preference: ThemePreference, systemDark: boolean): ResolvedTheme {
@@ -28,7 +31,7 @@ export function readThemePreference(): ThemePreference {
   try {
     return normalizeThemePreference(window.localStorage.getItem(APP_THEME_KEY));
   } catch {
-    return "system";
+    return DEFAULT_THEME_PREFERENCE;
   }
 }
 

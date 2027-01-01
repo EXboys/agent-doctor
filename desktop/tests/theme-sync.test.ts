@@ -44,11 +44,29 @@ describe("shared app theme", () => {
     assert.equal(chatTheme.readThemePreference(), "dark");
   });
 
-  it("falls back to system for missing or unknown values", () => {
-    assert.equal(theme.readThemePreference(), "system");
+  it("falls back to dark for missing or unknown values", () => {
+    assert.equal(theme.DEFAULT_THEME_PREFERENCE, "dark");
+    assert.equal(theme.readThemePreference(), "dark");
     storage.set("ad.ask.theme", "sepia");
-    assert.equal(theme.readThemePreference(), "system");
-    assert.equal(theme.normalizeThemePreference(null), "system");
+    assert.equal(theme.readThemePreference(), "dark");
+    assert.equal(theme.normalizeThemePreference(null), "dark");
+  });
+
+  it("paints dark when nothing is saved, even if this computer is light", () => {
+    systemDark = false;
+    theme.syncThemeFromStorage();
+    assert.equal(document.documentElement.dataset.theme, "dark");
+    assert.equal(storage.get("ad.ask.theme"), undefined);
+  });
+
+  it("still follows this computer after the person chooses Match this computer", () => {
+    storage.set("ad.ask.theme", "system");
+    systemDark = false;
+    theme.syncThemeFromStorage();
+    assert.equal(document.documentElement.dataset.theme, "light");
+    systemDark = true;
+    theme.syncThemeFromStorage();
+    assert.equal(document.documentElement.dataset.theme, "dark");
   });
 
   it("resolves system from the OS and explicit choices directly", () => {

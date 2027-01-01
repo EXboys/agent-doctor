@@ -7,7 +7,7 @@
       /* Paint the shared theme before first paint so no window flashes. */
       try {
         var savedTheme = localStorage.getItem("ad.ask.theme");
-        var darkTheme = savedTheme === "dark" || (savedTheme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        var darkTheme = savedTheme !== "light" && (savedTheme !== "system" || matchMedia("(prefers-color-scheme: dark)").matches);
         document.documentElement.dataset.theme = darkTheme ? "dark" : "light";
         document.documentElement.style.colorScheme = darkTheme ? "dark" : "light";
       } catch (e) {}
@@ -382,8 +382,8 @@
                   </div>
                   <div class="chat-mode chat-settings-tabs" role="tablist" aria-label="颜色">
                     <button type="button" class="chat-mode-btn" role="tab" data-settings-theme="light" data-i18n="chat.themeLight">浅色</button>
-                    <button type="button" class="chat-mode-btn" role="tab" data-settings-theme="dark" data-i18n="chat.themeDark">深色</button>
-                    <button type="button" class="chat-mode-btn is-on" role="tab" data-settings-theme="system" aria-selected="true" data-i18n="chat.settingsThemeSystem">跟随系统</button>
+                    <button type="button" class="chat-mode-btn is-on" role="tab" data-settings-theme="dark" aria-selected="true" data-i18n="chat.themeDark">深色</button>
+                    <button type="button" class="chat-mode-btn" role="tab" data-settings-theme="system" data-i18n="chat.settingsThemeSystem">跟随系统</button>
                   </div>
                 </div>
                 <div class="chat-settings-row" data-settings-item="island">
