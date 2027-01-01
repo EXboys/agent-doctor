@@ -9,6 +9,10 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 use super::{capture_app_window, monitor_of, process_name, read_controls, window_title};
+use crate::desktop_context::image_util::{
+    encode_jpeg_under_budget, mask_secure_rects, resize_long_edge, MAX_IMAGE_LONG_EDGE,
+    MAX_JPEG_BYTES,
+};
 use crate::desktop_context::{AxTextRead, ForegroundWindow};
 
 pub(crate) fn is_accessibility_trusted() -> bool {
@@ -73,37 +77,54 @@ pub(crate) fn read_window_text(_target_pid: Option<i32>, max_bytes: usize) -> Re
 
 pub(crate) fn capture_single_window_jpeg(
     window_id: u32,
-    _window_frame: Option<(f64, f64, f64, f64)>,
-    _secure_rects: &[(f64, f64, f64, f64)],
+    window_frame: Option<(f64, f64, f64, f64)>,
+    secure_rects: &[(f64, f64, f64, f64)],
     has_unlocated_secure_field: bool,
 ) -> Result<Vec<u8>> {
-    if has_unlocated_secure_field {
-        bail!("excluded");
-    }
-    let hwnd = HWND(window_id as usize as *mut core::ffi::c_void);
-    let Some(shot) = capture_app_window(hwnd) else {
-        bail!("unavailable");
-    };
-    let img = image::open(&shot.path)?;
-    let _ = std::fs::remove_file(&shot.path);
-    let resized = if img.width() > 1280 || img.height() > 1280 {
-        img.resize(1280, 1280, image::imageops::FilterType::Triangle)
-    } else {
-        img
-    };
-    let rgb = resized.to_rgb8();
-    let mut out = Vec::new();
-    let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 75);
-    enc.encode_image(&rgb)?;
-    Ok(out)
+    let rgba = capture_masked_window(
+        window_id,
+        window_frame,
+        secure_rects,
+        has_unlocated_secure_field,
+    )?;
+    let resized = resize_long_edge(rgba, MAX_IMAGE_LONG_EDGE);
+    encode_jpeg_under_budget(&resized, MAX_JPEG_BYTES)
 }
 
 pub(crate) fn ocr_single_window(
     window_id: u32,
-    _window_frame: Option<(f64, f64, f64, f64)>,
-    _secure_rects: &[(f64, f64, f64, f64)],
+    window_frame: Option<(f64, f64, f64, f64)>,
+    secure_rects: &[(f64, f64, f64, f64)],
     has_unlocated_secure_field: bool,
 ) -> Result<String> {
+    let rgba = capture_masked_window(
+        window_id,
+        window_frame,
+        secure_rects,
+        has_unlocated_secure_field,
+    )?;
+    let tmp_path = std::env::temp_dir().join(format!(
+        "ad-ctx-ocr-{}-{}.png",
+        std::process::id(),
+        agent_doctor_core::store::desktop_context::now_unix_ms()
+    ));
+    let save_res = image::DynamicImage::ImageRgba8(rgba).save(&tmp_path);
+    if let Err(e) = save_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        bail!("ocr temp save failed: {e}");
+    }
+    let boxes = agent_doctor_ocr::recognize_boxes(&tmp_path);
+    let _ = std::fs::remove_file(&tmp_path);
+    let lines: Vec<String> = boxes.into_iter().map(|b| b.text).collect();
+    Ok(lines.join("\n"))
+}
+
+fn capture_masked_window(
+    window_id: u32,
+    window_frame: Option<(f64, f64, f64, f64)>,
+    secure_rects: &[(f64, f64, f64, f64)],
+    has_unlocated_secure_field: bool,
+) -> Result<image::RgbaImage> {
     if has_unlocated_secure_field {
         bail!("excluded");
     }
@@ -111,8 +132,9 @@ pub(crate) fn ocr_single_window(
     let Some(shot) = capture_app_window(hwnd) else {
         bail!("unavailable");
     };
-    let boxes = agent_doctor_ocr::recognize_boxes(std::path::Path::new(&shot.path));
+    let img = image::open(&shot.path);
     let _ = std::fs::remove_file(&shot.path);
-    let lines: Vec<String> = boxes.into_iter().map(|b| b.text).collect();
-    Ok(lines.join("\n"))
+    let mut rgba = img?.to_rgba8();
+    mask_secure_rects(&mut rgba, window_frame, secure_rects);
+    Ok(rgba)
 }
