@@ -1433,7 +1433,7 @@ export const zh = {
     "chat.runtimeLogExpand": "详情",
     "chat.failedCwd": "当前项目文件夹找不到了。换成一个还在的项目，再问一次。",
     "chat.terminalOpened": "已打开「原生」界面。若没看到，点一下 Dock 里对应的应用图标。",
-    "chat.terminalOpenedPickProject": "已打开应用。打开后请再选一次当前项目。",
+    "chat.terminalOpenedPickProject": "已按默认位置打开原生助手，请自行选择项目。",
     "chat.verifyDraftReady": "已填入复验内容 — 将自动发送，检查浏览器工具是否可用…",
     "chat.verifyMcpOk": "本回合浏览器工具可用。",
     "chat.verifyMcpFail": "本回合浏览器工具没有响应。只检查 Chrome 不够，请先点「按建议改设置」，再复验。",

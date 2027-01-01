@@ -95,6 +95,8 @@ import { withErrorDetail } from "./friendly-error";
 import { registerProjectFromAsk } from "./chat/register-project";
 import {
   defaultWorkspaceName,
+  nativeSessionOpenedMessage,
+  nativeSessionWorkspace,
   projectDisplayLabel,
   sessionWorkspaceName,
   sessionWorkspacePath,
@@ -1408,11 +1410,10 @@ export async function openTerminal(): Promise<void> {
   try {
     const runtime = selectedRuntime();
     const dual = installsDesktopAndCli(runtime);
-    const cwd = sessionWorkspacePath(activeSession(), chatState.workspaceDoc);
     const report = await withTimeoutChat(
       openSession({
         runtime,
-        cwd,
+        ...nativeSessionWorkspace(activeSession(), chatState.workspaceDoc),
         prompt: null,
         terminal: dual ? null : true,
         app: dual ? true : null,
@@ -1420,11 +1421,7 @@ export async function openTerminal(): Promise<void> {
       20_000,
       new Error(t("chat.terminalFailed", { error: t("runtime.openTimeout") })),
     );
-    if (report.method === "app" && !report.cwd.trim()) {
-      setStatus(t("chat.terminalOpenedPickProject"), "ok");
-    } else {
-      setStatus(t("chat.terminalOpened"), "ok");
-    }
+    setStatus(t(nativeSessionOpenedMessage(report)), "ok");
   } catch (error) {
     setStatus(withErrorDetail(t("chat.terminalFailed"), error), "error");
   }

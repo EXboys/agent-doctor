@@ -62,6 +62,7 @@ pub(crate) fn open_claude_code(
             return Ok(OpenSessionReport {
                 runtime: "claude-code".into(),
                 method: OpenSessionMethod::DeepLink,
+                workspace_unbound: false,
                 cwd: cwd.display().to_string(),
                 target: link,
                 detail,

@@ -15,6 +15,7 @@ pub fn run(
         prompt: prompt.map(str::to_string),
         prefer_deep_link: !terminal,
         prefer_app: false,
+        fallback_to_active_workspace: true,
     })?;
 
     if json {

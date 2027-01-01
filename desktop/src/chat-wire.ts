@@ -147,7 +147,7 @@ import {
 import { agentFailedLine } from "./chat/format";
 import { createPermissionsController } from "./chat/permissions";
 import { createSessionsController } from "./chat/sessions";
-import { sessionWorkspacePath } from "./chat/session-workspace";
+import { explicitSessionWorkspacePath } from "./chat/session-workspace";
 import { createBubblesController } from "./chat/bubbles";
 import { createStreamController } from "./chat/stream";
 import { createSendController } from "./chat/send";
@@ -190,7 +190,7 @@ export function wireChatControllers(): void {
   const chatFailureHandlers = {
     setStatus: (text: string, tone?: "ok" | "warn" | "error" | "muted") => setStatus(text, tone),
     selectedRuntime: () => selectedRuntime(),
-    currentCwd: () => sessionWorkspacePath(activeSession(), chatState.workspaceDoc),
+    currentCwd: () => explicitSessionWorkspacePath(activeSession(), chatState.workspaceDoc),
     focusPrompt: () => promptEl.focus(),
     retryLastAsk: async (): Promise<FailureRetryResult> => {
       const session = activeSession();

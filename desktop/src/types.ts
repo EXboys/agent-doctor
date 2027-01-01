@@ -175,13 +175,7 @@ export interface SubscriptionPoolRow {
   quota_known: boolean;
 }
 
-export interface OpenSessionReport {
-  runtime: string;
-  method: "deep-link" | "terminal" | "app";
-  cwd: string;
-  target: string;
-  detail: string;
-}
+export type { OpenSessionReport } from "./open-session-report";
 
 export interface SyncReport {
   installed: number;

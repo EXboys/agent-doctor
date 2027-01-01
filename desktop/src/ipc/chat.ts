@@ -130,6 +130,8 @@ export function openSession(args: {
   terminal?: boolean | null;
   /** Open the official desktop window (Qoder / WorkBuddy / ZCode). */
   app?: boolean | null;
+  /** Omit to keep the default fallback. False never opens another project. */
+  fallbackToActiveWorkspace?: boolean | null;
 }): Promise<OpenSessionReport> {
   return invoke("open_session_command", args);
 }

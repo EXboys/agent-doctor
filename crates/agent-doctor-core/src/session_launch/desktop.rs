@@ -56,6 +56,7 @@ pub(crate) fn open_desktop_app(
     Ok(OpenSessionReport {
         runtime: runtime.into(),
         method: OpenSessionMethod::App,
+        workspace_unbound: false,
         cwd: if opened_with_project {
             project
                 .map(|dir| dir.display().to_string())

@@ -15,6 +15,7 @@ import {
   type ChatFailureExplain,
 } from "../friendly-error";
 import { t } from "../i18n";
+import { nativeSessionOpenedMessage } from "./session-workspace";
 
 const MAC_FILES_PRIVACY =
   "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
@@ -355,15 +356,14 @@ async function runChatFailureAction(
     const report = await openSession({
       runtime,
       cwd: handlers.currentCwd?.() ?? null,
+      fallbackToActiveWorkspace: false,
       prompt: null,
       terminal: dual ? null : true,
       app: dual ? true : null,
     });
     writeActionResult(
       actions,
-      report.method === "app" && !report.cwd.trim()
-        ? t("chat.terminalOpenedPickProject")
-        : t("chat.terminalOpened"),
+      t(nativeSessionOpenedMessage(report)),
       "ok",
     );
   } catch {
