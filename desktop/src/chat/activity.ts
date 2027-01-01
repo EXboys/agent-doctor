@@ -23,6 +23,8 @@ import {
   toolStepText,
 } from "./format";
 import { clearEmptyChatStart } from "./empty-start";
+import { chatReading } from "./reading-state";
+import { bindUserFoldMemory, syncLiveGroupFold } from "./activity-fold";
 import { rememberFileChange } from "./file-changes";
 import { interleaveLines } from "./file-diff";
 import { fileLinkRoot } from "./file-links";
@@ -500,9 +502,12 @@ function stampRecord(row: HTMLElement, index: number): void {
 function withoutLogJump(work: () => void): void {
   ignoreLogScroll += 1;
   work();
-  queueMicrotask(() => {
+  // A short timer, not animation frames: scroll events land after the
+  // microtask checkpoint but within a frame or two, and tests that count
+  // queued animation frames stay unaffected.
+  window.setTimeout(() => {
     ignoreLogScroll = Math.max(0, ignoreLogScroll - 1);
-  });
+  }, 80);
 }
 
 /** Programmatic scroll should not look like the reader left the latest line. */
@@ -512,6 +517,7 @@ export function withoutChatLogJump(work: () => void): void {
 
 /** Jump to the latest line. Opening a chat or sending a message starts here. */
 export function pinChatLog(logEl: HTMLElement): void {
+  chatReading.followBottom();
   logEl.dataset.pin = "1";
   withoutLogJump(() => {
     logEl.scrollTop = logEl.scrollHeight;
@@ -520,12 +526,13 @@ export function pinChatLog(logEl: HTMLElement): void {
 
 /** Stay put when the reader has scrolled up to look at earlier steps. */
 export function followChatLog(logEl: HTMLElement): void {
-  if (logEl.dataset.pin === "0") return;
+  if (!chatReading.allowsAutoPin() || logEl.dataset.pin === "0") return;
   pinChatLog(logEl);
 }
 
 /** Let a jump to an earlier message hold its ground while the tail keeps streaming. */
 export function releaseChatFollow(logEl: HTMLElement): void {
+  chatReading.userMoved(false);
   logEl.dataset.pin = "0";
 }
 
@@ -539,10 +546,7 @@ function createToolGroupElement(): HTMLDetailsElement {
   group.className = "chat-tool-group";
   group.open = true;
   group.innerHTML = `<summary hidden></summary><div class="chat-tool-list"></div>`;
-  group.addEventListener("toggle", () => {
-    // A manual open wins: stop auto-collapsing this group for the rest of the turn.
-    if (group.open && group.classList.contains("is-live")) group.dataset.openPinned = "1";
-  });
+  bindUserFoldMemory(group);
   return group;
 }
 
@@ -803,9 +807,13 @@ export function createActivityController(deps: ActivityDeps) {
       if (logScrollRaf) return;
       logScrollRaf = window.requestAnimationFrame(() => {
         logScrollRaf = 0;
+        if (ignoreLogScroll > 0) return;
         const log = deps.logEl;
         const gap = log.scrollHeight - log.scrollTop - log.clientHeight;
-        log.dataset.pin = gap < 64 ? "1" : "0";
+        const pinned = gap < 64;
+        log.dataset.pin = pinned ? "1" : "0";
+        if (chatReading.isRestoring()) chatReading.userMoved(pinned);
+        else chatReading.notePin(pinned);
         if (toolPageLock > 0) return;
         if (logScrollIdleTimer) window.clearTimeout(logScrollIdleTimer);
         logScrollIdleTimer = window.setTimeout(() => {
@@ -845,8 +853,6 @@ export function createActivityController(deps: ActivityDeps) {
     }
   }
 
-  /** A live group past this many visible rows folds into its summary bar. */
-  const LIVE_GROUP_COLLAPSE_AFTER = 6;
 
   /** Fold repeated rows and mark whether the group is still taking steps. */
   function syncToolGroup(group: HTMLDetailsElement, live: boolean): void {
@@ -858,16 +864,7 @@ export function createActivityController(deps: ActivityDeps) {
         // Long tool runs (the built-in doctor alternates every round) used to
         // paint one wall of rows until the reply arrived; fold them instead.
         const rows = list.querySelectorAll<HTMLElement>(":scope > .chat-tool-row:not([hidden])").length;
-        const pinned = group.dataset.openPinned === "1";
-        if (rows > LIVE_GROUP_COLLAPSE_AFTER && !pinned) {
-          summary.hidden = false;
-          summary.textContent = t("chat.workLiveCount", { count: String(rows) });
-          if (group.open) group.open = false;
-        } else if (rows <= LIVE_GROUP_COLLAPSE_AFTER && !pinned) {
-          // Too few rows to fold: keep the bare list, as CLI turns always had.
-          summary.hidden = true;
-          if (!group.open) group.open = true;
-        }
+        syncLiveGroupFold(group, summary, rows, t("chat.workLiveCount", { count: String(rows) }));
       }
     }
     group.classList.toggle("is-live", live);

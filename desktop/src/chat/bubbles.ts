@@ -23,11 +23,14 @@ import {
   splitToolActivity,
   toolSignature,
 } from "./format";
-import { followChatLog, noteTurnUserAt, pinChatLog, renderToolHistoryGroup, withoutChatLogJump } from "./activity";
+import { followChatLog, noteTurnUserAt, pinChatLog, renderToolHistoryGroup } from "./activity";
 import { markThinkingLive, renderThinkingBlock } from "./thinking";
 import { linkFileMentions } from "./file-links";
 import { paintChatImages } from "./chat-images";
-import { anchorForRepaint, applyReadingAnchor, captureReadingAnchor, loadReadingAnchor } from "./reading-position";
+import { anchorForRepaint, loadReadingAnchor } from "./reading-position";
+import { anchorToPersist, chatReading } from "./reading-state";
+import { createReadingLog, prependKeepingScroll } from "./reading-log";
+import { createSelectionPaintGate } from "./selection-guard";
 import { appendRunLogMessage, hasTurnToolStep, omitBareToolStarts, storeToolStep } from "./tool-records";
 import { buildStageFlowNodes, wrapProcessRows } from "./work-trail";
 import { scheduleQuestionRail, syncQuestionRail } from "./question-rail";
@@ -174,21 +177,15 @@ export function createBubblesController(deps: BubblesDeps) {
   let streamBoxBubble: HTMLElement | null = null;
   let historyToken = 0;
   let historyFrame = 0;
-  let pendingRestore: { sessionId: string; anchor: ReturnType<typeof loadReadingAnchor> } | null = null;
+  const streamSelectionGate = createSelectionPaintGate();
 
-  function holdChatImages(root: HTMLElement): void {
-    for (const img of root.querySelectorAll<HTMLImageElement>("img")) {
-      if (img.dataset.holdBound === "1") continue;
-      img.dataset.holdBound = "1";
-      if (!img.getAttribute("width")) img.setAttribute("width", "240");
-      if (!img.getAttribute("height")) img.setAttribute("height", "160");
-      img.addEventListener("load", () => {
-        if (deps.logEl.dataset.pin !== "0") return;
-        const saved = loadReadingAnchor(deps.activeSession().id);
-        if (saved) applyReadingAnchor(deps.logEl, saved);
-      });
-    }
-  }
+  const readingLog = createReadingLog({
+    logEl: deps.logEl,
+    activeSessionId: () => deps.activeSession().id,
+    historyBusy: () => historyFrame !== 0,
+    historyToken: () => historyToken,
+  });
+  const holdChatImages = (root: HTMLElement) => readingLog.holdChatImages(root);
 
   let historyJob: {
     token: number;
@@ -253,10 +250,14 @@ export function createBubblesController(deps: BubblesDeps) {
     }
     if (deps.getAssistantBubble()?.isConnected && deps.getAssistantRaw().trim()) {
       const raw = deps.getAssistantRaw();
-      setAssistantMarkdown(deps.getAssistantBubble()!, raw, {
-        deferHighlight: raw.length > STREAM_HEAVY_CHARS,
-        skipCopySync: true,
-      });
+      const sealed = deps.getAssistantBubble()!;
+      const opts = { deferHighlight: raw.length > STREAM_HEAVY_CHARS, skipCopySync: true };
+      // Sealing rebuilds the bubble too; keep a selection inside it intact.
+      if (streamSelectionGate.allow(sealed, () => {
+        if (sealed.isConnected) setAssistantMarkdown(sealed, raw, opts);
+      })) {
+        setAssistantMarkdown(sealed, raw, opts);
+      }
     }
     if (deps.getAssistantBubble()?.isConnected) {
       deps.getAssistantBubble()!.classList.remove("is-streaming");
@@ -365,6 +366,18 @@ export function createBubblesController(deps: BubblesDeps) {
     syncReplyChangeCard();
     followChatLog(deps.logEl);
   }
+  /** Repaint the live bubble unless the reader is selecting text inside it. */
+  function paintLiveStream(bubble: HTMLElement): void {
+    if (!streamSelectionGate.allow(bubble, () => repaintDeferredStream())) return;
+    setStreamingMarkdown(bubble, deps.getAssistantRaw());
+  }
+  function repaintDeferredStream(): void {
+    const live = deps.getAssistantBubble();
+    if (!live?.isConnected || !live.classList.contains("is-streaming")) return;
+    paintLiveStream(live);
+    syncReplyChangeCard();
+    followChatLog(deps.logEl);
+  }
   function setStreamingMarkdown(bubble: HTMLElement, markdown: string): void {
     markdown = personFacingAssistantText(markdown);
     if (streamBoxBubble !== bubble) {
@@ -407,7 +420,7 @@ export function createBubblesController(deps: BubblesDeps) {
           const live = deps.getAssistantBubble();
           if (!live?.isConnected) return;
           streamPaintAt = performance.now();
-          setStreamingMarkdown(live, deps.getAssistantRaw());
+          paintLiveStream(live);
           syncReplyChangeCard();
           followChatLog(deps.logEl);
         }, STREAM_PAINT_MIN_MS);
@@ -417,7 +430,7 @@ export function createBubblesController(deps: BubblesDeps) {
     streamPaintAt = now;
     // Code-block wrappers, copy bars and file links are seal-time work:
     // rebuilding them per frame re-highlighted the same code over and over.
-    setStreamingMarkdown(bubble, deps.getAssistantRaw());
+    paintLiveStream(bubble);
   }
   function persistMessage(
     role: ChatRole,
@@ -988,29 +1001,6 @@ export function createBubblesController(deps: BubblesDeps) {
       historyFrame = 0;
     }
   }
-  function prependKeepingScroll(nodes: HTMLElement[]): void {
-    if (nodes.length === 0) return;
-    const log = deps.logEl;
-    for (const node of nodes) node.style.setProperty("content-visibility", "visible");
-    const pinned = log.dataset.pin !== "0";
-    const before = log.scrollHeight;
-    const top = log.scrollTop;
-    withoutChatLogJump(() => {
-      log.prepend(...nodes);
-      const delta = log.scrollHeight - before;
-      log.scrollTop = pinned ? log.scrollHeight : top + Math.max(0, delta);
-    });
-    // Row heights ride on WebKit's contain-intrinsic "auto" memory; no measuring.
-    // The rows have been measured. A hand-set "visible" would keep them from
-    // ever being skipped again, and a transcript that is never skipped is a
-    // transcript that is slow to lay out on every line that arrives.
-    for (const node of nodes) node.style.removeProperty("content-visibility");
-    if (pinned) {
-      withoutChatLogJump(() => {
-        log.scrollTop = log.scrollHeight;
-      });
-    }
-  }
   function mountHistoryBatch(): boolean {
     const job = historyJob;
     if (!job || job.token !== historyToken || job.cursor <= 0) return false;
@@ -1022,13 +1012,11 @@ export function createBubblesController(deps: BubblesDeps) {
     );
     const bucket = document.createElement("div");
     renderMessageRange(job.messages, start, end, bucket, job.covered, job.sessionRuntime);
-    prependKeepingScroll(Array.from(bucket.children) as HTMLElement[]);
+    prependKeepingScroll(deps.logEl, Array.from(bucket.children) as HTMLElement[]);
     linkFileMentions(deps.logEl);
     void paintChatImages(deps.logEl);
     holdChatImages(deps.logEl);
-    if (pendingRestore?.anchor && pendingRestore.sessionId === deps.activeSession().id) {
-      if (applyReadingAnchor(deps.logEl, pendingRestore.anchor)) pendingRestore = null;
-    }
+    readingLog.reapplyPendingRestore();
     job.cursor = start;
     return start > 0;
   }
@@ -1067,6 +1055,8 @@ export function createBubblesController(deps: BubblesDeps) {
       onMounted?.(false);
       return;
     }
+    // A search or rail jump is the reader choosing a place: stop restoring.
+    if (chatReading.isRestoring()) chatReading.userMoved(false);
     seekTargetId = id;
     seekDone = onMounted ?? null;
     pageTargetCursor = null;
@@ -1082,7 +1072,10 @@ export function createBubblesController(deps: BubblesDeps) {
   function pumpHistory(): void {
     perfMark("history-pump");
     historyFrame = 0;
-    if (!historyJob || historyJob.token !== historyToken) return;
+    if (!historyJob || historyJob.token !== historyToken) {
+      readingLog.scheduleRestoreSettle();
+      return;
+    }
     const started = performance.now();
     try {
       let more = true;
@@ -1093,7 +1086,10 @@ export function createBubblesController(deps: BubblesDeps) {
         // An explicit page load (top-fill, the show-earlier button) or a
         // seek bypasses the cap - the person asked for those older rows,
         // and they render across frames instead of in one go.
-        const explicit = pageTargetCursor !== null || seekTargetId !== null;
+        // A pending restore is an explicit target too: the anchor may sit in
+        // history older than the mounted-row cap.
+        const explicit =
+          pageTargetCursor !== null || seekTargetId !== null || chatReading.isRestoring(deps.activeSession().id);
         if (!explicit && deps.logEl.childElementCount >= MAX_MOUNTED_ROWS && historyJob.cursor > 0) {
           more = false;
           capped = true;
@@ -1116,11 +1112,13 @@ export function createBubblesController(deps: BubblesDeps) {
       if (capped && historyJob?.token === historyToken) {
         showEarlierButton();
         syncTurnCopyButtons();
+        readingLog.scheduleRestoreSettle();
         return;
       }
     } catch (error) {
       console.error("Ask: failed to render earlier messages", error);
       historyJob = null;
+      readingLog.scheduleRestoreSettle();
       return;
     }
     if (historyJob?.token === historyToken) {
@@ -1130,12 +1128,14 @@ export function createBubblesController(deps: BubblesDeps) {
         // explicit load instead of dropping it.
         showEarlierButton();
         syncTurnCopyButtons();
+        readingLog.scheduleRestoreSettle();
         return;
       }
       historyJob = null;
       syncTurnCopyButtons();
       deps.logEl.querySelector(".chat-history-earlier")?.remove();
     }
+    readingLog.scheduleRestoreSettle();
   }
   function showEarlierButton(): void {
     const log = deps.logEl;
@@ -1385,7 +1385,8 @@ export function createBubblesController(deps: BubblesDeps) {
   function renderActiveMessages(opts?: { keepPlace?: boolean }): void {
     const keepPlace = opts?.keepPlace === true;
     const pinnedNow = deps.logEl.dataset.pin !== "0";
-    const livePlace = keepPlace && !pinnedNow ? captureReadingAnchor(deps.logEl) : null;
+    // Mid-restore the viewport may be transient: keep the pending anchor.
+    const livePlace = keepPlace && !pinnedNow ? anchorToPersist(deps.logEl, deps.activeSession().id) : null;
     cancelHistoryPaint();
     if (streamPaintTimer) {
       window.clearTimeout(streamPaintTimer);
@@ -1409,6 +1410,8 @@ export function createBubblesController(deps: BubblesDeps) {
       perfMark("session-mount");
       const session = deps.activeSession();
       if (!session.messages.length) {
+        chatReading.followBottom();
+        streamSelectionGate.cancel();
         deps.logEl.appendChild(renderEmptyChat());
         syncVisiblePlan();
         syncQuestionRail(session.messages, deps.logEl);
@@ -1442,12 +1445,7 @@ export function createBubblesController(deps: BubblesDeps) {
         live: livePlace,
         saved: loadReadingAnchor(sessionId),
       });
-      pendingRestore = saved && !saved.pin ? { sessionId, anchor: saved } : null;
-      if (!(saved && applyReadingAnchor(deps.logEl, saved))) {
-        pinChatLog(deps.logEl);
-      } else {
-        pendingRestore = null;
-      }
+      if (!readingLog.beginRestore(sessionId, saved)) pinChatLog(deps.logEl);
       // The transcript is on screen at this point. The rail, the context
       // meter and the channel cursor walk the whole session - under memory
       // pressure those walks cost seconds, so they run after the first
@@ -1466,6 +1464,8 @@ export function createBubblesController(deps: BubblesDeps) {
           sessionRuntime: session.runtime,
         };
         historyFrame = window.requestAnimationFrame(pumpHistory);
+      } else {
+        readingLog.scheduleRestoreSettle();
       }
     } catch (error) {
       console.error("Ask: failed to render messages", error);
