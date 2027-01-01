@@ -175,9 +175,24 @@ html[data-os="windows"] .chat-files-head {
   padding-right: calc(4px + var(--window-controls-w));
 }
 
-html.is-opaque-shell[data-os="windows"] .chat-files-panel.is-tree-collapsed .chat-files-head,
-html[data-os="windows"] .chat-files-panel.is-tree-collapsed .chat-files-head {
-  padding-right: 0;
+/* When the right-edge files rail is collapsed on Windows (28px wide), the
+   native close button sits in the top-right 40px band. Keep the 40px topbar
+   divider continuous via ::before and place the expand chevron cleanly below it. */
+html.is-opaque-shell[data-os="windows"] .chat-files-panel.is-tree-collapsed:not([data-tree-slide]) .chat-files-tree-pane::before,
+html[data-os="windows"] .chat-files-panel.is-tree-collapsed:not([data-tree-slide]) .chat-files-tree-pane::before {
+  content: "";
+  display: block;
+  flex-shrink: 0;
+  height: var(--window-controls-h);
+  border-bottom: 1px solid var(--line);
+}
+
+html.is-opaque-shell[data-os="windows"] .chat-files-panel.is-tree-collapsed:not([data-tree-slide]) .chat-files-head,
+html[data-os="windows"] .chat-files-panel.is-tree-collapsed:not([data-tree-slide]) .chat-files-head {
+  height: 36px;
+  min-height: 36px;
+  padding: 4px 0 0;
+  border-bottom: 0;
 }
 
 html.is-opaque-shell[data-os="windows"] .chat-files-panel.is-tree-collapsed .chat-files-view-head,

@@ -1,34 +1,308 @@
-/* 设置页「最近屏幕记忆」卡片的少量补充样式，复用现有设置页变量。 */
-.chat-settings-dc-status {
-  display: block;
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 0.8rem;
+/* 设置页「最近屏幕记忆」卡片，复用现有设置页变量。 */
+#chat-settings-desktop-context {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  --dc-pad-y: 15px;
+  --dc-pad-x: 16px;
 }
 
-.chat-settings-dc-details {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
+html[data-density="compact"] #chat-settings-desktop-context {
+  --dc-pad-y: 10px;
 }
 
-.chat-settings-dc-details[hidden] {
-  display: none;
+html[data-density="spacious"] #chat-settings-desktop-context {
+  --dc-pad-y: 16px;
 }
 
-.chat-settings-dc-line {
+#chat-settings-desktop-context > .chat-settings-row,
+#chat-settings-desktop-context .chat-settings-dc-details > * {
+  padding: var(--dc-pad-y) var(--dc-pad-x);
+}
+
+#chat-settings-desktop-context > .chat-settings-row,
+#chat-settings-desktop-context .chat-settings-dc-line {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 20px;
 }
 
-.chat-settings-dc-line .chat-settings-copy {
+#chat-settings-desktop-context .chat-settings-copy {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+#chat-settings-desktop-context .chat-settings-copy strong {
+  color: var(--text);
+  font-size: 0.88rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+#chat-settings-desktop-context .chat-settings-copy > span {
+  max-width: 100%;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+
+#chat-settings-desktop-context .chat-settings-copy .chat-settings-dc-status {
+  display: block;
+  justify-self: start;
+  max-width: 100%;
+  margin-top: 4px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: var(--fill);
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
+
+#chat-settings-desktop-context .chat-settings-copy .chat-settings-dc-status:empty {
+  display: none;
+}
+
+#chat-settings-desktop-context .chat-settings-dc-details {
+  display: flex;
+  flex-direction: column;
+  margin: 0 var(--dc-pad-x);
+  padding: 0;
+}
+
+#chat-settings-desktop-context .chat-settings-dc-details[hidden] {
+  display: none;
+}
+
+#chat-settings-desktop-context .chat-settings-dc-details > * {
+  padding-left: 0;
+  padding-right: 0;
+  border-top: 1px solid var(--line);
+}
+
+#chat-settings-desktop-context .chat-settings-dc-details > .chat-settings-row-col {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+}
+
+#chat-settings-desktop-context .chat-settings-mini-btn {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 32px;
+  margin: 0;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-soft);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+#chat-settings-desktop-context .chat-settings-mini-btn:hover:not(:disabled) {
+  border-color: var(--line-strong);
+  background: var(--user-bubble);
+}
+
+#chat-settings-desktop-context .chat-settings-mini-btn:active:not(:disabled) {
+  background: var(--fill);
+}
+
+#chat-settings-desktop-context .chat-settings-tabs {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  height: 32px;
+  padding: 3px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--fill);
+}
+
+#chat-settings-desktop-context .chat-settings-tabs .chat-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  margin: 0;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+#chat-settings-desktop-context .chat-settings-tabs .chat-mode-btn:hover:not(.is-on) {
+  color: var(--text);
+}
+
+#chat-settings-desktop-context .chat-settings-tabs .chat-mode-btn.is-on {
+  background: var(--panel);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1), 0 0 0 0.5px var(--line);
+}
+
+html[data-theme="dark"] #chat-settings-desktop-context .chat-settings-tabs .chat-mode-btn.is-on {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
+}
+
+#chat-settings-desktop-context .chat-settings-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+#chat-settings-desktop-context .chat-settings-inline .chat-settings-input,
+#chat-settings-desktop-context .chat-settings-inline .chat-settings-mini-btn {
+  height: 34px;
+}
+
+#chat-settings-desktop-context .chat-settings-input {
   flex: 1;
   min-width: 0;
+  margin: 0;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-soft);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+#chat-settings-desktop-context .chat-settings-input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+#chat-settings-desktop-context .chat-settings-input:hover {
+  border-color: var(--line-strong);
+}
+
+#chat-settings-desktop-context .chat-settings-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+#chat-settings-desktop-context .chat-settings-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+#chat-settings-desktop-context .chat-settings-chips:empty {
+  display: none;
+}
+
+#chat-settings-desktop-context .chat-settings-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 2px 3px 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel-soft);
+  color: var(--text);
+  font-size: 0.78rem;
+  line-height: 1.3;
+}
+
+#chat-settings-desktop-context .chat-settings-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#chat-settings-desktop-context .chat-settings-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.88rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+#chat-settings-desktop-context .chat-settings-chip button:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+#chat-settings-desktop-context #chat-settings-dc-clear {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--danger) 22%, transparent);
+  color: var(--danger);
+}
+
+#chat-settings-desktop-context #chat-settings-dc-clear:hover:not(:disabled),
+#chat-settings-desktop-context #chat-settings-dc-clear:active:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  color: var(--danger);
+}
+
+#chat-settings-desktop-context .chat-settings-feedback {
+  margin: 0 var(--dc-pad-x);
+  padding: 10px 0 12px;
+  border-top: 1px solid var(--line);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+html[data-theme="dark"] #chat-settings-desktop-context .chat-settings-feedback {
+  color: var(--muted);
+}
+
+#chat-settings-desktop-context :is(.chat-settings-mini-btn, .chat-mode-btn, .chat-settings-chip button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+#chat-settings-desktop-context button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .chat-settings-dc-note {
@@ -36,4 +310,21 @@
   color: var(--muted);
   font-size: 0.78rem;
   line-height: 1.5;
+}
+
+@media (max-width: 480px) {
+  #chat-settings-desktop-context {
+    --dc-pad-x: 12px;
+  }
+
+  #chat-settings-desktop-context > .chat-settings-row,
+  #chat-settings-desktop-context .chat-settings-dc-line {
+    gap: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #chat-settings-desktop-context * {
+    transition: none !important;
+  }
 }

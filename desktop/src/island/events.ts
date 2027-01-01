@@ -143,9 +143,19 @@ export function boot(): void {
     islandState.feedSig = "";
     if (islandState.lastView) islandHooks.render(islandState.lastView);
   });
-  void currentIslandView()
-    .then(islandHooks.render)
-    .catch(() => {});
+  const syncIslandView = () => {
+    void currentIslandView()
+      .then(islandHooks.render)
+      .catch(() => {});
+  };
+  syncIslandView();
+  // The native window is resized to the card before `island-view` is emitted.
+  // If that event is missed, the collapsed pill stays at the bottom of the
+  // tall black window, and leaving does not fold it because the page still
+  // thinks the chip is collapsed. Read the view again after the resize.
+  window.addEventListener("resize", () => {
+    syncIslandView();
+  });
   void currentIslandShot()
     .then((paths) => {
       const list = (Array.isArray(paths) ? paths : [paths]).map((item) => String(item).trim()).filter(Boolean);
