@@ -98,6 +98,7 @@ import {
   projectDisplayLabel,
   sessionWorkspaceName,
   sessionWorkspacePath,
+  settleOwnershipForRemovedWorkspace,
 } from "./chat/session-workspace";
 import {
   ASK_VERIFY_DRAFT_KEY,
@@ -285,7 +286,13 @@ export function ensureChatSessionBody(id: string): Promise<void> {
 let durableHydrateAttempts = 0;
 
 /** Pull the on-disk log, keep anything the browser copy still has, then write the union back. */
-export async function hydrateDurableChatStore(): Promise<void> {
+export function hydrateDurableChatStore(): Promise<void> {
+  const run = hydrateDurableChatStoreInner();
+  durableHydration = run;
+  return run;
+}
+
+async function hydrateDurableChatStoreInner(): Promise<void> {
   perfMark("durable-hydrate");
   let disk: SessionStore | null = null;
   try {
@@ -1223,15 +1230,25 @@ export function syncAskChrome(showNewWorkspace: boolean): void {
   resourcesToggleEl.hidden = false;
 }
 
+/** Resolves once the durable chat log has been merged in (or gave up). */
+let durableHydration: Promise<void> | null = null;
+
 export async function removeProjectFromAsk(name: string): Promise<void> {
   try {
     const shown = projectDisplayLabel(name, chatState.workspaceDoc);
+    // Removing before the database copy is merged would settle ownership on a
+    // partial browser copy, and the later merge would bring back chats still
+    // pointing at the removed project.
+    if (!isChatStoreDurableReady() && durableHydration) {
+      await durableHydration.catch(() => {});
+    }
+    if (!isChatStoreDurableReady()) {
+      throw new Error(t("chat.removeProjectStoreNotReady"));
+    }
+    const docBefore = chatState.workspaceDoc;
     await removeWorkspace({ name });
     const store = chatState.store;
-    if (store) {
-      for (const session of store.sessions) {
-        if (session.workspaceName === name) session.workspaceName = undefined;
-      }
+    if (store && settleOwnershipForRemovedWorkspace(store.sessions, name, docBefore)) {
       saveStore();
     }
     chatState.sessions.forgetCollapsedProject(name);

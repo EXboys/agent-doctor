@@ -809,6 +809,7 @@ export const en = {
     "chat.removeProjectConfirm": "Remove “{name}” from the list? The folder stays on this computer.",
     "chat.removeProjectDone": "Removed “{name}” from the list",
     "chat.removeProjectFailed": "Could not remove this project",
+    "chat.removeProjectStoreNotReady": "Chat history is still loading. Remove the project in a moment.",
     "chat.removeProjectBusy": "A chat in this project is still going. Remove it after that finishes.",
     "chat.untitled": "New chat",
     "chat.newSessionReady": "Started a new chat.",
@@ -3538,5 +3539,4 @@ export const en = {
     "cluster.detailsCodeSave": "Save code",
     "cluster.detailsLocalNetHint": "If another Mac on the same Wi-Fi does not show up, enable Agent Doctor in System Settings → Privacy & Security → Local Network.",
 } as const;
-
 export type MessageKey = keyof typeof en;

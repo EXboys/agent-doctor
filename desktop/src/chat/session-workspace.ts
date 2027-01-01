@@ -136,3 +136,39 @@ export function parentDirectoryForPicker(projectPath: string): string | undefine
   if (idx <= 0) return undefined;
   return normalized.slice(0, idx);
 }
+
+/**
+ * Settle chat ownership before a project leaves `workspaces.yaml`.
+ *
+ * A chat without its own `workspaceName` follows the global active project, so
+ * removing a project (which can change `active`) would silently move it. Pin
+ * every such chat to the project it resolves to under `docBefore`. Chats that
+ * belonged to the removed project are unpinned, matching the old behaviour of
+ * letting them fall back to the default project.
+ *
+ * Call only once the durable chat store is loaded, so chats that live only in
+ * the database are not missed. Returns whether any chat changed.
+ */
+export function settleOwnershipForRemovedWorkspace(
+  sessions: Array<Pick<ChatSession, "workspaceName">>,
+  removed: string,
+  docBefore: WorkspaceDoc | null,
+): boolean {
+  let changed = false;
+  for (const session of sessions) {
+    const pinned = session.workspaceName?.trim();
+    const effective = pinned || sessionWorkspaceName(session as ChatSession, docBefore);
+    if (effective === removed) {
+      if (session.workspaceName != null) {
+        session.workspaceName = null;
+        changed = true;
+      }
+      continue;
+    }
+    if (!pinned && effective) {
+      session.workspaceName = effective;
+      changed = true;
+    }
+  }
+  return changed;
+}
