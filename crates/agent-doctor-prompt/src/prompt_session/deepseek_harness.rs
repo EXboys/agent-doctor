@@ -1,8 +1,5 @@
-//! DeepSeek Harness ask backend (`dsh --profile acp`).
-//!
-//! The headless profile answers one task and exits, and it cannot resume.
-//! The shipped `acp` profile stays up and speaks Agent Client Protocol on
-//! stdin/stdout: `session/new` or `session/resume`, then `session/prompt`.
+//! DeepSeek Harness ask backend (`dsh --profile acp`). The headless profile answers one
+//! task and exits and cannot resume; the shipped `acp` profile stays up and speaks ACP.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -256,6 +253,7 @@ fn run_deepseek_harness(
                 options,
                 &overlay,
             )),
+            super::acp::managed_browser_mcp_servers(options),
             &mut emit,
         )
     };
@@ -511,6 +509,7 @@ mod tests {
             images: Vec::new(),
             takes_images: false,
             profile: AcpProfile::deepseek(),
+            mcp_servers: json!([]),
             opened: None,
             effort_since: None,
         }

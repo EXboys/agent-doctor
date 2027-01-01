@@ -1,6 +1,4 @@
-//! WorkBuddy ask backend (`codebuddy --acp`).
-//!
-//! The desktop app stays where it is. This path only starts the official
+//! WorkBuddy ask backend (`codebuddy --acp`). This path only starts the official
 //! `codebuddy` command line, which speaks ACP on stdin/stdout.
 
 use std::path::Path;
@@ -300,6 +298,7 @@ fn run_workbuddy(
             auto_allow,
             workbuddy_profile()
                 .thinking(super::think_level::acp_think(RUNTIME_ID, options, &overlay)),
+            super::acp::managed_browser_mcp_servers(options),
             &mut emit,
         )
     };

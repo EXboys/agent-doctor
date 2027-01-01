@@ -48,7 +48,8 @@ fn legacy_default_size_upgrades_on_its_original_monitor() {
         let result = restored(&raw, &monitors);
         assert_eq!(result.adaptive, Some(true));
         assert_eq!((result.place.w, result.place.h), (1400.0, 920.0));
-        assert_eq!(result.place.x, 4000.0 - 16.0 - 1400.0);
+        // Restored rectangles are clamped to the work area itself, not inset by 16px.
+        assert_eq!(result.place.x, 4000.0 - 1400.0);
         assert_eq!(result.place.y, 90.0);
     }
 }
@@ -85,6 +86,7 @@ fn adaptive_saved_size_follows_the_screen_after_restart() {
     let raw = serde_json::to_string(&SavedAskPlace {
         place,
         adaptive: Some(true),
+        physical: None,
     })
     .unwrap();
     let small = WorkArea {
@@ -95,7 +97,7 @@ fn adaptive_saved_size_follows_the_screen_after_restart() {
     };
     let result = restored(&raw, &[small]);
     assert_eq!((result.place.w, result.place.h), (1200.0, 728.0));
-    assert_eq!((result.place.x, result.place.y), (64.0, 16.0));
+    assert_eq!((result.place.x, result.place.y), (80.0, 32.0));
     let again = resolve_saved_place(result, &[screen(0.0)]);
     assert_eq!((again.place.w, again.place.h), (1200.0, 800.0));
 }
@@ -194,6 +196,7 @@ fn saved_adaptive_window_refits_beside_both_dock_sides_after_restart() {
                     h: size.1,
                 },
                 adaptive: saved.adaptive,
+                physical: None,
             })
             .unwrap();
             let again = restored(&narrowed, &[work]);
@@ -204,4 +207,245 @@ fn saved_adaptive_window_refits_beside_both_dock_sides_after_restart() {
             );
         }
     }
+}
+
+#[test]
+fn edge_snapped_restore_is_not_pushed_inward() {
+    let monitors = [screen(0.0)];
+    // Flush with the left/top edges.
+    let place = clamp_ask_place(
+        AskPlace {
+            x: 0.0,
+            y: 0.0,
+            w: 900.0,
+            h: 600.0,
+        },
+        &monitors,
+    );
+    assert_eq!(
+        place,
+        AskPlace {
+            x: 0.0,
+            y: 0.0,
+            w: 900.0,
+            h: 600.0
+        }
+    );
+    // Flush with the right/bottom edges.
+    let place = clamp_ask_place(
+        AskPlace {
+            x: 540.0,
+            y: 300.0,
+            w: 900.0,
+            h: 600.0,
+        },
+        &monitors,
+    );
+    assert_eq!(
+        place,
+        AskPlace {
+            x: 540.0,
+            y: 300.0,
+            w: 900.0,
+            h: 600.0
+        }
+    );
+    // A window as tall as the work area keeps its full height.
+    let place = clamp_ask_place(
+        AskPlace {
+            x: 0.0,
+            y: 0.0,
+            w: 1440.0,
+            h: 900.0,
+        },
+        &monitors,
+    );
+    assert_eq!(
+        place,
+        AskPlace {
+            x: 0.0,
+            y: 0.0,
+            w: 1440.0,
+            h: 900.0
+        }
+    );
+}
+
+#[test]
+fn out_of_bounds_restore_is_clamped_to_the_work_area_edge() {
+    let monitors = [WorkArea {
+        x: 0.0,
+        y: 25.0,
+        w: 1440.0,
+        h: 875.0,
+    }];
+    // Hanging off the bottom-right, but still overlapping the screen.
+    let place = clamp_ask_place(
+        AskPlace {
+            x: 1000.0,
+            y: 700.0,
+            w: 900.0,
+            h: 600.0,
+        },
+        &monitors,
+    );
+    assert_eq!(
+        place,
+        AskPlace {
+            x: 540.0,
+            y: 300.0,
+            w: 900.0,
+            h: 600.0
+        }
+    );
+    // Above the work area (under the menu bar / off the top).
+    let place = clamp_ask_place(
+        AskPlace {
+            x: -300.0,
+            y: -200.0,
+            w: 900.0,
+            h: 600.0,
+        },
+        &monitors,
+    );
+    assert_eq!(place.y, 25.0);
+    assert!(place.x >= 0.0);
+    // Larger than the work area: shrunk to the work area, flush with it.
+    let place = clamp_ask_place(
+        AskPlace {
+            x: 10.0,
+            y: 30.0,
+            w: 2000.0,
+            h: 1500.0,
+        },
+        &monitors,
+    );
+    assert_eq!(
+        place,
+        AskPlace {
+            x: 0.0,
+            y: 25.0,
+            w: 1440.0,
+            h: 875.0
+        }
+    );
+}
+
+#[test]
+fn first_time_default_placement_keeps_its_margin() {
+    let work = screen(0.0);
+    let (w, h) = half_screen_size(work.w, work.h);
+    let (x, y) = half_screen_origin(work, w, h);
+    assert_eq!(x, work.w - ASK_MARGIN - w);
+    assert_eq!(y, ASK_MARGIN);
+}
+
+fn monitor(scale: f64) -> MonitorInfo {
+    MonitorInfo {
+        name: Some("DISPLAY1".into()),
+        scale,
+        phys_x: 0,
+        phys_y: 0,
+        work_phys: (0, 0, (1440.0 * scale) as u32, (860.0 * scale) as u32),
+        work: WorkArea {
+            x: 0.0,
+            y: 0.0,
+            w: 1440.0,
+            h: 860.0,
+        },
+    }
+}
+
+fn saved_with_physical() -> SavedAskPlace {
+    serde_json::from_str(
+        r#"{"x":100.0,"y":40.0,"w":1000.0,"h":700.0,"adaptive":false,
+            "physical":{"x":125,"y":50,"w":1250,"h":875,"scale":1.25,
+            "monitor":"DISPLAY1","monitor_x":0,"monitor_y":0}}"#,
+    )
+    .unwrap()
+}
+
+#[test]
+fn old_json_without_physical_geometry_still_loads() {
+    for raw in [
+        r#"{"x":100.0,"y":90.0,"w":1000.0,"h":700.0}"#,
+        r#"{"x":100.0,"y":90.0,"w":1000.0,"h":700.0,"adaptive":false}"#,
+    ] {
+        let saved: SavedAskPlace = serde_json::from_str(raw).unwrap();
+        assert_eq!(saved.physical, None);
+        let monitors = [monitor(1.25)];
+        let areas: Vec<WorkArea> = monitors.iter().map(|m| m.work).collect();
+        let restored = resolve_saved_place(saved.clone(), &areas);
+        assert_eq!(restored.place, saved.place);
+        assert_eq!(physical_restore(&saved, &restored, &monitors), None);
+    }
+}
+
+#[test]
+fn physical_geometry_round_trips_and_restores_on_same_monitor_and_scale() {
+    let saved = saved_with_physical();
+    let raw = serde_json::to_string(&saved).unwrap();
+    let again: SavedAskPlace = serde_json::from_str(&raw).unwrap();
+    assert_eq!(again, saved);
+    let physical = saved.physical.clone().unwrap();
+    assert_eq!(
+        (physical.x, physical.y, physical.w, physical.h),
+        (125, 50, 1250, 875)
+    );
+
+    let monitors = [monitor(1.25)];
+    let areas: Vec<WorkArea> = monitors.iter().map(|m| m.work).collect();
+    let restored = resolve_saved_place(saved.clone(), &areas);
+    assert_eq!(
+        physical_restore(&saved, &restored, &monitors),
+        Some(physical)
+    );
+}
+
+#[test]
+fn scale_change_falls_back_to_logical_pixels() {
+    let saved = saved_with_physical();
+    let monitors = [monitor(1.5)];
+    let areas: Vec<WorkArea> = monitors.iter().map(|m| m.work).collect();
+    let restored = resolve_saved_place(saved.clone(), &areas);
+    assert_eq!(physical_restore(&saved, &restored, &monitors), None);
+    assert_eq!(restored.place, saved.place);
+}
+
+#[test]
+fn other_monitor_or_clamped_restore_falls_back_to_logical_pixels() {
+    let saved = saved_with_physical();
+    let mut moved = monitor(1.25);
+    moved.phys_x = 1920;
+    moved.name = Some("DISPLAY2".into());
+    let restored = resolve_saved_place(saved.clone(), &[moved.work]);
+    assert_eq!(physical_restore(&saved, &restored, &[moved]), None);
+
+    // The logical restore moved the window (screen shrank): physical is stale.
+    let mut restored = resolve_saved_place(saved.clone(), &[screen(0.0)]);
+    restored.place.x += 30.0;
+    assert_eq!(physical_restore(&saved, &restored, &[monitor(1.25)]), None);
+}
+
+#[test]
+fn physical_clamp_keeps_edge_positions_and_pulls_back_overflow() {
+    let work = (0, 0, 1920, 1040);
+    let base = PhysicalAskPlace {
+        x: 0,
+        y: 0,
+        w: 1000,
+        h: 700,
+        scale: 1.5,
+        monitor: None,
+        monitor_x: 0,
+        monitor_y: 0,
+    };
+    assert_eq!(clamp_physical(base.clone(), work), base);
+    let overflow = PhysicalAskPlace {
+        x: 1500,
+        y: 900,
+        ..base.clone()
+    };
+    let clamped = clamp_physical(overflow, work);
+    assert_eq!((clamped.x, clamped.y), (920, 340));
 }
