@@ -3028,9 +3028,9 @@ mod ocr_hybrid_tests {
         ];
         let rows = format_ocr_rows(&existing, &boxes, (0.0, 0.0), (1000.0, 1000.0));
         assert_eq!(rows, "ocr\t文件传输助手\t200\t220\n");
-
-        // Zoom crop offset maps local OCR box back into snapshot space.
         let zoom_rows = format_ocr_rows(&[], &boxes[1..2], (100.0, 50.0), (400.0, 200.0));
         assert_eq!(zoom_rows, "ocr\t文件传输助手\t180\t94\n");
     }
 }
+#[path = "desktop_context/macos.rs"]
+pub(crate) mod desktop_context_platform;

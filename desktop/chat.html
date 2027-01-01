@@ -814,6 +814,61 @@
                   <div id="chat-settings-privacy-chips" class="chat-settings-chips"></div>
                 </div>
               </div>
+              <div class="chat-settings-card chat-settings-computer-card" id="chat-settings-desktop-context">
+                <div class="chat-settings-row" data-settings-item="desktop_context">
+                  <div class="chat-settings-copy">
+                    <strong>最近屏幕记忆</strong>
+                    <span>让 AI 知道你最近 2 小时在看什么。只在这台电脑上记住窗口里的文字，不录屏、不录音；会自动跳过密码框、密码软件和无痕窗口。和「操作这台电脑」分开，打开它不会让助手点击或输入。已连接的外部助手也可以读取这些内容。</span>
+                    <span id="chat-settings-dc-status" class="chat-settings-dc-status"></span>
+                  </div>
+                  <input id="chat-settings-dc-enabled" class="chat-settings-switch" type="checkbox" role="switch" aria-label="最近屏幕记忆" />
+                </div>
+                <div id="chat-settings-dc-details" class="chat-settings-dc-details" hidden>
+                  <div class="chat-settings-dc-line">
+                    <div class="chat-settings-copy">
+                      <strong>暂停记录</strong>
+                      <span>临时不想被记住时可以暂停，暂停期间也不会读取已记住的内容。</span>
+                    </div>
+                    <button type="button" id="chat-settings-dc-pause" class="chat-settings-mini-btn">暂停记录</button>
+                  </div>
+                  <div class="chat-settings-dc-line">
+                    <div class="chat-settings-copy">
+                      <strong>保留时长</strong>
+                      <span>超过这个时间的内容会自动删除。</span>
+                    </div>
+                    <div class="chat-mode chat-settings-tabs" role="tablist" aria-label="保留时长">
+                      <button type="button" class="chat-mode-btn" role="tab" data-dc-retention="60" aria-selected="false">1 小时</button>
+                      <button type="button" class="chat-mode-btn is-on" role="tab" data-dc-retention="120" aria-selected="true">2 小时</button>
+                    </div>
+                  </div>
+                  <div class="chat-settings-dc-line">
+                    <div class="chat-settings-copy">
+                      <strong>允许按需看当前窗口画面</strong>
+                      <span>默认关闭。打开后，读不到文字时助手可以看一眼当前窗口的画面，画面不会保存。</span>
+                    </div>
+                    <input id="chat-settings-dc-visual" class="chat-settings-switch" type="checkbox" role="switch" aria-label="允许按需看当前窗口画面" />
+                  </div>
+                  <div class="chat-settings-row-col">
+                    <div class="chat-settings-copy">
+                      <strong>不记住的软件</strong>
+                      <span>常见密码软件（如 1Password、钥匙串访问）已自动排除。部分浏览器可能无法识别无痕窗口，需要时可以暂停或把整个浏览器加进来。</span>
+                    </div>
+                    <div class="chat-settings-inline">
+                      <input id="chat-settings-dc-input" class="chat-settings-input" type="text" placeholder="输入软件名，如 微信" />
+                      <button type="button" id="chat-settings-dc-add" class="chat-settings-mini-btn">添加</button>
+                    </div>
+                    <div id="chat-settings-dc-chips" class="chat-settings-chips"></div>
+                  </div>
+                  <div class="chat-settings-dc-line">
+                    <div class="chat-settings-copy">
+                      <strong>清空最近记录</strong>
+                      <span>立即删除已经记住的全部内容。</span>
+                    </div>
+                    <button type="button" id="chat-settings-dc-clear" class="chat-settings-mini-btn">立即清空</button>
+                  </div>
+                </div>
+                <div id="chat-settings-dc-feedback" class="chat-settings-feedback" hidden></div>
+              </div>
               <div class="chat-settings-card chat-settings-computer-card">
                 <div class="chat-settings-row chat-settings-row-col" data-settings-item="computer_notes">
                   <div class="chat-settings-copy">

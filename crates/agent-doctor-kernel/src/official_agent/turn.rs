@@ -186,6 +186,17 @@ fn run_turn(
                     items.extend(screen_items);
                 }
             }
+            if crate::browser_tools_gate::browser_tools_allowed()
+                && agent_doctor_core::store::desktop_context::load_desktop_context_prefs()
+                    .is_capturing_active()
+            {
+                for def in agent_doctor_mcp::desktop_context_tool_definitions() {
+                    items.push(json!({
+                        "type": "function",
+                        "function": { "name": def.name, "description": def.description, "parameters": def.input_schema }
+                    }));
+                }
+            }
         }
         all
     };

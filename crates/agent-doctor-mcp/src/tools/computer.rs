@@ -794,7 +794,7 @@ impl Drop for BatchGenerationGuard {
     }
 }
 
-fn ask_hand(tool: &str, args: &Value) -> Result<Value> {
+pub(crate) fn ask_hand(tool: &str, args: &Value) -> Result<Value> {
     let mut payload = json!({ "tool": tool, "args": args });
     if let Some(tok) = hand_token() {
         if let Some(obj) = payload.as_object_mut() {

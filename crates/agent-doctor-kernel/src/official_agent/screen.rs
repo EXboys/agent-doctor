@@ -512,13 +512,13 @@ pub(super) fn is_image_rejected_error(message: &str) -> bool {
     .iter()
     .any(|needle| lower.contains(needle))
 }
-
-/// Screen read-only looks skip the approval card; everything that clicks,
-/// types, or moves the real desktop asks first.
+/// Read-only screen looks skip approval; clicks, typing, and moves ask first.
 pub(super) fn screen_tool_needs_approval(tool: &str) -> bool {
     !matches!(
         tool,
         "screen_snapshot"
+            | "screen_current"
+            | "screen_history_search"
             | "screen_zoom"
             | "screen_apps"
             | "screen_windows"

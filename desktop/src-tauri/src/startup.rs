@@ -27,6 +27,7 @@ pub(crate) fn configure_app(app: &mut tauri::App) -> Result<(), Box<dyn std::err
     }
     agent_doctor_prompt::enable_warm_sessions();
     #[cfg(any(unix, windows))]
+    agent_doctor_computer::desktop_context::sync_collector_state();
     agent_doctor_computer::spawn(agent_doctor_computer::Hooks {
         before_tool: computer_esc_stop::note_computer_tool,
         after_tool: computer_esc_stop::after_computer_tool,

@@ -111,6 +111,7 @@ pub(crate) fn with_task_tools(
     mut tools: Vec<crate::mcp::ToolDefinition>,
 ) -> Vec<crate::mcp::ToolDefinition> {
     tools.extend(task_tool_definitions());
+    tools.extend(crate::desktop_context::desktop_context_tool_definitions());
     tools
 }
 
@@ -136,6 +137,8 @@ pub(crate) fn route(
 ) -> Result<Value> {
     if is_task_tool(name) {
         call_task_tool(name, args)
+    } else if crate::desktop_context::is_desktop_context_tool(name) {
+        crate::desktop_context::call_desktop_context_tool(name, args)
     } else {
         execute(name, args, browser)
     }
@@ -166,6 +169,22 @@ pub(crate) fn dispatch_computer(
             .and_then(|p| p.get("name"))
             .and_then(Value::as_str)
             .unwrap_or("");
+        if crate::desktop_context::is_desktop_context_tool(name) {
+            let args = request
+                .params
+                .as_ref()
+                .and_then(|p| p.get("arguments"))
+                .cloned()
+                .unwrap_or(json!({}));
+            return match crate::desktop_context::call_desktop_context_tool(name, &args) {
+                Ok(result) => Ok(response(
+                    json!({ "content": crate::desktop_context::format_mcp_tool_content(&result)?, "isError": false }),
+                )),
+                Err(e) => Ok(response(
+                    json!({ "content": [{ "type": "text", "text": format!("{e:#}") }], "isError": true }),
+                )),
+            };
+        }
         if is_task_tool(name) {
             let args = request
                 .params

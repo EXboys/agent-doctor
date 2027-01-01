@@ -21,6 +21,26 @@ impl RepairToolExecutor {
                 "screen call is missing its tool name".to_string(),
             ));
         };
+        if agent_doctor_mcp::is_desktop_context_tool(&computer.tool) {
+            if !browser_tools_allowed() {
+                return Ok(failed(
+                    RepairToolKind::Screen,
+                    false,
+                    "desktop context tools are switched off for this turn".to_string(),
+                ));
+            }
+            return match agent_doctor_mcp::call_desktop_context_tool(
+                &computer.tool,
+                &computer.arguments,
+            ) {
+                Ok(val) => {
+                    let rendered =
+                        serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string());
+                    Ok(ok(RepairToolKind::Screen, false, None, rendered))
+                }
+                Err(e) => Ok(failed(RepairToolKind::Screen, false, format!("{e:#}"))),
+            };
+        }
         let read_only_screen = matches!(
             computer.tool.as_str(),
             "screen_snapshot"

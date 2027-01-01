@@ -5,6 +5,7 @@
 
 pub mod chats;
 pub mod db;
+pub mod desktop_context;
 pub mod migrate;
 pub mod secrets;
 

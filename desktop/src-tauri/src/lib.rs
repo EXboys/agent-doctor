@@ -10,6 +10,7 @@ mod channel_link;
 mod commands;
 mod computer_esc_stop;
 mod computer_point_overlay;
+mod desktop_context_tray;
 mod dock;
 mod dock_anchor;
 mod dock_context;
@@ -451,6 +452,13 @@ pub fn run() {
             dock_drag::dock_drag_move_command,
             dock_drag::dock_drag_end_command,
             dock_drag::dock_drag_cancel_command,
+            desktop_context_get_status_command,
+            desktop_context_set_enabled_command,
+            desktop_context_set_paused_command,
+            desktop_context_set_retention_command,
+            desktop_context_set_allow_visual_command,
+            desktop_context_set_exclude_apps_command,
+            desktop_context_clear_history_command,
             dock::mark_first_run_done_command
         ])
         .build(tauri::generate_context!())

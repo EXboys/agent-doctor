@@ -9,6 +9,7 @@ mod app_hints;
 mod common;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 mod contrl;
+pub mod desktop_context;
 mod geom;
 pub mod grounder;
 #[cfg(unix)]

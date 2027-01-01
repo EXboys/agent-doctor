@@ -7,6 +7,7 @@
 pub mod backend;
 pub mod browser;
 pub mod config;
+pub mod desktop_context;
 pub mod hybrid_receipt;
 pub mod mcp;
 pub mod session;
@@ -49,4 +50,8 @@ pub use tools::BrowserContext;
 pub use wire::{
     wire_browser_mcp, wire_browser_mcp_defaults, wiring_next_steps_for_runtime,
     BrowserMcpWireReport, BrowserMcpWireResult, WireBrowserMcpOptions, BROWSER_MCP_WIRE_RUNTIMES,
+};
+
+pub use desktop_context::{
+    call_desktop_context_tool, desktop_context_tool_definitions, is_desktop_context_tool,
 };

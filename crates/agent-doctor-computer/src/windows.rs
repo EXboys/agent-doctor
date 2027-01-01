@@ -90,7 +90,6 @@ pub fn spawn() {
     crate::watch::register_capture(capture_watch_frame);
     proto::spawn(serve);
 }
-
 fn serve() -> Result<()> {
     let name = HSTRING::from(agent_doctor_core::COMPUTER_HAND_PIPE);
     loop {
@@ -2625,9 +2624,10 @@ fn send_unicode(unit: u16, up: bool) -> Result<()> {
             },
         },
     };
-    let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
-    if sent != 1 {
+    if unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) } != 1 {
         bail!("typing did not go through");
     }
     Ok(())
 }
+#[path = "desktop_context/windows.rs"]
+pub(crate) mod desktop_context_platform;

@@ -97,11 +97,22 @@ pub fn parse_tool_call(name: &str, arguments: &str) -> Result<RepairToolCall> {
         "browser_find" => RepairToolKind::BrowserFind,
         "browser_screenshot" => RepairToolKind::BrowserScreenshot,
         "browser_get_text" => RepairToolKind::BrowserGetText,
-        "screen_apps" | "screen_open" | "screen_snapshot" | "screen_zoom" | "screen_click"
-        | "screen_point" | "screen_type" | "screen_press" | "screen_scroll" | "screen_drag"
-        | "screen_windows" | "screen_state" | "screen_set" | "screen_menu" => {
-            RepairToolKind::Screen
-        }
+        "screen_current"
+        | "screen_history_search"
+        | "screen_apps"
+        | "screen_open"
+        | "screen_snapshot"
+        | "screen_zoom"
+        | "screen_click"
+        | "screen_point"
+        | "screen_type"
+        | "screen_press"
+        | "screen_scroll"
+        | "screen_drag"
+        | "screen_windows"
+        | "screen_state"
+        | "screen_set"
+        | "screen_menu" => RepairToolKind::Screen,
         other => bail!("unknown tool: {other}"),
     };
 

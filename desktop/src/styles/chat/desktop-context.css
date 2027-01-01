@@ -1,0 +1,39 @@
+/* 设置页「最近屏幕记忆」卡片的少量补充样式，复用现有设置页变量。 */
+.chat-settings-dc-status {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.chat-settings-dc-details {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.chat-settings-dc-details[hidden] {
+  display: none;
+}
+
+.chat-settings-dc-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.chat-settings-dc-line .chat-settings-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-settings-dc-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}

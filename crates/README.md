@@ -39,6 +39,18 @@ cli / desktop (Tauri)
 | `agent-doctor-voice` | On-device audio & speech primitives (macOS / Windows speech recognition, synthesis, full-duplex audio streams, and AEC state) | Cloud realtime voice protocols or chat logic | none |
 | `agent-doctor-ocr` | On-device image text recognition (macOS Vision / Windows OCR) for text-only models and custom-drawn app controls | Cloud image uploads or remote vision LLM inference | none |
 
+## Three-Layer Context & Experience Boundary
+
+Lightweight desktop context, `app_hints.rs` (`agent-doctor-computer`), and `core/skills` (`agent-doctor-core`) serve distinct lifecycles and keep strict separation of concerns:
+
+| Dimension | Lightweight Desktop Context | Hint Layer (`app_hints.rs`) | Skills Layer (`core/skills`) |
+| --- | --- | --- | --- |
+| Question Answered | What is the user looking at right now and just moments ago? (live scene facts) | How do we operate this app reliably? (interaction feel) | What playbook solves this kind of task? (reusable workflow) |
+| What It Stores | Window titles, accessibility-tree plain text, errors / visible page content | `sparse_ax` flags, reliable shortcuts/menus, `avoid` pitfalls, frequent action sequences | Parameterized, named, user-visible reusable SOPs |
+| Trigger Source | Passive observation (window switches, page views, errors) | Success/failure feedback while an agent runs computer-use actions | Distilled after the same multi-step flow succeeds ≥3 times, or explicitly saved by the user |
+| Lifecycle | Very short (1–2 hour rolling expiry), ephemeral | Long-lived implicit cache, aggregated per app and self-correcting | Long-lived explicit asset, reused across sessions |
+| Core Value | Eliminates manual screenshots, copying error text, and re-explaining context | Reduces misclicks and retries, auto-decides whether to run parallel OCR | Solves a recurring workflow once and compounds on every future run |
+
 ## Conventions
 
 - Keep this table, `README.zh-CN.md`, and the corresponding `src/lib.rs` `//!` header in sync when adding a crate or changing its responsibility or internal dependencies.

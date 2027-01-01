@@ -217,6 +217,8 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<ta
     let doctor = MenuItem::with_id(app, "doctor", labels.diagnose, true, None::<&str>)?;
     let check_update = MenuItem::with_id(app, "check_update", labels.updates, true, None::<&str>)?;
     let feedback = MenuItem::with_id(app, "feedback", labels.feedback, true, None::<&str>)?;
+    let (dc_state, dc_action) =
+        crate::desktop_context_tray::menu_items(app, crate::commands::app_locale(app).is_zh())?;
     let quit = MenuItem::with_id(app, "quit", labels.quit, true, None::<&str>)?;
 
     let mut switch_items: Vec<MenuItem<tauri::Wry>> = Vec::new();
@@ -267,6 +269,8 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<ta
             &doctor,
             &check_update,
             &feedback,
+            &dc_state,
+            &dc_action,
             &quit,
         ],
     )
@@ -357,6 +361,9 @@ pub(crate) fn setup_tray(app: &tauri::App) {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.emit("ad-open-feedback", ());
                 }
+            }
+            crate::desktop_context_tray::TOGGLE_ID => {
+                crate::desktop_context_tray::handle_toggle(app)
             }
             "quit" => {
                 crate::quit::request_app_quit(app);

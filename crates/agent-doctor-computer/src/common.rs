@@ -644,10 +644,8 @@ fn control_point(controls: &[Value], want_label: &str, prefer: LocatePrefer) -> 
 /// report a miss even when a later step had already changed the window.
 static HAND_LOCK: Mutex<()> = Mutex::new(());
 
-/// Monotonic generation counter for instant cancellation across voice barge-in,
-/// double-Esc, mouse takeover, and task steering. Any non-read action that
-/// waited across a generation bump (or carries an older `generation` field) is
-/// dropped before it can touch the desktop.
+/// Monotonic generation counter for instant cancellation across barge-in, Esc, and takeover.
+/// Any non-read action waiting across a bump (or carrying an older generation) is dropped.
 static ACTION_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 pub(crate) fn current_action_generation() -> u64 {
@@ -657,7 +655,6 @@ pub(crate) fn current_action_generation() -> u64 {
 pub(crate) fn bump_action_generation() -> u64 {
     ACTION_GENERATION.fetch_add(1, Ordering::SeqCst) + 1
 }
-
 /// One request line, dispatched. This is the whole tool contract.
 pub(crate) fn handle_line(hand: &dyn Hand, line: &str) -> Result<Value> {
     let entry_gen = current_action_generation();
@@ -667,6 +664,9 @@ pub(crate) fn handle_line(hand: &dyn Hand, line: &str) -> Result<Value> {
     verify_hand_token(&req)?;
     let tool = req.get("tool").and_then(Value::as_str).unwrap_or("");
     let mut args = req.get("args").cloned().unwrap_or(json!({}));
+    if let Some(res) = crate::desktop_context::try_handle_ipc(tool, &args) {
+        return res;
+    }
     if !is_read_or_guide_tool(tool) {
         let now_gen = current_action_generation();
         let req_gen = req.get("generation").and_then(Value::as_u64);
