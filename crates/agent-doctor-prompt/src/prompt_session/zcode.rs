@@ -17,12 +17,13 @@ use serde_json::Value;
 use super::backend::AskBackend;
 use super::claude::ask_private_dir;
 use super::control::PromptSessionControl;
+use super::diagnostic::{classify_runtime_output, is_zcode_refresh_note, DiagnosticContext};
 use super::plan::{tool_carries_plan, PlanBoard};
 use super::resume::resolve_runtime_thread_id;
 use super::tool_step::{tool_result_text, tool_step, tool_step_result};
 use super::util::{
-    combine_output, format_tool_status, is_runtime_log_line, stderr_event, strip_log_ansi,
-    summarize, tool_activity_detail, tool_chip, turn_error, ToolWatch,
+    combine_output, format_tool_status, is_runtime_log_line, stderr_event, summarize,
+    tool_activity_detail, tool_chip, turn_error, ToolWatch,
 };
 use super::{
     next_session_id, PromptSessionCancel, PromptSessionEvent, PromptSessionOptions,
@@ -37,7 +38,6 @@ use agent_doctor_core::setup::MODEL_ENV;
 
 const ZCODE_MISSING: &str = "桌面里的 ZCode 留在那边。这里要用它的命令行，这台电脑还没装。";
 const ZCODE_NOT_READY: &str = "ZCode 的命令行这次没能开始。";
-const ZCODE_TURN_FAILED: &str = "这一轮没有完成。详情在下面的运行记录里。";
 
 pub struct ZcodeAskBackend;
 
@@ -138,26 +138,34 @@ fn run_zcode(
             }
             let runtime_thread_id =
                 resolve_runtime_thread_id(&status, stream.session_id, resume_session_id, false);
+            let timed_out = status == PromptSessionStatus::TimedOut;
             let failed = status != PromptSessionStatus::Succeeded
-                && status != PromptSessionStatus::Cancelled
-                && status != PromptSessionStatus::TimedOut;
+                && status != PromptSessionStatus::Cancelled;
             let error = if failed && reply.trim().is_empty() {
                 let raw = stream
                     .error
                     .unwrap_or_else(|| combine_output(&stdout, &stderr));
                 let (message, plain) = if zcode_cli_auth_required(&raw) {
                     ("Authentication required".to_string(), false)
-                } else if raw.trim().is_empty() {
+                } else if !timed_out && raw.trim().is_empty() {
                     (ZCODE_NOT_READY.to_string(), true)
                 } else {
-                    let detail = redact_runtime_log(&raw);
-                    if !detail.trim().is_empty() {
+                    let diag = classify_runtime_output(
+                        &raw,
+                        &DiagnosticContext {
+                            runtime: "zcode",
+                            has_local_login: None,
+                            exit_code,
+                            timed_out,
+                        },
+                    );
+                    if !diag.detail.trim().is_empty() {
                         emit(PromptSessionEvent::StderrLine {
                             session_id: session_id.clone(),
-                            line: detail,
+                            line: diag.detail,
                         });
                     }
-                    (ZCODE_TURN_FAILED.to_string(), true)
+                    (diag.plain_message, true)
                 };
                 Some((message, plain))
             } else {
@@ -215,16 +223,24 @@ fn run_zcode(
             let _ = child.kill();
             let _ = child.wait();
             let summary = format!("{err:#}");
-            let detail = redact_runtime_log(&summary);
-            if !detail.trim().is_empty() {
+            let diag = classify_runtime_output(
+                &summary,
+                &DiagnosticContext {
+                    runtime: "zcode",
+                    has_local_login: None,
+                    exit_code: None,
+                    timed_out: false,
+                },
+            );
+            if !diag.detail.trim().is_empty() {
                 emit(PromptSessionEvent::StderrLine {
                     session_id: session_id.clone(),
-                    line: detail,
+                    line: diag.detail,
                 });
             }
             emit(PromptSessionEvent::TurnError {
                 session_id: session_id.clone(),
-                message: ZCODE_TURN_FAILED.to_string(),
+                message: diag.plain_message,
                 plain: true,
             });
             emit(PromptSessionEvent::Completed {
@@ -254,11 +270,6 @@ fn run_zcode(
         }
     };
     Ok(report)
-}
-
-fn is_zcode_refresh_note(line: &str) -> bool {
-    let trimmed = line.trim();
-    trimmed.starts_with("ZCode Built-in ") && !trimmed.contains("刷新失败")
 }
 
 /// ZCode session ids are `sess_…`. A bare UUID belongs to Claude.
@@ -368,39 +379,6 @@ fn write_zcode_ask_provider_config(
 }
 
 /// ZCode's half of the shared pump: stream-json stdout becomes live
-/// Strip color codes and hide secrets. The original stays in the collapsed log.
-fn redact_runtime_log(raw: &str) -> String {
-    let cleaned = strip_log_ansi(raw);
-    let mut out = String::with_capacity(cleaned.len());
-    for token in cleaned.split_inclusive(|ch: char| ch.is_whitespace()) {
-        let trimmed = token.trim_end();
-        let gap = &token[trimmed.len()..];
-        if looks_like_secret(trimmed) {
-            out.push_str("[已隐藏]");
-            out.push_str(gap);
-        } else {
-            out.push_str(token);
-        }
-    }
-    out
-}
-
-fn looks_like_secret(token: &str) -> bool {
-    let value = token.trim_matches(|ch: char| matches!(ch, '"' | '\'' | ',' | ';' | ')' | '('));
-    if value.len() < 16 {
-        return false;
-    }
-    let lower = value.to_ascii_lowercase();
-    lower.starts_with("sk-")
-        || lower.starts_with("bearer")
-        || (value
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
-            && value.chars().any(|ch| ch.is_ascii_digit())
-            && value.chars().any(|ch| ch.is_ascii_alphabetic())
-            && value.len() >= 32)
-}
-
 /// deltas and tool chips; plain runtime failures on stderr become turn errors.
 #[derive(Default)]
 struct ZcodePump {
@@ -705,6 +683,7 @@ fn zcode_cli_auth_required(raw: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prompt_session::diagnostic::redact_runtime_log;
 
     fn events_for(line: &str) -> (Vec<PromptSessionEvent>, ZcodeTurn) {
         let mut events = Vec::new();
