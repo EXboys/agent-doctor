@@ -23,6 +23,8 @@ export type StartPromptSessionArgs = {
   imagePaths?: string[] | null;
   /** Chat session id, so several chats can run at the same time. */
   clientRunId?: string | null;
+  /** Client turn id; routes prompt-session events for this send. */
+  turnId?: string | null;
   /** Saved provider for this chat. Empty keeps the checked default. */
   providerId?: string | null;
   /** Model for this chat. Empty keeps that provider's saved model. */
@@ -178,6 +180,7 @@ export type PromptSessionFinished = {
   client_run_id: string;
   status: PromptSessionReport["status"];
   runtime_thread_id: string | null;
+  turn_id?: string | null;
 };
 
 export function cancelPromptSession(clientRunId?: string | null): Promise<boolean> {
