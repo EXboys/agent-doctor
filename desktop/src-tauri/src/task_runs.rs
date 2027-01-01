@@ -135,24 +135,6 @@ pub struct TaskRunUsage {
     pub context_limit: Option<u64>,
 }
 
-fn context_limit_for_model(model: &str) -> Option<u64> {
-    if model.trim().is_empty() {
-        return None;
-    }
-    let m = model.to_lowercase();
-    let has = |names: &[&str]| names.iter().any(|name| m.contains(name));
-    if has(&["gemini", "[1m]", "-1m", "gpt-4.1"]) {
-        Some(1_000_000)
-    } else if has(&[
-        "haiku", "sonnet", "opus", "claude", "glm-5", "glm-4.5", "glm-4.6", "glm-4.7", "gpt-5",
-        "o3", "o4-mini",
-    ]) {
-        Some(200_000)
-    } else {
-        Some(128_000)
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskRun {
     pub id: String,
@@ -179,6 +161,8 @@ pub struct TaskRun {
     /// Built-in agent's structured task working memory, for resume after restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_memory: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
     pub started_at_ms: u64,
     pub updated_at_ms: u64,
     pub finished_at_ms: Option<u64>,
@@ -228,6 +212,7 @@ pub struct TaskRunStart {
     pub cwd: String,
     pub workspace_name: Option<String>,
     pub source: TaskSource,
+    pub turn_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -306,6 +291,11 @@ impl TaskRunRegistry {
             prompt_preview: None,
             usage: None,
             working_memory: None,
+            turn_id: start
+                .turn_id
+                .as_ref()
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty()),
             started_at_ms: now_ms,
             updated_at_ms: now_ms,
             finished_at_ms: None,
@@ -493,6 +483,7 @@ impl TaskRunRegistry {
                         prompt_preview: None,
                         usage: None,
                         working_memory: None,
+                        turn_id: None,
                         started_at_ms: now_ms,
                         updated_at_ms: now_ms,
                         finished_at_ms: None,
@@ -638,7 +629,9 @@ impl TaskRunRegistry {
                         .saturating_add(usage.cache_write);
                     if context > 0 {
                         current.context_used = Some(context);
-                        if let Some(limit) = model.as_deref().and_then(context_limit_for_model) {
+                        if let Some(limit) =
+                            model.as_deref().and_then(preview::context_limit_for_model)
+                        {
                             current.context_limit = Some(limit);
                         }
                     }
