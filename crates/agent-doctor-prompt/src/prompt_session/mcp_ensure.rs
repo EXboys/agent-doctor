@@ -71,7 +71,7 @@ pub(crate) fn computer_use_tool_instructions() -> String {
         "COMPUTER MCP is available this turn:\n\
      - You have an MCP server named `computer`. Decide from this sentence whether another app on this computer is needed.\n\
      - Use these tools only when this sentence clearly needs another app: open it, look at it, click, type, or send. A question, a file, code, or a picture already attached is not a reason to touch the computer.\n\
-     - Its tools are `screen_apps`, `screen_open`, `screen_snapshot`, `screen_zoom`, `screen_click`, `screen_type`, `screen_press`, `screen_scroll`, `screen_drag`, `screen_windows`, `screen_state`, `screen_set`, and `screen_menu`.\n\
+     - Its tools are `screen_apps`, `screen_open`, `screen_snapshot`, `screen_zoom`, `screen_click`, `screen_point`, `screen_type`, `screen_press`, `screen_scroll`, `screen_drag`, `screen_windows`, `screen_state`, `screen_set`, `screen_menu`, and `screen_batch`.\n\
      - Call the form that is already in your tool list. That is the bare name (`screen_snapshot`), `computer__screen_snapshot`, or `mcp__computer__screen_snapshot`. The same three forms apply to the other computer tools.\n\
      - Use these tools only to open, look at, click, type, or send in that app. Do not call them for a question, a file, code, or a picture the person already attached.\n\
      - An attached picture is already in this message. Do not screenshot the screen to look at it.\n\

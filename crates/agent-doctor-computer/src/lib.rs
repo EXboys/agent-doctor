@@ -18,15 +18,17 @@ mod hand;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod hand;
+mod hooks;
 mod watch;
 
-pub use common::{diff_ui_snapshot, sanitize_url_for_state, DisplayBox, Hooks, UiSnapshot};
+pub use common::{diff_ui_snapshot, sanitize_url_for_state, DisplayBox, UiSnapshot};
 pub use geom::BezierArc;
 pub use grounder::{register_grounder, GroundAnchor, GroundedBox, VisualGrounder};
+pub use hooks::Hooks;
 
 /// Register host callbacks and start the background computer-hand listener.
 pub fn spawn(hooks: Hooks) {
-    common::set_hooks(hooks);
+    hooks::set_hooks(hooks);
     hand::spawn();
 }
 

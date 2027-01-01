@@ -261,227 +261,26 @@ pub fn browser_tool_definitions() -> Value {
     ])
 }
 
-/// Computer-use tools for the chat: same names and contracts as the
-/// `agent-doctor-mcp` stdio computer server, executed in-process. The click
-/// happens in the desktop app over its local socket. Never offered to the
-/// repair planner or deep diagnose.
+/// Computer-use tools for the chat: derived directly from
+/// `agent_doctor_mcp::computer_tool_definitions` so the built-in agent and the
+/// stdio MCP server never drift (including `screen_batch` and `look`).
+/// Never offered to the repair planner or deep diagnose.
 pub fn computer_tool_definitions() -> Value {
-    let mut tools = json!([
-        {
-            "type": "function",
-            "function": {
-                "name": "screen_apps",
-                "description": "List the apps open on this computer.",
-                "parameters": { "type": "object", "properties": {} }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "screen_snapshot",
-                "description": "See one app's window: returns the screenshot image plus controls numbered @e1, @e2 … (buttons, fields, rows, text, plus local OCR for self-drawn apps) with screen points. Call it again after anything changes — old refs go stale. `app` empty uses the front app. Pass wait_change_ms (up to 8000) to wait for a loading page or dialog to change before returning. For small text or dense toolbars, call screen_zoom.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "app": { "type": "string", "description": "App name. Empty uses the front app." },
-                        "wait_change_ms": { "type": "number", "description": "Optional max milliseconds (up to 8000) to wait for the screen to change before returning." }
+    Value::Array(
+        agent_doctor_mcp::computer_tool_definitions()
+            .into_iter()
+            .map(|tool| {
+                json!({
+                    "type": "function",
+                    "function": {
+                        "name": tool.name,
+                        "description": tool.description,
+                        "parameters": tool.input_schema,
                     }
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "screen_zoom",
-                "description": "Magnify a small region around (x, y) from the current screen_snapshot at full resolution and run local OCR on it. Returns the zoomed crop plus new @eN targets mapped back to the original snapshot coordinates so you can screen_click them directly.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "x": { "type": "number", "description": "Center x in current screen_snapshot points." },
-                        "y": { "type": "number", "description": "Center y in current screen_snapshot points." },
-                        "width": { "type": "number", "description": "Crop width in points (120-900, default 360)." },
-                        "height": { "type": "number", "description": "Crop height in points (90-700, default 240)." }
-                    },
-                    "required": ["x", "y"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "screen_click",
-                "description": "Click inside an app that is already open. Prefer @eN ref from screen_snapshot or label from screen_state; use x,y points from the screenshot only when the control is not listed. To open or switch apps call screen_open instead — never click the Dock, Spotlight, or Launchpad.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "ref": { "type": "string", "description": "@eN from screen_snapshot" },
-                        "label": { "type": "string", "description": "Control name from screen_state" },
-                        "app": { "type": "string" },
-                        "x": { "type": "number" },
-                        "y": { "type": "number" }
-                    }
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "screen_point",
-                "description": "Draw a click-through guide ring and short hint on the screen without clicking. Use this when the person asks where a button or setting is or wants to be guided rather than having you click for them. Prefer @eN ref from screen_snapshot; use x,y only when the control is not listed.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "ref": { "type": "string", "description": "@eN from screen_snapshot" },
-                        "x": { "type": "number" },
-                        "y": { "type": "number" },
-                        "hint": { "type": "string", "description": "Short plain-language label shown beside the ring." },
-                        "duration_sec": { "type": "number", "description": "Seconds to keep the ring visible (2-15, default 6)." }
-                    }
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "screen_type",
-                "description": "Type text into the focused control. Pass ref to click that field first.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "text": { "type": "string" },
-                        "ref": { "type": "string" }
-                    },
-                    "required": ["text"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "screen_open",
-                "description": "Open an app by its exact name. Use this instead of clicking the Dock. 微信 is not 微信开发者工具.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "app": { "type": "string", "description": "Exact app name, such as 微信 or WeChat." }
-                    },
-                    "required": ["app"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "screen_scroll",
-                "description": "Scroll a list up or down when the row is not on screen. x,y are points on that list.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "direction": { "type": "string", "description": "up or down" },
-                        "x": { "type": "number" },
-                        "y": { "type": "number" },
-                        "amount": { "type": "integer" }
-                    }
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "screen_drag",
-                "description": "Drag from one point or @eN control to another (moving a file, slider, or canvas item). Pass from_ref/to_ref or from_x, from_y, to_x, to_y.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "app": { "type": "string" },
-                        "from_ref": { "type": "string" },
-                        "to_ref": { "type": "string" },
-                        "from_x": { "type": "number" },
-                        "from_y": { "type": "number" },
-                        "to_x": { "type": "number" },
-                        "to_y": { "type": "number" },
-                        "duration_ms": { "type": "integer" }
-                    }
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "screen_press",
-                "description": "Press a key inside the current app, such as return, escape, tab, backspace, delete, or command+a.",
-                "parameters": {
-                    "type": "object",
-                    "properties": { "key": { "type": "string" } },
-                    "required": ["key"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "screen_windows",
-                "description": "List an app's window titles. Empty app uses the front app.",
-                "parameters": {
-                    "type": "object",
-                    "properties": { "app": { "type": "string" } }
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "screen_state",
-                "description": "Read the front window's buttons and text fields, with screen points.",
-                "parameters": {
-                    "type": "object",
-                    "properties": { "app": { "type": "string" } }
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "screen_set",
-                "description": "Write into a named text field from screen_state. If that window has no text field, click the place and use screen_type.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "app": { "type": "string" },
-                        "label": { "type": "string" },
-                        "text": { "type": "string" }
-                    },
-                    "required": ["label", "text"]
-                }
-            }
-        },
-        {
-            "type": "function",
-            "function": {
-                "name": "screen_menu",
-                "description": "Open a menu by its names from the menu bar down, such as [\"文件\", \"新建\"]. Does not click a guessed point.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "app": { "type": "string" },
-                        "path": { "type": "array", "items": { "type": "string" } }
-                    },
-                    "required": ["path"]
-                }
-            }
-        }
-    ]);
-    for tool in tools.as_array_mut().into_iter().flatten() {
-        let function = &mut tool["function"];
-        let changes_window = function["name"]
-            .as_str()
-            .is_some_and(agent_doctor_mcp::is_computer_action);
-        if changes_window {
-            function["parameters"]["properties"]["look"] =
-                agent_doctor_core::anthropic_screen_proxy::screen_look_option();
-        }
-    }
-    tools
+                })
+            })
+            .collect(),
+    )
 }
 
 /// Tools that never change files or run commands (deep diagnose Q&A).
@@ -872,6 +671,7 @@ mod tests {
                 "screen_state",
                 "screen_set",
                 "screen_menu",
+                "screen_batch",
             ]
         );
     }

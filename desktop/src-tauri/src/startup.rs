@@ -9,9 +9,27 @@ use crate::{
     prompt_log, task_runs_store, teamups_login, tray, voice_ptt, windows,
 };
 use agent_doctor_core::{ensure_default_workspace, list_mcp_inventory, load_workspaces};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_deep_link::DeepLinkExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+
+static COMPUTER_CONFIRM_APP: OnceLock<AppHandle> = OnceLock::new();
+
+fn confirm_computer_risk(title: &str, detail: &str) -> bool {
+    let Some(app) = COMPUTER_CONFIRM_APP.get() else {
+        return false;
+    };
+    app.dialog()
+        .message(detail)
+        .title(title)
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "允许".to_string(),
+            "取消".to_string(),
+        ))
+        .blocking_show()
+}
 
 pub(crate) fn configure_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let link_session_state = LinkSessionState::default();
@@ -28,6 +46,7 @@ pub(crate) fn configure_app(app: &mut tauri::App) -> Result<(), Box<dyn std::err
     agent_doctor_prompt::enable_warm_sessions();
     #[cfg(any(unix, windows))]
     agent_doctor_computer::desktop_context::sync_collector_state();
+    let _ = COMPUTER_CONFIRM_APP.set(app.handle().clone());
     agent_doctor_computer::spawn(agent_doctor_computer::Hooks {
         before_tool: computer_esc_stop::note_computer_tool,
         after_tool: computer_esc_stop::after_computer_tool,
@@ -43,6 +62,7 @@ pub(crate) fn configure_app(app: &mut tauri::App) -> Result<(), Box<dyn std::err
         reveal_accessibility_settings: commands::reveal_accessibility_settings,
         #[cfg(not(target_os = "macos"))]
         reveal_accessibility_settings: || {},
+        confirm_risk: confirm_computer_risk,
     });
     computer_esc_stop::spawn(app.handle().clone());
     voice_ptt::spawn(app.handle().clone());

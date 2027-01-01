@@ -128,9 +128,9 @@ Bash is **not** arbitrary: each runtime registers allowlisted install commands o
 1. `probe_runtime`
 2. `suggest_runtime_repairs` (per-runtime rules, registered in `RUNTIME_REGISTRY`)
 3. build **masked** repair context (secrets as `{{SECRET:n}}` vault tokens — never sent to an LLM payload)
-4. plan fixes (`--plan deterministic` default; `--plan ai` reserved for a future LLM planner that only returns typed `action_ids`)
-5. with `--apply --loop`: `apply_runtime_playbook` (typed actions + backup already taken)
-6. re-probe and stop when there is no progress or no auto-fixable work remains
+4. plan fixes (`--plan deterministic` default; `--plan ai` runs the masked, path- and bash-allowlist-scoped agent tool layer below before playbook execution)
+5. with `--apply --loop` (or after confirming the desktop deep-repair prompt): backups are taken first, `--plan ai` may apply scoped config edits/allowlisted install commands, then `apply_runtime_playbook` runs typed actions; without `--apply`, tool writes stay disabled (preview only)
+6. re-probe and stop when there is no progress or no auto-fixable work remains (auto-rolling back from the round backup if issues worsen)
 
 Preview without writes:
 
@@ -147,7 +147,7 @@ Execute:
 
 ```bash
 agent-doctor repair hermes --apply --loop
-agent-doctor repair hermes --apply --loop --plan ai   # placeholder: same as deterministic today
+agent-doctor repair hermes --apply --loop --plan ai   # runs masked AI tool layer + typed playbook (falls back to deterministic without an LLM key)
 ```
 
 New runtimes only need registry entries and playbooks; they do not need a separate loop implementation. Secret **restore** after any future LLM `.env` proposals happens locally via `merge_env_with_vault` (reject model-invented keys).

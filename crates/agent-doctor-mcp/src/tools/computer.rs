@@ -190,7 +190,9 @@ pub(crate) fn handle(request: &McpRequest) -> Result<HandleResult> {
                 .and_then(|p| p.get("arguments"))
                 .cloned()
                 .unwrap_or(json!({}));
-            if let Err(blocked) = check_mcp_safety_gate(tool_name, &args) {
+            if let Err(blocked) =
+                super::computer_safety_gate::check_mcp_safety_gate(tool_name, &args)
+            {
                 return Ok(HandleResult::Respond(ok_response(
                     id,
                     json!({
@@ -221,6 +223,10 @@ pub(crate) fn handle(request: &McpRequest) -> Result<HandleResult> {
         _ => err_response(id, -32601, format!("Method not found: {}", request.method)),
     };
     Ok(HandleResult::Respond(response))
+}
+
+pub fn computer_tool_definitions() -> Vec<ToolDefinition> {
+    tool_definitions()
 }
 
 pub(crate) fn tool_definitions() -> Vec<ToolDefinition> {
@@ -795,6 +801,18 @@ impl Drop for BatchGenerationGuard {
 }
 
 pub(crate) fn ask_hand(tool: &str, args: &Value) -> Result<Value> {
+    #[cfg(unix)]
+    let timeout = std::time::Duration::from_secs(25);
+    #[cfg(not(unix))]
+    let timeout = std::time::Duration::from_secs(20);
+    ask_hand_with_timeout(tool, args, timeout)
+}
+
+pub(super) fn ask_hand_with_timeout(
+    tool: &str,
+    args: &Value,
+    read_timeout: std::time::Duration,
+) -> Result<Value> {
     let mut payload = json!({ "tool": tool, "args": args });
     if let Some(tok) = hand_token() {
         if let Some(obj) = payload.as_object_mut() {
@@ -809,17 +827,17 @@ pub(crate) fn ask_hand(tool: &str, args: &Value) -> Result<Value> {
     let line = payload.to_string();
     #[cfg(unix)]
     {
-        let reply = ask_hand_unix(&line)?;
+        let reply = ask_hand_unix(&line, read_timeout)?;
         parse_hand_reply(&reply)
     }
     #[cfg(windows)]
     {
-        let reply = ask_hand_windows(&line)?;
+        let reply = ask_hand_windows(&line, read_timeout)?;
         parse_hand_reply(&reply)
     }
     #[cfg(not(any(unix, windows)))]
     {
-        let _ = line;
+        let _ = (line, read_timeout);
         bail!("clicking and typing run on macOS");
     }
 }
@@ -841,14 +859,14 @@ fn parse_hand_reply(line: &str) -> Result<Value> {
 }
 
 #[cfg(unix)]
-fn ask_hand_unix(line: &str) -> Result<String> {
+fn ask_hand_unix(line: &str, read_timeout: std::time::Duration) -> Result<String> {
     let dir = agent_doctor_core::store::agent_doctor_config_dir()
         .context("could not find the app config folder")?;
     let path = dir.join("computer.sock");
     let stream = UnixStream::connect(&path).context(
         "the app is not ready to click. Keep Agent Doctor open, and allow it to control this computer.",
     )?;
-    stream.set_read_timeout(Some(std::time::Duration::from_secs(25)))?;
+    stream.set_read_timeout(Some(read_timeout))?;
     stream.set_write_timeout(Some(std::time::Duration::from_secs(8)))?;
     let mut writer = stream.try_clone()?;
     writeln!(writer, "{line}")?;
@@ -858,7 +876,7 @@ fn ask_hand_unix(line: &str) -> Result<String> {
 }
 
 #[cfg(windows)]
-fn ask_hand_windows(line: &str) -> Result<String> {
+fn ask_hand_windows(line: &str, read_timeout: std::time::Duration) -> Result<String> {
     use std::time::{Duration, Instant};
     use windows::core::HSTRING;
     use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE};
@@ -907,7 +925,7 @@ fn ask_hand_windows(line: &str) -> Result<String> {
     let started = Instant::now();
     let result = (|| {
         while !reply.contains(&b'\n') && reply.len() < 1024 * 1024 {
-            if started.elapsed() > Duration::from_secs(20) {
+            if started.elapsed() > read_timeout {
                 bail!("操作这台电脑没有回应。请再试一次。");
             }
             let mut available = 0u32;
@@ -1636,84 +1654,6 @@ pub fn lookup_computer_target_label(refer: &str) -> Option<String> {
         .filter(|label| !label.trim().is_empty())
 }
 
-fn enrich_for_safety_gate(args: &Value) -> Value {
-    let mut out = args.clone();
-    let last_app = LAST_APP.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some(obj) = out.as_object_mut() {
-        let missing_app = obj
-            .get("app")
-            .and_then(Value::as_str)
-            .map(|s| s.trim().is_empty())
-            .unwrap_or(true);
-        if missing_app && !last_app.is_empty() {
-            obj.insert("app".into(), json!(last_app));
-        }
-        let missing_label = obj
-            .get("label")
-            .and_then(Value::as_str)
-            .map(|s| s.trim().is_empty())
-            .unwrap_or(true);
-        if missing_label {
-            if let Some(refer) = obj
-                .get("ref")
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-            {
-                if let Ok((_, _, label, _)) = lookup(refer) {
-                    if !label.is_empty() {
-                        obj.insert("label".into(), json!(label));
-                    }
-                }
-            }
-        }
-        for (ref_key, label_key) in [("from_ref", "from_label"), ("to_ref", "to_label")] {
-            let missing = obj
-                .get(label_key)
-                .and_then(Value::as_str)
-                .map(|s| s.trim().is_empty())
-                .unwrap_or(true);
-            if missing {
-                if let Some(refer) = obj
-                    .get(ref_key)
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.trim().is_empty())
-                {
-                    if let Ok((_, _, label, _)) = lookup(refer) {
-                        if !label.is_empty() {
-                            obj.insert(label_key.into(), json!(label));
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(steps) = obj.get_mut("steps").and_then(Value::as_array_mut) {
-            for step in steps.iter_mut() {
-                *step = enrich_for_safety_gate(step);
-            }
-        }
-    }
-    out
-}
-
-/// Shared safety gate for external MCP callers (`agent-doctor mcp computer`).
-/// Blocks payment, delete, external send, credential entry, and dangerous
-/// terminal commands unless the caller explicitly passes `confirm_risk: true`.
-fn check_mcp_safety_gate(tool_name: &str, args: &Value) -> Result<(), String> {
-    if args.get("confirm_risk").and_then(Value::as_bool) == Some(true) {
-        return Ok(());
-    }
-    let enriched = enrich_for_safety_gate(args);
-    if let Some(finding) =
-        agent_doctor_core::computer_safety::assess_screen_action(tool_name, &enriched)
-    {
-        return Err(format!(
-            "已拦截高风险操作（{}）：{}。请先征得用户明确同意，再传 confirm_risk: true 执行。",
-            finding.reason_zh, tool_name
-        ));
-    }
-    Ok(())
-}
-
 fn lookup(refer: &str) -> Result<(f64, f64, String, bool)> {
     let n: usize = refer
         .trim()
@@ -1969,22 +1909,34 @@ mod tests {
 
     #[test]
     fn mcp_safety_gate_blocks_high_risk_calls_and_refs() {
-        use super::check_mcp_safety_gate;
+        use super::super::computer_safety_gate::check_mcp_safety_gate_with;
 
-        assert!(check_mcp_safety_gate("screen_click", &json!({ "label": "立即支付" })).is_err());
+        let deny = |_: &str, _: &str| Ok(false);
+        let allow = |_: &str, _: &str| Ok(true);
+
         assert!(
-            check_mcp_safety_gate("screen_click", &json!({ "label": "Delete forever" })).is_err()
-        );
-        assert!(
-            check_mcp_safety_gate("screen_menu", &json!({ "path": ["文件", "移到废纸篓"] }))
+            check_mcp_safety_gate_with("screen_click", &json!({ "label": "立即支付" }), deny)
                 .is_err()
         );
-        assert!(check_mcp_safety_gate(
-            "screen_type",
-            &json!({ "app": "Terminal", "text": "rm -rf /tmp/x" })
+        assert!(check_mcp_safety_gate_with(
+            "screen_click",
+            &json!({ "label": "Delete forever" }),
+            deny
         )
         .is_err());
-        assert!(check_mcp_safety_gate(
+        assert!(check_mcp_safety_gate_with(
+            "screen_menu",
+            &json!({ "path": ["文件", "移到废纸篓"] }),
+            deny
+        )
+        .is_err());
+        assert!(check_mcp_safety_gate_with(
+            "screen_type",
+            &json!({ "app": "Terminal", "text": "rm -rf /tmp/x" }),
+            deny
+        )
+        .is_err());
+        assert!(check_mcp_safety_gate_with(
             "screen_batch",
             &json!({
                 "app": "微信",
@@ -1992,7 +1944,8 @@ mod tests {
                     { "action": "type", "text": "你好" },
                     { "action": "press", "key": "return" }
                 ]
-            })
+            }),
+            deny
         )
         .is_err());
 
@@ -2007,16 +1960,30 @@ mod tests {
                 is_icon: false,
             }];
         }
-        assert!(check_mcp_safety_gate("screen_click", &json!({ "ref": "@e1" })).is_err());
+        assert!(
+            check_mcp_safety_gate_with("screen_click", &json!({ "ref": "@e1" }), deny).is_err()
+        );
 
-        // Benign clicks and explicit confirm_risk: true pass.
-        assert!(check_mcp_safety_gate("screen_click", &json!({ "label": "搜索" })).is_ok());
-        assert!(check_mcp_safety_gate("screen_click", &json!({ "label": "Payload" })).is_ok());
-        assert!(check_mcp_safety_gate(
+        // Model-supplied confirm_risk: true cannot bypass the local user confirmation gate.
+        assert!(check_mcp_safety_gate_with(
             "screen_click",
-            &json!({ "label": "立即支付", "confirm_risk": true })
+            &json!({ "label": "立即支付", "confirm_risk": true }),
+            deny
         )
-        .is_ok());
+        .is_err());
+
+        // Benign clicks pass without prompting; high-risk clicks pass only after local approval.
+        assert!(
+            check_mcp_safety_gate_with("screen_click", &json!({ "label": "搜索" }), deny).is_ok()
+        );
+        assert!(
+            check_mcp_safety_gate_with("screen_click", &json!({ "label": "Payload" }), deny)
+                .is_ok()
+        );
+        assert!(
+            check_mcp_safety_gate_with("screen_click", &json!({ "label": "立即支付" }), allow)
+                .is_ok()
+        );
     }
 
     #[test]

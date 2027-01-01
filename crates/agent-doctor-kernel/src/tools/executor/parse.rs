@@ -112,7 +112,8 @@ pub fn parse_tool_call(name: &str, arguments: &str) -> Result<RepairToolCall> {
         | "screen_windows"
         | "screen_state"
         | "screen_set"
-        | "screen_menu" => RepairToolKind::Screen,
+        | "screen_menu"
+        | "screen_batch" => RepairToolKind::Screen,
         other => bail!("unknown tool: {other}"),
     };
 
@@ -129,4 +130,33 @@ pub fn parse_tool_call(name: &str, arguments: &str) -> Result<RepairToolCall> {
         browser,
         computer,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_computer_tool_definition_parses_including_screen_batch() {
+        let defs = crate::llm::computer_tool_definitions();
+        let arr = defs.as_array().expect("computer tools array");
+        let names: Vec<&str> = arr
+            .iter()
+            .filter_map(|item| item.pointer("/function/name").and_then(Value::as_str))
+            .collect();
+        assert!(
+            names.contains(&"screen_batch"),
+            "screen_batch must be exposed to built-in agent"
+        );
+        for name in names {
+            let parsed = parse_tool_call(name, "{}").unwrap_or_else(|e| {
+                panic!("parse_tool_call({name}) failed: {e}");
+            });
+            assert_eq!(parsed.kind, RepairToolKind::Screen);
+            assert_eq!(
+                parsed.computer.as_ref().map(|c| c.tool.as_str()),
+                Some(name)
+            );
+        }
+    }
 }
