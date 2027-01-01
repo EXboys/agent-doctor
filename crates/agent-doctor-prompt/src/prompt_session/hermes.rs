@@ -15,6 +15,7 @@ use anyhow::{bail, Context, Result};
 
 use super::backend::AskBackend;
 use super::control::PromptSessionControl;
+use super::diagnostic::is_hermes_stderr_noise;
 use super::plan::{tool_carries_plan, PlanBoard};
 use super::resume::resolve_runtime_thread_id;
 use super::tool_step::{tool_result_text, tool_step, tool_step_result};
@@ -793,42 +794,6 @@ fn is_hermes_cli_chrome(line: &str) -> bool {
         || trimmed.starts_with('╭')
         || trimmed.starts_with('╰')
         || trimmed.starts_with('│')
-}
-
-fn is_hermes_stderr_noise(line: &str) -> bool {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return true;
-    }
-    if trimmed.to_ascii_lowercase().starts_with("session_id:") {
-        return true;
-    }
-    let mut body = trimmed;
-    for prefix in ["↻", "⚠", "⚠️"] {
-        if let Some(rest) = body.strip_prefix(prefix) {
-            body = rest.trim();
-        }
-    }
-    let lower = body.to_ascii_lowercase();
-    if lower.contains("resumed session") || lower.starts_with("resume this session") {
-        return true;
-    }
-    // Embedded-agent diagnostics. A dropped connection is retried; the reply
-    // still arrives. These lines are not something to show in the chat.
-    if lower.starts_with("[agent/embedded]")
-        || lower.contains("preserved orphaned user message")
-        || lower.contains("network connection was interrupted")
-        || lower.contains("transient same-model retry")
-    {
-        return true;
-    }
-    if trimmed.starts_with("⚠") || trimmed.starts_with("⚠️") {
-        // Auxiliary / compression notices are not actionable Ask errors.
-        if trimmed.contains("auxiliary") || trimmed.contains("OPENROUTER") {
-            return true;
-        }
-    }
-    false
 }
 
 #[cfg(test)]
