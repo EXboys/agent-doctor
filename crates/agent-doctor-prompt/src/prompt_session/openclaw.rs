@@ -23,6 +23,7 @@ use super::{
     next_session_id, PromptSessionCancel, PromptSessionEvent, PromptSessionOptions,
     PromptSessionReport, PromptSessionStatus, MAX_TIMEOUT_SEC, MIN_TIMEOUT_SEC,
 };
+use agent_doctor_core::exec::spawn_agent;
 use agent_doctor_core::session_env::{apply_overlay_env, format_command_display};
 use agent_doctor_core::session_launch::resolve_session_cwd;
 
@@ -117,7 +118,7 @@ fn run_openclaw(
     });
 
     let started = Instant::now();
-    let mut child = cmd.spawn().context("failed to spawn openclaw")?;
+    let mut child = spawn_agent(&mut cmd).context("failed to spawn openclaw")?;
     let agent = resolve_openclaw_agent(&overlay);
     let tool_trace = OpenClawSessionTrace::for_session(&agent, &openclaw_session_id);
     let mut emitted_tools = std::collections::HashSet::new();

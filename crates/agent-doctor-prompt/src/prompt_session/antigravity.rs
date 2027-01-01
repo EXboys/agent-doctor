@@ -24,6 +24,7 @@ use super::{
 use agent_doctor_core::adapters::{
     agy_cli_path, disable_gemini_key_provider, enable_gemini_key_provider,
 };
+use agent_doctor_core::exec::spawn_agent;
 use agent_doctor_core::profile::{COMPANY_API_KEY_ENV, GATEWAY_URL_ENV};
 use agent_doctor_core::session_env::{
     apply_overlay_env, format_command_display, overlay_uses_native_account,
@@ -124,7 +125,7 @@ fn run_antigravity(
 
     let started = Instant::now();
     let writer = control.unwrap_or_default();
-    let mut child = cmd.spawn().map_err(|_| anyhow::Error::msg(AGY_MISSING))?;
+    let mut child = spawn_agent(&mut cmd).map_err(|_| anyhow::Error::msg(AGY_MISSING))?;
     let mut pipes = match LivePipes::attach(&mut child) {
         Ok(pipes) => pipes,
         Err(err) => {

@@ -25,6 +25,7 @@ use super::{
     next_session_id, PromptSessionCancel, PromptSessionEvent, PromptSessionOptions,
     PromptSessionReport, PromptSessionStatus, MAX_TIMEOUT_SEC, MIN_TIMEOUT_SEC,
 };
+use agent_doctor_core::exec::spawn_agent;
 use agent_doctor_core::session_env::{apply_overlay_env, format_command_display};
 use agent_doctor_core::session_launch::resolve_session_cwd;
 
@@ -118,7 +119,7 @@ fn run_generic_acp(
 
     let started = std::time::Instant::now();
     let writer = control.unwrap_or_default();
-    let mut child = cmd.spawn().context("failed to spawn the ACP agent")?;
+    let mut child = spawn_agent(&mut cmd).context("failed to spawn the ACP agent")?;
     let mut pipes = match super::warm::LivePipes::attach(&mut child) {
         Ok(pipes) => pipes,
         Err(err) => {

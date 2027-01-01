@@ -30,6 +30,7 @@ use super::{
     PromptSessionReport, PromptSessionStatus, MAX_TIMEOUT_SEC, MIN_TIMEOUT_SEC,
 };
 use agent_doctor_core::adapters::{locate_zcode_headless, zcode_headless_command};
+use agent_doctor_core::exec::spawn_agent;
 use agent_doctor_core::session_env::{
     format_command_display, overlay_uses_native_account, scrub_subscription_gateway_env,
 };
@@ -102,9 +103,7 @@ fn run_zcode(
     });
 
     let started = Instant::now();
-    let mut child = cmd
-        .spawn()
-        .map_err(|_| anyhow::Error::msg(ZCODE_NOT_READY))?;
+    let mut child = spawn_agent(&mut cmd).map_err(|_| anyhow::Error::msg(ZCODE_NOT_READY))?;
     let display_text = Arc::new(Mutex::new(String::new()));
     let display_for_cb = Arc::clone(&display_text);
     let mut emit = |event: PromptSessionEvent| {

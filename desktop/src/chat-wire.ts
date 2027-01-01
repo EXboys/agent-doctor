@@ -15,6 +15,7 @@ import { transcriptImportEntry } from "./chat/transcript-import";
 import { applyBackgroundEvent } from "./chat/background-run";
 import { mountReplyChangeCard } from "./chat/reply-changes";
 import { uid } from "./chat/store";
+import { retryTurnFileLinks } from "./chat/file-links";
 import { omitBareToolStarts } from "./chat/tool-records";
 import { busyGenFor, isChatRunning, MAX_PARALLEL_RUNS, runningCount } from "./chat/live-runs";
 import { chatState } from "./chat-state";
@@ -35,9 +36,7 @@ import {
   islandTitleEl,
   islandDetailEl,
   attachmentsEl,
-  composerBoxEl,
-  composerEl,
-  contextMeterEl,
+  composerBoxEl, composerEl, contextMeterEl,
   contextRingFillEl,
   contextLabelEl,
   contextPopoverEl,
@@ -791,6 +790,7 @@ export function wireChatControllers(): void {
     setDisplayedCwd: (cwd) => setDisplayedCwd(cwd),
     pushActivity: (phase, message) => pushActivity(phase, message),
     pushToolStep: (step) => pushToolStep(step),
+    retryFileLinks: (chatId) => retryTurnFileLinks(logEl, chatState.store.sessions.find((s) => s.id === chatId)?.messages),
     sealProcessStream: () => chatState.activity.sealProcessStream(),
     repaintLog: () => renderActiveMessages({ keepPlace: true }),
     markTurnCompleting: (sessionId, completing) => markTurnCompleting(sessionId, completing),

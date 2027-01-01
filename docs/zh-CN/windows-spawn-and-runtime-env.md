@@ -34,6 +34,8 @@
 2. **会话目录不许是盘符根。** 拦下并说人话（「DeepSeek 不能把整个磁盘当项目目录……请选一个具体的文件夹」），不甩原始错误。（`88c81ab`）
 3. **剥掉 verbatim 前缀。** Rust 的 `fs::canonicalize` 在 Windows 返回 `\\?\C:\…` 拼写；交给外部 runtime 前剥成普通 Win32 拼写，别让 verbatim 进它们的会话记录和路径比较。（`88c81ab`）
 
+Windows 上通过 `exec::spawn_agent` 启动 Agent 运行时前，若父进程和调用方都没有显式设置对应变量（忽略大小写），补齐 `PYTHONUTF8=1`、`PYTHONIOENCODING=utf-8`、`LANG=C.UTF-8`、`LC_ALL=C.UTF-8`、`LESSCHARSET=utf-8`、`GIT_PAGER=cat`。版本探测等辅助命令不改用这些默认值。
+
 **不变量：**
 
 4. 清洗逻辑写成纯函数并配测试：盘符根拼写、verbatim 剥离、TEMP 判定三组测试看护；Windows-only 的那组（TEMP 交换）在 CI `rust-windows` 里跑。本机是 mac 时，Windows 行为以 `rust-windows` 绿为准。

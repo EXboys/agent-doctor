@@ -35,6 +35,7 @@ use super::{
     PromptSessionReport, PromptSessionStatus, TimeoutNote, MAX_TIMEOUT_SEC, MIN_TIMEOUT_SEC,
 };
 use agent_doctor_core::adapters::qoder_cli_path;
+use agent_doctor_core::exec::spawn_agent;
 use agent_doctor_core::session_env::{
     apply_overlay_env, apply_qoder_env, format_command_display, resolve_qoder_overlay,
 };
@@ -285,9 +286,7 @@ fn run_qoder_attempt(
     suppress_errors_for_retry: bool,
     on_event: &mut dyn FnMut(PromptSessionEvent),
 ) -> Result<QoderAttemptOutcome> {
-    let mut child = cmd
-        .spawn()
-        .map_err(|_| anyhow::Error::msg(QODER_CLI_MISSING))?;
+    let mut child = spawn_agent(cmd).map_err(|_| anyhow::Error::msg(QODER_CLI_MISSING))?;
     let mut pipes = match LivePipes::attach(&mut child) {
         Ok(pipes) => pipes,
         Err(err) => {
