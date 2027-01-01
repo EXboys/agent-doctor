@@ -252,12 +252,24 @@ mod tests {
         let prefs_path = dir.path().join("desktop-context.json");
         std::env::set_var(DESKTOP_CONTEXT_DB_ENV, &db);
 
-        save_prefs_at(&prefs_path, &DesktopContextPrefs::default()).unwrap();
+        let defaults = agent_doctor_core::store::desktop_context::load_desktop_context_prefs();
+        assert!(defaults.enabled);
+        assert!(!defaults.paused);
+        assert!(!defaults.allow_visual);
+        assert_eq!(defaults.retention_minutes, 120);
+
+        save_prefs_at(
+            &prefs_path,
+            &DesktopContextPrefs {
+                enabled: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let r1 = call_desktop_context_tool(SCREEN_CURRENT_TOOL, &json!({})).unwrap();
         assert_eq!(r1["status"], json!("disabled"));
 
         let paused = DesktopContextPrefs {
-            enabled: true,
             paused: true,
             ..Default::default()
         };

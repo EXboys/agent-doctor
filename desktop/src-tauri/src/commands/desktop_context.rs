@@ -1,7 +1,7 @@
 //! Tauri commands for lightweight desktop context memory ("记住最近看过的内容").
 //!
-//! All controls are opt-in (default OFF) and independent of computer-use
-//! control authorization.
+//! Text-only memory is enabled by default; visual access remains opt-in.
+//! Independent of computer-use control authorization.
 
 use agent_doctor_computer::desktop_context::{self, DesktopContextStatus};
 use tauri::AppHandle;

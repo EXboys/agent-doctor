@@ -155,15 +155,13 @@ html[data-theme="dark"] .chat-bubble.user {
   border: 0;
 }
 
-html[data-theme="dark"] .chat-composer-bar .btn-send,
-html[data-theme="dark"] .btn-primary.btn-send {
+html[data-theme="dark"] .chat-composer-bar .btn-primary.btn-send {
   background: #e8e8ea;
   border-color: #e8e8ea;
   color: #141416;
 }
 
-html[data-theme="dark"] .chat-composer-bar .btn-send:hover:not(:disabled),
-html[data-theme="dark"] .btn-primary.btn-send:hover:not(:disabled) {
+html[data-theme="dark"] .chat-composer-bar .btn-primary.btn-send:hover:not(:disabled) {
   background: #ffffff;
   border-color: #ffffff;
   color: #0a0a0a;

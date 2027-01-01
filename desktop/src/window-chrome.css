@@ -222,7 +222,7 @@ html[data-os="macos"]:not(.is-window-fullscreen) .resources-rail {
 
 html.is-opaque-shell[data-os="windows"] .resources-toolbar-row,
 html[data-os="windows"] .resources-toolbar-row {
-  padding-right: calc(var(--window-controls-w) + 4px);
+  padding-right: calc(var(--window-controls-w) - 12px);
 }
 
 /* Narrow: the search sits on the next line, under the caption buttons.
@@ -235,7 +235,7 @@ html[data-os="windows"] .resources-toolbar-row {
 
   html.is-opaque-shell[data-os="windows"] .resources-toolbar-left,
   html[data-os="windows"] .resources-toolbar-left {
-    padding-right: calc(var(--window-controls-w) + 4px);
+    padding-right: calc(var(--window-controls-w) - 12px);
     box-sizing: border-box;
   }
 }

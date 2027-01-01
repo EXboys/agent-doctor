@@ -7,20 +7,10 @@ html[data-os="windows"] .resources-rail {
   flex-basis: 176px;
 }
 
-/* Caption buttons sit on the window corner. The panel has to meet that
-   corner, or the buttons float in the margin beside the card. */
-html[data-os="windows"] .resources-main {
-  padding-top: 0;
-  padding-right: 0;
-}
-
-html[data-os="windows"] .resources-module {
-  border-top-right-radius: 0;
-}
-
+/* Caption buttons sit on the top-right corner of the window; keep the top
+   bar flush so the buttons align cleanly with the first toolbar row. */
 html[data-os="windows"] .resources-main-head {
-  padding-top: 0;
-  padding-right: 0;
+  padding-top: 6px;
 }
 
 /* The first row is the caption-button row on every section. A short title
@@ -133,7 +123,7 @@ html[data-os="windows"] .resources-section-tab {
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 16px 18px 18px;
+  padding: 0;
   box-sizing: border-box;
 }
 
@@ -144,10 +134,10 @@ html[data-os="windows"] .resources-section-tab {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.05);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 
 .resources-main-head {
@@ -155,7 +145,7 @@ html[data-os="windows"] .resources-section-tab {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 14px 16px 10px;
+  padding: 16px 20px 10px;
   container-type: inline-size;
   container-name: resources-head;
 }
@@ -330,7 +320,7 @@ html[data-os="windows"] .resources-section-tab {
   display: none;
   flex-direction: column;
   gap: 12px;
-  padding: 4px 16px 16px;
+  padding: 4px 20px 20px;
   border: 0;
   border-radius: 0;
   background: transparent;

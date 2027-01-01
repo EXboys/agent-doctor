@@ -38,9 +38,9 @@ html[data-theme="dark"] .resources-scope-tab.is-active .resources-scope-tab-icon
 
 /* Main panel */
 html[data-theme="dark"] .resources-module {
-  border-color: rgba(255, 255, 255, 0.075);
-  background: rgba(28, 29, 32, 0.94);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }
 
 html[data-theme="dark"] .resources-agents-tabs,
@@ -48,7 +48,7 @@ html[data-theme="dark"] .resources-skills-sticky,
 html[data-theme="dark"] .resources-skills-nav,
 html[data-theme="dark"] .resources-agent-chips,
 html[data-theme="dark"] .resources-skills-sticky .filters-scroll {
-  background: #1c1d20;
+  background: transparent;
 }
 
 /* Source tabs (local / store) */

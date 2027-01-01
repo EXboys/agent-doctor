@@ -333,6 +333,10 @@ pub(crate) fn platform_supported() -> bool {
     cfg!(any(target_os = "macos", windows))
 }
 
+pub fn accessibility_trusted() -> bool {
+    platform_accessibility_trusted()
+}
+
 pub(crate) fn platform_accessibility_trusted() -> bool {
     #[cfg(target_os = "macos")]
     {

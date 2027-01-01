@@ -1,6 +1,6 @@
 /**
  * 设置页「最近屏幕记忆」卡片：让 AI 知道你最近 1–2 小时在看什么。
- * 默认关闭，与「操作这台电脑」分开授权；文案面向小白，不出现技术名词。
+ * 纯文字记忆默认开启，画面查看默认关闭；与「操作这台电脑」分开授权；文案面向小白，不出现技术名词。
  */
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -25,7 +25,7 @@ export function describeDesktopContextStatus(status: DesktopContextStatus): stri
   if (!status.supported) return "当前系统暂时无法自动读取窗口，你可以把内容发给我。";
   if (!prefs.enabled) return "未开启。开启后，助手才能参考你最近看过的内容。";
   if (prefs.paused) return `已暂停。暂停期间不记录，也不读取已记住的内容。已记住 ${status.snapshot_count} 条。`;
-  if (!status.accessibility_trusted) return "需要重新允许读取窗口：请在系统设置 → 隐私与安全性 → 辅助功能中打开 Agent Doctor。";
+  if (!status.accessibility_trusted) return "待开启辅助功能权限，目前还没有在记录。开启权限后会自动开始：系统设置 → 隐私与安全性 → 辅助功能 → Agent Doctor。";
   const hours = prefs.retention_minutes <= 60 ? 1 : 2;
   return `正在记住最近 ${hours} 小时看过的内容，已记住 ${status.snapshot_count} 条。`;
 }

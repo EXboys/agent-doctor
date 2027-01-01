@@ -217,7 +217,7 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<ta
     let doctor = MenuItem::with_id(app, "doctor", labels.diagnose, true, None::<&str>)?;
     let check_update = MenuItem::with_id(app, "check_update", labels.updates, true, None::<&str>)?;
     let feedback = MenuItem::with_id(app, "feedback", labels.feedback, true, None::<&str>)?;
-    let (dc_state, dc_action) =
+    let (dc_state, dc_action, dc_clear) =
         crate::desktop_context_tray::menu_items(app, crate::commands::app_locale(app).is_zh())?;
     let quit = MenuItem::with_id(app, "quit", labels.quit, true, None::<&str>)?;
 
@@ -271,6 +271,7 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<ta
             &feedback,
             &dc_state,
             &dc_action,
+            &dc_clear,
             &quit,
         ],
     )
@@ -365,6 +366,7 @@ pub(crate) fn setup_tray(app: &tauri::App) {
             crate::desktop_context_tray::TOGGLE_ID => {
                 crate::desktop_context_tray::handle_toggle(app)
             }
+            crate::desktop_context_tray::CLEAR_ID => crate::desktop_context_tray::handle_clear(app),
             "quit" => {
                 crate::quit::request_app_quit(app);
             }
@@ -396,6 +398,8 @@ pub(crate) fn setup_tray(app: &tauri::App) {
 
     if tray.build(app).is_ok() {
         update_tray_tooltip(app.handle());
+        #[cfg(target_os = "macos")]
+        crate::desktop_context_tray::watch_permissions(app.handle());
     }
 }
 

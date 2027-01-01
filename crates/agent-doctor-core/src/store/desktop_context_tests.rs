@@ -23,11 +23,12 @@ fn sample_snap(
 }
 
 #[test]
-fn prefs_default_off_and_roundtrip_explicit_path() {
+fn prefs_default_text_only_and_roundtrip_explicit_path() {
     let dir = TempDir::new().unwrap();
     let path = dir.path().join("desktop-context.json");
     let def = load_prefs_at(&path);
-    assert!(!def.enabled);
+    assert!(def.enabled);
+    assert!(def.is_capturing_active());
     assert!(!def.paused);
     assert_eq!(def.retention_minutes, 120);
     assert!(!def.allow_visual);
@@ -48,6 +49,23 @@ fn prefs_default_off_and_roundtrip_explicit_path() {
     assert_eq!(loaded.retention_minutes, 60);
     assert_eq!(loaded.exclude_apps, vec!["WeChat", "Safari"]);
     assert_eq!(loaded.generation, 7);
+
+    // Preserve explicit user opt-out across reloads.
+    let disabled = DesktopContextPrefs {
+        enabled: false,
+        ..Default::default()
+    };
+    save_prefs_at(&path, &disabled).unwrap();
+    assert!(!load_prefs_at(&path).enabled);
+
+    // Partial preferences inherit defaults; damaged saved preferences fail closed.
+    std::fs::write(&path, "{}").unwrap();
+    assert_eq!(load_prefs_at(&path), DesktopContextPrefs::default());
+    std::fs::write(&path, "{broken").unwrap();
+    let corrupt = load_prefs_at(&path);
+    assert!(!corrupt.enabled);
+    assert!(!corrupt.allow_visual);
+    assert!(!load_prefs_at(dir.path()).enabled);
 }
 
 #[test]

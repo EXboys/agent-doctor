@@ -851,19 +851,13 @@ export function setStatus(text: string, tone: "ok" | "warn" | "error" | "muted" 
 }
 
 export function syncActionButton(): void {
-  if (isViewingRunningSession()) {
-    actionEl.textContent = t("chat.stop");
-    actionEl.classList.remove("btn-primary");
-    actionEl.classList.add("btn-danger");
-    actionEl.dataset.mode = "stop";
-    actionEl.setAttribute("aria-label", t("chat.stop"));
-  } else {
-    actionEl.textContent = t("chat.send");
-    actionEl.classList.remove("btn-danger");
-    actionEl.classList.add("btn-primary");
-    actionEl.dataset.mode = "send";
-    actionEl.setAttribute("aria-label", t("chat.send"));
-  }
+  const stop = isViewingRunningSession();
+  const label = t(stop ? "chat.stop" : "chat.send");
+  actionEl.classList.toggle("btn-danger", stop);
+  actionEl.classList.toggle("btn-primary", !stop);
+  actionEl.dataset.mode = stop ? "stop" : "send";
+  actionEl.setAttribute("aria-label", label);
+  actionEl.title = label;
 }
 
 export function syncComposerUi(): void {

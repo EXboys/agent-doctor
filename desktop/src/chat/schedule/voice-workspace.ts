@@ -834,9 +834,6 @@ export function bindVoiceWorkspace(): void {
 
   liveRingBtn?.addEventListener("click", startCall);
   liveHeroBtn?.addEventListener("click", startCall);
-  document.querySelectorAll<HTMLButtonElement>("[data-live-starter]").forEach((btn) => {
-    btn.addEventListener("click", startCall);
-  });
   liveRailToggle?.addEventListener("click", () => {
     railManualOpen = !railManualOpen;
     paint();

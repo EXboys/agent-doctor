@@ -13,10 +13,11 @@ setGlobal("document", document);
 setGlobal("window", window);
 
 type Prefs = { enabled: boolean; paused: boolean; retention_minutes: number; allow_visual: boolean; exclude_apps: string[]; generation: number };
-let prefs: Prefs = { enabled: false, paused: false, retention_minutes: 120, allow_visual: false, exclude_apps: [], generation: 1 };
+let prefs: Prefs = { enabled: true, paused: false, retention_minutes: 120, allow_visual: false, exclude_apps: [], generation: 1 };
 let count = 0;
+let accessibilityTrusted = true;
 const calls: string[] = [];
-const status = () => ({ prefs: { ...prefs, exclude_apps: [...prefs.exclude_apps] }, supported: true, accessibility_trusted: true, screen_capture_trusted: false, collector_running: prefs.enabled && !prefs.paused, snapshot_count: count });
+const status = () => ({ prefs: { ...prefs, exclude_apps: [...prefs.exclude_apps] }, supported: true, accessibility_trusted: accessibilityTrusted, screen_capture_trusted: false, collector_running: prefs.enabled && !prefs.paused, snapshot_count: count });
 Object.assign(window, {
   __TAURI_INTERNALS__: {
     invoke: async (cmd: string, args: Record<string, unknown> = {}) => {
@@ -41,14 +42,47 @@ const el = <T extends Element>(id: string) => document.querySelector(`#${id}`) a
 const privacyCard = document.querySelector('[data-settings-item="computer_privacy"]')!.closest(".chat-settings-card")!;
 assert.equal(privacyCard.nextElementSibling?.id, "chat-settings-desktop-context");
 
+assert.equal(el<HTMLInputElement>("chat-settings-dc-enabled").hasAttribute("checked"), true, "初始界面默认开启");
+assert.equal(el<HTMLElement>("chat-settings-dc-details").hidden, false);
+assert.equal(el<HTMLInputElement>("chat-settings-dc-visual").hasAttribute("checked"), false);
+
+// 以保存的用户选择为准：后端关闭时，界面同步为关闭
+prefs.enabled = false;
 mod.bindDesktopContextSettings();
 await tick();
-assert.equal(el<HTMLInputElement>("chat-settings-dc-enabled").checked, false, "默认关闭");
+assert.equal(el<HTMLInputElement>("chat-settings-dc-enabled").checked, false, "保留用户关闭的选择");
 assert.equal(el<HTMLElement>("chat-settings-dc-details").hidden, true);
 assert.match(el<HTMLElement>("chat-settings-dc-status").textContent ?? "", /未开启/);
 
-// 开启
+// 没有保存设置时，默认开启纯文字记忆
+prefs.enabled = true;
+await mod.syncDesktopContextSettings();
+assert.equal(el<HTMLInputElement>("chat-settings-dc-enabled").checked, true, "默认开启");
+assert.equal(el<HTMLElement>("chat-settings-dc-details").hidden, false);
+assert.equal(el<HTMLInputElement>("chat-settings-dc-visual").checked, false);
+assert.match(el<HTMLElement>("chat-settings-dc-status").textContent ?? "", /正在记住最近 2 小时/);
+assert.equal(calls.some((cmd) => cmd.startsWith("desktop_context_set_")), false);
+
+// 缺少辅助功能权限时静默提示，授权后自动更新
+accessibilityTrusted = false;
+calls.length = 0;
+await mod.syncDesktopContextSettings();
+assert.match(el<HTMLElement>("chat-settings-dc-status").textContent ?? "", /待开启辅助功能权限.*还没有在记录/);
+assert.equal(el<HTMLElement>("chat-settings-dc-details").hidden, false);
+assert.deepEqual(calls, ["desktop_context_get_status_command"]);
+accessibilityTrusted = true;
+await mod.syncDesktopContextSettings();
+assert.match(el<HTMLElement>("chat-settings-dc-status").textContent ?? "", /正在记住最近 2 小时/);
+
+// 用户关闭后可再次开启
 const enabled = el<HTMLInputElement>("chat-settings-dc-enabled");
+enabled.checked = false;
+enabled.dispatchEvent(new window.Event("change"));
+await tick(); await tick();
+assert.equal(prefs.enabled, false);
+assert.equal(el<HTMLElement>("chat-settings-dc-details").hidden, true);
+assert.match(el<HTMLElement>("chat-settings-dc-status").textContent ?? "", /未开启/);
+
 enabled.checked = true;
 enabled.dispatchEvent(new window.Event("change"));
 await tick(); await tick();

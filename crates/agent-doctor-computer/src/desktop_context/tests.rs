@@ -8,7 +8,13 @@ fn privacy_blocks_disabled_paused_password_managers_and_incognito() {
     let comp = ComputerPrivacy::default();
     let mut prefs = DesktopContextPrefs::default();
 
-    // Disabled by default
+    // Text-only memory is enabled by default; users can explicitly disable it.
+    assert!(!prefs.allow_visual);
+    assert_eq!(
+        check_window_privacy(&prefs, &comp, "com.apple.Terminal", "终端", "dev", &[]),
+        PrivacyDecision::Allowed
+    );
+    prefs.enabled = false;
     assert_eq!(
         check_window_privacy(&prefs, &comp, "com.apple.Terminal", "终端", "dev", &[]),
         PrivacyDecision::Disabled
@@ -142,8 +148,21 @@ fn ipc_handlers_enforce_disabled_and_paused_gating() {
     let prefs_path = dir.join("desktop-context.json");
     std::env::set_var(DESKTOP_CONTEXT_DB_ENV, &db_path);
 
-    // Default OFF -> disabled
-    save_prefs_at(&prefs_path, &DesktopContextPrefs::default()).unwrap();
+    // Missing preferences -> default text-only memory is active.
+    let default_hist = super::try_handle_ipc("screen_history_search", &json!({}))
+        .unwrap()
+        .unwrap();
+    assert_eq!(default_hist["status"], json!("ok"));
+
+    // Explicitly disabled -> no reads
+    save_prefs_at(
+        &prefs_path,
+        &DesktopContextPrefs {
+            enabled: false,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let cur_off = super::try_handle_ipc("screen_current", &json!({}))
         .unwrap()
         .unwrap();

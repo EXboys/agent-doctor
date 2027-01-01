@@ -187,9 +187,38 @@
 }
 
 .chat-composer-bar .btn-send {
+  width: 30px;
   height: 30px;
-  min-width: 60px;
-  border-radius: 8px;
+  min-width: 30px;
+  padding: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.14s ease, background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.chat-composer-bar .btn-send:hover:not(:disabled) {
+  transform: scale(1.05);
+}
+
+.chat-composer-bar .btn-send:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.chat-composer-bar .btn-send-icon {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.chat-composer-bar .btn-send-icon-stop,
+.chat-composer-bar .btn-send[data-mode="stop"] .btn-send-icon-send {
+  display: none;
+}
+
+.chat-composer-bar .btn-send[data-mode="stop"] .btn-send-icon-stop {
+  display: block;
 }
 
 html[data-theme="dark"] .chat-composer-bar .btn-composer-icon:not(.is-listening),
@@ -354,3 +383,15 @@ html[data-theme="dark"] .chat-add-menu {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
 }
 
+
+html[data-theme="dark"] .chat-composer-bar .btn-danger.btn-send {
+  background: #ef4444;
+  border-color: #ef4444;
+  color: #ffffff;
+}
+
+html[data-theme="dark"] .chat-composer-bar .btn-danger.btn-send:hover:not(:disabled) {
+  background: #f87171;
+  border-color: #f87171;
+  color: #ffffff;
+}

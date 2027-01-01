@@ -1264,11 +1264,14 @@
             <div id="chat-assistant-live-pane" class="chat-assistant-live-pane" data-phase="off" hidden>
               <div id="chat-live-idle" class="chat-live-idle">
                 <div class="chat-live-hero">
-                  <button type="button" id="chat-live-ring-btn" class="chat-live-ring" aria-label="开始语音对话" data-i18n-aria-label="chat.liveTabHeroAction">
-                    <div class="chat-live-ring-bars" aria-hidden="true">
-                      <span></span><span></span><span></span><span></span><span></span>
-                    </div>
-                  </button>
+                  <div class="chat-live-orb-wrap">
+                    <span class="chat-live-orb-glow" aria-hidden="true"></span>
+                    <button type="button" id="chat-live-ring-btn" class="chat-live-ring" aria-label="开始语音对话" data-i18n-aria-label="chat.liveTabHeroAction">
+                      <div class="chat-live-ring-bars" aria-hidden="true">
+                        <span></span><span></span><span></span><span></span><span></span>
+                      </div>
+                    </button>
+                  </div>
                   <h3 class="chat-live-hero-title" data-i18n="chat.liveTabHeroTitle">实时语音助手</h3>
                   <p class="chat-live-hero-desc" data-i18n="chat.liveTabHeroDesc">直接开口说想做的事，我会边听边派发执行，过程和结果实时同步给你。</p>
                   <button type="button" id="chat-live-hero-start" class="chat-live-hero-start">
@@ -1277,37 +1280,7 @@
                     </svg>
                     <span data-i18n="chat.liveTabHeroAction">开始语音对话</span>
                   </button>
-                </div>
-                <div class="chat-live-starters">
-                  <button type="button" class="chat-live-starter" data-live-starter="1">
-                    <span class="chat-live-starter-icon" aria-hidden="true">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-                        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"/>
-                        <path d="M12 7v5l3 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                      </svg>
-                    </span>
-                    <span class="chat-live-starter-title" data-i18n="chat.liveTabHint1Title">今日项目巡检</span>
-                    <span class="chat-live-starter-sub" data-i18n="chat.liveTabHint1">看看项目今天有哪些需要处理的事</span>
-                  </button>
-                  <button type="button" class="chat-live-starter" data-live-starter="2">
-                    <span class="chat-live-starter-icon" aria-hidden="true">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke="currentColor" stroke-width="2"/>
-                        <path d="M14 2v6h6M9 14l2 2 4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-                      </svg>
-                    </span>
-                    <span class="chat-live-starter-title" data-i18n="chat.liveTabHint2Title">检查最近改动</span>
-                    <span class="chat-live-starter-sub" data-i18n="chat.liveTabHint2">帮我看看刚才改的文件有没有隐患</span>
-                  </button>
-                  <button type="button" class="chat-live-starter" data-live-starter="3">
-                    <span class="chat-live-starter-icon" aria-hidden="true">
-                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none">
-                        <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-                      </svg>
-                    </span>
-                    <span class="chat-live-starter-title" data-i18n="chat.liveTabHint3Title">整理对话要点</span>
-                    <span class="chat-live-starter-sub" data-i18n="chat.liveTabHint3">把最近的对话总结成清晰的待办</span>
-                  </button>
+                  <p class="chat-live-hero-meta" aria-hidden="true">随时打断 · 边听边执行 · 结果实时同步</p>
                 </div>
                 <div id="chat-live-recent" class="chat-live-recent" hidden>
                   <div class="chat-live-recent-head">
@@ -2240,7 +2213,7 @@
                   </button>
                   <div id="chat-model-menu" class="chat-model-menu" hidden role="listbox"></div>
                 </div>
-                <button id="chat-action" type="button" class="btn-primary btn-send" data-i18n="chat.send">发送</button>
+                <button id="chat-action" type="button" class="btn-primary btn-send" data-mode="send" aria-label="发送" title="发送"><svg class="btn-send-icon btn-send-icon-send" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 12.5V3.5"/><path d="M4.25 7.25 8 3.5l3.75 3.75"/></svg><svg class="btn-send-icon btn-send-icon-stop" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="2"/></svg></button>
               </div>
             </div>
           </div>

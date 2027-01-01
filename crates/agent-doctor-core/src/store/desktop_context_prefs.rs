@@ -27,7 +27,7 @@ pub const MAX_WINDOW_KEY_BYTES: usize = 64;
 pub const MAX_TEXT_BYTES: usize = 8192;
 
 /// User preferences for lightweight desktop context memory.
-/// Defaults to OFF (opt-in) and separate from computer-use control consent.
+/// Text-only memory defaults to ON; visual access is opt-in. Separate from computer-use control consent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DesktopContextPrefs {
@@ -47,7 +47,7 @@ pub struct DesktopContextPrefs {
 impl Default for DesktopContextPrefs {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: true,
             paused: false,
             retention_minutes: DEFAULT_RETENTION_MINUTES,
             allow_visual: false,
@@ -109,11 +109,30 @@ pub fn desktop_context_prefs_path() -> Option<PathBuf> {
     agent_doctor_config_dir().map(|dir| dir.join(DESKTOP_CONTEXT_PREFS_FILE))
 }
 
+fn disabled_prefs() -> DesktopContextPrefs {
+    DesktopContextPrefs {
+        enabled: false,
+        ..Default::default()
+    }
+}
+
 pub fn load_prefs_at(path: &Path) -> DesktopContextPrefs {
-    let Ok(raw) = fs::read_to_string(path) else {
-        return DesktopContextPrefs::default();
+    // Only missing preferences use the default. Unreadable or corrupt saved
+    // preferences must not override the user's privacy choices.
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return match fs::symlink_metadata(path) {
+                Err(meta) if meta.kind() == std::io::ErrorKind::NotFound => {
+                    DesktopContextPrefs::default()
+                }
+                _ => disabled_prefs(),
+            };
+        }
+        Err(_) => return disabled_prefs(),
     };
-    let mut prefs: DesktopContextPrefs = serde_json::from_str(&raw).unwrap_or_default();
+    let mut prefs: DesktopContextPrefs =
+        serde_json::from_str(&raw).unwrap_or_else(|_| disabled_prefs());
     prefs.retention_minutes = normalize_retention_minutes(prefs.retention_minutes);
     prefs.exclude_apps = dedup_apps(&prefs.exclude_apps);
     if prefs.generation == 0 {
@@ -145,7 +164,7 @@ pub fn save_prefs_at(path: &Path, prefs: &DesktopContextPrefs) -> Result<()> {
 pub fn load_desktop_context_prefs() -> DesktopContextPrefs {
     desktop_context_prefs_path()
         .map(|p| load_prefs_at(&p))
-        .unwrap_or_default()
+        .unwrap_or_else(disabled_prefs)
 }
 
 pub fn save_desktop_context_prefs(prefs: &DesktopContextPrefs) -> Result<()> {
