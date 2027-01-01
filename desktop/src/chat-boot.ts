@@ -17,13 +17,14 @@ import { bindNarrowChat } from "./chat/narrow-chat";
 import { bindWindowPresence, toggleResourcesWindow } from "./chat/window-presence";
 import { composerPlaceholder } from "./chat/send-keys";
 import { bindSidebarCollapse } from "./chat/session-sidebar";
+import { bindChatPanelSlide } from "./chat/panel-slide";
 import { bindLayoutResize } from "./chat/layout-resize";
 import { bindAccountBar } from "./chat/account-bar";
 import { bindFeedbackLaunchers } from "./chat/feedback";
 import { bindMoreMenu } from "./chat/more-menu";
 import { bindKnowledge } from "./chat/knowledge-page";
 import { orderedProjectNames } from "./chat/project-order";
-import { defaultWorkspaceName, projectDisplayLabel, sessionWorkspaceName } from "./chat/session-workspace";
+import { projectDisplayLabel, sessionWorkspaceName, taskWorkspaceName } from "./chat/session-workspace";
 import { bindScheduleLazy } from "./chat/schedule-lazy";
 import { bindChatTabMotion } from "./chat/tab-motion";
 import { isAskRuntime } from "./chat/runtime";
@@ -91,6 +92,7 @@ export function bootChat(): void {
   });
   bindSidebarCollapse();
   bindLayoutResize();
+  bindChatPanelSlide();
   bindAccountBar();
   bindFeedbackLaunchers();
   bindMoreMenu();
@@ -163,7 +165,7 @@ export function bootChat(): void {
       const pinned =
         projectName && doc?.workspaces[projectName]
           ? projectName
-          : defaultWorkspaceName(doc);
+          : taskWorkspaceName(doc);
       const named = isAskRuntime(runtime) ? runtime : selectedRuntime();
       // A task that already has a chat keeps it, even when the first resend failed.
       const existing = channelKey

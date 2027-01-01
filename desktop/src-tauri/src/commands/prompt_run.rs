@@ -4,52 +4,16 @@ use crate::link_remote::{
 use crate::link_session::LinkSessionState;
 use crate::state::{ActivePromptRun, PromptSessionState};
 use crate::task_runs::{self, TaskRunRegistry, TaskRunStart, TaskSource, TaskStatus};
+use crate::turn_stamp::{
+    emit_prompt_session_event, event_session_id, prompt_session_finished_payload, resolve_turn_id,
+};
 use agent_doctor_prompt::{
     enter_standby_chat, run_prompt_session_with_cancel, turn_wants_computer_use,
     PromptSessionCancel, PromptSessionControl, PromptSessionEvent, PromptSessionOptions,
-    PromptSessionReport,
+    PromptSessionReport, PromptSessionStatus,
 };
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
-
-fn event_session_id(event: &PromptSessionEvent) -> Option<&str> {
-    Some(match event {
-        PromptSessionEvent::Started { session_id, .. }
-        | PromptSessionEvent::Status { session_id, .. }
-        | PromptSessionEvent::Delta { session_id, .. }
-        | PromptSessionEvent::Thinking { session_id, .. }
-        | PromptSessionEvent::StdoutLine { session_id, .. }
-        | PromptSessionEvent::StderrLine { session_id, .. }
-        | PromptSessionEvent::TurnError { session_id, .. }
-        | PromptSessionEvent::PermissionRequest { session_id, .. }
-        | PromptSessionEvent::PermissionResolved { session_id, .. }
-        | PromptSessionEvent::Plan { session_id, .. }
-        | PromptSessionEvent::Tool { session_id, .. }
-        | PromptSessionEvent::Usage { session_id, .. }
-        | PromptSessionEvent::Completed { session_id, .. }
-        | PromptSessionEvent::ProviderSwitched { session_id, .. }
-        | PromptSessionEvent::WorkingMemory { session_id, .. } => session_id.as_str(),
-    })
-}
-
-fn stamp_client_run(event: PromptSessionEvent, client_run_id: &str) -> PromptSessionEvent {
-    match event {
-        PromptSessionEvent::Started {
-            session_id,
-            runtime,
-            cwd,
-            command,
-            ..
-        } => PromptSessionEvent::Started {
-            session_id,
-            runtime,
-            cwd,
-            command,
-            client_run_id: client_run_id.to_string(),
-        },
-        other => other,
-    }
-}
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
@@ -70,6 +34,7 @@ pub async fn start_prompt_session_command(
     image_paths: Option<Vec<String>>,
     workspace_name: Option<String>,
     client_run_id: Option<String>,
+    turn_id: Option<String>,
     provider_id: Option<String>,
     model: Option<String>,
     browser_tools_enabled: Option<bool>,
@@ -86,6 +51,7 @@ pub async fn start_prompt_session_command(
         .map(|id| id.trim().to_string())
         .filter(|id| !id.is_empty())
         .unwrap_or_else(|| owner_label.clone());
+    let active_turn_id = resolve_turn_id(turn_id);
     let task_source = TaskSource::from_opt(source.as_deref());
     let preview_source = task_runs::select_prompt_preview(prompt_preview, &prompt);
     let registry_cwd = cwd.clone().unwrap_or_default();
@@ -107,6 +73,7 @@ pub async fn start_prompt_session_command(
                     cwd: registry_cwd.clone(),
                     workspace_name: registry_ws.clone(),
                     source: task_source,
+                    turn_id: Some(active_turn_id.clone()),
                 },
                 task_runs::now_ms(),
             );
@@ -119,6 +86,7 @@ pub async fn start_prompt_session_command(
         let app_for_emit = app.clone();
         let emit_target = owner_label.clone();
         let client_for_events = client_key.clone();
+        let turn_for_events = active_turn_id.clone();
         let runtime_label = runtime.clone();
         let workspace_key = workspace_name.clone().unwrap_or_default();
         let options = PromptSessionOptions {
@@ -175,7 +143,6 @@ pub async fn start_prompt_session_command(
                     control,
                 },
                 |event: PromptSessionEvent| {
-                    let event = stamp_client_run(event, &client_for_events);
                     if let Some(sessions) = app_for_emit.try_state::<PromptSessionState>() {
                         if let Some(backend_id) = event_session_id(&event) {
                             sessions.note_backend(backend_id, &client_for_events);
@@ -194,8 +161,13 @@ pub async fn start_prompt_session_command(
                             task_runs::emit_changed(&app_for_emit, &snap);
                         }
                     }
-                    let _ =
-                        app_for_emit.emit_to(emit_target.as_str(), "prompt-session-event", &event);
+                    emit_prompt_session_event(
+                        &app_for_emit,
+                        emit_target.as_str(),
+                        &event,
+                        &client_for_events,
+                        &turn_for_events,
+                    );
                 },
             )
         })
@@ -205,16 +177,18 @@ pub async fn start_prompt_session_command(
 
         let report = run_result.map_err(|e| e.to_string())?;
         let finished = match &report {
-            Ok(rep) => serde_json::json!({
-                "client_run_id": client_key,
-                "status": rep.status,
-                "runtime_thread_id": rep.runtime_thread_id,
-            }),
-            Err(_) => serde_json::json!({
-                "client_run_id": client_key,
-                "status": "failed",
-                "runtime_thread_id": null,
-            }),
+            Ok(rep) => prompt_session_finished_payload(
+                &client_key,
+                &active_turn_id,
+                &rep.status,
+                rep.runtime_thread_id.as_deref(),
+            ),
+            Err(_) => prompt_session_finished_payload(
+                &client_key,
+                &active_turn_id,
+                &PromptSessionStatus::Failed,
+                None,
+            ),
         };
         if let Some(registry) = app.try_state::<TaskRunRegistry>() {
             let final_status = match &report {
@@ -300,6 +274,7 @@ pub async fn start_prompt_session_command(
                 cwd: registry_cwd,
                 workspace_name: registry_ws,
                 source: task_source,
+                turn_id: Some(active_turn_id.clone()),
             },
             task_runs::now_ms(),
         );
@@ -336,6 +311,7 @@ pub async fn start_prompt_session_command(
     let app_for_emit = app.clone();
     let emit_target = owner_label.clone();
     let client_for_events = client_key.clone();
+    let turn_for_events = active_turn_id.clone();
     let runtime_label = options.runtime.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _standby = enter_standby_chat(&client_for_events);
@@ -344,7 +320,6 @@ pub async fn start_prompt_session_command(
             cancel,
             control_for_run,
             |event: PromptSessionEvent| {
-                let event = stamp_client_run(event, &client_for_events);
                 match &event {
                     PromptSessionEvent::PermissionRequest {
                         session_id,
@@ -385,9 +360,13 @@ pub async fn start_prompt_session_command(
                         task_runs::emit_changed(&app_for_emit, &snap);
                     }
                 }
-                // Only the window that started this run: Ask and Diagnose share the
-                // event name, and a broadcast made each one render the other's reply.
-                let _ = app_for_emit.emit_to(emit_target.as_str(), "prompt-session-event", &event);
+                emit_prompt_session_event(
+                    &app_for_emit,
+                    emit_target.as_str(),
+                    &event,
+                    &client_for_events,
+                    &turn_for_events,
+                );
             },
         )
     })
@@ -401,16 +380,18 @@ pub async fn start_prompt_session_command(
         .and_then(|run| run.map_err(|e| format!("{e:#}")));
     // A page that reloaded mid-turn lost this call's reply; it learns the end here.
     let finished = match &report {
-        Ok(report) => serde_json::json!({
-            "client_run_id": client_key,
-            "status": report.status,
-            "runtime_thread_id": report.runtime_thread_id,
-        }),
-        Err(_) => serde_json::json!({
-            "client_run_id": client_key,
-            "status": "failed",
-            "runtime_thread_id": null,
-        }),
+        Ok(report) => prompt_session_finished_payload(
+            &client_key,
+            &active_turn_id,
+            &report.status,
+            report.runtime_thread_id.as_deref(),
+        ),
+        Err(_) => prompt_session_finished_payload(
+            &client_key,
+            &active_turn_id,
+            &PromptSessionStatus::Failed,
+            None,
+        ),
     };
     if let Some(registry) = app.try_state::<TaskRunRegistry>() {
         let final_status = match &report {

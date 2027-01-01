@@ -57,6 +57,7 @@ function fitFilesTree(): void {
   const handle = document.querySelector<HTMLElement>("#chat-splitter-files-tree");
   if (!panel || handle?.classList.contains("is-dragging")) return;
   if (panel.classList.contains("is-tree-collapsed")) return;
+  if (panel.parentElement?.dataset.filesSlide) return;
   const panelW = panel.getBoundingClientRect().width;
   if (panelW < 40) return;
   const splitW = handle?.getBoundingClientRect().width ?? 0;
@@ -134,6 +135,8 @@ function bindDrag(
 /** 对话栏 | 聊天栏 | 文件 — 中间两条竖线可拖拽。 */
 export function bindLayoutResize(): void {
   applyLayoutVars();
+  document.addEventListener("ad-panel-slide-end", fitFilesTree);
+  document.addEventListener("ad-panel-slide-measure", fitFilesTree);
 
   const sessionsChat = document.querySelector<HTMLElement>("#chat-splitter-sessions");
   const chatFiles = document.querySelector<HTMLElement>("#chat-splitter-chat-files");

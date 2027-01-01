@@ -1,4 +1,5 @@
 import { t } from "../i18n";
+import { preparePanelSlide, syncPanelSlide } from "./panel-slide";
 import type { ChatSession } from "./types";
 
 /** Default visible chats per project before "More". */
@@ -10,7 +11,9 @@ export const SESSIONS_MORE_STEP = 5;
 const SIDE_KEY = "agent-doctor-ask-side-collapsed";
 
 function applySidebarCollapsed(collapsed: boolean): void {
+  preparePanelSlide();
   document.querySelector("#chat-shell")?.classList.toggle("is-side-collapsed", collapsed);
+  syncPanelSlide();
   try {
     localStorage.setItem(SIDE_KEY, collapsed ? "1" : "0");
   } catch {

@@ -6,7 +6,7 @@ import { chatState } from "../chat-state";
 import { t } from "../i18n";
 import { deskChatKey, setDeskTranscriptConnected, setDeskTranscriptEnabled, syncDeskTranscripts } from "../chat/desk-transcripts";
 import { bindPhoneChats, publishPhoneChats } from "../chat/phone-chats";
-import { defaultWorkspaceName, projectDisplayLabel, sessionWorkspaceName, sessionWorkspacePath } from "../chat/session-workspace";
+import { defaultWorkspaceName, projectDisplayLabel, sessionWorkspaceName, sessionWorkspacePath, taskWorkspaceName } from "../chat/session-workspace";
 import { applyChannelAnswer, channelSessionForJob, channelSessionWaiting, choiceVerdict, pendingChoiceCount, takePendingChoices } from "../chat/channel-ask";
 import { isChatRunning, liveRuns } from "../chat/live-runs";
 import { orderedProjectNames } from "../chat/project-order";
@@ -30,6 +30,7 @@ import { takeBackupFailure } from "../chat/task-backup";
 import { refreshProactiveSurfacesLazy } from "../chat/schedule-lazy";
 import { contextLimitForModel, estimateTokens, sessionContextText } from "../chat/context";
 import { collectChannelReplyImages } from "../chat/channel-images";
+import { pruneSilentProactiveTurn } from "../chat/silent-turn-prune";
 export function transcriptOf(session: ReturnType<typeof activeSession>): { title: string; text: string } | null {
   const lines = session.messages
     .filter((message) => (message.role === "user" || message.role === "assistant") && message.content.trim())
@@ -551,7 +552,9 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
     const pinned =
       effectiveProject && doc?.workspaces[effectiveProject]
         ? effectiveProject
-        : defaultWorkspaceName(doc);
+        : isScheduleChannel(chat)
+          ? taskWorkspaceName(doc)
+          : defaultWorkspaceName(doc);
     const named = isAskRuntime(effectiveRuntime) ? effectiveRuntime : "";
     const placed = placeChannelChat(store.sessions, chat, () => {
       const session = createEmptySession(named || selectedRuntime(), pinned);
@@ -606,25 +609,18 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
       return;
     }
     const targetSession = chatState.store.sessions.find((item) => item.id === job.sessionId);
+    const priorUpdatedAt = targetSession?.updatedAt;
     const targetWorkspace = targetSession ? resolveSendWorkspace(targetSession) : null;
     const projectPath = targetWorkspace?.cwd?.trim() || null;
     const projectName = targetSession?.workspaceName?.trim() || job.project?.trim() || null;
     const proactiveSpec = isScheduleChannel(job.chat)
-      ? inferTaskSpecFromScheduleJob({
-          chat: job.chat,
-          prompt: job.text,
-          projectName,
-          runtime: targetSession?.runtime ?? (job.runtime || null),
-        })
+      ? inferTaskSpecFromScheduleJob({ chat: job.chat, prompt: job.text, projectName, runtime: targetSession?.runtime ?? (job.runtime || null) })
       : null;
 
     let turnPrompt = job.text;
     let proactiveRecentHeadlines: string[] = [];
     if (proactiveSpec) {
-      const prepared = await prepareProactiveTurn({
-        spec: proactiveSpec,
-        projectPath,
-      });
+      const prepared = await prepareProactiveTurn({ spec: proactiveSpec, projectPath });
       if (prepared.skip) {
         teamupsChannelNote(job.id, `proactive gate skipped (${prepared.reason})`);
         finishChannel(job.id, "", true, job.chat);
@@ -751,7 +747,13 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
       });
       if (finalized.decision.action === "suppress") {
         teamupsChannelNote(job.id, `proactive delivery suppressed (${finalized.decision.reason})`);
+        if (pruneSilentProactiveTurn(session, { startedAt: started, prompt: turnPrompt, priorUpdatedAt, reason: finalized.decision.reason })) {
+          saveStore();
+          if (chatState.store.activeId === job.sessionId) renderActiveMessages();
+          renderSessionList();
+        }
         finishChannel(job.id, "", true, job.chat);
+        refreshProactiveSurfacesLazy();
         return;
       }
       if (finalized.decision.action === "queue_quiet") {
@@ -760,9 +762,7 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
         refreshProactiveSurfacesLazy();
         return;
       }
-      if (finalized.channelText) {
-        final = finalized.channelText;
-      }
+      if (finalized.channelText) final = finalized.channelText;
       refreshProactiveSurfacesLazy();
     }
     const trace = channelTurnTrace(session?.messages ?? [], started, turnPrompt);

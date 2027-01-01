@@ -2,7 +2,7 @@
 
 use agent_doctor_prompt::prompt_session::{TokenUsage, UsageScope};
 
-use super::{context_limit_for_model, TaskRun, TaskRunUsage};
+use super::{preview::context_limit_for_model, TaskRun, TaskRunUsage};
 
 pub(crate) fn apply_usage_to_run(
     run: &mut TaskRun,
@@ -44,8 +44,8 @@ pub(crate) fn apply_usage_to_run(
                 .saturating_add(usage.cache_write);
             if context > 0 {
                 current.context_used = Some(context);
-                let limit = context_window
-                    .or_else(|| model.as_deref().and_then(context_limit_for_model));
+                let limit =
+                    context_window.or_else(|| model.as_deref().and_then(context_limit_for_model));
                 if let Some(limit) = limit {
                     current.context_limit = Some(limit);
                 }

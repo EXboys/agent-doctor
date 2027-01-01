@@ -284,9 +284,10 @@ pub(crate) fn handle_notification<F>(
         return;
     }
     match method {
-        "thread/tokenUsage/updated" if let Some(usage) = params
-            .pointer("/tokenUsage/last")
-            .and_then(agent_doctor_core::usage::usage_from_value) =>
+        "thread/tokenUsage/updated"
+            if let Some(usage) = params
+                .pointer("/tokenUsage/last")
+                .and_then(agent_doctor_core::usage::usage_from_value) =>
         {
             let cw = params
                 .pointer("/tokenUsage/contextWindow")

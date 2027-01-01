@@ -18,7 +18,7 @@ import { rememberFailurePrompt } from "./failure-retry";
 import { touchLiveRun } from "./live-runs";
 import { installRunWatchdog } from "./run-watchdog";
 import { rememberRuntimeThread, RUNTIME_THREAD_PHASE } from "./runtime-thread";
-import type { PromptSessionEvent, SessionStore, ToolStep } from "./types";
+import type { RoutedPromptSessionEvent, SessionStore, ToolStep } from "./types";
 
 export type StreamDeps = {
   getStore: () => SessionStore;
@@ -36,9 +36,9 @@ export type StreamDeps = {
   setTurnHadAssistantText: (v: boolean) => void;
   getUnseenCompletedSessionIds: () => Set<string>;
   isEventForCurrentRun: (sessionId: string | undefined) => boolean;
-  resolveEventChatId: (payload: PromptSessionEvent) => string | null;
+  resolveEventChatId: (payload: RoutedPromptSessionEvent) => string | null;
   isForegroundChat: (chatId: string) => boolean;
-  applyBackgroundEvent: (chatId: string, payload: PromptSessionEvent) => void;
+  applyBackgroundEvent: (chatId: string, payload: RoutedPromptSessionEvent) => void;
   setDisplayedCwd: (cwd: string) => void;
   pushActivity: (phase: string, message: string) => void;
   pushToolStep: (step: ToolStep) => void;
@@ -95,7 +95,7 @@ export type StreamDeps = {
   sealPlanOnTurnEnd: () => void;
   onTurnCompleted: (text: string, status: string, sessionId?: string) => void;
   /** Every event of every chat, after the page has taken it in. */
-  onChatEvent?: (chatSessionId: string, event: PromptSessionEvent) => void;
+  onChatEvent?: (chatSessionId: string, event: RoutedPromptSessionEvent) => void;
   onPermissionNeeded: (payload: {
     session_id: string;
     request_id: string;
@@ -147,7 +147,9 @@ export function createStreamController(deps: StreamDeps) {
       },
     );
     holder.__adComputerEscStopUnlisten = escUnlisten;
-    const unlisten = await getCurrentWebviewWindow().listen<PromptSessionEvent>("prompt-session-event", (event) => {
+    const unlisten = await getCurrentWebviewWindow().listen<RoutedPromptSessionEvent>(
+      "prompt-session-event",
+      (event) => {
       const payload = event.payload;
       const chatId = deps.resolveEventChatId(payload);
       if (!chatId) return;

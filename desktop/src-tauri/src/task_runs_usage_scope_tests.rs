@@ -24,12 +24,18 @@ fn start(reg: &TaskRunRegistry) {
             cwd: "/tmp/demo".into(),
             workspace_name: None,
             source: TaskSource::Chat,
+            turn_id: None,
         },
         100,
     );
 }
 
-fn turn_total_event(input: u64, output: u64, cache_read: u64, cache_write: u64) -> PromptSessionEvent {
+fn turn_total_event(
+    input: u64,
+    output: u64,
+    cache_read: u64,
+    cache_write: u64,
+) -> PromptSessionEvent {
     PromptSessionEvent::Usage {
         session_id: "ps-usage".into(),
         usage: TokenUsage {
@@ -65,12 +71,8 @@ fn context_scope_updates_meter_fields_turn_total_replaces_billing() {
     start(&reg);
     reg.apply_event(Some("chat-usage"), &context_event(50, 10, None), 110)
         .unwrap();
-    reg.apply_event(
-        Some("chat-usage"),
-        &turn_total_event(500, 40, 200, 5),
-        120,
-    )
-    .unwrap();
+    reg.apply_event(Some("chat-usage"), &turn_total_event(500, 40, 200, 5), 120)
+        .unwrap();
     let usage = reg.snapshot().runs[0].usage.clone().unwrap();
     assert_eq!(usage.context_used, Some(60));
     assert_eq!(usage.input_tokens, 500);
@@ -100,7 +102,8 @@ fn reported_context_window_sets_limit_without_model_table() {
         100,
     )
     .unwrap();
-    let usage = reg.snapshot().runs[0].usage.as_ref().unwrap();
+    let snapshot = reg.snapshot();
+    let usage = snapshot.runs[0].usage.as_ref().unwrap();
     assert_eq!(usage.context_limit, Some(272_000));
     assert_eq!(usage.context_used, Some(10));
 }

@@ -412,7 +412,9 @@ export function contextUsageSnapshot(
   const measured = last?.measured && sameModel ? last.tokens : 0;
   const draftText = draft.trim();
   const reportedLimit =
-    last?.limit != null && Number.isFinite(last.limit) && last.limit > 0 ? last.limit : null;
+    sameModel && last?.limit != null && Number.isFinite(last.limit) && last.limit > 0
+      ? last.limit
+      : null;
   const limit = reportedLimit ?? contextLimitForModel(model);
   const breakdown = estimateSessionBreakdown(session, draft);
   const localSum =
@@ -420,7 +422,7 @@ export function contextUsageSnapshot(
 
   let tokens = 0;
   let estimated = true;
-  if (measured > 0 && contextWindowKnown(model)) {
+  if (measured > 0 && (currentModel !== "" || reportedLimit !== null)) {
     tokens = measured;
     estimated = false;
     if (draftText) {

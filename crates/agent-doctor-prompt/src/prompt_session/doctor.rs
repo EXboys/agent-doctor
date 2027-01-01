@@ -598,7 +598,10 @@ fn forward_doctor_event<F>(
                 return;
             }
             on_event(super::usage_events::context_usage(
-                session_id, usage, Some(model), None,
+                session_id,
+                usage,
+                Some(model),
+                None,
             ));
         }
     }

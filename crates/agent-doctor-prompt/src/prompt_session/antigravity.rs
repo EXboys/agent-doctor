@@ -13,6 +13,7 @@ use anyhow::{bail, Result};
 use super::acp::{pump_acp, AcpProfile};
 use super::backend::AskBackend;
 use super::control::PromptSessionControl;
+use super::diagnostic::{classify_runtime_output, DiagnosticContext};
 use super::util::{command_from_cli, summarize, turn_error};
 use super::vision::{encode_image, turn_images, EncodedImage};
 use super::warm::LivePipes;
@@ -31,7 +32,6 @@ use agent_doctor_core::session_launch::resolve_session_cwd;
 
 const RUNTIME_ID: &str = "antigravity";
 const AGY_MISSING: &str = "这台电脑还没装 Antigravity。先在助手列表里点安装。";
-const AGY_NEEDS_LOGIN: &str = "Antigravity 还没登录。先用自己的 Google 账号登录，再回到这里问。";
 
 pub struct AntigravityAskBackend;
 
@@ -168,7 +168,11 @@ fn run_antigravity(
     let runtime = RUNTIME_ID.to_string();
     match result {
         Ok(turn) => {
-            let error = turn.error.as_deref().map(plain_agy_error);
+            let has_local_login = Some(agent_doctor_core::setup::is_runtime_logged_in(RUNTIME_ID));
+            let error = turn
+                .error
+                .as_deref()
+                .map(|raw| plain_agy_error_with_login(raw, has_local_login));
             if display.trim().is_empty() && turn.status != PromptSessionStatus::Succeeded {
                 if let Some(error) = error.as_deref() {
                     on_event(turn_error(&session_id, error));
@@ -205,7 +209,8 @@ fn run_antigravity(
         Err(error) => {
             let _ = child.kill();
             let _ = child.wait();
-            let message = plain_agy_error(&error.to_string());
+            let has_local_login = Some(agent_doctor_core::setup::is_runtime_logged_in(RUNTIME_ID));
+            let message = plain_agy_error_with_login(&error.to_string(), has_local_login);
             let summary = summarize(&message, &PromptSessionStatus::Failed, &runtime);
             on_event(turn_error(&session_id, &message));
             on_event(PromptSessionEvent::Completed {
@@ -231,16 +236,22 @@ fn run_antigravity(
     }
 }
 
+fn plain_agy_error_with_login(raw: &str, has_local_login: Option<bool>) -> String {
+    classify_runtime_output(
+        raw,
+        &DiagnosticContext {
+            runtime: RUNTIME_ID,
+            has_local_login,
+            exit_code: None,
+            timed_out: false,
+        },
+    )
+    .plain_message
+}
+
+#[cfg(all(test, unix))]
 fn plain_agy_error(raw: &str) -> String {
-    let lowered = raw.to_ascii_lowercase();
-    if lowered.contains("authentication required")
-        || lowered.contains("not logged in")
-        || lowered.contains("login required")
-    {
-        AGY_NEEDS_LOGIN.to_string()
-    } else {
-        raw.to_string()
-    }
+    plain_agy_error_with_login(raw, None)
 }
 
 fn apply_saved_gemini_key(cmd: &mut std::process::Command, overlay: &HashMap<String, String>) {
@@ -293,6 +304,7 @@ fn apply_saved_gemini_key(cmd: &mut std::process::Command, overlay: &HashMap<Str
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::prompt_session::diagnostic::AGY_NEEDS_LOGIN;
     use crate::prompt_session::util::TEST_ENV_LOCK;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
@@ -382,5 +394,12 @@ for raw in sys.stdin:
     #[test]
     fn login_failure_is_a_plain_sentence() {
         assert_eq!(plain_agy_error("Authentication required"), AGY_NEEDS_LOGIN);
+        assert_eq!(
+            plain_agy_error_with_login("Authentication required", Some(false)),
+            AGY_NEEDS_LOGIN
+        );
+        let refresh_msg = plain_agy_error_with_login("Authentication required", Some(true));
+        assert_ne!(refresh_msg, AGY_NEEDS_LOGIN);
+        assert!(refresh_msg.contains("已登录"));
     }
 }

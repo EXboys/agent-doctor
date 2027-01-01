@@ -12,6 +12,7 @@ fn start(id: &str) -> TaskRunStart {
         cwd: "/tmp/demo".into(),
         workspace_name: Some("demo".into()),
         source: TaskSource::Chat,
+        turn_id: None,
     }
 }
 

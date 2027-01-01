@@ -102,13 +102,31 @@ const reportedWindow = contextUsageSnapshot(
     },
   }),
   "",
+  "mystery-model",
+);
+assert(reportedWindow.limit === 272_000, "reported context_window is used for an unknown model");
+assert(reportedWindow.tokens === 40_000, "measured tokens stay on the reported window");
+assert(!reportedWindow.estimated, "reported window makes the measured occupancy exact");
+
+const reportedOverTable = contextUsageSnapshot(
+  session({
+    lastContextUsage: { tokens: 40_000, measured: true, model: "claude-sonnet", limit: 272_000, at: 5 },
+  }),
+  "",
   "claude-sonnet",
 );
 assert(
-  reportedWindow.limit === 272_000,
+  reportedOverTable.limit === 272_000,
   "reported context_window takes precedence over the model-name table",
 );
-assert(reportedWindow.tokens === 40_000, "measured tokens stay on the reported window");
+const switchedModel = contextUsageSnapshot(
+  session({
+    lastContextUsage: { tokens: 40_000, measured: true, model: "mystery-model", limit: 272_000, at: 6 },
+  }),
+  "",
+  "claude-sonnet",
+);
+assert(switchedModel.limit === 200_000 && switchedModel.estimated, "switching models ignores the previous model's window");
 
 const turnTotalIgnored = session({
   lastContextUsage: { tokens: 4_000, measured: true, model: "claude-sonnet", at: 1 },

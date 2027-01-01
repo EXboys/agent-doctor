@@ -1,6 +1,7 @@
 const NARROW_PX = 520;
 
 function paint(main: HTMLElement): void {
+  if (main.dataset.filesSlide || main.parentElement?.dataset.sideSlide) return;
   const col = main.classList.contains("is-files-split")
     ? main.querySelector<HTMLElement>(".chat-composer") ?? main
     : main;
@@ -13,6 +14,7 @@ export function bindNarrowChat(): void {
   if (!main || main.dataset.narrowBound === "1") return;
   main.dataset.narrowBound = "1";
   paint(main);
+  document.addEventListener("ad-panel-slide-end", () => paint(main));
   if (typeof ResizeObserver === "function") {
     new ResizeObserver(() => paint(main)).observe(main);
     return;

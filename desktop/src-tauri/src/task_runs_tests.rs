@@ -46,6 +46,7 @@ fn lifecycle_reduction_tracks_plan_steps_artifacts_approvals_and_version() {
             cwd: "/tmp/demo".into(),
             workspace_name: Some("demo".into()),
             source: TaskSource::Chat,
+            turn_id: None,
         },
         100,
     );
@@ -225,6 +226,7 @@ fn retention_keeps_all_active_and_at_most_twenty_finished() {
                 cwd: String::new(),
                 workspace_name: None,
                 source: TaskSource::Chat,
+                turn_id: None,
             },
             1000 + i * 10,
         );
@@ -240,6 +242,7 @@ fn retention_keeps_all_active_and_at_most_twenty_finished() {
                 cwd: String::new(),
                 workspace_name: None,
                 source: TaskSource::Schedule,
+                turn_id: None,
             },
             5000,
         );
@@ -275,6 +278,7 @@ fn emits_deduplicated_task_events_in_snapshots() {
             cwd: "/tmp/demo".into(),
             workspace_name: Some("agent-doctor".into()),
             source: TaskSource::Chat,
+            turn_id: None,
         },
         100,
     );
@@ -340,6 +344,7 @@ mod usage_tests {
                 cwd: "/tmp/demo".into(),
                 workspace_name: None,
                 source: TaskSource::Chat,
+                turn_id: None,
             },
             100,
         );

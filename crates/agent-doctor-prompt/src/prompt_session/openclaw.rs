@@ -14,9 +14,10 @@ use serde_json::Value;
 
 use super::backend::AskBackend;
 use super::control::PromptSessionControl;
+use super::diagnostic::{extract_readable_reason, is_openclaw_stderr_noise};
 use super::util::{
-    combine_output, command_from_cli, format_tool_status, is_runtime_log_line,
-    is_runtime_stderr_noise, summarize, tool_chip, tool_input_detail, turn_error,
+    combine_output, command_from_cli, format_tool_status, is_runtime_stderr_noise, summarize,
+    tool_chip, tool_input_detail, turn_error,
 };
 use super::{
     next_session_id, PromptSessionCancel, PromptSessionEvent, PromptSessionOptions,
@@ -1056,19 +1057,7 @@ fn looks_like_http_status(text: &str) -> bool {
 
 fn summarize_openclaw_failure(stderr: &str, stdout: &str) -> String {
     let compact = combine_output(stderr, stdout);
-    let kept: Vec<&str> = compact
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !is_runtime_log_line(line))
-        .collect();
-    let text = kept.join("\n");
-    if text.is_empty() {
-        "openclaw failed".into()
-    } else if text.chars().count() > 400 {
-        format!("{}…", text.chars().take(400).collect::<String>())
-    } else {
-        text
-    }
+    extract_readable_reason(&compact, 400).unwrap_or_else(|| "openclaw failed".into())
 }
 
 /// Hides OpenClaw's `[tools] … failed:` diagnostics. They can wrap the tool output in a
@@ -1096,26 +1085,6 @@ impl OpenClawStderrFilter {
         }
         is_openclaw_stderr_noise(line) || is_runtime_stderr_noise(line)
     }
-}
-
-fn is_openclaw_stderr_noise(line: &str) -> bool {
-    let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return true;
-    }
-    let lower = trimmed.to_ascii_lowercase();
-    // Gateway secret lookup falls back to local files. The reply still arrives;
-    // the multi-line notice is not an Ask failure.
-    // It reads like a connection failure, so a failed turn must not be blamed on it.
-    lower.starts_with("[secrets]")
-        || lower.contains("secrets.resolve unavailable")
-        || lower.contains("resolved command secrets locally")
-        || lower.contains("openclaw gateway run")
-        || lower.contains("openclaw gateway status")
-        || lower.starts_with("gateway target:")
-        || lower.starts_with("source: local loopback")
-        || lower.starts_with("bind: loopback")
-        || (lower.starts_with("config:") && lower.contains("openclaw.json"))
 }
 
 fn value_to_text(value: &Value) -> Option<String> {

@@ -563,26 +563,25 @@ pub(crate) fn is_runtime_log_line(line: &str) -> bool {
 /// Harmless lines that read like errors. Dropped so a failed turn is not blamed on them;
 /// every other line reaches the collapsed log.
 pub(crate) fn is_runtime_stderr_noise(line: &str) -> bool {
+    is_general_runtime_stderr_noise(line)
+        || super::diagnostic::is_codex_transient_recoverable_line(line)
+}
+
+pub(crate) fn is_general_runtime_stderr_noise(line: &str) -> bool {
     let t = line.trim();
     if t.is_empty() {
         return true;
     }
     let lower = t.to_ascii_lowercase();
-    // Claude Code SDK warns when ANTHROPIC_MODEL is a gateway id (e.g. DeepSeek)
-    // that is not in Claude's built-in list. The request still works; Ask must
-    // not show the raw `[claude-code:unrecognized_model] {…}` blob as an error.
+    // Claude Code gateway-model warning; request still succeeds.
     if lower.contains("unrecognized_model") || lower.contains("unrecognized model") {
         return true;
     }
-    // Newer Codex strips provider keys from project-local `.codex/config.toml` and
-    // logs this on every app-server start. Default workspace cwd is $HOME, so
-    // `~/.codex` is rediscovered as project-local while CODEX_HOME is isolated —
-    // the warning is expected noise; Ask must not surface it as an error toast.
+    // Expected Codex project-local config stripping warning.
     if lower.contains("ignored unsupported project-local config") {
         return true;
     }
-    // A tool whose program file is gone is removed before send. If one still
-    // reports that, it is not a failure of this message.
+    // Removed tool binary warning is not a turn failure.
     if (lower.contains("os error 2")
         || lower.contains("no such file")
         || lower.contains("系统找不到"))

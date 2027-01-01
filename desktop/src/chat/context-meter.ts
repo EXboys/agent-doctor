@@ -56,7 +56,7 @@ export type ContextMeterDeps = ContextMeterEls & {
     exactPct?: number;
     estimated: boolean;
     tokens?: number;
-    limit?: number;
+    limit?: number | null;
     breakdown?: ContextBreakdown;
   };
   isComposerLocked: () => boolean;
@@ -166,7 +166,7 @@ export function createContextMeterController(deps: ContextMeterDeps) {
     const exactPct = snapshot.exactPct ?? pct;
     const tokens = snapshot.tokens ?? 0;
     const limit = snapshot.limit;
-    const limitUnknown = limit === null;
+    const limitUnknown = limit == null;
     const offset = String(CONTEXT_RING_LENGTH * (1 - pct / 100));
     const ring = String(CONTEXT_RING_LENGTH);
     if (deps.contextRingFillEl.style.strokeDasharray !== ring) {

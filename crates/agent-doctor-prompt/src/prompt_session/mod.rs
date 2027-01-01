@@ -1,5 +1,4 @@
 //! Light Ask sessions for Claude Code, Codex, DeepSeek Harness, Hermes, OpenClaw, and ZCode.
-//!
 //! UI consumes a shared [`PromptSessionEvent`] stream. Each runtime is an
 //! [`AskBackend`] adapter (Claude: `control_request`; Codex: `app-server`;
 //! Hermes/OpenClaw: headless CLI).
@@ -18,6 +17,7 @@ mod codex_app_server;
 mod control;
 mod cursor;
 mod deepseek_harness;
+mod diagnostic;
 pub mod doctor;
 mod doctor_park;
 mod hermes;
@@ -1074,5 +1074,4 @@ time.sleep(30)
         };
         assert_eq!(effective_provider_id("codex", &unpinned_codex), None);
     }
-
 }

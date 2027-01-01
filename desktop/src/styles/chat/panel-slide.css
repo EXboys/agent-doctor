@@ -1,0 +1,205 @@
+/* Chat panel slide transitions. The controller adds these attributes only
+   while a transition is running, leaving resting layouts and splitter drags unchanged. */
+@media (min-width: 561px) {
+  #chat-shell.chat-shell[data-side-slide] {
+    position: relative;
+    overflow: hidden;
+  }
+
+  #chat-shell[data-side-slide] > .chat-side {
+    display: flex;
+    position: absolute;
+    grid-column: auto / auto;
+    grid-row: auto / auto;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: var(--chat-side-w);
+    min-width: 0;
+    overflow: hidden;
+    z-index: 30;
+    will-change: transform;
+  }
+
+  #chat-shell[data-side-slide] > .chat-splitter-between-sessions-chat {
+    display: none;
+  }
+
+  #chat-shell[data-side-slide] > .chat-main {
+    overflow: hidden;
+    will-change: transform;
+  }
+
+  #chat-shell[data-side-slide="resources"] > .chat-resources-panel {
+    grid-column: 1;
+    grid-row: 1;
+    position: relative;
+    z-index: 31;
+  }
+}
+
+#chat-shell[data-panel-slide].is-side-collapsed:not(.is-settings) > .chat-side,
+#chat-shell[data-panel-slide].is-side-collapsed:not(.is-settings) > .chat-splitter-between-sessions-chat {
+  pointer-events: none;
+}
+
+#chat-shell[data-panel-slide].is-side-collapsed:not(.is-settings):not([data-side-slide]) > .chat-side {
+  visibility: hidden;
+}
+
+#chat-shell #chat-main[data-files-slide] {
+  position: relative;
+  overflow: hidden;
+}
+
+#chat-shell #chat-main[data-files-slide="cover"] {
+  grid-template-columns: minmax(0, 1fr);
+  border: 1px solid var(--chat-main-border);
+  border-radius: var(--chat-main-radius);
+  box-shadow: var(--chat-main-shadow);
+  background: var(--main-bg);
+}
+
+#chat-shell #chat-main[data-files-slide="split"] {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+#chat-shell #chat-main[data-files-slide="split"]::before {
+  content: "";
+  display: block;
+  grid-column: 1;
+  grid-row: 1 / -1;
+  background: var(--main-bg);
+  border: 1px solid var(--chat-main-border);
+  border-radius: var(--chat-main-radius);
+  box-shadow: var(--chat-main-shadow);
+  pointer-events: none;
+  z-index: 0;
+}
+
+#chat-shell #chat-main[data-files-slide] > .chat-top {
+  display: flex !important;
+  grid-column: 1;
+  grid-row: 1;
+}
+
+#chat-shell #chat-main[data-files-slide] > .chat-log {
+  display: block !important;
+  grid-column: 1;
+  grid-row: 2;
+}
+
+#chat-shell #chat-main[data-files-slide] > .chat-log:has(> .chat-start) {
+  display: flex !important;
+}
+
+#chat-shell #chat-main[data-files-slide] > .chat-composer {
+  display: flex !important;
+  grid-column: 1;
+  grid-row: 3;
+}
+
+#chat-shell #chat-main[data-files-slide] > .chat-plan-dock:not([hidden]) {
+  display: block !important;
+  grid-column: 1;
+  grid-row: 1 / -1;
+}
+
+#chat-shell #chat-main[data-files-slide] > .chat-question-rail:not([hidden]) {
+  display: flex !important;
+}
+
+#chat-shell #chat-main[data-files-slide] > .chat-splitter-between-chat-files {
+  display: none !important;
+}
+
+#chat-shell #chat-main[data-files-slide] > .chat-files-panel {
+  display: grid;
+  position: absolute;
+  grid-column: auto / auto;
+  grid-row: auto / auto;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: auto;
+  max-width: none;
+  z-index: 70;
+  will-change: transform;
+}
+
+#chat-shell #chat-main[data-files-slide]:not(.is-files-open) > .chat-files-panel,
+#chat-shell #chat-files-panel[inert] {
+  pointer-events: none;
+}
+
+/* Split cards keep the same inner spacing as the resting split layout. */
+#chat-shell #chat-main[data-files-slide="split"] > .chat-top {
+  position: relative;
+  z-index: 1;
+  margin: 1px 1px 0;
+  border-radius: calc(var(--chat-main-radius) - 1px) calc(var(--chat-main-radius) - 1px) 0 0;
+}
+
+#chat-shell #chat-main[data-files-slide="split"] > .chat-log {
+  margin: 0 1px;
+}
+
+#chat-shell #chat-main[data-files-slide="split"] > .chat-composer {
+  margin: -14px 1px 1px;
+  border-radius: 0 0 calc(var(--chat-main-radius) - 1px) calc(var(--chat-main-radius) - 1px);
+}
+
+#chat-shell #chat-files-panel[data-tree-slide] {
+  grid-template-columns: minmax(0, 1fr) 0px 28px;
+}
+
+#chat-shell #chat-files-panel[data-tree-slide] > .chat-files-tree-pane {
+  position: absolute;
+  grid-column: auto / auto;
+  grid-row: auto / auto;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  left: auto;
+  z-index: 10;
+  overflow: hidden;
+  will-change: transform;
+}
+
+#chat-shell #chat-files-panel[data-tree-slide] .chat-files-tree-col {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#chat-shell #chat-files-panel[data-tree-slide] > .chat-splitter-files-tree {
+  display: none;
+}
+
+#chat-shell #chat-files-panel.is-tree-collapsed[data-tree-slide] .chat-files-list:not([hidden]) {
+  display: flex;
+}
+
+#chat-shell #chat-files-panel.is-tree-collapsed[data-tree-slide] .chat-files-head {
+  justify-content: flex-start;
+  padding: 0 4px 0 10px;
+}
+
+html[data-os="windows"] #chat-shell #chat-files-panel.is-tree-collapsed[data-tree-slide] .chat-files-head {
+  padding-right: calc(4px + var(--window-controls-w));
+}
+
+#chat-shell #chat-files-panel.is-tree-collapsed[data-tree-slide] .chat-files-breadcrumb {
+  display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #chat-shell[data-panel-slide],
+  #chat-shell[data-panel-slide] [data-files-slide],
+  #chat-shell[data-panel-slide] [data-tree-slide] {
+    animation: none !important;
+    transition: none !important;
+  }
+}

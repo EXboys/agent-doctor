@@ -1,7 +1,7 @@
 //! Claude Code token usage: per-call context vs whole-turn totals.
 
 use super::usage_events;
-use super::{PromptSessionEvent, UsageScope};
+use super::PromptSessionEvent;
 
 /// `result` carries the whole turn's tokens for billing; not context occupancy.
 pub fn claude_turn_total_usage(
@@ -23,11 +23,7 @@ pub fn claude_turn_total_usage(
                 })
                 .map(|(name, _)| name.clone())
         });
-    Some(usage_events::turn_total_usage(
-        session_id,
-        usage,
-        model,
-    ))
+    Some(usage_events::turn_total_usage(session_id, usage, model))
 }
 
 /// Per-assistant-message `message.usage` is one model call's context window.
@@ -38,8 +34,7 @@ pub fn claude_assistant_context_usage(
     if value.get("type").and_then(|v| v.as_str()) != Some("assistant") {
         return None;
     }
-    let usage =
-        agent_doctor_core::usage::usage_from_value(value.pointer("/message/usage")?)?;
+    let usage = agent_doctor_core::usage::usage_from_value(value.pointer("/message/usage")?)?;
     if usage.is_empty() {
         return None;
     }
@@ -47,17 +42,13 @@ pub fn claude_assistant_context_usage(
         .pointer("/message/model")
         .and_then(|v| v.as_str())
         .map(str::to_string);
-    Some(usage_events::context_usage(
-        session_id,
-        usage,
-        model,
-        None,
-    ))
+    Some(usage_events::context_usage(session_id, usage, model, None))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::prompt_session::UsageScope;
 
     #[test]
     fn result_is_turn_total() {
