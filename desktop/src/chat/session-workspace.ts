@@ -1,5 +1,7 @@
 import type { WorkspaceDoc } from "../ask-resources";
 import type { ChatSession } from "./types";
+import type { MessageKey } from "../i18n/en";
+import type { OpenSessionReport } from "../types";
 import { orderedProjectNames } from "./project-order";
 
 /** Registered workspace name for this chat (falls back to global default). */
@@ -24,6 +26,42 @@ export function sessionWorkspacePath(
   if (!name) return null;
   const path = doc?.workspaces[name]?.path?.trim();
   return path || null;
+}
+
+/** Local project explicitly bound to this chat. Remote workspaces are never local launch directories. */
+export function explicitSessionWorkspacePath(
+  session: Pick<ChatSession, "workspaceName">,
+  doc: WorkspaceDoc | null,
+): string | null {
+  const name = session.workspaceName?.trim();
+  if (!name || name.includes("::") || !doc) return null;
+  if (!Object.prototype.hasOwnProperty.call(doc.workspaces, name)) return null;
+  const entry = doc.workspaces[name];
+  if (!entry || entry.hostId?.trim()) return null;
+  const path = entry.path?.trim();
+  if (!path || path.includes("::")) return null;
+  return path;
+}
+
+/** The sidebar may fall back to another project; opening a native assistant must not. */
+export function nativeSessionWorkspace(
+  session: Pick<ChatSession, "workspaceName">,
+  doc: WorkspaceDoc | null,
+): { cwd: string | null; fallbackToActiveWorkspace: false } {
+  return {
+    cwd: explicitSessionWorkspacePath(session, doc),
+    fallbackToActiveWorkspace: false,
+  };
+}
+
+/** Tell the user to pick a project when either launch method opened without one. */
+export function nativeSessionOpenedMessage(
+  report: Pick<OpenSessionReport, "method" | "cwd" | "workspace_unbound">,
+): MessageKey {
+  if (report.workspace_unbound || (report.method === "app" && !report.cwd.trim())) {
+    return "chat.terminalOpenedPickProject";
+  }
+  return "chat.terminalOpened";
 }
 
 function folderNameFromPath(path: string | undefined): string {

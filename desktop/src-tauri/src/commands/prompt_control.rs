@@ -16,6 +16,7 @@ pub async fn open_session_command(
     prompt: Option<String>,
     terminal: Option<bool>,
     app: Option<bool>,
+    fallback_to_active_workspace: Option<bool>,
 ) -> Result<OpenSessionReport, String> {
     tauri::async_runtime::spawn_blocking(move || {
         open_interactive_session(&OpenSessionOptions {
@@ -24,6 +25,7 @@ pub async fn open_session_command(
             prompt,
             prefer_deep_link: !terminal.unwrap_or(false),
             prefer_app: app.unwrap_or(false),
+            fallback_to_active_workspace: fallback_to_active_workspace.unwrap_or(true),
         })
         .map_err(|err| format!("{err:#}"))
     })

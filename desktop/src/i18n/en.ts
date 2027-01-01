@@ -1432,7 +1432,7 @@ export const en = {
     "chat.runtimeLogExpand": "Details",
     "chat.failedCwd": "This project folder is gone. Switch to a project that still exists, then ask again.",
     "chat.terminalOpened": "Opened the native app — check the Dock if you don't see it.",
-    "chat.terminalOpenedPickProject": "The app is open. Pick this project again after it opens.",
+    "chat.terminalOpenedPickProject": "Opened the native assistant in the default location. Please choose a project yourself.",
     "chat.verifyDraftReady": "Verify prompt loaded — auto-sending to check the browser tool path…",
     "chat.verifyMcpOk": "Browser tools worked this turn.",
     "chat.verifyMcpFail": "Browser tools did not respond this turn. A quick Chrome check is not enough — try “Apply suggested settings”, then verify again.",

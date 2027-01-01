@@ -45,16 +45,7 @@ pub(crate) fn open_in_terminal(
     let refs: Vec<&str> = resolved.iter().map(String::as_str).collect();
     let command_line = wrap_with_company_env(&shell_join(&refs));
     launch_system_terminal(cwd, &command_line)?;
-    Ok(OpenSessionReport {
-        runtime: runtime.into(),
-        method: OpenSessionMethod::Terminal,
-        cwd: cwd.display().to_string(),
-        target: command_line.clone(),
-        detail: format!(
-            "Opened system terminal in {} running `{command_line}`.",
-            cwd.display()
-        ),
-    })
+    Ok(OpenSessionReport::terminal(runtime, cwd, command_line))
 }
 
 pub(crate) fn resolve_launch_argv(argv: &[&str]) -> Vec<String> {

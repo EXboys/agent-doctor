@@ -24,10 +24,18 @@ pub struct OpenSessionOptions {
     /// Open the official desktop window for dual-install runtimes (Qoder / WorkBuddy / ZCode).
     #[serde(default)]
     pub prefer_app: bool,
+    /// Fall back to the global active workspace when no usable cwd is given.
+    /// Disable to keep an unbound session out of other projects.
+    #[serde(default = "default_true")]
+    pub fallback_to_active_workspace: bool,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -45,6 +53,9 @@ pub struct OpenSessionReport {
     pub cwd: String,
     pub target: String,
     pub detail: String,
+    /// The launch disabled workspace fallback and opened without a bound project.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub workspace_unbound: bool,
 }
 
 fn existing_dir(path: &Path) -> Option<PathBuf> {
@@ -82,42 +93,12 @@ pub fn resolve_session_cwd(explicit: Option<&Path>, workspace_name: Option<&str>
 }
 
 /// Open an interactive session for a known runtime.
-pub fn open_interactive_session(options: &OpenSessionOptions) -> Result<OpenSessionReport> {
-    let runtime = normalize_runtime(&options.runtime);
-    if crate::subscription::sandbox_enabled() && matches!(runtime.as_str(), "claude-code" | "codex")
-    {
-        let prompt = options.prompt.as_deref().unwrap_or("").trim();
-        if prompt.is_empty() {
-            bail!("沙箱已开。在对话里说一句要做的事。");
-        }
-        let cwd = resolve_session_cwd(options.cwd.as_deref(), None);
-        let report = crate::subscription::run_enabled_sandbox(&runtime, prompt, &cwd)?;
-        return Ok(OpenSessionReport {
-            runtime,
-            method: OpenSessionMethod::Terminal,
-            cwd: cwd.display().to_string(),
-            target: "sandbox".into(),
-            detail: report.summary,
-        });
-    }
-    if options.prefer_app {
-        let cwd = resolve_session_cwd(options.cwd.as_deref(), None);
-        return open_runtime_desktop_app(&runtime, Some(cwd.as_path()));
-    }
-    let cwd = resolve_session_cwd(options.cwd.as_deref(), None);
-    if !cwd.exists() {
-        bail!("session cwd does not exist: {}", cwd.display());
-    }
-
-    let Some(open) = crate::runtime::open_session(&runtime) else {
-        bail!("opening interactive sessions is not supported for runtime '{runtime}'");
-    };
-    open(&cwd, options.prompt.as_deref(), options.prefer_deep_link)
-}
+pub use directory::open_interactive_session;
 
 mod claude;
 mod codex;
 mod desktop;
+mod directory;
 mod qoder;
 pub(crate) mod terminal;
 mod zcode;
