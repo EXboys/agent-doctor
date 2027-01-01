@@ -244,12 +244,12 @@ export function estimateTokens(text: string): number {
 }
 
 export function contextWindowKnown(model: string | null | undefined): boolean {
-  return Boolean((model ?? "").trim());
+  return contextLimitForModel(model) !== null;
 }
 
-export function contextLimitForModel(model: string | null | undefined): number {
+export function contextLimitForModel(model: string | null | undefined): number | null {
   const m = (model ?? "").toLowerCase();
-  if (!m) return 128_000;
+  if (!m) return null;
   // Long-context families first.
   if (m.includes("gemini") || m.includes("[1m]") || m.includes("-1m") || m.includes("gpt-4.1")) {
     return 1_000_000;
@@ -279,7 +279,7 @@ export function contextLimitForModel(model: string | null | undefined): number {
   ) {
     return 128_000;
   }
-  return 128_000;
+  return null;
 }
 
 export function sessionContextText(session: ChatSession, draft = ""): string {
@@ -365,7 +365,7 @@ export type ContextUsageSnapshot = {
   exactPct: number;
   estimated: boolean;
   tokens: number;
-  limit: number;
+  limit: number | null;
   breakdown: ContextBreakdown;
 };
 
@@ -411,7 +411,9 @@ export function contextUsageSnapshot(
   const sameModel = !measuredModel || !currentModel || measuredModel === currentModel;
   const measured = last?.measured && sameModel ? last.tokens : 0;
   const draftText = draft.trim();
-  const limit = contextLimitForModel(model);
+  const reportedLimit =
+    last?.limit != null && Number.isFinite(last.limit) && last.limit > 0 ? last.limit : null;
+  const limit = reportedLimit ?? contextLimitForModel(model);
   const breakdown = estimateSessionBreakdown(session, draft);
   const localSum =
     breakdown.messages + breakdown.tools + breakdown.system + breakdown.attachments;
@@ -439,6 +441,16 @@ export function contextUsageSnapshot(
       tokens: 0,
       limit,
       breakdown: { messages: 0, tools: 0, system: 0, attachments: 0 },
+    };
+  }
+  if (limit === null) {
+    return {
+      pct: 0,
+      exactPct: 0,
+      estimated: estimated || measured <= 0,
+      tokens,
+      limit: null,
+      breakdown,
     };
   }
   const rawPct = Math.min(100, (tokens / Math.max(limit, 1)) * 100);

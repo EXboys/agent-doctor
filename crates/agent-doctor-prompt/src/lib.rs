@@ -13,5 +13,5 @@ pub use prompt_session::{
     run_prompt_session_with_cancel, send_error_class, shutdown_warm_sessions,
     turn_wants_computer_use, AskImageSupport, PlanStep, PlanStepState, PromptSessionCancel,
     PromptSessionControl, PromptSessionEvent, PromptSessionOptions, PromptSessionReport,
-    PromptSessionStatus, StandbyChat, ThinkLevel,
+    PromptSessionStatus, StandbyChat, ThinkLevel, UsageScope,
 };

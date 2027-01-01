@@ -152,20 +152,21 @@ export function createContextMeterController(deps: ContextMeterDeps) {
           exactPct: deps.contextUsagePercent(session, deps.promptEl.value),
           estimated: true,
           tokens: 0,
-          limit: 128_000,
+          limit: null,
         })
       : {
           pct: 0,
           exactPct: 0,
           estimated: true,
           tokens: 0,
-          limit: deps.contextUsageSnapshot?.(session, "")?.limit ?? 128_000,
+          limit: deps.contextUsageSnapshot?.(session, "")?.limit ?? null,
           breakdown: { messages: 0, tools: 0, system: 0, attachments: 0 },
         };
     const pct = snapshot.pct;
     const exactPct = snapshot.exactPct ?? pct;
     const tokens = snapshot.tokens ?? 0;
-    const limit = snapshot.limit ?? 128_000;
+    const limit = snapshot.limit;
+    const limitUnknown = limit === null;
     const offset = String(CONTEXT_RING_LENGTH * (1 - pct / 100));
     const ring = String(CONTEXT_RING_LENGTH);
     if (deps.contextRingFillEl.style.strokeDasharray !== ring) {
@@ -174,7 +175,7 @@ export function createContextMeterController(deps: ContextMeterDeps) {
     if (deps.contextRingFillEl.style.strokeDashoffset !== offset) {
       deps.contextRingFillEl.style.strokeDashoffset = offset;
     }
-    const label = `${pct}%`;
+    const label = limitUnknown ? "?" : `${pct}%`;
     if (session.runtime && lastEmittedDockPct.get(session.runtime) !== pct) {
       lastEmittedDockPct.set(session.runtime, pct);
       void emit("dock-context-usage", { runtime: session.runtime, pct }).catch(() => {});
@@ -192,7 +193,9 @@ export function createContextMeterController(deps: ContextMeterDeps) {
     }
     const summaryEl = deps.contextPopoverEl?.querySelector<HTMLElement>("#chat-context-summary");
     if (summaryEl) {
-      const summaryText = `${formatTokenCount(tokens)}/${formatTokenCount(limit)} (${formatPct(exactPct)})`;
+      const summaryText = limitUnknown
+        ? `${formatTokenCount(tokens)}/?`
+        : `${formatTokenCount(tokens)}/${formatTokenCount(limit)} (${formatPct(exactPct)})`;
       if (summaryEl.textContent !== summaryText) summaryEl.textContent = summaryText;
     }
     const barFillEl = deps.contextPopoverEl?.querySelector<HTMLElement>("#chat-context-bar-fill");

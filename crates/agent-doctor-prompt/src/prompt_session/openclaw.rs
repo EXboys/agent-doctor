@@ -217,15 +217,15 @@ fn run_openclaw(
                 .as_ref()
                 .and_then(agent_doctor_core::usage::find_usage)
             {
-                emit(PromptSessionEvent::Usage {
-                    session_id: session_id.clone(),
+                emit(super::usage_events::turn_total_usage(
+                    session_id.clone(),
                     usage,
-                    model: parsed
+                    parsed
                         .as_ref()
                         .and_then(|v| v.pointer("/meta/agentMeta/model"))
                         .and_then(|v| v.as_str())
                         .map(str::to_string),
-                });
+                ));
             }
 
             let summary = summarize(&combined, &status, &runtime);

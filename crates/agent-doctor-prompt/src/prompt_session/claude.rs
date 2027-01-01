@@ -1021,11 +1021,17 @@ where
                         message,
                     });
                 }
-                if let Some(event) = value
-                    .as_ref()
-                    .and_then(|value| claude_turn_usage(session_id, value))
-                {
-                    on_event(event);
+                if let Some(value) = value.as_ref() {
+                    if let Some(event) =
+                        super::claude_usage::claude_assistant_context_usage(session_id, value)
+                    {
+                        on_event(event);
+                    }
+                    if let Some(event) =
+                        super::claude_usage::claude_turn_total_usage(session_id, value)
+                    {
+                        on_event(event);
+                    }
                 }
                 for event in parse_claude_stream_line(
                     session_id,
@@ -1168,30 +1174,6 @@ where
 /// the process around afterwards.
 fn claude_turn_timed_out(clock: &SessionClock) -> bool {
     clock.stalled() || clock.expired()
-}
-
-/// `result` carries the whole turn's tokens; per-message usage would count twice.
-fn claude_turn_usage(session_id: &str, value: &serde_json::Value) -> Option<PromptSessionEvent> {
-    if value.get("type").and_then(|v| v.as_str()) != Some("result") {
-        return None;
-    }
-    let usage = agent_doctor_core::usage::usage_from_value(value.get("usage")?)?;
-    let model = value
-        .get("modelUsage")
-        .and_then(|v| v.as_object())
-        .and_then(|models| {
-            models
-                .iter()
-                .max_by_key(|(_, used)| {
-                    agent_doctor_core::usage::usage_from_value(used).map_or(0, |u| u.total())
-                })
-                .map(|(name, _)| name.clone())
-        });
-    Some(PromptSessionEvent::Usage {
-        session_id: session_id.to_string(),
-        usage,
-        model,
-    })
 }
 
 fn claude_thinking_delta(value: &serde_json::Value) -> Option<&str> {
@@ -2277,15 +2259,30 @@ mod tests {
                 "haiku": {"inputTokens": 1, "outputTokens": 1}
             }
         });
-        let Some(PromptSessionEvent::Usage { usage, model, .. }) = claude_turn_usage("s", &result)
+        let Some(PromptSessionEvent::Usage {
+            usage,
+            model,
+            scope,
+            ..
+        }) = crate::prompt_session::claude_usage::claude_turn_total_usage("s", &result)
         else {
             panic!("expected usage");
         };
+        assert_eq!(scope, crate::prompt_session::UsageScope::TurnTotal);
         assert_eq!(usage.total(), 330);
         assert_eq!(model.as_deref(), Some("deepseek-v4-flash"));
         let assistant =
             serde_json::json!({"type": "assistant", "message": {"usage": {"input_tokens": 5}}});
-        assert!(claude_turn_usage("s", &assistant).is_none());
+        let ctx =
+            crate::prompt_session::claude_usage::claude_assistant_context_usage("s", &assistant)
+                .unwrap();
+        assert!(matches!(
+            ctx,
+            PromptSessionEvent::Usage {
+                scope: crate::prompt_session::UsageScope::Context,
+                ..
+            }
+        ));
     }
 
     #[test]

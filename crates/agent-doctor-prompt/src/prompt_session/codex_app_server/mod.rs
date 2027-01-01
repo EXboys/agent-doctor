@@ -1329,11 +1329,10 @@ mod tests {
             &mut state,
             &mut |event| events.push(event),
         );
-        assert!(events.iter().any(|event| matches!(
-            event,
-            PromptSessionEvent::Usage { usage, .. }
-                if usage.input == 200 && usage.cache_read == 1000 && usage.output == 40
-        )));
+        assert!(events.iter().any(|ev| matches!(ev,
+            PromptSessionEvent::Usage { usage, scope, .. }
+            if usage.input == 200 && usage.cache_read == 1000 && usage.output == 40
+                && *scope == crate::prompt_session::UsageScope::Context)));
         assert!(events.iter().any(|event| matches!(
             event,
             PromptSessionEvent::Delta { text, .. } if text == "旧版回复"

@@ -325,6 +325,12 @@ fn run_turn(
         if let Some(sandbox) = sandbox.as_mut() {
             sandbox.spent(&turn.usage);
         }
+        if !turn.usage.is_empty() {
+            on_event(OfficialAgentEvent::CallUsage {
+                usage: turn.usage,
+                model: config.model.clone(),
+            });
+        }
 
         if turn.tool_calls.is_empty() {
             let (answer, reasoning) = strip_think_blocks(turn.content.as_deref().unwrap_or(""));
@@ -815,6 +821,12 @@ fn run_turn(
     used.add(&turn.usage);
     if let Some(sandbox) = sandbox.as_mut() {
         sandbox.spent(&turn.usage);
+    }
+    if !turn.usage.is_empty() {
+        on_event(OfficialAgentEvent::CallUsage {
+            usage: turn.usage,
+            model: config.model.clone(),
+        });
     }
     let transcript = park_turn(&mut messages, &answer, &memory, zh);
     Ok(OfficialAgentReport {

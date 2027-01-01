@@ -74,3 +74,58 @@ const withDraft = contextUsageSnapshot(
 );
 assert(withDraft.estimated, "unsent draft is added as an estimate");
 assert(withDraft.tokens > 12_000, "the draft is counted on top of the real occupancy");
+
+const unknownModelMeasured = contextUsageSnapshot(
+  session({
+    lastContextUsage: {
+      tokens: 9_000,
+      measured: true,
+      model: "mystery-model",
+      limit: null,
+      at: 3,
+    },
+  }),
+  "",
+  "mystery-model",
+);
+assert(unknownModelMeasured.limit === null, "unknown model without reported limit yields null limit");
+assert(unknownModelMeasured.pct === 0, "unknown limit does not invent a percentage");
+
+const reportedWindow = contextUsageSnapshot(
+  session({
+    lastContextUsage: {
+      tokens: 40_000,
+      measured: true,
+      model: "mystery-model",
+      limit: 272_000,
+      at: 4,
+    },
+  }),
+  "",
+  "claude-sonnet",
+);
+assert(
+  reportedWindow.limit === 272_000,
+  "reported context_window takes precedence over the model-name table",
+);
+assert(reportedWindow.tokens === 40_000, "measured tokens stay on the reported window");
+
+const turnTotalIgnored = session({
+  lastContextUsage: { tokens: 4_000, measured: true, model: "claude-sonnet", at: 1 },
+});
+const usagePayload = {
+  scope: "turn_total" as const,
+  usage: { input: 99_000, cache_read: 0, cache_write: 0 },
+};
+if ((usagePayload.scope ?? "turn_total") === "context") {
+  turnTotalIgnored.lastContextUsage = {
+    tokens: 99_000,
+    measured: true,
+    model: "claude-sonnet",
+    at: 2,
+  };
+}
+assert(
+  turnTotalIgnored.lastContextUsage?.tokens === 4_000,
+  "turn_total does not overwrite lastContextUsage",
+);

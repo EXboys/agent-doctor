@@ -5,7 +5,7 @@ use crate::prompt_session::control::{CodexReplyKind, PromptSessionControl};
 use crate::prompt_session::plan::{plan_from_item, plan_from_tool};
 use crate::prompt_session::tool_step::codex_tool_steps;
 use crate::prompt_session::util::{tool_activity_detail, turn_error, THINKING_AFTER_TOOL};
-use crate::prompt_session::PromptSessionEvent;
+use crate::prompt_session::{usage_events, PromptSessionEvent};
 
 use super::*;
 
@@ -284,18 +284,19 @@ pub(crate) fn handle_notification<F>(
         return;
     }
     match method {
-        // One per model call; `last` is that call alone, `total` the whole thread.
-        "thread/tokenUsage/updated" => {
-            if let Some(usage) = params
-                .pointer("/tokenUsage/last")
-                .and_then(agent_doctor_core::usage::usage_from_value)
-            {
-                on_event(PromptSessionEvent::Usage {
-                    session_id: state.session_id.clone(),
-                    usage,
-                    model: None,
-                });
-            }
+        "thread/tokenUsage/updated" if let Some(usage) = params
+            .pointer("/tokenUsage/last")
+            .and_then(agent_doctor_core::usage::usage_from_value) =>
+        {
+            let cw = params
+                .pointer("/tokenUsage/contextWindow")
+                .or_else(|| params.pointer("/tokenUsage/context_window"));
+            on_event(usage_events::context_usage(
+                state.session_id.clone(),
+                usage,
+                None,
+                cw.and_then(|v| v.as_u64()),
+            ));
         }
         "turn/started" => {
             state.waiting_turn = None;
@@ -1189,10 +1190,8 @@ mod tests {
             &mut |event| events.push(event),
         )
         .unwrap();
-        assert!(events.iter().any(|event| matches!(
-            event,
-            PromptSessionEvent::PermissionRequest { request_id, .. } if request_id == "4"
-        )));
+        assert!(events.iter().any(|event| matches!(event,
+            PromptSessionEvent::PermissionRequest { request_id, .. } if request_id == "4")));
         assert!(!state.turn_done);
     }
 }

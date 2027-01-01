@@ -55,7 +55,14 @@ export type PromptSessionEvent =
     }
   | { type: "plan"; session_id: string; items: PlanStep[] }
   | { type: "tool"; session_id: string; step: ToolStep }
-  | { type: "usage"; session_id: string; usage: TokenUsage; model?: string | null }
+  | {
+      type: "usage";
+      session_id: string;
+      usage: TokenUsage;
+      model?: string | null;
+      scope?: "context" | "turn_total";
+      context_window?: number | null;
+    }
   | {
       type: "completed";
       session_id: string;
@@ -190,6 +197,7 @@ export interface ChatSession {
     tokens: number;
     measured: boolean;
     model?: string | null;
+    limit?: number | null;
     at: number;
   } | null;
   /** False until this chat's messages have been read from disk. Not saved. */

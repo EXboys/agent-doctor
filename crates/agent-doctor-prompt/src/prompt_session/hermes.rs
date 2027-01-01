@@ -534,14 +534,14 @@ fn handle_hermes_stream_line(
         "result" => {
             // Final text is read after the process exits via `extract_hermes_stream_final`.
             if let Some(usage) = agent_doctor_core::usage::find_usage(&value) {
-                on_event(PromptSessionEvent::Usage {
-                    session_id: session_id.to_string(),
+                on_event(super::usage_events::turn_total_usage(
+                    session_id,
                     usage,
-                    model: value
+                    value
                         .get("model")
                         .and_then(|v| v.as_str())
                         .map(str::to_string),
-                });
+                ));
             }
         }
         _ => {}
