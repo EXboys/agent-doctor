@@ -1,4 +1,6 @@
-import { dockSetMainAutofoldHold } from "../ipc/dock";
+import { dockSetMainAutofoldHold, dockToggleMain } from "../ipc/dock";
+
+const PIN_STORAGE_KEY = "ad.toolbox.pinned";
 
 const HOLD_SELECTOR = [
   "dialog[open]",
@@ -27,6 +29,7 @@ export function bindToolboxAutofold(
   win: Window = window,
   send: (held: boolean) => Promise<unknown> = dockSetMainAutofoldHold,
   now: () => number = () => Date.now(),
+  fold: () => Promise<unknown> = dockToggleMain,
 ): () => void {
   const doc = win.document;
   let editing: HTMLElement | null = null;
@@ -34,6 +37,12 @@ export function bindToolboxAutofold(
   let recentAt = -Infinity;
   let inactive = false;
   let nativeDialogs = 0;
+  let pinned = false;
+  try {
+    pinned = win.localStorage?.getItem(PIN_STORAGE_KEY) === "1";
+  } catch {
+    pinned = false;
+  }
   let last: boolean | undefined;
   let mutationTimer: number | undefined;
   let focusTimer: number | undefined;
@@ -115,13 +124,67 @@ export function bindToolboxAutofold(
     recentAt = -Infinity;
   }
 
+  function isFormOpen(): boolean {
+    return Array.from(doc.querySelectorAll<HTMLElement>(HOLD_SELECTOR)).some(visible);
+  }
+
+  function isZh(): boolean {
+    return !doc.documentElement.lang.toLowerCase().startsWith("en");
+  }
+
+  function syncToolbarControls(): void {
+    const zh = isZh();
+    const pinBtn = doc.getElementById("toolbox-pin");
+    if (pinBtn) {
+      pinBtn.classList.toggle("is-pinned", pinned);
+      pinBtn.setAttribute("aria-pressed", pinned ? "true" : "false");
+      const label = pinned
+        ? zh
+          ? "已钉住（点一下恢复失焦自动收起）"
+          : "Pinned (click to auto-fold on blur)"
+        : zh
+          ? "钉住窗口（失焦不自动收起）"
+          : "Pin open (stay open on blur)";
+      pinBtn.setAttribute("title", label);
+      pinBtn.setAttribute("aria-label", label);
+    }
+    const foldBtn = doc.getElementById("toolbox-fold");
+    if (foldBtn) {
+      const label = zh ? "收起为胶囊 (Esc)" : "Fold into capsule (Esc)";
+      foldBtn.setAttribute("title", label);
+      foldBtn.setAttribute("aria-label", label);
+    }
+  }
+
   function sync(): void {
     if (disposed) return;
     if (editing && !visible(editing)) {
       editing = null;
     }
-    const formOpen = Array.from(doc.querySelectorAll<HTMLElement>(HOLD_SELECTOR)).some(visible);
-    publish(formOpen || nativeDialogs > 0 || editing !== null);
+    syncToolbarControls();
+    publish(pinned || isFormOpen() || nativeDialogs > 0 || editing !== null);
+  }
+
+  function onPinClick(): void {
+    pinned = !pinned;
+    try {
+      win.localStorage?.setItem(PIN_STORAGE_KEY, pinned ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+    sync();
+  }
+
+  function onFoldClick(): void {
+    void Promise.resolve(fold()).catch(() => {});
+  }
+
+  function onKeyDown(event: KeyboardEvent): void {
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (editing !== null || editable(event.target) !== null || isFormOpen() || nativeDialogs > 0) return;
+    event.preventDefault();
+    void Promise.resolve(fold()).catch(() => {});
   }
 
   function onFocusIn(event: FocusEvent): void {
@@ -263,6 +326,11 @@ export function bindToolboxAutofold(
     attributeFilter: ["hidden", "open", "class", "style", "role", "aria-modal", "aria-hidden", "inert", "contenteditable"],
   });
 
+  const pinBtn = doc.getElementById("toolbox-pin");
+  const foldBtn = doc.getElementById("toolbox-fold");
+  pinBtn?.addEventListener("click", onPinClick);
+  foldBtn?.addEventListener("click", onFoldClick);
+  doc.addEventListener("keydown", onKeyDown);
   doc.addEventListener("focusin", onFocusIn, true);
   doc.addEventListener("focusout", onFocusOut, true);
   doc.addEventListener("pointerdown", onPointerDown, true);
@@ -279,6 +347,9 @@ export function bindToolboxAutofold(
     observer.disconnect();
     win.clearTimeout(mutationTimer);
     win.clearTimeout(focusTimer);
+    pinBtn?.removeEventListener("click", onPinClick);
+    foldBtn?.removeEventListener("click", onFoldClick);
+    doc.removeEventListener("keydown", onKeyDown);
     doc.removeEventListener("focusin", onFocusIn, true);
     doc.removeEventListener("focusout", onFocusOut, true);
     doc.removeEventListener("pointerdown", onPointerDown, true);

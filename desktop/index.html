@@ -33,10 +33,6 @@
           <p class="brand-name" data-i18n="app.eyebrow">Agent Doctor</p>
         </div>
         <div class="toolbar-actions">
-          <div class="lang-switch" role="group" data-i18n-aria="app.language" aria-label="语言">
-            <button type="button" class="lang-btn" data-lang="zh" data-i18n="lang.zh">中</button>
-            <button type="button" class="lang-btn" data-lang="en" data-i18n="lang.en">EN</button>
-          </div>
           <button id="theme-toggle" type="button" class="theme-toggle" aria-label="深色" title="深色">
             <svg class="theme-toggle-moon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
@@ -54,6 +50,17 @@
             </span>
             <span class="btn-label" data-i18n="doctor.run">扫描</span>
             <span class="spinner" hidden aria-hidden="true"></span>
+          </button>
+          <button id="toolbox-pin" type="button" class="toolbox-icon-btn" aria-pressed="false" aria-label="钉住窗口（失焦不自动收起）" title="钉住窗口（失焦不自动收起）">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M9 4h6l-1 5 3 3v2H7v-2l3-3-1-5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+              <path d="M12 14v6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <button id="toolbox-fold" type="button" class="toolbox-icon-btn" aria-label="收起为胶囊 (Esc)" title="收起为胶囊 (Esc)">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 14h6v6M20 10h-6V4M14 10l6-6M4 20l6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
           </button>
         </div>
         <p id="mode-meta" class="sr-only" aria-live="polite"></p>
@@ -730,6 +737,11 @@
           >
             更新
           </button>
+          <span class="footer-sep" aria-hidden="true">·</span>
+          <div class="lang-switch footer-lang-switch" role="group" data-i18n-aria="app.language" aria-label="语言">
+            <button type="button" class="lang-btn" data-lang="zh" data-i18n="lang.zh">中</button>
+            <button type="button" class="lang-btn" data-lang="en" data-i18n="lang.en">EN</button>
+          </div>
         </div>
       </footer>
     </main>

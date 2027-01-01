@@ -66,3 +66,46 @@ html[data-theme="dark"] .theme-toggle .theme-toggle-sun {
 html[data-theme="dark"] .theme-toggle .theme-toggle-moon {
   display: none;
 }
+
+.toolbox-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-inset);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.toolbox-icon-btn:hover {
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--border-strong);
+}
+
+.toolbox-icon-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.toolbox-icon-btn svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+
+.toolbox-icon-btn.is-pinned {
+  color: var(--accent, #5b8cff);
+  border-color: color-mix(in srgb, var(--accent, #5b8cff) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent, #5b8cff) 14%, var(--surface-inset));
+}
+
+.footer-lang-switch {
+  transform: scale(0.88);
+  transform-origin: center;
+}
