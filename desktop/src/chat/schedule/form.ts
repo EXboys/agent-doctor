@@ -1,7 +1,7 @@
 /** Create / edit form, time picker, and scene fill-in. */
 
 import { setAgentBrandIcon } from "../../agent-brand";
-import { sessionWorkspaceName } from "../session-workspace";
+import { projectDisplayLabel, taskWorkspaceName } from "../session-workspace";
 import {
   listInstalledAskAgents,
   polishSchedulePrompt,
@@ -477,13 +477,12 @@ export function paintBindingSelects(selectedProject: string, selectedRuntime: st
     defOpt.value = "";
     defOpt.textContent = t("chat.schedulesProjectFollowDefault");
     projEl.append(defOpt);
-    const names = Object.keys(scheduleState.deps.workspaceDoc()?.workspaces ?? {}).sort((a, b) =>
-      a.localeCompare(b),
-    );
+    const doc = scheduleState.deps.workspaceDoc();
+    const names = Object.keys(doc?.workspaces ?? {}).sort((a, b) => a.localeCompare(b));
     for (const name of names) {
       const opt = document.createElement("option");
       opt.value = name;
-      opt.textContent = name;
+      opt.textContent = projectDisplayLabel(name, doc);
       projEl.append(opt);
     }
     if (selectedProject && !names.includes(selectedProject)) {
@@ -585,7 +584,7 @@ export function openForm(schedule?: TeamupsSchedule, preset?: ScheduleScenePrese
   const matchedForForm = schedule ? findScheduleSession(schedule) : undefined;
   const initialProject = schedule
     ? (existingBinding?.projectName ?? matchedForForm?.workspaceName?.trim() ?? "")
-    : (sessionWorkspaceName(scheduleState.deps.activeSession(), scheduleState.deps.workspaceDoc()) ?? "");
+    : (taskWorkspaceName(scheduleState.deps.workspaceDoc()) ?? "");
   const initialRuntime = schedule
     ? (existingBinding?.runtime ?? matchedForForm?.runtime ?? "")
     : (scheduleState.deps.activeSession().runtime ?? "");

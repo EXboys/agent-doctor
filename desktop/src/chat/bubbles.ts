@@ -32,15 +32,11 @@ import { appendRunLogMessage, hasTurnToolStep, omitBareToolStarts, storeToolStep
 import { buildStageFlowNodes, wrapProcessRows } from "./work-trail";
 import { scheduleQuestionRail, syncQuestionRail } from "./question-rail";
 import {
-  assistantMsgWrap,
-  bubblePlainText,
-  createCopyActionButton,
-  enhanceCodeBlocks,
-  releaseDeferredHighlights,
-  renderAttachmentStrip,
-  syncMessageCopyActions,
+  assistantMsgWrap, bubblePlainText, createCopyActionButton, enhanceCodeBlocks,
+  releaseDeferredHighlights, renderAttachmentStrip, syncMessageCopyActions,
 } from "./copy-ui";
 import { HISTORY_BATCH, HISTORY_RUN_SLICE, historyRenderCut, snapRunBoundary } from "./history-window";
+import { foldSilentTurns } from "./silent-turns";
 
 /** Mounted-transcript ceiling: layout cost grows with every mounted row, so
  * the pump stops here and the "show earlier" button loads the rest on
@@ -624,6 +620,7 @@ export function createBubblesController(deps: BubblesDeps) {
   }
   function syncTurnCopyButtons(): void {
     perfMark("turn-copy");
+    foldSilentTurns(deps.logEl, { busy: deps.getBusy() && deps.isViewingRunningSession(), session: deps.activeSession(), textOf: assistantMarkdownSource });
     const children = Array.from(deps.logEl.children);
     const roles = children.map((child) => {
       if (child.classList.contains("chat-msg-user")) return "user";

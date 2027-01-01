@@ -1,7 +1,7 @@
 import { t } from "../../i18n";
 import {
   listProjectGroupsForSidebar,
-  sessionWorkspaceName,
+  sessionSidebarWorkspaceName,
 } from "../session-workspace";
 import { attachProjectReorderPointer, consumeProjectDragClick } from "../project-drag";
 import {
@@ -325,7 +325,7 @@ export function createSessionSidebar(
     const session = sessions[index]!;
     state.surfacedAt.set(id, Date.now());
     state.collapsedProjects.delete(
-      sidebarGroupKey(sessionWorkspaceName(session, deps.getWorkspaceDoc())),
+      sidebarGroupKey(sessionSidebarWorkspaceName(session, deps.getWorkspaceDoc())),
     );
     state.persistCollapsed();
     if (index > 0) {

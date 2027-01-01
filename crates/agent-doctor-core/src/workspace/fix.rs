@@ -162,6 +162,9 @@ pub fn remove_workspace(name: &str, purge_data: bool) -> Result<()> {
     }
 
     doc.workspaces.remove(name);
+    if name == super::TASK_WORKSPACE_NAME {
+        super::task_dir::mark_task_workspace_dismissed();
+    }
     if doc.active.as_deref() == Some(name) {
         doc.active = doc.workspaces.keys().next().cloned();
     }

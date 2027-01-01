@@ -33,6 +33,8 @@ pub mod paths_check;
 pub mod repairs;
 pub mod shell;
 pub mod snapshot;
+pub mod task_dir;
+pub use task_dir::{ensure_task_workspace, TASK_WORKSPACE_NAME};
 
 const WORKSPACES_FILE: &str = "workspaces.yaml";
 const ACTIVE_ENV_FILE: &str = "active-workspace.env";
@@ -219,19 +221,17 @@ pub fn ensure_default_workspace() -> Result<WorkspacesDocument> {
     let doc = load_workspaces()?;
     if let Some(active) = doc.active.as_deref() {
         if doc.workspaces.contains_key(active) {
-            return Ok(doc);
+            return ensure_task_workspace().or(Ok(doc));
         }
     }
 
+    let opts = UseWorkspaceOptions {
+        backup: false,
+        restart_gateways: false,
+    };
     if let Some(name) = doc.workspaces.keys().next().cloned() {
-        use_workspace_with_options(
-            &name,
-            &UseWorkspaceOptions {
-                backup: false,
-                restart_gateways: false,
-            },
-        )?;
-        return load_workspaces();
+        use_workspace_with_options(&name, &opts)?;
+        return ensure_task_workspace().or_else(|_| load_workspaces());
     }
 
     let project_path = default_workspace_project_path();
@@ -240,14 +240,8 @@ pub fn ensure_default_workspace() -> Result<WorkspacesDocument> {
         Some(DEFAULT_WORKSPACE_NAME.to_string()),
         false,
     )?;
-    use_workspace_with_options(
-        &report.name,
-        &UseWorkspaceOptions {
-            backup: false,
-            restart_gateways: false,
-        },
-    )?;
-    load_workspaces()
+    use_workspace_with_options(&report.name, &opts)?;
+    ensure_task_workspace().or_else(|_| load_workspaces())
 }
 
 const WORKSPACE_TITLE_MAX_CHARS: usize = 40;

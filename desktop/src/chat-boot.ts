@@ -10,6 +10,7 @@ import { activeSession, applyI18n, askResources, autoResizePrompt, ensureListene
 import { startPerformanceProbe } from "./chat/perf-probe";
 import { logEl, promptEl, readImageEl } from "./chat-dom";
 import { bindChatSettings } from "./chat/settings-page";
+import { bindDesktopContextSettings } from "./chat/desktop-context-settings";
 import { bindAskPool } from "./chat/node-pool";
 import { applyReadComfort } from "./chat/read-comfort";
 import { bindPhraseMenu } from "./chat/phrases";
@@ -24,7 +25,7 @@ import { bindFeedbackLaunchers } from "./chat/feedback";
 import { bindMoreMenu } from "./chat/more-menu";
 import { bindKnowledge } from "./chat/knowledge-page";
 import { orderedProjectNames } from "./chat/project-order";
-import { defaultWorkspaceName, projectDisplayLabel, sessionWorkspaceName } from "./chat/session-workspace";
+import { projectDisplayLabel, sessionWorkspaceName, taskWorkspaceName } from "./chat/session-workspace";
 import { bindScheduleLazy } from "./chat/schedule-lazy";
 import { bindChatTabMotion } from "./chat/tab-motion";
 import { isAskRuntime } from "./chat/runtime";
@@ -81,6 +82,7 @@ export function bootChat(): void {
       });
     });
   bindChatSettings(() => applyI18n(), () => prewarmOpenChat());
+  bindDesktopContextSettings();
   bindAskPool();
   applyReadComfort();
   bindPhraseMenu();
@@ -165,7 +167,7 @@ export function bootChat(): void {
       const pinned =
         projectName && doc?.workspaces[projectName]
           ? projectName
-          : defaultWorkspaceName(doc);
+          : taskWorkspaceName(doc);
       const named = isAskRuntime(runtime) ? runtime : selectedRuntime();
       // A task that already has a chat keeps it, even when the first resend failed.
       const existing = channelKey
