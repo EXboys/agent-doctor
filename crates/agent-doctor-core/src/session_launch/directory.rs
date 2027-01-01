@@ -311,6 +311,8 @@ mod tests {
         Fixture::new().run(|fx| {
             // Even a same-named local directory must not make a remote key a local binding.
             let colliding = fx.active.join("lan-host::project");
+            // Windows forbids colons in directory names; still verify that it rejects the key.
+            #[cfg(not(windows))]
             fs::create_dir_all(&colliding).unwrap();
             for remote in [
                 Path::new("lan-host::project"),
