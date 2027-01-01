@@ -95,7 +95,7 @@ export type StreamDeps = {
   sealPlanOnTurnEnd: () => void;
   onTurnCompleted: (text: string, status: string, sessionId?: string) => void;
   /** Every event of every chat, after the page has taken it in. */
-  onChatEvent?: (chatSessionId: string, event: PromptSessionEvent) => void;
+  onChatEvent?: (chatSessionId: string, event: RoutedPromptSessionEvent) => void;
   onPermissionNeeded: (payload: {
     session_id: string;
     request_id: string;
