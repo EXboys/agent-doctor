@@ -118,15 +118,39 @@ const fallbacks: Array<() => Promise<{ handled: boolean; answer: string }>> = [
   },
 ];
 for (const instant of fallbacks) {
-  for (const action of ["start_task", "speak_task"]) {
+  {
     const h = harness({ instant });
-    const reply = await h.api.handle({ id: "3", action, request: "打开计算器算 1+1" });
+    const reply = await h.api.handle({ id: "3", action: "start_task", request: "打开计算器算 1+1" });
     assert.equal(reply.output.status, "started");
     assert.deepEqual(h.state.instantCalls, ["打开计算器算 1+1"]);
     assert.deepEqual(h.state.sent, [{ sessionId: "new-1", text: "打开计算器算 1+1" }]);
     assert.equal(h.sessions["new-1"]!.runtime, "claude-code");
     assert.deepEqual(h.state.records, []);
   }
+  {
+    // Direct speech stays in the recent chat; a miss still tried the fast path.
+    const h = harness({ instant });
+    const reply = await h.api.handle({ id: "3", action: "speak_task", request: "打开计算器算 1+1" });
+    assert.equal(reply.output.status, "started");
+    assert.deepEqual(h.state.instantCalls, ["打开计算器算 1+1"]);
+    assert.equal(h.state.created, 0);
+    assert.deepEqual(h.state.sent, [{ sessionId: "a", text: "打开计算器算 1+1" }]);
+    assert.deepEqual(h.state.records, []);
+  }
+}
+
+// A later spoken job in the same live call still uses the fast path, and writes
+// the result into the chat that is already open.
+{
+  const h = harness({ instant: async () => ({ handled: true, answer: "已打开 计算器。" }) });
+  const reply = await h.api.handle({ id: "3b", action: "speak_task", request: "打开计算器" });
+  assert.equal(reply.output.status, "done");
+  assert.equal(reply.output.runtime, "instant-local");
+  assert.equal(h.state.created, 0);
+  assert.deepEqual(h.state.instantCalls, ["打开计算器"]);
+  assert.deepEqual(h.state.records, [{ sessionId: "a", request: "打开计算器", answer: "已打开 计算器。" }]);
+  assert.deepEqual(h.state.sent, []);
+  assert.equal(h.state.reports.at(-1)?.speech, "已打开 计算器。");
 }
 
 // Explicit follow-ups skip the fast path and stay in the current chat.

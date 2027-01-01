@@ -584,9 +584,8 @@ export function createLiveTasks(deps: LiveTaskDeps) {
   async function start(request: string, mode: "new" | "continue" | "direct" = "new"): Promise<LiveTaskReply> {
     if (!request) return { output: { status: "empty", note: "Ask the user what they want done." }, isError: true };
     let sessionId = deps.activeId();
-    // Zero-model fast path first, for every runtime. Only independent new jobs,
-    // and never while another voice job is still running on this computer.
-    if (!isContinuation(sessionId, request, mode) && !current() && !deps.isRunning(sessionId)) {
+    // Independent jobs can use the fast path even when a live call stays in one chat.
+    if ((mode === "new" || (mode === "direct" && !isDirectVoiceFollowUp(request))) && !current() && !deps.isRunning(sessionId)) {
       const instantAnswer = await tryInstant(request);
       if (instantAnswer) return finishInstant(request, instantAnswer, mode);
     }
