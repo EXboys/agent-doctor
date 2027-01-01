@@ -310,7 +310,7 @@
 }
 
 
-/* Idle / finished computer control folded to one status line */
+/* Idle / finished computer control folded to one line with direct controls */
 .island-computer-bar.is-folded {
   padding: 5px 6px 5px 10px;
   gap: 0;
@@ -318,19 +318,24 @@
 
 .island-computer-compact {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   min-width: 0;
+  white-space: nowrap;
 }
 
 .island-computer-compact-main {
-  flex: 1;
+  flex: 1 1 0;
   min-width: 0;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 28px;
-  padding: 2px 4px;
+  height: 28px;
+  padding: 0 4px;
+  overflow: hidden;
+  white-space: nowrap;
   border: 0;
   border-radius: 9px;
   background: transparent;
@@ -341,8 +346,12 @@
   transition: background-color 0.14s ease;
 }
 
-.island-computer-compact-main:hover {
+button.island-computer-compact-main:hover {
   background: rgba(255, 255, 255, 0.06);
+}
+
+.island-computer-compact-main.is-static {
+  cursor: default;
 }
 
 .island-computer-compact-main:focus-visible,
@@ -355,8 +364,72 @@
   flex: none;
 }
 
+.island-computer-compact-main .island-computer-title,
+.island-computer-compact-status > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .island-computer-compact-status {
-  margin-left: auto;
+  flex: none;
+  max-width: 50%;
+  white-space: nowrap;
+}
+
+.island-computer-compact-status .island-computer-status-dot {
+  flex: none;
+}
+
+.island-computer-compact-actions {
+  flex: none;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.island-computer-compact-actions > * {
+  flex: none;
+  box-sizing: border-box;
+  height: 26px;
+  margin: 0;
+}
+
+.island-computer-compact-actions .island-computer-mode-chip {
+  max-width: 10em;
+  padding: 0 9px;
+}
+
+.island-computer-compact-actions .island-computer-voice-mic,
+.island-computer-compact-actions .island-duplex-btn {
+  width: 26px;
+}
+
+.island-computer-compact-actions .island-computer-voice-mic:hover {
+  box-shadow: 0 2px 10px rgba(255, 90, 44, 0.55);
+}
+
+.island-computer-compact-actions button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 70%, transparent);
+  outline-offset: -2px;
+}
+
+@media (max-width: 400px) {
+  .island-computer-compact {
+    gap: 4px;
+  }
+
+  .island-computer-compact-main,
+  .island-computer-compact-actions {
+    gap: 4px;
+  }
+
+  .island-computer-compact-actions .island-computer-mode-chip {
+    max-width: 5.5em;
+    padding: 0 6px;
+  }
 }
 
 .island-computer-compact-chevron {

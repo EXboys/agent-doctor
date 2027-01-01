@@ -21,33 +21,48 @@ function chevron(direction: "down" | "up"): SVGElement {
 
 /**
  * Single-line computer-control strip for idle / finished states:
- * icon, title, status dot + label, expand chevron, and the settings gear.
- * Clicking anywhere except the gear expands the full panel.
+ * icon, title, status dot + label, and direct controls. Only the left status
+ * area (including the chevron) expands the full panel or recent steps.
  */
 export function renderComputerCompactRow(options: {
   phase: string;
   statusText: string;
-  gear: HTMLElement;
+  mode: HTMLElement | null;
+  mic: HTMLElement;
+  duplex: HTMLElement | null;
+  gear: HTMLElement | null;
   onExpand: () => void;
+  expandable: boolean;
+  computer?: boolean;
 }): HTMLElement {
   const row = document.createElement("div");
   row.className = "island-computer-compact";
 
-  const main = document.createElement("button");
-  main.type = "button";
-  main.className = "island-computer-compact-main";
-  main.setAttribute("aria-expanded", "false");
-  const expandLabel = t("island.expandReply");
-  main.title = expandLabel;
-  main.setAttribute("aria-label", expandLabel + " · " + options.statusText);
-  main.addEventListener("click", (event) => {
-    event.stopPropagation();
-    options.onExpand();
-  });
+  const computer = options.computer !== false;
+  const expandable = computer && options.expandable;
+  const titleText = computer ? t("island.computerTitle") : t("island.liveDuplexStart");
+  let main: HTMLElement;
+  if (expandable) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "island-computer-compact-main";
+    button.setAttribute("aria-expanded", "false");
+    const expandLabel = t("island.expandReply");
+    button.title = titleText + " · " + options.statusText + " — " + expandLabel;
+    button.setAttribute("aria-label", expandLabel + " · " + options.statusText);
+    button.addEventListener("click", (event) => {
+      event.stopPropagation();
+      options.onExpand();
+    });
+    main = button;
+  } else {
+    main = document.createElement("div");
+    main.className = "island-computer-compact-main is-static";
+  }
 
   const title = document.createElement("span");
   title.className = "island-computer-title";
-  title.textContent = t("island.computerTitle");
+  title.textContent = titleText;
 
   const status = document.createElement("span");
   status.className = "island-computer-status island-computer-compact-status";
@@ -59,16 +74,43 @@ export function renderComputerCompactRow(options: {
   text.textContent = options.statusText;
   status.append(dot, text);
 
-  const hint = document.createElement("span");
-  hint.className = "island-computer-compact-chevron";
-  hint.append(chevron("down"));
+  main.append(createDropIcon(), title);
+  if (computer) main.append(status);
+  if (expandable) {
+    const hint = document.createElement("span");
+    hint.className = "island-computer-compact-chevron";
+    hint.append(chevron("down"));
+    main.append(hint);
+  }
 
-  main.append(createDropIcon(), title, status, hint);
-  row.append(main, options.gear);
+  const actions = document.createElement("div");
+  actions.className = "island-computer-compact-actions";
+  for (const control of [options.mode, options.mic, options.duplex, options.gear]) {
+    if (control) actions.append(control);
+  }
+  // Shared controls keep their own handlers; isolate their clicks from the outer row.
+  actions.addEventListener("click", (event) => event.stopPropagation());
+  row.append(main, actions);
   return row;
 }
 
-/** Small chevron button that folds an idle / finished panel back to the single line. */
+export function appendComputerIdleNotices(
+  bar: HTMLElement,
+  modeNotice: string,
+  voice: { phase: string; error: string },
+): void {
+  const voiceError = voice.phase === "error" ? voice.error.trim() || t("island.voiceCancelled") : "";
+  for (const message of [modeNotice, voiceError]) {
+    if (!message) continue;
+    const notice = document.createElement("p");
+    notice.className = "island-computer-notice";
+    notice.textContent = message;
+    bar.append(notice);
+    bar.classList.remove("is-folded");
+  }
+}
+
+/** Small chevron button that folds a finished panel back to the single line. */
 export function createComputerCollapseButton(onCollapse: () => void): HTMLButtonElement {
   const btn = document.createElement("button");
   btn.type = "button";

@@ -2,7 +2,12 @@ import { emit, listen } from "@tauri-apps/api/event";
 import { activeVoiceRoute } from "../chat/voice/route";
 import { t, type MessageKey } from "../i18n";
 import { islandComputerCanCollapse, islandComputerChrome, islandComputerCollapsed } from "./computer-chrome";
-import { createComputerCollapseButton, renderComputerCompactRow } from "./computer-compact";
+import {
+  currentIslandComputerBarPlan,
+  islandComputerUseOn,
+  refreshIslandLiveReady,
+} from "./computer-visibility";
+import { appendComputerIdleNotices, createComputerCollapseButton, renderComputerCompactRow } from "./computer-compact";
 import { mergeConsecutiveComputerSteps } from "./computer-step-merge";
 import { createDropIcon, createDuplexWaveIcon, createGearIcon, createMicIcon } from "./computer-icons";
 import {
@@ -55,9 +60,7 @@ let steps: ComputerStep[] = [];
 let taskTitle = "";
 let modeNotice = "";
 let modesOpen = false;
-/** The user opened the idle / finished panel; cleared when a run ends or they fold it. */
 let userExpanded = false;
-/** Whether the expanded idle / finished panel offers a fold-back control. */
 let collapseOffered = false;
 let lingerDismissed = false;
 let lingerTimer: number | null = null;
@@ -83,7 +86,6 @@ let liveDuplex: LiveSnapshot = {
   task: { state: "idle", text: "" },
 };
 
-/** The call broke off, and nobody closed that notice yet. */
 let liveDropped = false;
 let liveRestarting = false;
 
@@ -237,16 +239,8 @@ function syncTimer(): void {
 }
 
 
-function renderVoiceStrip(): HTMLElement {
+function createMicButton(): HTMLButtonElement {
   const listening = voiceState.phase === "listening";
-  const row = document.createElement("div");
-  row.className = "island-computer-voice";
-  row.dataset.phase = voiceState.phase;
-  row.addEventListener("click", (event) => {
-    event.stopPropagation();
-    void voicePttToggle().catch(() => {});
-  });
-
   const mic = document.createElement("button");
   mic.type = "button";
   mic.className = "island-computer-voice-mic";
@@ -260,6 +254,20 @@ function renderVoiceStrip(): HTMLElement {
     event.stopPropagation();
     void voicePttToggle().catch(() => {});
   });
+  return mic;
+}
+
+function renderVoiceStrip(): HTMLElement {
+  const listening = voiceState.phase === "listening";
+  const row = document.createElement("div");
+  row.className = "island-computer-voice";
+  row.dataset.phase = voiceState.phase;
+  row.addEventListener("click", (event) => {
+    event.stopPropagation();
+    void voicePttToggle().catch(() => {});
+  });
+
+  const mic = createMicButton();
 
   const text = document.createElement("span");
   text.className = "island-computer-voice-text";
@@ -361,6 +369,13 @@ function renderTag(): void {
     const label = document.createElement("span");
     label.textContent = t("island.computerPhasePaused");
     tag.replaceChildren(dot, label);
+    return;
+  }
+  if (!islandComputerUseOn()) {
+    tag.hidden = true;
+    tag.classList.remove("is-armed");
+    delete tag.dataset.phase;
+    tag.textContent = "";
     return;
   }
   if (currentMode !== "drive") {
@@ -661,6 +676,12 @@ function renderLiveHeader(displayPhase: ComputerPhase | "listening"): HTMLElemen
   return header;
 }
 
+function showDuplexNotice(message: string): void {
+  modeNotice = message;
+  // Setup and start errors need room for the full explanation.
+  userExpanded = true;
+  refreshIslandComputerBar();
+}
 
 function createDuplexStartButton(): HTMLButtonElement {
   const btn = document.createElement("button");
@@ -676,22 +697,19 @@ function createDuplexStartButton(): HTMLButtonElement {
       .then((keys) => {
         const hasKey = Boolean(keys.doubao || keys.qwen || keys.gemini || keys.openai);
         if (!hasKey) {
-          modeNotice = t("island.liveDuplexNeedsSetup");
-          refreshIslandComputerBar();
+          showDuplexNotice(t("island.liveDuplexNeedsSetup"));
           return;
         }
         modeNotice = "";
         liveRestarting = true;
         return liveDuplexStart(liveDuplex.region).catch((err) => {
           liveRestarting = false;
-          modeNotice = liveErrorText(err instanceof Error ? err.message : String(err));
-          refreshIslandComputerBar();
+          showDuplexNotice(liveErrorText(err instanceof Error ? err.message : String(err)));
         });
       })
       .catch(() => {
         void liveDuplexStart(liveDuplex.region).catch((err) => {
-          modeNotice = liveErrorText(err instanceof Error ? err.message : String(err));
-          refreshIslandComputerBar();
+          showDuplexNotice(liveErrorText(err instanceof Error ? err.message : String(err)));
         });
       });
   });
@@ -701,7 +719,8 @@ function createDuplexStartButton(): HTMLButtonElement {
 function renderIdleRow(showModeChip: boolean, showGear: boolean): HTMLElement {
   const row = document.createElement("div");
   row.className = "island-computer-idle";
-  row.append(renderVoiceStrip(), createDuplexStartButton());
+  row.append(renderVoiceStrip());
+  if (barPlan.showDuplex) row.append(createDuplexStartButton());
   if (showModeChip) row.append(createModeChip());
   if (showGear) row.append(createGearButton());
   if (collapseOffered && !showLiveHeaderNow) row.append(createComputerCollapseButton(collapseComputerPanel));
@@ -709,6 +728,7 @@ function renderIdleRow(showModeChip: boolean, showGear: boolean): HTMLElement {
 }
 
 let showLiveHeaderNow = false;
+let barPlan = { visible: false, showComputer: false, showDuplex: false };
 
 function collapseComputerPanel(): void {
   userExpanded = false;
@@ -813,16 +833,21 @@ function renderLiveDroppedStrip(): HTMLElement {
 function renderBar(): void {
   const bar = barEl();
   if (!bar) return;
+  refreshIslandLiveReady(() => refreshIslandComputerBar());
   const listening = voiceState.phase === "listening";
   const hasRecent = hasRecentNow();
+  barPlan = currentIslandComputerBarPlan({
+    armed, listening, liveActive: liveDuplex.active, liveDropped, hasRecent, phase,
+  });
+  const plan = barPlan;
+  if (!plan.visible) {
+    bar.hidden = true;
+    bar.replaceChildren();
+    if (resizeCallback) resizeCallback();
+    return;
+  }
   const chrome = islandComputerChrome({ armed, listening, modesOpen, hasRecent });
-  const displayPhase: ComputerPhase | "listening" = listening
-    ? "listening"
-    : armed
-      ? phase
-      : lingerDismissed
-        ? "idle"
-        : phase;
+  const displayPhase: ComputerPhase | "listening" = listening ? "listening" : armed ? phase : lingerDismissed ? "idle" : phase;
   bar.hidden = false;
   bar.classList.toggle("is-armed", armed);
   bar.classList.toggle("is-voice-listening", listening);
@@ -838,6 +863,7 @@ function renderBar(): void {
     phase: displayPhase,
     userExpanded,
     modesOpen,
+    hasRecent: hasRecent && plan.showComputer,
   };
   const collapsed = islandComputerCollapsed(fold);
   collapseOffered = !collapsed && islandComputerCanCollapse(fold);
@@ -850,10 +876,17 @@ function renderBar(): void {
       renderComputerCompactRow({
         phase: displayPhase,
         statusText: phaseLabel(displayPhase === "listening" ? "idle" : displayPhase),
-        gear: createGearButton(),
+        mode: plan.showComputer ? createModeChip() : null,
+        mic: createMicButton(),
+        duplex: plan.showDuplex && !liveDuplex.active ? createDuplexStartButton() : null,
+        gear: plan.showComputer ? createGearButton() : null,
         onExpand: expandComputerPanel,
+        expandable: islandComputerCanCollapse(fold),
+        computer: plan.showComputer,
       }),
     );
+    // Idle has no expanded view, so keep operation errors visible below its row.
+    if (!fold.hasRecent) appendComputerIdleNotices(bar, modeNotice, voiceState);
     if (resizeCallback) {
       const cb = resizeCallback;
       window.requestAnimationFrame(() => cb());
@@ -862,19 +895,20 @@ function renderBar(): void {
   }
 
   const nodes: HTMLElement[] = [];
-  if (chrome.showLiveHeader) nodes.push(renderLiveHeader(displayPhase));
-  if (chrome.showIdleRow && !liveDuplex.active) nodes.push(renderIdleRow(chrome.showModeChip, chrome.showIdleGear));
-  if (chrome.showModePicker) nodes.push(...renderModePicker());
+  if (plan.showComputer && chrome.showLiveHeader) nodes.push(renderLiveHeader(displayPhase));
+  if (chrome.showIdleRow && !liveDuplex.active) nodes.push(renderIdleRow(plan.showComputer && chrome.showModeChip, plan.showComputer && chrome.showIdleGear));
+  if (plan.showComputer && chrome.showModePicker) nodes.push(...renderModePicker());
   else if (modeNotice && chrome.showIdleRow && !liveDuplex.active) {
     const notice = document.createElement("p");
     notice.className = "island-computer-notice";
     notice.textContent = modeNotice;
     nodes.push(notice);
   }
-  if (chrome.showNowCard) {
+  if (plan.showComputer && chrome.showNowCard) {
     const nowCard = renderNowCard();
     if (nowCard) nodes.push(nowCard);
   }
+
   if (liveDuplex.active) {
     nodes.push(renderLiveDuplexStrip());
   } else if (liveDropped) {
@@ -937,6 +971,8 @@ export function bindIslandComputerBar(options?: { onResize?: () => void }): void
       if (state.active) refreshIslandComputerBar();
     })
     .catch(() => {});
+  window.addEventListener("focus", () => refreshIslandComputerBar());
+  window.addEventListener("storage", () => refreshIslandComputerBar());
 
   void computerGetCompanion()
     .then((companion) => {

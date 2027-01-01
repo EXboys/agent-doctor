@@ -35,20 +35,77 @@ export type IslandComputerFoldInput = {
   phase: string;
   userExpanded: boolean;
   modesOpen: boolean;
+  hasRecent: boolean;
 };
 
 /**
- * Idle and finished computer control folds to a single status line unless the
- * user opened it, or something needs attention: a run, voice / duplex
- * listening, a dropped call, pause, error, or an open mode picker.
+ * Idle is always a single row. A finished run also stays on one row until the
+ * user opens its recent steps. Active states and the mode picker show the full panel.
  */
 export function islandComputerCollapsed(input: IslandComputerFoldInput): boolean {
-  if (input.userExpanded || input.modesOpen) return false;
+  if (input.modesOpen) return false;
+  if (input.userExpanded && input.hasRecent) return false;
   if (input.armed || input.listening || input.liveActive || input.liveDropped) return false;
   return input.phase === "idle" || input.phase === "done";
 }
 
-/** True when the expanded panel may offer a "collapse" control (idle / finished only). */
+/** Only a finished run with recent content has anything to expand or collapse. */
 export function islandComputerCanCollapse(input: IslandComputerFoldInput): boolean {
-  return islandComputerCollapsed({ ...input, userExpanded: false, modesOpen: false });
+  return input.hasRecent && islandComputerCollapsed({ ...input, userExpanded: false, modesOpen: false });
+}
+
+export type IslandLiveKeyStatus = {
+  doubao?: boolean;
+  qwen?: boolean;
+  gemini?: boolean;
+  openai?: boolean;
+};
+
+/** Live talk can start only after the person turns it on and saves the key for that line. */
+export function islandLiveDuplexReady(
+  enabled: boolean,
+  region: string,
+  keys: IslandLiveKeyStatus,
+): boolean {
+  if (!enabled) return false;
+  if (region === "overseas") return Boolean(keys.gemini || keys.openai);
+  return Boolean(keys.doubao || keys.qwen);
+}
+
+export type IslandComputerBarPlanInput = {
+  computerUseOn: boolean;
+  liveReady: boolean;
+  armed: boolean;
+  listening: boolean;
+  liveActive: boolean;
+  liveDropped: boolean;
+  hasRecent: boolean;
+  phase: string;
+};
+
+export type IslandComputerBarPlan = {
+  visible: boolean;
+  /** Computer title, mode, and settings. Off when the strip is only for live talk. */
+  showComputer: boolean;
+  showDuplex: boolean;
+};
+
+/**
+ * Idle island stays quiet. Computer controls appear after the person turns
+ * computer use on, or while a run still needs to be seen. Live talk appears
+ * only after it is turned on and a key is saved.
+ */
+export function islandComputerBarPlan(input: IslandComputerBarPlanInput): IslandComputerBarPlan {
+  const computerBusy =
+    input.armed ||
+    input.hasRecent ||
+    input.phase === "paused" ||
+    input.phase === "error" ||
+    input.phase === "thinking" ||
+    input.phase === "looking" ||
+    input.phase === "working";
+  const showComputer = input.computerUseOn || computerBusy;
+  const showDuplex = input.liveReady || input.liveActive || input.liveDropped;
+  const visible = showComputer || showDuplex || input.listening;
+  return { visible, showComputer, showDuplex };
 }

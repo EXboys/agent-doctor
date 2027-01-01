@@ -1,7 +1,11 @@
 /**
  * Run from desktop/: node --import tsx tests/island-computer-bar.test.ts
  */
-import { islandComputerChrome } from "../src/island/computer-chrome";
+import {
+  islandComputerBarPlan,
+  islandComputerChrome,
+  islandLiveDuplexReady,
+} from "../src/island/computer-chrome";
 
 function assert(cond: unknown, message: string): void {
   if (!cond) throw new Error(message);
@@ -60,5 +64,36 @@ assert(linger.showNowCard, "a just-finished run keeps the task card");
 assert(linger.showIdleRow, "a just-finished run still offers the speak row");
 assert(linger.showModeChip, "a just-finished run still offers the mode chip");
 assert(!linger.showIdleGear, "a just-finished run shows one settings gear, in the header");
+
+const keysDomestic = { doubao: true, qwen: false, gemini: false, openai: false };
+const keysNone = { doubao: false, qwen: false, gemini: false, openai: false };
+assert(islandLiveDuplexReady(true, "domestic", keysDomestic), "domestic live talk needs a saved key");
+assert(!islandLiveDuplexReady(false, "domestic", keysDomestic), "live talk stays off until it is turned on");
+assert(!islandLiveDuplexReady(true, "domestic", keysNone), "live talk stays hidden without a key");
+assert(islandLiveDuplexReady(true, "overseas", { gemini: true }), "overseas live talk uses the overseas key");
+assert(!islandLiveDuplexReady(true, "overseas", keysDomestic), "overseas live talk ignores a domestic-only key");
+
+const idlePlan = {
+  computerUseOn: false,
+  liveReady: false,
+  armed: false,
+  listening: false,
+  liveActive: false,
+  liveDropped: false,
+  hasRecent: false,
+  phase: "idle",
+};
+assert(!islandComputerBarPlan(idlePlan).visible, "idle island hides the computer strip by default");
+assert(islandComputerBarPlan({ ...idlePlan, computerUseOn: true }).showComputer, "turning computer use on shows computer controls");
+assert(!islandComputerBarPlan({ ...idlePlan, computerUseOn: true }).showDuplex, "computer use alone does not show the live-talk button");
+assert(islandComputerBarPlan({ ...idlePlan, liveReady: true }).visible, "ready live talk shows its own entry");
+assert(!islandComputerBarPlan({ ...idlePlan, liveReady: true }).showComputer, "ready live talk does not pretend the computer is in use");
+assert(islandComputerBarPlan({ ...idlePlan, liveReady: true }).showDuplex, "ready live talk shows the wave button");
+assert(islandComputerBarPlan({ ...idlePlan, armed: true, phase: "working" }).showComputer, "a running computer task stays visible");
+assert(islandComputerBarPlan({ ...idlePlan, hasRecent: true, phase: "done" }).showComputer, "a just-finished task stays visible");
+assert(islandComputerBarPlan({ ...idlePlan, phase: "paused" }).showComputer, "a paused task stays visible");
+assert(islandComputerBarPlan({ ...idlePlan, phase: "error" }).showComputer, "an error stays visible");
+assert(islandComputerBarPlan({ ...idlePlan, listening: true }).visible, "listening still shows the speak row");
+assert(islandComputerBarPlan({ ...idlePlan, liveDropped: true }).showDuplex, "a dropped call stays on the strip");
 
 console.log("island computer chrome ok");
