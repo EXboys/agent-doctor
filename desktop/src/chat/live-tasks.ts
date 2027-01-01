@@ -667,8 +667,8 @@ export function createLiveTasks(deps: LiveTaskDeps) {
     task.state = "running";
     task.waitingFor = null;
     publish(task);
-    if (result === "added" && task.endedMeanwhile) settle(task, task.endedMeanwhile);
-    return { output: { status: "changed" } };
+    if ((result === "added" || result === "queued") && task.endedMeanwhile) settle(task, task.endedMeanwhile);
+    return { output: { status: result === "queued" ? "queued" : "changed" } };
   }
 
   async function stopTask(sessionId: string): Promise<void> {

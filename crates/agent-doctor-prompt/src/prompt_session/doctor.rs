@@ -50,6 +50,10 @@ impl AskBackend for DoctorAskBackend {
     ) -> Result<PromptSessionReport> {
         run_doctor(options, cancel, control, on_event)
     }
+
+    fn steer_capability(&self) -> super::SteerCapability {
+        super::SteerCapability::NextToolBoundary
+    }
 }
 
 /// Blocks the official loop on the chat permission card until the user (or the

@@ -62,7 +62,9 @@ pub async fn start_prompt_session_command(
         let control = PromptSessionControl::new();
         state.try_insert(
             client_key.clone(),
-            ActivePromptRun::new(cancel.clone(), control.clone(), owner_label.clone()),
+            ActivePromptRun::new(cancel.clone(), control.clone(), owner_label.clone())
+                .with_turn_id(active_turn_id.clone())
+                .with_runtime(runtime.clone()),
         )?;
         if let Some(registry) = app.try_state::<TaskRunRegistry>() {
             let snap = registry.begin_run(
@@ -263,7 +265,9 @@ pub async fn start_prompt_session_command(
     state.try_insert(
         client_key.clone(),
         ActivePromptRun::new(cancel.clone(), control.clone(), owner_label.clone())
-            .with_computer_use(computer_use_active),
+            .with_computer_use(computer_use_active)
+            .with_turn_id(active_turn_id.clone())
+            .with_runtime(options.runtime.clone()),
     )?;
     if let Some(registry) = app.try_state::<TaskRunRegistry>() {
         let snap = registry.begin_run(

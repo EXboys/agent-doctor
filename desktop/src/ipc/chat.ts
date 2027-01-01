@@ -187,9 +187,25 @@ export function cancelPromptSession(clientRunId?: string | null): Promise<boolea
   return invoke("cancel_prompt_session_command", { clientRunId: clientRunId ?? null });
 }
 
-/** Hand more words to a running turn without stopping it. `false`: this turn cannot take them. */
-export function steerPromptSession(clientRunId: string, text: string): Promise<boolean> {
-  return invoke("steer_prompt_session_command", { clientRunId, text });
+export type SteerStatus = "accepted" | "queued" | "unsupported";
+
+export type SteerReceipt = {
+  status: SteerStatus;
+  turn_id?: string | null;
+  reason?: string | null;
+};
+
+/** Hand more words to a running turn without stopping it, returning a structured receipt. */
+export function steerPromptSession(
+  clientRunId: string,
+  text: string,
+  turnId?: string | null,
+): Promise<SteerReceipt> {
+  return invoke("steer_prompt_session_command", {
+    clientRunId,
+    text,
+    turnId: turnId ?? null,
+  });
 }
 
 export function resolvePermissionSession(args: {

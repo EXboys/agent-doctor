@@ -50,7 +50,7 @@ const invokes: InvokeCall[] = [];
 let onRoundStart: (() => Promise<void> | void) | null = null;
 let onReadImages: (() => Promise<void> | void) | null = null;
 let cancelReply = false;
-let steerReply = false;
+let steerReply: { status: "accepted" | "queued" | "unsupported"; turn_id?: string | null; reason?: string | null } = { status: "unsupported" };
 const timers: number[] = [];
 
 Object.defineProperty(globalThis, "window", {
@@ -443,17 +443,33 @@ await check("'insert now' wins over an earlier Stop", async () => {
 
 console.log("\nfollow-queue wiring: changing a running turn");
 
-await check("the built-in assistant takes the words without stopping", async () => {
+await check("accepted steer receipt injects words without stopping", async () => {
   invokes.length = 0;
-  steerReply = true;
+  steerReply = { status: "accepted", turn_id: "turn-1" };
   const { api, state } = newController("w-steer");
   state.busy = true;
 
   eq(await api.steerAsk("w-steer", "改成明天"), "added", "result");
 
-  steerReply = false;
+  steerReply = { status: "unsupported" };
   eq(cancelCalls().length, 0, "nothing is stopped");
   eq(followUpsFor("w-steer").length, 0, "nothing is queued");
+});
+
+await check("queued steer receipt retains note without stopping the running turn", async () => {
+  invokes.length = 0;
+  steerReply = { status: "queued", reason: "waiting_for_turn_start" };
+  const { api, state } = newController("w-steer-queued");
+  state.busy = true;
+
+  eq(await api.steerAsk("w-steer-queued", "先别急着改"), "queued", "result");
+
+  steerReply = { status: "unsupported" };
+  eq(cancelCalls().length, 0, "must not stop when queued");
+  const retained = followUpsFor("w-steer-queued");
+  eq(retained.length, 1, "note is retained in queue");
+  eq(retained[0].steerState, "queued", "marked queued");
+  takeFollowUps("w-steer-queued");
 });
 
 await check("another agent is stopped and asked again in the same chat", async () => {
@@ -485,10 +501,10 @@ await check("one chat's correction does not release or hold another chat's queue
   eq(consumeDrainIntent("w-one"), "when-ready", "used once");
 });
 
-await check("'insert now' joins the running turn, or stops it when it cannot", async () => {
-  for (const joins of [true, false]) {
+await check("'insert now' handles accepted, queued, and unsupported receipts cleanly", async () => {
+  for (const status of ["accepted", "queued", "unsupported"] as const) {
     invokes.length = 0;
-    steerReply = joins;
+    steerReply = { status, reason: status === "accepted" ? null : "test" };
     const { api, state, promptEl } = newController("w-insert");
     state.busy = true;
     promptEl.value = "再加一条";
@@ -496,12 +512,15 @@ await check("'insert now' joins the running turn, or stops it when it cannot", a
 
     await api.insertQueuedNow();
 
-    eq(cancelCalls().length, joins ? 0 : 1, "stops");
-    eq(followUpsFor("w-insert").length, joins ? 0 : 1, "left in the queue");
-    eq(consumeDrainIntent(), joins ? "when-ready" : "now", "intent");
+    eq(cancelCalls().length, status === "unsupported" ? 1 : 0, `${status}: stops`);
+    eq(followUpsFor("w-insert").length, status === "accepted" ? 0 : 1, `${status}: queue count`);
+    if (status === "queued") {
+      eq(followUpsFor("w-insert")[0].steerState, "queued", "queued state preserved");
+    }
+    eq(consumeDrainIntent(), status === "unsupported" ? "now" : "when-ready", `${status}: intent`);
     takeFollowUps("w-insert");
   }
-  steerReply = false;
+  steerReply = { status: "unsupported" };
 });
 
 await check("a step begun before added words is finished in place", async () => {

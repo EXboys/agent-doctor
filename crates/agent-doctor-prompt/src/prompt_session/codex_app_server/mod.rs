@@ -30,14 +30,11 @@ use agent_doctor_core::session_env::{
 use agent_doctor_core::session_launch::resolve_session_cwd;
 
 mod protocol;
+pub(crate) mod steer;
 pub(crate) use protocol::*;
-
 type CodexPumpOutcome = (super::PumpResult, Option<String>);
-
 static RPC_SEQ: AtomicU64 = AtomicU64::new(1);
-
 pub struct CodexAskBackend;
-
 impl AskBackend for CodexAskBackend {
     fn run(
         &self,
@@ -48,13 +45,14 @@ impl AskBackend for CodexAskBackend {
     ) -> Result<PromptSessionReport> {
         run_codex_app_server(options, cancel, control, on_event)
     }
-
     fn prewarm(&self, options: &PromptSessionOptions) -> Result<()> {
         prewarm_codex(options)
     }
+    fn steer_capability(&self) -> super::SteerCapability {
+        super::SteerCapability::NativeInTurn
+    }
 }
-
-fn next_rpc_id() -> u64 {
+pub(crate) fn next_rpc_id() -> u64 {
     RPC_SEQ.fetch_add(1, Ordering::Relaxed)
 }
 
@@ -472,6 +470,7 @@ fn run_codex_app_server(
             } = parked;
             control.close();
             control.attach_stdin(stdin);
+            control.open_codex_steer();
             let mut state = new_state(Some(thread_id.to_string()), None, agent_prompt.clone());
             state.resumed = true;
             if start_turn(&control, &mut state, &mut emit).is_ok() {
@@ -619,6 +618,7 @@ fn run_codex_app_server(
                         .to_string(),
                     )?;
 
+                    control.open_codex_steer();
                     let mut state = new_state(
                         resume_for_attempt.clone(),
                         Some(thread_id_rpc),
