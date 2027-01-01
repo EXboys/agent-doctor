@@ -3032,5 +3032,6 @@ mod ocr_hybrid_tests {
         assert_eq!(zoom_rows, "ocr\t文件传输助手\t180\t94\n");
     }
 }
+#[cfg(target_os = "macos")]
 #[path = "desktop_context/macos.rs"]
 pub(crate) mod desktop_context_platform;
