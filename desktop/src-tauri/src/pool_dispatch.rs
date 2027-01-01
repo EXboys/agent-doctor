@@ -10,7 +10,9 @@ use agent_doctor_prompt::{PromptSessionEvent, PromptSessionStatus};
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
+
+use crate::turn_stamp::{emit_prompt_session_event, resolve_turn_id};
 use tokio::sync::oneshot;
 use tokio_tungstenite::{
     connect_async,
@@ -18,7 +20,12 @@ use tokio_tungstenite::{
 };
 
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
-const READY_WAIT: Duration = Duration::from_secs(15);
+pub(crate) const READY_WAIT: Duration = Duration::from_secs(15);
+
+#[path = "pool_dispatch_support.rs"]
+mod support;
+
+use support::{latest_trace_step, matches_our_job, plain_pool_error, text_json, wait_ready};
 const PING_EVERY: Duration = Duration::from_secs(25);
 
 fn active_runs() -> &'static Mutex<HashMap<String, oneshot::Sender<()>>> {
@@ -56,13 +63,19 @@ pub fn cancel_pool_run(client_run_id: &str) -> bool {
     }
 }
 
-fn emit(app: &AppHandle, target: &str, event: &PromptSessionEvent) {
+fn emit(
+    app: &AppHandle,
+    target: &str,
+    event: &PromptSessionEvent,
+    client_run_id: &str,
+    turn_id: &str,
+) {
     if let Some(registry) = app.try_state::<crate::task_runs::TaskRunRegistry>() {
         if let Some(snap) = registry.apply_event(None, event, crate::task_runs::now_ms()) {
             crate::task_runs::emit_changed(app, &snap);
         }
     }
-    let _ = app.emit_to(target, "prompt-session-event", event);
+    emit_prompt_session_event(app, target, event, client_run_id, turn_id);
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -76,6 +89,8 @@ fn fail_turn(
     app: &AppHandle,
     target: &str,
     session_id: &str,
+    client_run_id: &str,
+    turn_id: &str,
     msg: &str,
 ) -> Result<PoolDispatchResult, String> {
     emit(
@@ -86,6 +101,8 @@ fn fail_turn(
             message: msg.to_string(),
             plain: true,
         },
+        client_run_id,
+        turn_id,
     );
     emit(
         app,
@@ -97,6 +114,8 @@ fn fail_turn(
             summary: msg.to_string(),
             timeout: None,
         },
+        client_run_id,
+        turn_id,
     );
     Err(msg.to_string())
 }
@@ -162,6 +181,20 @@ pub async fn dispatch_advanced_job(
     } else {
         client_run_id.trim().to_string()
     };
+    let active_turn_id = resolve_turn_id(None);
+    let emit_pool = |event: &PromptSessionEvent| {
+        emit(&app, &window_label, event, &run_key, &active_turn_id);
+    };
+    let fail_pool = |msg: &str| {
+        fail_turn(
+            &app,
+            &window_label,
+            &session_id,
+            &run_key,
+            &active_turn_id,
+            msg,
+        )
+    };
     let chat_slug = stable_chat_slug(&run_key, &session_id);
     let expected_chat = format!("phone:{chat_slug}");
 
@@ -185,58 +218,44 @@ pub async fn dispatch_advanced_job(
                 cwd: String::new(),
                 workspace_name: None,
                 source: crate::task_runs::TaskSource::Chat,
+                turn_id: Some(active_turn_id.clone()),
             },
             crate::task_runs::now_ms(),
         );
         crate::task_runs::emit_changed(&app, &snap);
         registry.set_prompt_preview(&run_key, prompt);
     }
-    emit(
-        &app,
-        &window_label,
-        &PromptSessionEvent::Started {
-            session_id: session_id.clone(),
-            runtime: "node-pool".to_string(),
-            cwd: String::new(),
-            command: "node-pool".to_string(),
-            client_run_id: run_key,
-        },
-    );
-    emit(
-        &app,
-        &window_label,
-        &PromptSessionEvent::Status {
-            session_id: session_id.clone(),
-            phase: "requesting".to_string(),
-            message: "正在连接节点池…".to_string(),
-        },
-    );
+    emit_pool(&PromptSessionEvent::Started {
+        session_id: session_id.clone(),
+        runtime: "node-pool".to_string(),
+        cwd: String::new(),
+        command: "node-pool".to_string(),
+        client_run_id: run_key.clone(),
+    });
+    emit_pool(&PromptSessionEvent::Status {
+        session_id: session_id.clone(),
+        phase: "requesting".to_string(),
+        message: "正在连接节点池…".to_string(),
+    });
 
     let (url, license) = match teamups_pool_channel_auth() {
         Ok(pair) => pair,
-        Err(err) => return fail_turn(&app, &window_label, &session_id, &err.to_string()),
+        Err(err) => return fail_pool(&err.to_string()),
     };
     let mut request = match url.into_client_request() {
         Ok(req) => req,
-        Err(err) => return fail_turn(&app, &window_label, &session_id, &err.to_string()),
+        Err(err) => return fail_pool(&err.to_string()),
     };
     let header = format!("Bearer {license}");
     let header_value = match HeaderValue::from_str(&header) {
         Ok(val) => val,
-        Err(err) => return fail_turn(&app, &window_label, &session_id, &err.to_string()),
+        Err(err) => return fail_pool(&err.to_string()),
     };
     request.headers_mut().insert("Authorization", header_value);
 
     let connected = match tokio::time::timeout(CONNECT_WAIT, connect_async(request)).await {
         Ok(Ok(pair)) => pair,
-        _ => {
-            return fail_turn(
-                &app,
-                &window_label,
-                &session_id,
-                "连不上节点池，请稍后重试。",
-            )
-        }
+        _ => return fail_pool("连不上节点池，请稍后重试。"),
     };
     let (socket, _) = connected;
     let (mut write, mut read) = socket.split();
@@ -250,16 +269,11 @@ pub async fn dispatch_advanced_job(
         .await
         .is_err()
     {
-        return fail_turn(
-            &app,
-            &window_label,
-            &session_id,
-            "节点池没有接上，请稍后重试。",
-        );
+        return fail_pool("节点池没有接上，请稍后重试。");
     }
 
     if let Err(err) = wait_ready(&mut read).await {
-        return fail_turn(&app, &window_label, &session_id, &err);
+        return fail_pool(&err);
     }
 
     let mut pinned_target = computer_id.trim().to_string();
@@ -274,23 +288,14 @@ pub async fn dispatch_advanced_job(
     };
     let say_payload = build_say_frame(&chat_slug, initial_text, &pinned_target);
     if write.send(Message::Text(say_payload.into())).await.is_err() {
-        return fail_turn(
-            &app,
-            &window_label,
-            &session_id,
-            "任务没有发出去，请稍后重试。",
-        );
+        return fail_pool("任务没有发出去，请稍后重试。");
     }
 
-    emit(
-        &app,
-        &window_label,
-        &PromptSessionEvent::Status {
-            session_id: session_id.clone(),
-            phase: "thinking".to_string(),
-            message: "已派到节点池，等待节点回应…".to_string(),
-        },
-    );
+    emit_pool(&PromptSessionEvent::Status {
+        session_id: session_id.clone(),
+        phase: "thinking".to_string(),
+        message: "已派到节点池，等待节点回应…".to_string(),
+    });
 
     let mut job_id = String::new();
     let mut assigned_computer_id: Option<String> = None;
@@ -309,17 +314,13 @@ pub async fn dispatch_advanced_job(
                         ))
                         .await;
                 }
-                emit(
-                    &app,
-                    &window_label,
-                    &PromptSessionEvent::Completed {
+                emit_pool(&PromptSessionEvent::Completed {
                         session_id: session_id.clone(),
                         status: PromptSessionStatus::Cancelled,
                         exit_code: None,
                         summary: String::new(),
                         timeout: None,
-                    },
-                );
+                    });
                 return Ok(PoolDispatchResult {
                     job_id,
                     computer_id: assigned_computer_id,
@@ -327,22 +328,12 @@ pub async fn dispatch_advanced_job(
             }
             _ = beat.tick() => {
                 if write.send(Message::Ping(Vec::new().into())).await.is_err() {
-                    return fail_turn(
-                        &app,
-                        &window_label,
-                        &session_id,
-                        "和节点池的连接断开了，请稍后重试。",
-                    );
+                    return fail_pool("和节点池的连接断开了，请稍后重试。");
                 }
             }
             frame = read.next() => {
                 let Some(Ok(frame)) = frame else {
-                    return fail_turn(
-                        &app,
-                        &window_label,
-                        &session_id,
-                        "和节点池的连接断开了，请稍后重试。",
-                    );
+                    return fail_pool("和节点池的连接断开了，请稍后重试。");
                 };
                 if let Message::Ping(data) = frame {
                     let _ = write.send(Message::Pong(data)).await;
@@ -365,15 +356,11 @@ pub async fn dispatch_advanced_job(
                             assigned_computer_id = frame_computer_id(&value).or_else(|| {
                                 (!pinned_target.is_empty()).then(|| pinned_target.clone())
                             });
-                            emit(
-                                &app,
-                                &window_label,
-                                &PromptSessionEvent::Status {
+                            emit_pool(&PromptSessionEvent::Status {
                                     session_id: session_id.clone(),
                                     phase: "thinking".to_string(),
                                     message: "节点已接单，正在执行…".to_string(),
-                                },
-                            );
+                                });
                         }
                     }
                     "status" => {
@@ -387,29 +374,21 @@ pub async fn dispatch_advanced_job(
                         }
                         if job_id.is_empty() {
                             if text.contains("等着") || text.contains("正在做事") {
-                                emit(
-                                    &app,
-                                    &window_label,
-                                    &PromptSessionEvent::Status {
+                                emit_pool(&PromptSessionEvent::Status {
                                         session_id: session_id.clone(),
                                         phase: "thinking".to_string(),
                                         message: text.to_string(),
-                                    },
-                                );
+                                    });
                             } else if !pinned_target.is_empty() && !retried_pool_fallback {
                                 // Sticky node went offline or is unavailable:
                                 // automatically fall back to any free node with history context.
                                 retried_pool_fallback = true;
                                 pinned_target.clear();
-                                emit(
-                                    &app,
-                                    &window_label,
-                                    &PromptSessionEvent::Status {
+                                emit_pool(&PromptSessionEvent::Status {
                                         session_id: session_id.clone(),
                                         phase: "thinking".to_string(),
                                         message: "原节点暂不可用，已自动切到其他空闲节点…".to_string(),
-                                    },
-                                );
+                                    });
                                 let retry_payload =
                                     build_say_frame(&chat_slug, fallback_prompt, "");
                                 if write
@@ -417,16 +396,11 @@ pub async fn dispatch_advanced_job(
                                     .await
                                     .is_err()
                                 {
-                                    return fail_turn(
-                                        &app,
-                                        &window_label,
-                                        &session_id,
-                                        "任务没有发出去，请稍后重试。",
-                                    );
+                                    return fail_pool("任务没有发出去，请稍后重试。");
                                 }
                             } else {
                                 let msg = plain_pool_error(text);
-                                return fail_turn(&app, &window_label, &session_id, &msg);
+                                return fail_pool(&msg);
                             }
                         }
                     }
@@ -439,15 +413,11 @@ pub async fn dispatch_advanced_job(
                             .and_then(Value::as_str)
                             .unwrap_or("")
                             .trim();
-                        emit(
-                            &app,
-                            &window_label,
-                            &PromptSessionEvent::Status {
+                        emit_pool(&PromptSessionEvent::Status {
                                 session_id: session_id.clone(),
                                 phase: "waiting".to_string(),
                                 message: "节点正在等待确认…".to_string(),
-                            },
-                        );
+                            });
                         if !ask_text.is_empty() {
                             let piece = if streamed.is_empty() {
                                 ask_text.to_string()
@@ -455,14 +425,10 @@ pub async fn dispatch_advanced_job(
                                 format!("\n\n{ask_text}")
                             };
                             streamed.push_str(&piece);
-                            emit(
-                                &app,
-                                &window_label,
-                                &PromptSessionEvent::Delta {
+                            emit_pool(&PromptSessionEvent::Delta {
                                     session_id: session_id.clone(),
                                     text: piece,
-                                },
-                            );
+                                });
                         }
                     }
                     "reply" => {
@@ -493,24 +459,16 @@ pub async fn dispatch_advanced_job(
                                 .filter(|s| !s.is_empty())
                             {
                                 streamed.push_str(delta_text);
-                                emit(
-                                    &app,
-                                    &window_label,
-                                    &PromptSessionEvent::Delta {
+                                emit_pool(&PromptSessionEvent::Delta {
                                         session_id: session_id.clone(),
                                         text: delta_text.to_string(),
-                                    },
-                                );
+                                    });
                             } else if let Some(step) = latest_trace_step(trace) {
-                                emit(
-                                    &app,
-                                    &window_label,
-                                    &PromptSessionEvent::Status {
+                                emit_pool(&PromptSessionEvent::Status {
                                         session_id: session_id.clone(),
                                         phase: "tool".to_string(),
                                         message: step,
-                                    },
-                                );
+                                    });
                             }
                             continue;
                         }
@@ -524,25 +482,17 @@ pub async fn dispatch_advanced_job(
 
                         if !done {
                             if let Some(step) = latest_trace_step(trace) {
-                                emit(
-                                    &app,
-                                    &window_label,
-                                    &PromptSessionEvent::Status {
+                                emit_pool(&PromptSessionEvent::Status {
                                         session_id: session_id.clone(),
                                         phase: "tool".to_string(),
                                         message: step,
-                                    },
-                                );
+                                    });
                             } else if !reply_text.is_empty() {
-                                emit(
-                                    &app,
-                                    &window_label,
-                                    &PromptSessionEvent::Status {
+                                emit_pool(&PromptSessionEvent::Status {
                                         session_id: session_id.clone(),
                                         phase: "thinking".to_string(),
                                         message: reply_text.to_string(),
-                                    },
-                                );
+                                    });
                             }
                             continue;
                         }
@@ -550,41 +500,26 @@ pub async fn dispatch_advanced_job(
                         // Final reply arrived!
                         if !reply_text.is_empty() {
                             if streamed.is_empty() {
-                                emit(
-                                    &app,
-                                    &window_label,
-                                    &PromptSessionEvent::Delta {
+                                emit_pool(&PromptSessionEvent::Delta {
                                         session_id: session_id.clone(),
                                         text: reply_text.to_string(),
-                                    },
-                                );
+                                    });
                             } else if let Some(rest) = reply_text.strip_prefix(&streamed) {
                                 if !rest.is_empty() {
-                                    emit(
-                                        &app,
-                                        &window_label,
-                                        &PromptSessionEvent::Delta {
+                                    emit_pool(&PromptSessionEvent::Delta {
                                             session_id: session_id.clone(),
                                             text: rest.to_string(),
-                                        },
-                                    );
+                                        });
                                 }
                             } else if reply_text.trim() != streamed.trim() {
-                                emit(
-                                    &app,
-                                    &window_label,
-                                    &PromptSessionEvent::Delta {
+                                emit_pool(&PromptSessionEvent::Delta {
                                         session_id: session_id.clone(),
                                         text: format!("\n\n{reply_text}"),
-                                    },
-                                );
+                                    });
                             }
                         }
 
-                        emit(
-                            &app,
-                            &window_label,
-                            &PromptSessionEvent::Completed {
+                        emit_pool(&PromptSessionEvent::Completed {
                                 session_id: session_id.clone(),
                                 status: if ok {
                                     PromptSessionStatus::Succeeded
@@ -594,8 +529,7 @@ pub async fn dispatch_advanced_job(
                                 exit_code: None,
                                 summary: reply_text.to_string(),
                                 timeout: None,
-                            },
-                        );
+                            });
                         return Ok(PoolDispatchResult {
                             job_id,
                             computer_id: assigned_computer_id,
@@ -606,82 +540,4 @@ pub async fn dispatch_advanced_job(
             }
         }
     }
-}
-
-fn matches_our_job(value: &Value, job_id: &str, expected_chat: &str) -> bool {
-    // Ignore replayed replies from prior turns before our own `say` is accepted.
-    if job_id.is_empty() {
-        return false;
-    }
-    if value.get("replay").and_then(Value::as_bool) == Some(true) {
-        return false;
-    }
-    if let Some(frame_id) = value
-        .get("id")
-        .or_else(|| value.get("jobId"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        return frame_id == job_id;
-    }
-    let chat = value.get("chat").and_then(Value::as_str).unwrap_or("");
-    chat == expected_chat
-}
-
-fn latest_trace_step(trace: Option<&Value>) -> Option<String> {
-    let steps = trace?.get("steps")?.as_array()?;
-    let last = steps.last()?;
-    let label = last
-        .get("label")
-        .or_else(|| last.get("text"))
-        .or_else(|| last.get("name"))
-        .and_then(Value::as_str)?
-        .trim();
-    if label.is_empty() {
-        None
-    } else {
-        Some(label.to_string())
-    }
-}
-
-async fn wait_ready<S>(read: &mut S) -> Result<(), String>
-where
-    S: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
-{
-    let deadline = tokio::time::Instant::now() + READY_WAIT;
-    loop {
-        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if left.is_zero() {
-            return Err("节点池没有准备好，请稍后重试。".to_string());
-        }
-        let frame = tokio::time::timeout(left, read.next())
-            .await
-            .map_err(|_| "节点池没有准备好，请稍后重试。".to_string())?
-            .ok_or_else(|| "节点池断开了，请稍后重试。".to_string())?
-            .map_err(|_| "节点池断开了，请稍后重试。".to_string())?;
-        if let Some(value) = text_json(&frame) {
-            if value.get("type").and_then(Value::as_str) == Some("ready") {
-                return Ok(());
-            }
-        }
-    }
-}
-
-fn text_json(frame: &Message) -> Option<Value> {
-    let Message::Text(text) = frame else {
-        return None;
-    };
-    serde_json::from_str(text).ok()
-}
-
-fn plain_pool_error(text: &str) -> String {
-    if text.contains("没有可用节点") {
-        return "现在没有在线的节点。先在那台电脑上打开「作为节点」。".to_string();
-    }
-    if text.contains("不是节点") || text.contains("未挂载") || text.contains("还没有作为节点")
-    {
-        return "这台电脑现在不是节点。换一台已打开「作为节点」的电脑。".to_string();
-    }
-    text.to_string()
 }

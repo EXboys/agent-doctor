@@ -363,6 +363,7 @@ mod tests {
             prompt_preview: Some("Refactor island".to_string()),
             usage: None,
             working_memory: None,
+            turn_id: None,
             started_at_ms: at.saturating_sub(100),
             updated_at_ms: at,
             finished_at_ms: if status.is_active() { None } else { Some(at) },

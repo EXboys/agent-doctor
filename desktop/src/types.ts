@@ -868,7 +868,7 @@ export interface TaskRun {
   summary: string;
   prompt_preview?: string | null;
   usage?: TaskRunUsage | null;
-  working_memory?: Record<string, unknown> | null;
+  working_memory?: Record<string, unknown> | null; turn_id?: string | null;
   started_at_ms: number;
   updated_at_ms: number;
   finished_at_ms: number | null;
