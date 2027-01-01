@@ -43,8 +43,8 @@ where
         return handle_server_request(method, id, value.get("params"), control, state, on_event);
     }
 
-    // Notification
     if let Some(method) = value.get("method").and_then(|m| m.as_str()) {
+        steer::handle_notification_steer(method, value.get("params"), control, state);
         handle_notification(method, value.get("params"), state, on_event);
     }
 
@@ -62,7 +62,9 @@ where
     F: FnMut(PromptSessionEvent),
 {
     let id_num = id.as_u64().or_else(|| id.as_i64().map(|n| n as u64));
-
+    if steer::handle_steer_rpc_response(control, id_num, value) {
+        return Ok(());
+    }
     if let Some(err) = value.get("error") {
         if state.model_update_rpc.is_some() && state.model_update_rpc == id_num {
             // This Codex cannot change the model on the open thread. Do not
@@ -121,16 +123,7 @@ where
     Ok(())
 }
 
-/// Text first, then each picture as `localImage` (Codex reads and encodes the file).
-pub(crate) fn turn_input(prompt: &str, images: &[String]) -> Value {
-    let mut input = vec![json!({ "type": "text", "text": prompt })];
-    input.extend(
-        images
-            .iter()
-            .map(|path| json!({ "type": "localImage", "path": path })),
-    );
-    Value::Array(input)
-}
+pub(crate) use super::steer::turn_input;
 
 /// Send this message as a new turn on the open thread.
 pub(crate) fn start_turn<F>(

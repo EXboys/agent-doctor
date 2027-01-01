@@ -21,6 +21,10 @@ export type FollowDraft = {
   backupFirst?: boolean;
   /** Raw user task text for intent checks (excludes injected proactive memory/system wrappers). */
   intentText?: string;
+  /** Active turn id when this follow-up was drafted or attempted for mid-turn steer. */
+  turnId?: string;
+  /** Receipt state when mid-turn steer was attempted on this queued item. */
+  steerState?: "queued" | "unsupported";
 };
 
 const queues = new Map<string, FollowDraft[]>();
@@ -78,6 +82,21 @@ export function removeFollowUp(sessionId: string, id: string): void {
   const list = (queues.get(sessionId) ?? []).filter((item) => item.id !== id);
   if (list.length === 0) queues.delete(sessionId);
   else queues.set(sessionId, list);
+}
+
+export function markFollowUpsSteerState(
+  sessionId: string,
+  count: number,
+  steerState: "queued" | "unsupported",
+  turnId?: string,
+): void {
+  const list = queues.get(sessionId);
+  if (!list || list.length === 0) return;
+  const limit = Math.min(count, list.length);
+  for (let i = 0; i < limit; i++) {
+    list[i].steerState = steerState;
+    if (turnId) list[i].turnId = turnId;
+  }
 }
 
 export function takeFollowUps(sessionId: string): FollowDraft[] {
@@ -138,7 +157,8 @@ export function renderFollowQueue(
     const li = document.createElement("li");
     li.className = "chat-follow-item";
     const text = document.createElement("p");
-    text.textContent = item.text || t("chat.attachOnlyPrompt");
+    const body = item.text || t("chat.attachOnlyPrompt");
+    text.textContent = item.steerState === "queued" ? `[${t("chat.queueNow")}] ${body}` : body;
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "chat-follow-remove";

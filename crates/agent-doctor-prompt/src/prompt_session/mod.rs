@@ -29,6 +29,7 @@ mod pump;
 mod qoder;
 mod resume;
 mod sandbox_ask;
+pub mod steer;
 mod think_level;
 mod think_probe;
 mod tool_step;
@@ -50,6 +51,7 @@ pub use backend::AskBackend;
 pub use control::{send_error_class, PromptSessionControl};
 pub use mcp_ensure::turn_wants_computer_use;
 pub use plan::{PlanStep, PlanStepState};
+pub use steer::{SteerCapability, SteerReceipt, SteerStatus};
 pub use think_level::{ask_think_levels, ThinkLevel};
 pub use tool_step::ToolStep;
 pub use vision::{
@@ -114,6 +116,13 @@ pub(crate) fn ask_backend(runtime_id: &str) -> Option<AskSession> {
         agent_doctor_kernel::OFFICIAL_AGENT_RUNTIME_ID => Some(&DOCTOR_ASK),
         _ => None,
     }
+}
+
+/// Mid-turn steer capability declared by the runtime's [`AskBackend`].
+pub fn ask_steer_capability(runtime_id: &str) -> SteerCapability {
+    ask_backend(runtime_id)
+        .map(|backend| backend.steer_capability())
+        .unwrap_or(SteerCapability::Unsupported)
 }
 
 pub fn ask_runtime_ids() -> Vec<&'static str> {

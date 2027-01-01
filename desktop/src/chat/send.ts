@@ -41,7 +41,7 @@ import {
   readPastedText,
   replayPromptAsks,
   startPromptSession,
-  steerPromptSession,
+
   teamupsDispatchPool,
   adDebug,
   type PromptSessionFinished,
@@ -79,7 +79,6 @@ import {
   enqueueFollowUp,
   followUpsFor,
   holdFollowUps,
-  insertFollowUpsNow,
   mergedFollowUp,
   takeFollowUps,
   type FollowDraft,
@@ -212,7 +211,8 @@ export type SendApi = ReturnType<typeof createSendController>;
 export type SendAskResult = "started" | "queued" | "empty" | "capped" | "blocked" | "no_backup";
 
 /** `added`: the running turn took it. `restarted`: it stopped and began again with it. */
-export type SteerResult = "added" | "restarted" | "idle";
+import { executeInsertQueuedNow, executeSteerAsk, type SteerResult } from "./steer";
+export type { SteerResult };
 export type StopResult = "stopped" | "idle";
 
 function appendUserOnSession(
@@ -380,67 +380,23 @@ export function createSendController(deps: SendDeps) {
     deps.renderSessionList();
   }
 
-  async function handToRunningTurn(chatSessionId: string, text: string): Promise<boolean> {
-    try {
-      return (await steerPromptSession(chatSessionId, text)) === true;
-    } catch {
-      return false;
-    }
-  }
+  const steerDeps = {
+    activeSessionId: () => deps.getStore().activeId,
+    activeTurnId: (id: string) => liveRun(id)?.turnId?.trim() || null,
+    targetIsRunning,
+    showAddedWords,
+    setStatus: deps.setStatus,
+    refreshComposer: deps.refreshComposer,
+    cancelPrompt: (id: string) => cancelPromptSession(id),
+    cancelAsk,
+  };
 
-  /**
-   * Change what a chat is doing right now. The built-in assistant reads the new
-   * words and carries on. Another agent is stopped and asked again in the same chat.
-   */
   async function steerAsk(chatSessionId: string, text: string, opts?: { fromVoice?: boolean }): Promise<SteerResult> {
-    if (!targetIsRunning(chatSessionId)) return "idle";
-    if (await handToRunningTurn(chatSessionId, text)) {
-      showAddedWords(chatSessionId, text);
-      return "added";
-    }
-    if (!targetIsRunning(chatSessionId)) return "idle";
-    enqueueFollowUp(chatSessionId, {
-      sessionId: chatSessionId,
-      text,
-      attachments: [],
-      mentions: [],
-      fromVoice: opts?.fromVoice,
-    });
-    insertFollowUpsNow(chatSessionId);
-    deps.refreshComposer();
-    // The queue goes out when the stopped turn has ended.
-    await cancelPromptSession(chatSessionId).catch(() => false);
-    return "restarted";
+    return executeSteerAsk(steerDeps, chatSessionId, text, opts);
   }
 
-  /** "Insert now" on the queue. Plain words join the running turn without stopping it. */
   async function insertQueuedNow(): Promise<void> {
-    const chatSessionId = deps.getStore().activeId;
-    const items = followUpsFor(chatSessionId);
-    const plain = items.every(
-      (item) =>
-        item.text &&
-        item.attachments.length === 0 &&
-        item.mentions.length === 0 &&
-        !item.verifyMcp &&
-        !item.channelJobId &&
-        !item.proactivePermission &&
-        !item.backupFirst,
-    );
-    if (items.length > 0 && plain) {
-      const text = items.map((item) => item.text).join("\n");
-      const count = items.length;
-      if (await handToRunningTurn(chatSessionId, text)) {
-        // More may have been typed while waiting; that stays in the queue.
-        for (const item of takeFollowUps(chatSessionId).slice(count)) enqueueFollowUp(chatSessionId, item);
-        consumeDrainIntent();
-        showAddedWords(chatSessionId, text);
-        deps.refreshComposer();
-        return;
-      }
-    }
-    insertFollowUpsNow();
-    await cancelAsk();
+    return executeInsertQueuedNow(steerDeps);
   }
 
   /** Stop one chat, on screen or not. Its queue stays put, as with the Stop button. */
@@ -464,6 +420,7 @@ export function createSendController(deps: SendDeps) {
       mentions: [...deps.askResources.selectedMentions],
       fromVoice: opts?.fromVoice,
       verifyMcp: opts?.verifyMcp,
+      turnId: liveRun(deps.getStore().activeId)?.turnId ?? undefined,
     };
   }
 

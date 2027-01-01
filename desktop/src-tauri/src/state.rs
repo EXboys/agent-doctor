@@ -1,7 +1,10 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use agent_doctor_prompt::{PromptSessionCancel, PromptSessionControl, PromptSessionEvent};
+use crate::steer_state::{prepare_run_steer, SteerTarget};
+use agent_doctor_prompt::{
+    PromptSessionCancel, PromptSessionControl, PromptSessionEvent, SteerReceipt,
+};
 use serde::Serialize;
 
 pub struct ActivePromptRun {
@@ -17,6 +20,10 @@ pub struct ActivePromptRun {
     pub computer_use: bool,
     /// Whether this run has actually invoked a `screen_*` desktop tool.
     pub computer_active: bool,
+    /// App-assigned turn id for validating mid-turn steer requests.
+    pub turn_id: Option<String>,
+    /// Runtime id for capability checks without hardcoding agent names.
+    pub runtime: Option<String>,
 }
 
 impl ActivePromptRun {
@@ -28,11 +35,29 @@ impl ActivePromptRun {
             asks: Vec::new(),
             computer_use: false,
             computer_active: false,
+            turn_id: None,
+            runtime: None,
         }
     }
 
     pub fn with_computer_use(mut self, enabled: bool) -> Self {
         self.computer_use = enabled;
+        self
+    }
+
+    pub fn with_turn_id(mut self, turn_id: impl Into<String>) -> Self {
+        let trimmed = turn_id.into().trim().to_string();
+        if !trimmed.is_empty() {
+            self.turn_id = Some(trimmed);
+        }
+        self
+    }
+
+    pub fn with_runtime(mut self, runtime: impl Into<String>) -> Self {
+        let trimmed = runtime.into().trim().to_string();
+        if !trimmed.is_empty() {
+            self.runtime = Some(trimmed);
+        }
         self
     }
 }
@@ -219,13 +244,38 @@ impl PromptSessionState {
         Ok(true)
     }
 
-    /// Add the person's words to a turn that is still going. `false` when this
-    /// turn cannot take them.
-    pub fn add_note(&self, owner: &str, client_run_id: &str, text: &str) -> bool {
-        self.runs.lock().is_ok_and(|runs| {
-            runs.get(client_run_id.trim())
-                .is_some_and(|run| run.owner == owner && run.control.add_note(text))
-        })
+    /// Validate ownership and optional `expected_turn_id`, returning a detached target.
+    pub fn prepare_steer(
+        &self,
+        owner: &str,
+        client_run_id: &str,
+        expected_turn_id: Option<&str>,
+        text: &str,
+    ) -> Result<SteerTarget, SteerReceipt> {
+        let Ok(runs) = self.runs.lock() else {
+            return Err(SteerReceipt::unsupported(None, "state_lock_poisoned"));
+        };
+        prepare_run_steer(
+            runs.get(client_run_id.trim()),
+            owner,
+            expected_turn_id,
+            text,
+        )
+    }
+
+    /// Steer an active turn synchronously (used by unit tests).
+    #[cfg(test)]
+    pub fn steer(
+        &self,
+        owner: &str,
+        client_run_id: &str,
+        expected_turn_id: Option<&str>,
+        text: &str,
+    ) -> SteerReceipt {
+        match self.prepare_steer(owner, client_run_id, expected_turn_id, text) {
+            Ok(target) => target.execute(text),
+            Err(receipt) => receipt,
+        }
     }
 
     /// Mark active computer-use run(s) as having touched the desktop so the

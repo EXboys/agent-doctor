@@ -174,13 +174,21 @@ pub fn replay_prompt_asks_command(
 /// Hand more words to a turn that is still going, without stopping it.
 /// `false` means this turn cannot take them.
 #[tauri::command]
-pub fn steer_prompt_session_command(
+pub async fn steer_prompt_session_command(
     window: tauri::Window,
     state: State<'_, PromptSessionState>,
     client_run_id: String,
     text: String,
-) -> bool {
-    state.add_note(window.label(), &client_run_id, &text)
+    turn_id: Option<String>,
+) -> Result<agent_doctor_prompt::SteerReceipt, String> {
+    let target =
+        match state.prepare_steer(window.label(), &client_run_id, turn_id.as_deref(), &text) {
+            Ok(target) => target,
+            Err(receipt) => return Ok(receipt),
+        };
+    tauri::async_runtime::spawn_blocking(move || target.execute(&text))
+        .await
+        .map_err(|err| err.to_string())
 }
 
 #[tauri::command]

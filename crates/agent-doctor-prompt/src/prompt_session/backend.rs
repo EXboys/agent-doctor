@@ -19,4 +19,9 @@ pub trait AskBackend {
     fn prewarm(&self, _options: &super::PromptSessionOptions) -> Result<()> {
         Ok(())
     }
+
+    /// Whether this runtime supports steering an in-flight turn without stopping it.
+    fn steer_capability(&self) -> super::SteerCapability {
+        super::SteerCapability::Unsupported
+    }
 }

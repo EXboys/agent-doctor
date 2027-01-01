@@ -37,6 +37,7 @@ mod quit;
 mod speech;
 mod startup;
 mod state;
+mod steer_state;
 mod task_events;
 mod task_runs;
 mod task_runs_store;
