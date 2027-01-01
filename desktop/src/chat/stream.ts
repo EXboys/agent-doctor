@@ -234,7 +234,7 @@ export function createStreamController(deps: StreamDeps) {
           break;
         case "usage": {
           const session = deps.getStore().sessions.find((item) => item.id === chatId);
-          if (session) {
+          if (session && (payload.scope ?? "turn_total") === "context") {
             const tokens =
               (payload.usage.input ?? 0) +
               (payload.usage.cache_read ?? 0) +
@@ -244,6 +244,7 @@ export function createStreamController(deps: StreamDeps) {
                 tokens,
                 measured: true,
                 model: payload.model ?? session.model ?? null,
+                limit: payload.context_window ?? null,
                 at: Date.now(),
               };
             }

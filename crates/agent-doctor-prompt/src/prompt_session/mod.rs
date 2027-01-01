@@ -8,6 +8,11 @@ mod acp_backend;
 mod antigravity;
 mod backend;
 mod claude;
+mod claude_usage;
+mod drive_prompt;
+mod usage_events;
+
+pub use usage_events::UsageScope;
 mod codex_app_server;
 mod control;
 mod cursor;
@@ -355,6 +360,10 @@ pub enum PromptSessionEvent {
         usage: TokenUsage,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        #[serde(default)]
+        scope: UsageScope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        context_window: Option<u64>,
     },
     Completed {
         session_id: String,
@@ -496,7 +505,7 @@ where
     let switched = pending_switch.is_some();
     let cancel_again = cancel.clone();
     let control_again = control.clone();
-    let mut driven = drive_prompt(
+    let mut driven = drive_prompt::drive_prompt(
         backend,
         &options_slot,
         cancel,
@@ -528,7 +537,7 @@ where
         {
             record_turn_usage(&runtime, &options_slot, &driven);
             prepare_failover(&runtime, &mut options_slot, &choice);
-            let second = drive_prompt(
+            let second = drive_prompt::drive_prompt(
                 backend,
                 &options_slot,
                 cancel_again,
@@ -562,7 +571,7 @@ where
                 message: "模型线路正忙，正在自动重试…".into(),
             });
             if wait_unless_cancelled(&cancel_again, std::time::Duration::from_secs(4)) {
-                driven = drive_prompt(
+                driven = drive_prompt::drive_prompt(
                     backend,
                     &options_slot,
                     cancel_again,
@@ -583,87 +592,7 @@ where
     Ok(driven.report)
 }
 
-struct DrivenPrompt {
-    report: PromptSessionReport,
-    saw_work: bool,
-    notes: String,
-    used_model: Option<String>,
-    /// Errors from a turn that has not answered yet. Dropped when this turn
-    /// switches provider, so the raw failure is not the thing left on screen.
-    held: Vec<PromptSessionEvent>,
-    completed: Option<PromptSessionEvent>,
-}
-
-fn drive_prompt<F>(
-    backend: AskSession,
-    options: &PromptSessionOptions,
-    cancel: PromptSessionCancel,
-    control: Option<PromptSessionControl>,
-    mut pending_switch: Option<&agent_doctor_core::setup::FailoverSwitch>,
-    on_event: &mut F,
-) -> Result<DrivenPrompt>
-where
-    F: FnMut(PromptSessionEvent),
-{
-    let mut used = TokenUsage::default();
-    let mut used_model = None;
-    let mut saw_work = false;
-    let mut notes = String::new();
-    let mut held = Vec::new();
-    let mut completed = None;
-    let mut report = backend.run(options, cancel, control, &mut |event| {
-        if let PromptSessionEvent::Started { session_id, .. } = &event {
-            let sid = session_id.clone();
-            on_event(event);
-            if let Some(choice) = pending_switch.take() {
-                on_event(PromptSessionEvent::ProviderSwitched {
-                    session_id: sid,
-                    provider_id: choice.id.clone(),
-                    model: choice.model.clone(),
-                    notice: choice.notice.clone(),
-                });
-            }
-            return;
-        }
-        if let PromptSessionEvent::Usage { usage, model, .. } = &event {
-            used.add(usage);
-            if model.is_some() {
-                used_model = model.clone();
-            }
-        }
-        if event_is_work(&event) {
-            saw_work = true;
-            for pending in held.drain(..) {
-                on_event(pending);
-            }
-        }
-        if let Some(line) = event_failure_line(&event) {
-            push_failure_note(&mut notes, line);
-            if !saw_work {
-                held.push(event);
-                return;
-            }
-        }
-        if matches!(event, PromptSessionEvent::Completed { .. }) {
-            completed = Some(event);
-        } else {
-            on_event(event);
-        }
-    })?;
-    if !used.is_empty() {
-        report.usage = Some(used);
-    }
-    Ok(DrivenPrompt {
-        report,
-        saw_work,
-        notes,
-        used_model,
-        held,
-        completed,
-    })
-}
-
-fn event_is_work(event: &PromptSessionEvent) -> bool {
+pub(crate) fn event_is_work(event: &PromptSessionEvent) -> bool {
     match event {
         PromptSessionEvent::Delta { text, .. }
         | PromptSessionEvent::Thinking { text, .. }
@@ -673,7 +602,7 @@ fn event_is_work(event: &PromptSessionEvent) -> bool {
     }
 }
 
-fn event_failure_line(event: &PromptSessionEvent) -> Option<&str> {
+pub(crate) fn event_failure_line(event: &PromptSessionEvent) -> Option<&str> {
     match event {
         PromptSessionEvent::StderrLine { line, .. } => Some(line.as_str()),
         PromptSessionEvent::TurnError { message, .. } => Some(message.as_str()),
@@ -681,7 +610,7 @@ fn event_failure_line(event: &PromptSessionEvent) -> Option<&str> {
     }
 }
 
-fn push_failure_note(notes: &mut String, line: &str) {
+pub(crate) fn push_failure_note(notes: &mut String, line: &str) {
     const LIMIT: usize = 8_000;
     if notes.len() >= LIMIT {
         return;
@@ -803,7 +732,11 @@ fn wait_unless_cancelled(cancel: &PromptSessionCancel, total: std::time::Duratio
     !cancel.is_requested()
 }
 
-fn record_turn_usage(runtime: &str, options: &PromptSessionOptions, driven: &DrivenPrompt) {
+fn record_turn_usage(
+    runtime: &str,
+    options: &PromptSessionOptions,
+    driven: &drive_prompt::DrivenPrompt,
+) {
     let Some(used) = driven.report.usage else {
         return;
     };
@@ -1078,7 +1011,7 @@ time.sleep(30)
         prepare_failover("claude-code", &mut options, &choice);
 
         let mut events = Vec::new();
-        let driven = drive_prompt(
+        let driven = drive_prompt::drive_prompt(
             &STUB,
             &options,
             PromptSessionCancel::new(),

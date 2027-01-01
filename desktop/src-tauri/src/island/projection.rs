@@ -362,6 +362,7 @@ mod tests {
             summary: String::new(),
             prompt_preview: Some("Refactor island".to_string()),
             usage: None,
+            usage_context_events: 0,
             working_memory: None,
             turn_id: None,
             started_at_ms: at.saturating_sub(100),

@@ -420,11 +420,11 @@ fn run_doctor(
             // Before Completed, like the other backends: drive_prompt folds
             // this into the report and the usage ledger bills the turn.
             if !report.usage.is_empty() {
-                on_event(PromptSessionEvent::Usage {
-                    session_id: session_id.clone(),
-                    usage: report.usage,
-                    model: Some(report.model.clone()),
-                });
+                on_event(super::usage_events::turn_total_usage(
+                    session_id.clone(),
+                    report.usage,
+                    Some(report.model.clone()),
+                ));
             }
             let summary = summarize_answer(&answer);
             if let Some(memory) = report.working_memory {
@@ -592,6 +592,17 @@ fn forward_doctor_event<F>(
                 session_id: session_id.to_string(),
                 memory: serde_json::to_value(memory).unwrap_or_default(),
             })
+        }
+        OfficialAgentEvent::CallUsage { usage, model } => {
+            if usage.is_empty() {
+                return;
+            }
+            on_event(super::usage_events::context_usage(
+                session_id,
+                usage,
+                Some(model),
+                None,
+            ));
         }
     }
 }

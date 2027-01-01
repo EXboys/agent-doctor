@@ -496,11 +496,11 @@ fn handle_zcode_stream_line(
             // The turn summary carries usage when the runtime reports it;
             // `tokens`/`usage` both parse. Absent usage stays a no-op.
             if let Some(usage) = agent_doctor_core::usage::find_usage(&payload) {
-                on_event(PromptSessionEvent::Usage {
-                    session_id: session_id.to_string(),
+                on_event(super::usage_events::turn_total_usage(
+                    session_id,
                     usage,
-                    model: text_field(&payload, &["model", "modelId"]),
-                });
+                    text_field(&payload, &["model", "modelId"]),
+                ));
             }
         }
         "permission.requested" => {

@@ -22,6 +22,8 @@ pub(crate) use preview::PROMPT_PREVIEW_CHARS;
 pub use preview::{prompt_preview, select_prompt_preview};
 #[path = "task_runs_preview.rs"]
 mod preview;
+#[path = "task_runs_usage.rs"]
+mod task_runs_usage;
 
 /// All active runs are kept; at most this many finished runs remain in memory.
 pub const MAX_FINISHED_RUNS: usize = 20;
@@ -158,6 +160,8 @@ pub struct TaskRun {
     pub prompt_preview: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<TaskRunUsage>,
+    #[serde(skip, default)]
+    pub(crate) usage_context_events: u32,
     /// Built-in agent's structured task working memory, for resume after restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub working_memory: Option<serde_json::Value>,
@@ -290,6 +294,7 @@ impl TaskRunRegistry {
             summary: String::new(),
             prompt_preview: None,
             usage: None,
+            usage_context_events: 0,
             working_memory: None,
             turn_id: start
                 .turn_id
@@ -482,6 +487,7 @@ impl TaskRunRegistry {
                         summary: String::new(),
                         prompt_preview: None,
                         usage: None,
+                        usage_context_events: 0,
                         working_memory: None,
                         turn_id: None,
                         started_at_ms: now_ms,
@@ -611,30 +617,18 @@ impl TaskRunRegistry {
                     }
                     // Kept in memory; the next key transition or finish saves it.
                 }
-                PromptSessionEvent::Usage { usage, model, .. } => {
+                PromptSessionEvent::Usage {
+                    usage,
+                    model,
+                    scope,
+                    context_window,
+                    ..
+                } => {
                     let run = guard.runs.get_mut(&run_id)?;
                     if !run.status.is_active() || usage.is_empty() {
                         return None;
                     }
-                    let current = run.usage.get_or_insert_with(TaskRunUsage::default);
-                    current.input_tokens = current.input_tokens.saturating_add(usage.input);
-                    current.output_tokens = current.output_tokens.saturating_add(usage.output);
-                    current.cache_read_tokens =
-                        current.cache_read_tokens.saturating_add(usage.cache_read);
-                    current.cache_write_tokens =
-                        current.cache_write_tokens.saturating_add(usage.cache_write);
-                    let context = usage
-                        .input
-                        .saturating_add(usage.cache_read)
-                        .saturating_add(usage.cache_write);
-                    if context > 0 {
-                        current.context_used = Some(context);
-                        if let Some(limit) =
-                            model.as_deref().and_then(preview::context_limit_for_model)
-                        {
-                            current.context_limit = Some(limit);
-                        }
-                    }
+                    task_runs_usage::apply_usage_to_run(run, usage, model, scope, context_window);
                     // Broadcast in memory; the next key transition or finish saves it.
                 }
                 PromptSessionEvent::Delta { .. }
@@ -882,3 +876,6 @@ fn build_snapshot(guard: &RegistryInner) -> TaskRunSnapshot {
 #[cfg(test)]
 #[path = "task_runs_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "task_runs_usage_scope_tests.rs"]
+mod usage_scope_tests;

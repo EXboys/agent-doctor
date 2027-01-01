@@ -33,6 +33,6 @@ pub fn context_limit_for_model(model: &str) -> Option<u64> {
     ]) {
         Some(200_000)
     } else {
-        Some(128_000)
+        None
     }
 }

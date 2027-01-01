@@ -625,11 +625,9 @@ fn handle_acp_message<F>(
                 state.prompt_done = true;
             }
             if let Some(usage) = agent_doctor_core::usage::find_usage(&result) {
-                on_event(PromptSessionEvent::Usage {
-                    session_id: session_id.to_string(),
-                    usage,
-                    model: None,
-                });
+                on_event(super::usage_events::turn_total_usage(
+                    session_id, usage, None,
+                ));
             }
         }
     }

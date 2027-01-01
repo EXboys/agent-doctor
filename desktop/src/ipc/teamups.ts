@@ -397,7 +397,7 @@ export function teamupsChannelReply(
       output?: string;
     }[];
     /** 会话上下文占用（估算），手机端用来画用量条。随终稿 trace 走。 */
-    usage?: { used: number; limit: number };
+    usage?: { used: number; limit: number | null };
   },
   chat = "",
   images?: ChannelReplyImage[],

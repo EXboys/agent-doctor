@@ -83,19 +83,22 @@ export function applyBackgroundEvent(ctx: BackgroundRunCtx, chatId: string, payl
       }
       return;
     case "usage": {
-      const tokens =
-        (payload.usage.input ?? 0) +
-        (payload.usage.cache_read ?? 0) +
-        (payload.usage.cache_write ?? 0);
-      if (tokens > 0) {
-        session.lastContextUsage = {
-          tokens,
-          measured: true,
-          model: payload.model ?? session.model ?? null,
-          at: Date.now(),
-        };
-        ctx.touchSession(session);
-        ctx.scheduleStorePersist();
+      if ((payload.scope ?? "turn_total") === "context") {
+        const tokens =
+          (payload.usage.input ?? 0) +
+          (payload.usage.cache_read ?? 0) +
+          (payload.usage.cache_write ?? 0);
+        if (tokens > 0) {
+          session.lastContextUsage = {
+            tokens,
+            measured: true,
+            model: payload.model ?? session.model ?? null,
+            limit: payload.context_window ?? null,
+            at: Date.now(),
+          };
+          ctx.touchSession(session);
+          ctx.scheduleStorePersist();
+        }
       }
       return;
     }

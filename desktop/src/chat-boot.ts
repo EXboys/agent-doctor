@@ -10,7 +10,6 @@ import { activeSession, applyI18n, askResources, autoResizePrompt, ensureListene
 import { startPerformanceProbe } from "./chat/perf-probe";
 import { logEl, promptEl, readImageEl } from "./chat-dom";
 import { bindChatSettings } from "./chat/settings-page";
-import { bindDesktopContextSettings } from "./chat/desktop-context-settings";
 import { bindAskPool } from "./chat/node-pool";
 import { applyReadComfort } from "./chat/read-comfort";
 import { bindPhraseMenu } from "./chat/phrases";
@@ -82,7 +81,6 @@ export function bootChat(): void {
       });
     });
   bindChatSettings(() => applyI18n(), () => prewarmOpenChat());
-  bindDesktopContextSettings();
   bindAskPool();
   applyReadComfort();
   bindPhraseMenu();

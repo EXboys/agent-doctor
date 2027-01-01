@@ -169,6 +169,11 @@ pub enum OfficialAgentEvent {
     /// That question no longer needs an answer: the person said something else.
     ConfirmationDropped { request_id: String },
     WorkingMemory { memory: TaskWorkingMemory },
+    /// One model inference in this turn (context meter only).
+    CallUsage {
+        usage: TokenUsage,
+        model: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -366,6 +366,8 @@ mod usage_tests {
                 cache_write,
             },
             model: model.map(str::to_string),
+            scope: agent_doctor_prompt::prompt_session::UsageScope::TurnTotal,
+            context_window: None,
         }
     }
 
@@ -390,8 +392,8 @@ mod usage_tests {
                 output_tokens: 20,
                 cache_read_tokens: 600,
                 cache_write_tokens: 100,
-                context_used: Some(800),
-                context_limit: Some(200_000),
+                context_used: None,
+                context_limit: None,
             })
         );
         let second = reg
@@ -402,8 +404,8 @@ mod usage_tests {
             output_tokens: 30,
             cache_read_tokens: 900,
             cache_write_tokens: 100,
-            context_used: Some(350),
-            context_limit: Some(200_000),
+            context_used: None,
+            context_limit: None,
         };
         assert_eq!(second.version, initial + 2);
         assert_eq!(second.runs[0].usage.as_ref(), Some(&expected));
@@ -436,8 +438,8 @@ mod usage_tests {
         assert_eq!(saved.status, TaskStatus::Interrupted);
         let saved_usage = saved.usage.unwrap();
         assert_eq!(saved_usage.input_tokens, 160);
-        assert_eq!(saved_usage.context_used, Some(10));
-        assert_eq!(saved_usage.context_limit, Some(1_000_000));
+        assert_eq!(saved_usage.context_used, None);
+        assert_eq!(saved_usage.context_limit, None);
         assert!(reg
             .apply_event(Some("chat-usage"), &event(1, 1, 0, 0, None), 160)
             .is_none());
@@ -492,6 +494,6 @@ mod usage_tests {
         let json = serde_json::to_string(&run).unwrap();
         let restored: TaskRun = serde_json::from_str(&json).unwrap();
         assert_eq!(restored.usage, run.usage);
-        assert_eq!(restored.usage.unwrap().context_limit, Some(128_000));
+        assert_eq!(restored.usage.unwrap().context_limit, None);
     }
 }
