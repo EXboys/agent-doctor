@@ -1,5 +1,6 @@
-use super::execute::instant_hits_safety_gate;
+use super::execute::{instant_allowed_in_mode, instant_hits_safety_gate};
 use super::*;
+use agent_doctor_core::computer_prefs::ComputerMode;
 
 fn now() -> Instant {
     Instant::now()
@@ -261,4 +262,34 @@ fn instant_safety_gate_defers_risky_context_to_confirmation() {
         amount: 4,
     };
     assert!(!instant_hits_safety_gate(&scroll, Some("微信")));
+}
+
+#[test]
+fn background_mode_allows_only_open_app_instant_action() {
+    let open = InstantAction::Open {
+        app: "计算器".into(),
+    };
+    let scroll = InstantAction::Scroll {
+        direction: ScrollDirection::Down,
+        amount: 4,
+    };
+    let click = InstantAction::ClickCursor;
+    let press = InstantAction::Press {
+        key: "return".into(),
+        zh_done: "已按回车。".into(),
+        en_done: "Pressed Return.".into(),
+    };
+    let typed = InstantAction::Type {
+        text: "hello".into(),
+    };
+
+    assert!(instant_allowed_in_mode(ComputerMode::Background, &open));
+    assert!(!instant_allowed_in_mode(ComputerMode::Background, &scroll));
+    assert!(!instant_allowed_in_mode(ComputerMode::Background, &click));
+    assert!(!instant_allowed_in_mode(ComputerMode::Background, &press));
+    assert!(!instant_allowed_in_mode(ComputerMode::Background, &typed));
+
+    assert!(!instant_allowed_in_mode(ComputerMode::Guide, &open));
+    assert!(instant_allowed_in_mode(ComputerMode::Drive, &scroll));
+    assert!(instant_allowed_in_mode(ComputerMode::DryRun, &open));
 }

@@ -52,6 +52,14 @@ pub(super) fn instant_hits_safety_gate(action: &InstantAction, active_app: Optio
     assess_screen_action(tool, &args).is_some()
 }
 
+pub(super) fn instant_allowed_in_mode(mode: ComputerMode, action: &InstantAction) -> bool {
+    match mode {
+        ComputerMode::Guide => false,
+        ComputerMode::Background => matches!(action, InstantAction::Open { .. }),
+        ComputerMode::Drive | ComputerMode::DryRun => true,
+    }
+}
+
 /// Try to match and execute a single short local computer-use command.
 ///
 /// Returns `None` when computer use is off, the utterance does not match an
@@ -72,11 +80,14 @@ where
         return None;
     }
     let mode = effective_computer_mode();
-    if matches!(mode, ComputerMode::Guide | ComputerMode::Background) {
+    if matches!(mode, ComputerMode::Guide) {
         return None;
     }
 
     let action = parse_instant(raw_text, load_last_scroll(), Instant::now())?;
+    if !instant_allowed_in_mode(mode, &action) {
+        return None;
+    }
     let active_app = agent_doctor_mcp::last_computer_app();
     if instant_hits_safety_gate(&action, active_app.as_deref()) {
         return None;
