@@ -175,7 +175,11 @@ export function createContextMeterController(deps: ContextMeterDeps) {
     if (deps.contextRingFillEl.style.strokeDashoffset !== offset) {
       deps.contextRingFillEl.style.strokeDashoffset = offset;
     }
-    const label = limitUnknown ? "?" : `${pct}%`;
+    const label = limitUnknown
+      ? tokens > 0
+        ? formatTokenCount(tokens)
+        : "0"
+      : `${pct}%`;
     if (session.runtime && lastEmittedDockPct.get(session.runtime) !== pct) {
       lastEmittedDockPct.set(session.runtime, pct);
       void emit("dock-context-usage", { runtime: session.runtime, pct }).catch(() => {});
@@ -183,8 +187,8 @@ export function createContextMeterController(deps: ContextMeterDeps) {
     if (deps.contextLabelEl.textContent !== label) deps.contextLabelEl.textContent = label;
     const title = t("chat.contextMeterTitle");
     if (deps.contextMeterEl.title !== title) deps.contextMeterEl.title = title;
-    deps.contextMeterEl.classList.toggle("is-warn", pct >= 70 && pct < 90);
-    deps.contextMeterEl.classList.toggle("is-full", pct >= 90);
+    deps.contextMeterEl.classList.toggle("is-warn", !limitUnknown && pct >= 70 && pct < 90);
+    deps.contextMeterEl.classList.toggle("is-full", !limitUnknown && pct >= 90);
     const popoverTitle = hasContent
       ? t("chat.contextPopoverTitle", { pct: String(pct) })
       : t("chat.contextPopoverTitleEmpty");
@@ -194,16 +198,20 @@ export function createContextMeterController(deps: ContextMeterDeps) {
     const summaryEl = deps.contextPopoverEl?.querySelector<HTMLElement>("#chat-context-summary");
     if (summaryEl) {
       const summaryText = limitUnknown
-        ? `${formatTokenCount(tokens)}/?`
+        ? getLocale() === "zh"
+          ? `已用 ${formatTokenCount(tokens)}`
+          : `${formatTokenCount(tokens)} used`
         : `${formatTokenCount(tokens)}/${formatTokenCount(limit)} (${formatPct(exactPct)})`;
       if (summaryEl.textContent !== summaryText) summaryEl.textContent = summaryText;
     }
+    const barEl = deps.contextPopoverEl?.querySelector<HTMLElement>(".chat-context-bar");
+    if (barEl) barEl.hidden = limitUnknown;
     const barFillEl = deps.contextPopoverEl?.querySelector<HTMLElement>("#chat-context-bar-fill");
     if (barFillEl) {
-      const barWidth = hasContent ? `${Math.min(100, Math.max(2, exactPct))}%` : "0%";
+      const barWidth = hasContent && !limitUnknown ? `${Math.min(100, Math.max(2, exactPct))}%` : "0%";
       if (barFillEl.style.width !== barWidth) barFillEl.style.width = barWidth;
-      barFillEl.classList.toggle("is-warn", pct >= 70 && pct < 90);
-      barFillEl.classList.toggle("is-full", pct >= 90);
+      barFillEl.classList.toggle("is-warn", !limitUnknown && pct >= 70 && pct < 90);
+      barFillEl.classList.toggle("is-full", !limitUnknown && pct >= 90);
     }
     const breakdown = snapshot.breakdown;
     if (deps.contextPopoverEl) {
@@ -228,11 +236,15 @@ export function createContextMeterController(deps: ContextMeterDeps) {
     }
     const popoverBody = !hasContent
       ? t("chat.contextPopoverBodyEmpty")
-      : pct >= 70
-        ? t("chat.contextNearFull")
-        : snapshot.estimated
-          ? t("chat.contextPopoverBody", { pct: String(pct) })
-          : t("chat.contextPopoverBodyMeasured", { pct: String(pct) });
+      : limitUnknown
+        ? getLocale() === "zh"
+          ? "当前模型未提供容量上限，以上为已用上下文；对话较长时点「精简对话」会更稳。"
+          : "This model does not report a context limit. Showing tokens used — compact if the chat gets long."
+        : pct >= 70
+          ? t("chat.contextNearFull")
+          : snapshot.estimated
+            ? t("chat.contextPopoverBody", { pct: String(pct) })
+            : t("chat.contextPopoverBodyMeasured", { pct: String(pct) });
     if (deps.contextPopoverBodyEl && deps.contextPopoverBodyEl.textContent !== popoverBody) {
       deps.contextPopoverBodyEl.textContent = popoverBody;
     }

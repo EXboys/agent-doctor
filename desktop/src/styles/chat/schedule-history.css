@@ -242,3 +242,46 @@
   font-size: 11.5px;
   opacity: 0.85;
 }
+
+.chat-history-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 48px 20px 56px;
+  text-align: center;
+}
+
+.chat-history-empty[hidden] {
+  display: none;
+}
+
+.chat-history-empty-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--chat-border);
+  background: var(--chat-surface-soft, rgba(255, 255, 255, 0.04));
+  color: var(--chat-muted);
+  margin-bottom: 2px;
+}
+
+.chat-history-empty-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--chat-text);
+  opacity: 0.88;
+}
+
+.chat-history-empty-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--chat-muted);
+  max-width: 320px;
+  line-height: 1.5;
+}

@@ -7,9 +7,11 @@
  * expandable details plus a one-click jump into the underlying chat.
  */
 import { getLocale } from "../../i18n";
+import { loadChatSession } from "../../ipc/chat";
 import { projectDisplayLabel } from "../session-workspace";
 import { isSilentReply } from "../proactive/delivery";
-import { scheduleChannelKey } from "../task-link";
+import { isTaskSession, scheduleChannelKey } from "../task-link";
+import type { ChatMessage, ChatSession } from "../types";
 import {
   buildUnifiedTaskTimeline,
   loadProactiveRunHistory,
@@ -248,6 +250,37 @@ export function syncHistoryStageVisibility(tab: TaskListTab): void {
   stage.hidden = tab !== "history";
 }
 
+const hydratingSessionIds = new Set<string>();
+
+function hydrateUnloadedTaskSessions(sessions: readonly ChatSession[]): void {
+  const unloaded = sessions
+    .filter((s) => isTaskSession(s) && s.bodyLoaded === false && !hydratingSessionIds.has(s.id))
+    .slice(0, 24);
+  if (unloaded.length === 0) return;
+
+  for (const session of unloaded) {
+    hydratingSessionIds.add(session.id);
+    void loadChatSession(session.id)
+      .then((raw) => {
+        if (raw) {
+          const parsed = JSON.parse(raw) as { messages?: ChatMessage[] };
+          if (Array.isArray(parsed.messages)) {
+            session.messages = parsed.messages;
+            session.messageCount = parsed.messages.length;
+          }
+        }
+        session.bodyLoaded = true;
+      })
+      .catch(() => {
+        session.bodyLoaded = true;
+      })
+      .finally(() => {
+        hydratingSessionIds.delete(session.id);
+        paintHistoryTimeline();
+      });
+  }
+}
+
 export function paintHistoryTimeline(): void {
   const listEl = document.querySelector<HTMLElement>("#chat-schedules-history-list");
   const emptyEl = document.querySelector<HTMLElement>("#chat-schedules-history-empty");
@@ -257,6 +290,7 @@ export function paintHistoryTimeline(): void {
 
   const zh = getLocale() !== "en";
   const sessions = scheduleState.deps?.sessions() ?? [];
+  hydrateUnloadedTaskSessions(sessions);
   const stored = loadProactiveRunHistory();
   const { days, totalCount } = buildUnifiedTaskTimeline(stored, sessions);
 
@@ -271,7 +305,17 @@ export function paintHistoryTimeline(): void {
 
   listEl.replaceChildren();
   if (days.length === 0) {
-    if (emptyEl) emptyEl.hidden = false;
+    if (emptyEl) {
+      emptyEl.hidden = hydratingSessionIds.size > 0;
+      const titleEl = emptyEl.querySelector<HTMLElement>(".chat-history-empty-title");
+      const descEl = emptyEl.querySelector<HTMLElement>(".chat-history-empty-desc");
+      if (titleEl) titleEl.textContent = zh ? "还没有任务执行记录" : "No task runs yet";
+      if (descEl) {
+        descEl.textContent = zh
+          ? "定时或主动任务跑完后，会按时间线记录在这里。"
+          : "Scheduled and proactive runs will appear here in chronological order.";
+      }
+    }
     return;
   }
   if (emptyEl) emptyEl.hidden = true;

@@ -265,6 +265,7 @@ export function contextLimitForModel(model: string | null | undefined): number |
     m.includes("glm-4.6") ||
     m.includes("glm-4.7") ||
     m.includes("gpt-5") ||
+    m.includes("o1") ||
     m.includes("o3") ||
     m.includes("o4-mini")
   ) {
@@ -277,7 +278,11 @@ export function contextLimitForModel(model: string | null | undefined): number |
     m.includes("kimi") ||
     m.includes("moonshot") ||
     m.includes("glm") ||
-    m.includes("minimax")
+    m.includes("minimax") ||
+    m.includes("gpt-4o") ||
+    m.includes("gpt-4-turbo") ||
+    m.includes("grok") ||
+    m.includes("doubao")
   ) {
     return 128_000;
   }

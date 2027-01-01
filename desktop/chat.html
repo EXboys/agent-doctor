@@ -818,12 +818,12 @@
                 <div class="chat-settings-row" data-settings-item="desktop_context">
                   <div class="chat-settings-copy">
                     <strong>最近屏幕记忆</strong>
-                    <span>让 AI 知道你最近 2 小时在看什么。只在这台电脑上记住窗口里的文字，不录屏、不录音；会自动跳过密码框、密码软件和无痕窗口。和「操作这台电脑」分开，打开它不会让助手点击或输入。已连接的外部助手也可以读取这些内容。</span>
+                    <span>默认只记住最近 1–2 小时窗口里的文字，到期自动删除。这些文字只保存在这台电脑上，不录屏、不录音，会自动跳过密码框、密码软件和无痕窗口。和「操作这台电脑」分开，打开它不会让助手点击或输入。助手回答时，以及已连接的外部助手，可以读取这些内容；你可以随时在这里或托盘菜单中暂停或清空。</span>
                     <span id="chat-settings-dc-status" class="chat-settings-dc-status"></span>
                   </div>
-                  <input id="chat-settings-dc-enabled" class="chat-settings-switch" type="checkbox" role="switch" aria-label="最近屏幕记忆" />
+                  <input id="chat-settings-dc-enabled" class="chat-settings-switch" type="checkbox" role="switch" aria-label="最近屏幕记忆" checked />
                 </div>
-                <div id="chat-settings-dc-details" class="chat-settings-dc-details" hidden>
+                <div id="chat-settings-dc-details" class="chat-settings-dc-details">
                   <div class="chat-settings-dc-line">
                     <div class="chat-settings-copy">
                       <strong>暂停记录</strong>
@@ -1765,7 +1765,16 @@
                     <span id="chat-schedules-history-count" class="chat-schedules-count" hidden>0</span>
                   </div>
                   <div id="chat-schedules-history-list" class="chat-schedules-history-list"></div>
-                  <p id="chat-schedules-history-empty" class="chat-schedules-done-empty" hidden>还没有任务执行记录。定时或主动任务跑完后，会按时间线记录在这里。</p>
+                  <div id="chat-schedules-history-empty" class="chat-history-empty" hidden>
+                    <div class="chat-history-empty-icon" aria-hidden="true">
+                      <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                        <circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="1.6"/>
+                        <path d="M12 7.5V12l3 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                      </svg>
+                    </div>
+                    <p class="chat-history-empty-title">还没有任务执行记录</p>
+                    <p class="chat-history-empty-desc">定时或主动任务跑完后，会按时间线记录在这里。</p>
+                  </div>
                 </section>
               </div>
             </div>
@@ -2198,7 +2207,7 @@
                         r="12"
                       ></circle>
                     </svg>
-                    <span id="chat-context-label" class="chat-context-pct">0%</span>
+                    <span id="chat-context-label" class="chat-context-sr">0%</span>
                   </button>
                 </div>
               </div>

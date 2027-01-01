@@ -40,9 +40,9 @@
 
 .chat-context-ring-btn {
   appearance: none;
-  min-width: 44px;
+  width: 32px;
   height: 32px;
-  padding: 0 8px 0 6px;
+  padding: 0;
   border: 1px solid color-mix(in srgb, var(--line-strong, var(--line)) 80%, rgba(10, 10, 10, 0.18));
   border-radius: 10px;
   background: var(--panel);
@@ -51,7 +51,6 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
   transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
 }
 
