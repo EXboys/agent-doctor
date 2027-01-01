@@ -3,6 +3,7 @@ import {
   pathsFromPasteText,
   pathsFromUriList,
   planClipboardPaste,
+  textMatchesFileNames,
 } from "../src/chat/clipboard-paste.ts";
 
 assert.deepEqual(pathsFromPasteText("/tmp/paste-file-test.txt"), [
@@ -52,5 +53,25 @@ assert.equal(
   }).kind,
   "files",
 );
+
+// Windows Explorer "Copy as path" double quotes & macOS single-quoted paths
+assert.deepEqual(pathsFromPasteText('"C:\\Users\\me\\My Docs\\report.xlsx"'), [
+  "C:\\Users\\me\\My Docs\\report.xlsx",
+]);
+assert.deepEqual(pathsFromPasteText("'/Users/me/Desktop/my file.pdf'"), [
+  "/Users/me/Desktop/my file.pdf",
+]);
+assert.equal(
+  planClipboardPaste({
+    text: '"C:\\Users\\me\\report.xlsx"',
+    hasImage: false,
+  }).kind,
+  "files",
+);
+
+// Bare filename fallback detection for Finder/Explorer copy when WebView omits "Files"
+assert.equal(textMatchesFileNames("report.pdf", ["/Users/me/Desktop/report.pdf"]), true);
+assert.equal(textMatchesFileNames("a.txt\nb.txt", ["/tmp/a.txt", "/tmp/b.txt"]), true);
+assert.equal(textMatchesFileNames("帮我看一下 report.pdf", ["/Users/me/Desktop/report.pdf"]), false);
 
 console.log("clipboard paste ok");

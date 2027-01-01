@@ -24,7 +24,7 @@ import { bindFeedbackLaunchers } from "./chat/feedback";
 import { bindMoreMenu } from "./chat/more-menu";
 import { bindKnowledge } from "./chat/knowledge-page";
 import { orderedProjectNames } from "./chat/project-order";
-import { projectDisplayLabel, sessionWorkspaceName, taskWorkspaceName } from "./chat/session-workspace";
+import { defaultWorkspaceName, projectDisplayLabel, sessionWorkspaceName } from "./chat/session-workspace";
 import { bindScheduleLazy } from "./chat/schedule-lazy";
 import { bindChatTabMotion } from "./chat/tab-motion";
 import { isAskRuntime } from "./chat/runtime";
@@ -165,7 +165,7 @@ export function bootChat(): void {
       const pinned =
         projectName && doc?.workspaces[projectName]
           ? projectName
-          : taskWorkspaceName(doc);
+          : defaultWorkspaceName(doc);
       const named = isAskRuntime(runtime) ? runtime : selectedRuntime();
       // A task that already has a chat keeps it, even when the first resend failed.
       const existing = channelKey

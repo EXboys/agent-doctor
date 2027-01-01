@@ -6,7 +6,7 @@ import { chatState } from "../chat-state";
 import { t } from "../i18n";
 import { deskChatKey, setDeskTranscriptConnected, setDeskTranscriptEnabled, syncDeskTranscripts } from "../chat/desk-transcripts";
 import { bindPhoneChats, publishPhoneChats } from "../chat/phone-chats";
-import { defaultWorkspaceName, projectDisplayLabel, sessionWorkspaceName, sessionWorkspacePath, taskWorkspaceName } from "../chat/session-workspace";
+import { defaultWorkspaceName, projectDisplayLabel, sessionWorkspaceName, sessionWorkspacePath } from "../chat/session-workspace";
 import { applyChannelAnswer, channelSessionForJob, channelSessionWaiting, choiceVerdict, pendingChoiceCount, takePendingChoices } from "../chat/channel-ask";
 import { isChatRunning, liveRuns } from "../chat/live-runs";
 import { orderedProjectNames } from "../chat/project-order";
@@ -552,9 +552,7 @@ export function bindPhoneChannel(): { paintChannel: () => void } {
     const pinned =
       effectiveProject && doc?.workspaces[effectiveProject]
         ? effectiveProject
-        : isScheduleChannel(chat)
-          ? taskWorkspaceName(doc)
-          : defaultWorkspaceName(doc);
+        : defaultWorkspaceName(doc);
     const named = isAskRuntime(effectiveRuntime) ? effectiveRuntime : "";
     const placed = placeChannelChat(store.sessions, chat, () => {
       const session = createEmptySession(named || selectedRuntime(), pinned);

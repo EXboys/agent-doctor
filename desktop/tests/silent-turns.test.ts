@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { parseHTML } from "linkedom";
 import { pruneSilentProactiveTurn } from "../src/chat/silent-turn-prune";
-import { sortRegisteredProjectNames } from "../src/chat/project-order";
+import { buildUnifiedTaskTimeline } from "../src/chat/proactive/run-history";
 import type { ChatSession } from "../src/chat/types";
 
 const { document } = parseHTML("<!doctype html><html><body><div id='log'></div></body></html>");
@@ -19,8 +19,6 @@ Object.defineProperty(globalThis, "localStorage", {
 Object.defineProperty(globalThis, "navigator", { configurable: true, value: { language: "zh-CN" } });
 
 const { foldSilentTurns } = await import("../src/chat/silent-turns.ts");
-const { groupSessionsByWorkspace, projectDisplayLabel, sessionSidebarWorkspaceName, taskWorkspaceName } =
-  await import("../src/chat/session-workspace.ts");
 
 function makeUser(text: string, id?: string): HTMLElement {
   const wrap = document.createElement("div");
@@ -294,60 +292,85 @@ const textOf = (bubble: HTMLElement) => bubble.textContent ?? "";
   );
 }
 
-// 7. Built-in `task` workspace label, fallback, and sidebar ordering.
+// 7. Unified task history timeline: merges stored runs + task sessions, groups by day, compresses silent streaks.
 {
-  const doc = {
-    active: "default",
-    workspaces: {
-      default: { path: "/Users/test" },
-      task: { path: "/Users/test/.agent-doctor/task", title: "" },
-      "my-app": { path: "/Users/test/my-app" },
+  const t1 = new Date(2027, 0, 1, 9, 0, 0).getTime();
+  const t2 = new Date(2027, 0, 1, 10, 0, 0).getTime();
+  const t3 = new Date(2027, 0, 1, 11, 20, 0).getTime();
+  const yesterday = new Date(2026, 11, 31, 18, 0, 0).getTime();
+
+  const stored = [
+    {
+      id: "r1",
+      at: t1,
+      taskTitle: "结合当前项目变化",
+      projectName: "agent-doctor",
+      sessionId: "s-task",
+      channelKey: "phone:sched-1",
+      status: "no_change" as const,
+      headline: "",
+      detailMarkdown: "",
     },
-  };
-  assert.equal(taskWorkspaceName(doc), "task");
-  assert.equal(projectDisplayLabel("task", doc), "任务目录");
-  assert.deepEqual(sortRegisteredProjectNames(doc), ["default", "task", "my-app"]);
+    {
+      id: "r2",
+      at: t2,
+      taskTitle: "结合当前项目变化",
+      projectName: "agent-doctor",
+      sessionId: "s-task",
+      channelKey: "phone:sched-1",
+      status: "no_change" as const,
+      headline: "",
+      detailMarkdown: "",
+    },
+    {
+      id: "r3",
+      at: t3,
+      taskTitle: "结合当前项目变化",
+      projectName: "agent-doctor",
+      sessionId: "s-task",
+      channelKey: "phone:sched-1",
+      status: "alert" as const,
+      headline: "发现 2 处新提交",
+      detailMarkdown: "发现 2 处新提交\n- feat: timeline",
+    },
+  ];
 
-  // Custom rename overrides built-in localized label.
-  const renamed = { ...doc, workspaces: { ...doc.workspaces, task: { path: "/Users/test/.agent-doctor/task", title: "日常巡检" } } };
-  assert.equal(projectDisplayLabel("task", renamed), "日常巡检");
+  const sessions: ChatSession[] = [
+    {
+      id: "s-task",
+      title: "结合当前项目变化",
+      runtime: "claude",
+      createdAt: yesterday,
+      updatedAt: t3,
+      workspaceName: "agent-doctor",
+      channelKey: "phone:sched-1",
+      messages: [
+        { id: "m-old", role: "assistant", content: "昨日巡检总结：一切正常。", at: yesterday },
+      ],
+    },
+    {
+      id: "s-human",
+      title: "普通对话",
+      runtime: "codex",
+      createdAt: t3,
+      updatedAt: t3,
+      workspaceName: "agent-doctor",
+      messages: [{ id: "m-h", role: "assistant", content: "你好", at: t3 }],
+    },
+  ];
 
-  // Falls back to default workspace if `task` was removed by the user.
-  const withoutTask = { active: "default", workspaces: { default: { path: "/Users/test" } } };
-  assert.equal(taskWorkspaceName(withoutTask), "default");
-
-  // Task sessions group visually under `task` while keeping their real bound workspaceName intact.
-  const projectTask: ChatSession = {
-    id: "t1",
-    title: "结合当前项目变化",
-    runtime: "claude",
-    createdAt: 1,
-    updatedAt: 2,
-    workspaceName: "my-app",
-    channelKey: "phone:sched-9",
-    messages: [],
-  };
-  const normalChat: ChatSession = {
-    id: "c1",
-    title: "你好",
-    runtime: "codex",
-    createdAt: 1,
-    updatedAt: 3,
-    workspaceName: "my-app",
-    messages: [],
-  };
-  assert.equal(sessionSidebarWorkspaceName(projectTask, doc), "task");
-  assert.equal(sessionSidebarWorkspaceName(normalChat, doc), "my-app");
-  const groups = groupSessionsByWorkspace([projectTask, normalChat], doc, "未分组");
-  assert.deepEqual(
-    groups.find((g) => g.name === "task")?.sessions.map((s) => s.id),
-    ["t1"],
-  );
-  assert.deepEqual(
-    groups.find((g) => g.name === "my-app")?.sessions.map((s) => s.id),
-    ["c1"],
-  );
-  assert.equal(projectTask.workspaceName, "my-app", "real execution workspace stays untouched");
+  const { days, totalCount } = buildUnifiedTaskTimeline(stored, sessions);
+  assert.equal(totalCount, 4, "human chat excluded; 3 stored + 1 historical task message merged");
+  assert.equal(days.length, 2, "grouped into 2 days (newest first)");
+  assert.equal(days[0]!.items.length, 2, "today has 1 alert card + 1 compressed 2-run silent streak");
+  assert.equal(days[0]!.items[0]!.kind, "entry");
+  assert.equal(days[0]!.items[1]!.kind, "silent_streak");
+  if (days[0]!.items[1]!.kind === "silent_streak") {
+    assert.equal(days[0]!.items[1]!.count, 2);
+    assert.equal(days[0]!.items[1]!.earliestAt, t1);
+    assert.equal(days[0]!.items[1]!.latestAt, t2);
+  }
+  assert.equal(days[1]!.items.length, 1, "yesterday has the historical task report");
 }
 
 console.log("silent-turns: ok");

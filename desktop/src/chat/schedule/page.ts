@@ -206,7 +206,7 @@ export function bindSchedule(next: Deps): void {
   document.querySelector<HTMLElement>("#chat-schedule-subtabs")?.addEventListener("click", (event) => {
     const btn = (event.target as HTMLElement).closest<HTMLButtonElement>("[data-task-tab]");
     const next = btn?.dataset.taskTab;
-    if (next === "all" || next === "pending" || next === "running" || next === "scheduled" || next === "done") {
+    if (next === "all" || next === "pending" || next === "running" || next === "scheduled" || next === "done" || next === "history") {
       applyTaskListTab(next as TaskListTab);
     }
   });

@@ -181,14 +181,14 @@ function waitingChoiceRow(deps: PlanCardDeps): HTMLElement {
   });
 }
 
-function activeTaskTabFromDom(): "all" | "pending" | "running" | "scheduled" | "done" {
+function activeTaskTabFromDom(): "all" | "pending" | "running" | "scheduled" | "done" | "history" {
   const raw = document.querySelector<HTMLElement>("#chat-schedule-subtabs [data-task-tab].is-on")?.dataset.taskTab;
-  if (raw === "pending" || raw === "running" || raw === "scheduled" || raw === "done") return raw;
+  if (raw === "pending" || raw === "running" || raw === "scheduled" || raw === "done" || raw === "history") return raw;
   return "all";
 }
 
 export function syncPendingStageVisibility(
-  taskTab: "all" | "pending" | "running" | "scheduled" | "done" = activeTaskTabFromDom(),
+  taskTab: "all" | "pending" | "running" | "scheduled" | "done" | "history" = activeTaskTabFromDom(),
 ): void {
   const stage = document.querySelector<HTMLElement>("#chat-schedule-stage-pending");
   const head = document.querySelector<HTMLElement>("#chat-schedule-pending-head");

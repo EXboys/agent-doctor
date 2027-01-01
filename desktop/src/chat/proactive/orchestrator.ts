@@ -20,6 +20,7 @@ import {
   commitRejectedProposals,
   readProactiveLog,
 } from "./memory-store";
+import { recordProactiveRunFromOutcome } from "./run-history";
 import {
   agentTasksAfterDirectSave,
   approvalAckText,
@@ -282,15 +283,8 @@ export async function finalizeProactiveTurn(
     };
   }
 
-  const decision = decideDelivery({
-    spec: opts.spec,
-    outcome,
-    channelKey: opts.channelKey,
-    computerName: opts.computerName,
-    quietHours,
-    recentHeadlines: opts.recentHeadlines,
-    now,
-  });
+  const decision = decideDelivery({ spec: opts.spec, outcome, channelKey: opts.channelKey, computerName: opts.computerName, quietHours, recentHeadlines: opts.recentHeadlines, now });
+  recordProactiveRunFromOutcome(opts, outcome, now);
 
   if (decision.action !== "suppress" && outcome.status !== "plan_ready") {
     await commitOutcome({

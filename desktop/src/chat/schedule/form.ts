@@ -1,7 +1,7 @@
 /** Create / edit form, time picker, and scene fill-in. */
 
 import { setAgentBrandIcon } from "../../agent-brand";
-import { projectDisplayLabel, taskWorkspaceName } from "../session-workspace";
+import { projectDisplayLabel, sessionWorkspaceName } from "../session-workspace";
 import {
   listInstalledAskAgents,
   polishSchedulePrompt,
@@ -584,7 +584,7 @@ export function openForm(schedule?: TeamupsSchedule, preset?: ScheduleScenePrese
   const matchedForForm = schedule ? findScheduleSession(schedule) : undefined;
   const initialProject = schedule
     ? (existingBinding?.projectName ?? matchedForForm?.workspaceName?.trim() ?? "")
-    : (taskWorkspaceName(scheduleState.deps.workspaceDoc()) ?? "");
+    : (sessionWorkspaceName(scheduleState.deps.activeSession(), scheduleState.deps.workspaceDoc()) ?? "");
   const initialRuntime = schedule
     ? (existingBinding?.runtime ?? matchedForForm?.runtime ?? "")
     : (scheduleState.deps.activeSession().runtime ?? "");

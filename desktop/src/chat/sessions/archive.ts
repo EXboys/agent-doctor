@@ -3,6 +3,7 @@ import { t } from "../../i18n";
 import { formatTime } from "../copy-ui";
 import { isChatRunning } from "../live-runs";
 import { runtimeDisplayName } from "../runtime";
+import { isTaskSession } from "../task-link";
 import type { ChatSession } from "../types";
 import type { SessionsDeps } from "./types";
 
@@ -18,7 +19,7 @@ export function createSessionArchive(
   callbacks: SessionArchiveCallbacks,
 ) {
   function listedSessions(): ChatSession[] {
-    return deps.getStore().sessions.filter((session) => !session.archivedAt);
+    return deps.getStore().sessions.filter((session) => !session.archivedAt && !isTaskSession(session));
   }
 
   function archiveSession(id: string): void {

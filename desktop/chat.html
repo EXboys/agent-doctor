@@ -1708,6 +1708,10 @@
                   <span data-i18n="chat.schedulesDoneTitle">已结束</span>
                   <span id="chat-task-tab-count-done" class="chat-schedule-subtab-count" hidden>0</span>
                 </button>
+                <button type="button" class="chat-schedule-subtab" role="tab" aria-selected="false" data-task-tab="history">
+                  <span>历史记录</span>
+                  <span id="chat-task-tab-count-history" class="chat-schedule-subtab-count" hidden>0</span>
+                </button>
               </div>
               <div id="chat-schedule-filters" class="chat-schedule-filters" hidden></div>
             </div>
@@ -1753,6 +1757,15 @@
                   </div>
                   <div id="chat-schedules-done-list" class="chat-schedules-done-list"></div>
                   <p id="chat-schedules-done-empty" class="chat-schedules-done-empty" data-i18n="chat.schedulesDoneEmpty" hidden>跑完的计划会出现在这里，点进去看完整对话。</p>
+                </section>
+                <section id="chat-schedule-stage-history" class="chat-schedule-col chat-schedules-history" hidden>
+                  <div class="chat-schedule-col-head">
+                    <span class="chat-schedule-flow-dot is-done" aria-hidden="true"></span>
+                    <h3 class="chat-schedules-mine">历史记录</h3>
+                    <span id="chat-schedules-history-count" class="chat-schedules-count" hidden>0</span>
+                  </div>
+                  <div id="chat-schedules-history-list" class="chat-schedules-history-list"></div>
+                  <p id="chat-schedules-history-empty" class="chat-schedules-done-empty" hidden>还没有任务执行记录。定时或主动任务跑完后，会按时间线记录在这里。</p>
                 </section>
               </div>
             </div>

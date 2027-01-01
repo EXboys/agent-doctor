@@ -9,8 +9,6 @@ export function sortRegisteredProjectNames(doc: WorkspaceDoc): string[] {
   return names.sort((a, b) => {
     if (active && a === active) return -1;
     if (active && b === active) return 1;
-    if (a === "task") return -1;
-    if (b === "task") return 1;
     if (a === "agent-doctor") return -1;
     if (b === "agent-doctor") return 1;
     return a.localeCompare(b);

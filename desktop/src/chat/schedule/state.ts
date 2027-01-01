@@ -59,7 +59,7 @@ function loadScenesPref(): boolean | null {
   return null;
 }
 
-export type TaskListTab = "all" | "pending" | "running" | "scheduled" | "done";
+export type TaskListTab = "all" | "pending" | "running" | "scheduled" | "done" | "history";
 
 /** Shared mutable state for the schedule overlay modules. */
 export const scheduleState = {

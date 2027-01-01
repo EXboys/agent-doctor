@@ -12,6 +12,7 @@ import {
 import {
   pathsFromFileList,
   planClipboardPaste,
+  textMatchesFileNames,
 } from "./clipboard-paste";
 import { isLongPaste } from "./long-paste";
 import { fileNameFromPath, isImagePath } from "./copy-ui";
@@ -228,10 +229,30 @@ export function createAttachmentsController(deps: AttachmentsDeps) {
       text,
       uriList: data?.getData("text/uri-list") ?? "",
       filePaths: pathsFromFileList(data?.files),
-      hasFilesType: types.includes("Files"),
+      hasFilesType: types.includes("Files") || (data?.files?.length ?? 0) > 0,
       hasImage: imageFiles.length > 0,
     });
-    if (plan.kind === "text") return;
+    if (plan.kind === "text") {
+      // WKWebView / WebView2 may omit the "Files" type when pasting a file copied
+      // from Finder or Explorer, leaving only the bare filename in text/plain.
+      const sessionId = deps.getActiveSessionId?.() ?? "";
+      const prompt = deps.promptEl?.();
+      const beforeStart = prompt?.selectionStart ?? 0;
+      void clipboardFilePaths()
+        .then((native) => {
+          if (!native.length) return;
+          addAttachmentPaths(native, false, sessionId || undefined);
+          if (prompt && text && textMatchesFileNames(text, native)) {
+            const val = prompt.value;
+            if (val.slice(beforeStart, beforeStart + text.length) === text) {
+              prompt.setRangeText("", beforeStart, beforeStart + text.length, "start");
+              prompt.dispatchEvent(new Event("input", { bubbles: true }));
+            }
+          }
+        })
+        .catch(() => {});
+      return;
+    }
     event.preventDefault();
     if (plan.kind === "long-text") {
       await pasteLongText(event);

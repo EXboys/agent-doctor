@@ -73,11 +73,37 @@ export function planClipboardPaste(input: {
   return { kind: "text" };
 }
 
+function stripWrappingQuotes(value: string): string {
+  if (value.length >= 2) {
+    const first = value[0];
+    const last = value[value.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      return value.slice(1, -1).trim();
+    }
+  }
+  return value;
+}
+
 function localPathFromPasteLine(line: string): string | null {
-  const filePath = pathFromFileUrl(line);
+  const unquoted = stripWrappingQuotes(line.trim());
+  const filePath = pathFromFileUrl(unquoted);
   if (filePath) return filePath;
-  if (looksLikeLocalPath(line)) return line;
+  if (looksLikeLocalPath(unquoted)) return unquoted;
   return null;
+}
+
+/** True when clipboard plain text is only the bare filename(s) of `paths` (e.g. Finder/Explorer copy). */
+export function textMatchesFileNames(text: string, paths: readonly string[]): boolean {
+  const lines = text
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => stripWrappingQuotes(line.trim()))
+    .filter(Boolean);
+  if (lines.length === 0 || lines.length !== paths.length) return false;
+  const baseNames = new Set(
+    paths.map((p) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop()?.toLowerCase() ?? ""),
+  );
+  return lines.every((line) => baseNames.has(line.toLowerCase()));
 }
 
 function pathFromFileUrl(line: string): string | null {

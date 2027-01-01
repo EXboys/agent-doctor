@@ -1,10 +1,6 @@
 import type { WorkspaceDoc } from "../ask-resources";
-import { getLocale } from "../i18n";
 import type { ChatSession } from "./types";
 import { orderedProjectNames } from "./project-order";
-import { isTaskSession } from "./task-link";
-
-export const TASK_WORKSPACE_NAME = "task";
 
 /** Registered workspace name for this chat (falls back to global default). */
 export function sessionWorkspaceName(
@@ -42,7 +38,6 @@ export function projectDisplayLabel(name: string, doc: WorkspaceDoc | null): str
   const entry = doc?.workspaces[name];
   const title = entry?.title?.trim();
   if (title) return title;
-  if (name === TASK_WORKSPACE_NAME) return getLocale() === "en" ? "Tasks" : "任务目录";
   return folderNameFromPath(entry?.path) || name;
 }
 
@@ -70,28 +65,11 @@ export function defaultWorkspaceName(doc: WorkspaceDoc | null): string | null {
   return names[0] ?? null;
 }
 
-/** Default workspace for general scheduled / background tasks (`task` when present). */
-export function taskWorkspaceName(doc: WorkspaceDoc | null): string | null {
-  if (doc?.workspaces[TASK_WORKSPACE_NAME]) return TASK_WORKSPACE_NAME;
-  return defaultWorkspaceName(doc);
-}
-
 export type SessionWorkspaceGroup = {
   name: string | null;
   label: string;
   sessions: ChatSession[];
 };
-
-/** Sidebar bucket for a chat: task sessions group under `task` while keeping their real workspaceName. */
-export function sessionSidebarWorkspaceName(
-  session: ChatSession,
-  doc: WorkspaceDoc | null,
-): string | null {
-  if (isTaskSession(session) && doc?.workspaces[TASK_WORKSPACE_NAME]) {
-    return TASK_WORKSPACE_NAME;
-  }
-  return sessionWorkspaceName(session, doc);
-}
 
 /** Sidebar order: named workspaces (sorted), then chats without a registered project. */
 export function groupSessionsByWorkspace(
@@ -101,7 +79,7 @@ export function groupSessionsByWorkspace(
 ): SessionWorkspaceGroup[] {
   const buckets = new Map<string | null, ChatSession[]>();
   for (const session of sessions) {
-    const name = sessionSidebarWorkspaceName(session, doc);
+    const name = sessionWorkspaceName(session, doc);
     const list = buckets.get(name) ?? [];
     list.push(session);
     buckets.set(name, list);

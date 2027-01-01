@@ -42,6 +42,7 @@ import { computerName, dailyPlanPromptText, formatDoneTime, freqSummary, isDaily
 import { findScheduleSession, openScheduleSession, paintSchedules, removeSchedule, runNow, toggleSchedule } from "./manage";
 import { dailyPlanWaitingChoice, planCardDeps, syncScenesSection } from "./proactive-ui";
 import { syncPendingStageVisibility } from "../proactive/ui-plan-card";
+import { formatDrawerReplyText, paintHistoryTimeline, setTimelineDrawerOpener, syncHistoryStageVisibility } from "./history-timeline";
 
 export function applyTaskListTab(tab: TaskListTab): void {
   scheduleState.taskListTab = tab;
@@ -100,6 +101,7 @@ export function syncTaskListTabVisibility(): void {
     }
   }
   syncPendingStageVisibility(tab);
+  syncHistoryStageVisibility(tab); if (tab === "history") paintHistoryTimeline();
 }
 
 export function applyScheduleView(next: "board" | "list", persist = false): void {
@@ -311,10 +313,8 @@ export function paintFlowSections(): void {
   const doneCount = doneCountEl();
   const doneEmpty = doneEmptyEl();
   const tabDoneCount = document.querySelector<HTMLElement>("#chat-task-tab-count-done");
-  if (tabDoneCount) {
-    tabDoneCount.textContent = String(totalDone);
-    tabDoneCount.hidden = totalDone === 0;
-  }
+  if (tabDoneCount) { tabDoneCount.textContent = String(totalDone); tabDoneCount.hidden = totalDone === 0; }
+  setTimelineDrawerOpener({ openSchedule: selectScheduleCard, openSession: selectSessionCard }); paintHistoryTimeline();
   if (doneStage && doneList) {
     doneList.replaceChildren();
     doneList.hidden = totalDone === 0;
@@ -1013,7 +1013,7 @@ export function paintScheduleDrawer(): void {
         meta.append(who, at);
         const text = document.createElement("p");
         text.className = "chat-schedule-drawer-activity-text";
-        text.textContent = reply.content.trim().slice(0, 600);
+        text.textContent = formatDrawerReplyText(reply.content, 600, zh);
         card.append(meta, text);
         body.append(card);
       }
@@ -1184,7 +1184,7 @@ export function paintScheduleDrawer(): void {
         meta.append(who, at);
         const text = document.createElement("p");
         text.className = "chat-schedule-drawer-activity-text";
-        text.textContent = reply.content.trim().slice(0, 420);
+        text.textContent = formatDrawerReplyText(reply.content, 420, zh);
         card.append(meta, text);
         body.append(card);
       }

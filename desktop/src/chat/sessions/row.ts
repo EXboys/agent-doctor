@@ -5,7 +5,6 @@ import { formatTime } from "../copy-ui";
 import { isSchedulePageOpen } from "../overlay-pages";
 import { TASK_STATE_ICONS } from "../task-icons";
 import { highlightedSessionId, isTaskSession, taskLinkFor } from "../task-link";
-import { projectDisplayLabel, TASK_WORKSPACE_NAME } from "../session-workspace";
 import { taskState } from "../task-state";
 import { backgroundChoiceCount, isChatRunning } from "../live-runs";
 import type { ChatSession } from "../types";
@@ -35,16 +34,6 @@ export function createSessionRowHelpers(
     );
   }
 
-
-  function compactAgentSubtitle(session: ChatSession): string {
-    const base = runtimeDisplayName(session.runtime);
-    const doc = deps.getWorkspaceDoc();
-    const bound = session.workspaceName?.trim();
-    if (isTaskSession(session) && doc?.workspaces[TASK_WORKSPACE_NAME] && bound && bound !== TASK_WORKSPACE_NAME && doc.workspaces[bound]) {
-      return `${projectDisplayLabel(bound, doc)} · ${base}`;
-    }
-    return base;
-  }
 
   function sessionMetaLine(session: ChatSession, isRunning: boolean, awaitingConfirm: boolean, doneUnseen: boolean): string {
     if (awaitingConfirm) {
@@ -209,7 +198,7 @@ export function createSessionRowHelpers(
       agent.textContent =
         awaitingConfirm || isRunning || doneUnseen
           ? metaText
-          : compactAgentSubtitle(session);
+          : runtimeDisplayName(session.runtime);
       main.append(line, agent);
     } else {
       const meta = document.createElement("span");
@@ -272,7 +261,7 @@ export function createSessionRowHelpers(
     const agent = row.querySelector(".chat-session-agent");
     if (agent) {
       agent.textContent =
-        awaitingConfirm || isRunning || doneUnseen ? metaText : compactAgentSubtitle(session);
+        awaitingConfirm || isRunning || doneUnseen ? metaText : runtimeDisplayName(session.runtime);
     }
     const when = row.querySelector(".chat-session-when");
     if (when) when.textContent = awaitingConfirm || isRunning || doneUnseen ? "" : formatTime(session.updatedAt);
