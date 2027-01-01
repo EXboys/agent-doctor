@@ -758,6 +758,7 @@ export function wireChatControllers(): void {
           sessionById: (id) => sessionById(id),
           touchSession: (session) => touchSession(session),
           scheduleStorePersist: () => scheduleStorePersist(),
+          flushStorePersist: () => flushStorePersist(),
           scheduleSessionListRender: () => scheduleSessionListRender(),
           setStatus: (text, tone) => setStatus(text, tone),
           getActiveId: () => chatState.store.activeId,

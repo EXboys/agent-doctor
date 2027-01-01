@@ -7,7 +7,61 @@
 //! uses [`resume_thread_rejected`]; the report still goes through
 //! [`resolve_runtime_thread_id`].
 
-use super::PromptSessionStatus;
+use super::{PromptSessionEvent, PromptSessionStatus};
+
+/// Phase the window treats as "save this thread now", not as a status line.
+pub(crate) const RUNTIME_THREAD_PHASE: &str = "runtime_thread";
+
+/// Put the capped recent transcript in front of the turn prompt.
+/// Used only after resume has failed, so a live thread does not see it twice.
+pub(crate) fn prompt_with_resume_fallback(prompt: &str, fallback: &str) -> String {
+    let fallback = fallback.trim();
+    if fallback.is_empty() || prompt.contains(fallback) {
+        return prompt.to_string();
+    }
+    format!("{fallback}\n\n{prompt}")
+}
+
+/// First time this process prints a Claude session id, tell the window to save it.
+/// A later line with the same id is ignored. A new id (resume dropped) is announced again.
+pub(crate) fn note_runtime_thread(
+    prompt_session_id: &str,
+    value: &serde_json::Value,
+    seen: &mut Option<String>,
+) -> Option<PromptSessionEvent> {
+    let sid = value
+        .get("session_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    if seen.as_deref() == Some(sid) {
+        return None;
+    }
+    *seen = Some(sid.to_string());
+    Some(PromptSessionEvent::Status {
+        session_id: prompt_session_id.to_string(),
+        phase: RUNTIME_THREAD_PHASE.into(),
+        message: sid.to_string(),
+    })
+}
+
+/// Pull the Claude session id out of stream-json stdout.
+pub(crate) fn extract_claude_session_id(stdout: &str) -> Option<String> {
+    for line in stdout.lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if let Some(sid) = value
+            .get("session_id")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(sid.to_string());
+        }
+    }
+    None
+}
 
 /// Decide which thread id the next turn may resume.
 ///
@@ -107,6 +161,30 @@ mod tests {
                 "{status:?}"
             );
         }
+    }
+
+    #[test]
+    fn resume_fallback_is_prefixed_only_when_present() {
+        assert_eq!(
+            prompt_with_resume_fallback("这一句", "Conversation so far:\n\nUser: 上一句"),
+            "Conversation so far:\n\nUser: 上一句\n\n这一句"
+        );
+        assert_eq!(prompt_with_resume_fallback("这一句", "  "), "这一句");
+    }
+
+    #[test]
+    fn runtime_thread_is_announced_once_per_id() {
+        let mut seen = None;
+        let first = serde_json::json!({"session_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"});
+        let event = note_runtime_thread("ps-1", &first, &mut seen).expect("first id");
+        assert!(matches!(
+            event,
+            PromptSessionEvent::Status { phase, message, .. }
+                if phase == RUNTIME_THREAD_PHASE && message == "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        ));
+        assert!(note_runtime_thread("ps-1", &first, &mut seen).is_none());
+        let next = serde_json::json!({"session_id": "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"});
+        assert!(note_runtime_thread("ps-1", &next, &mut seen).is_some());
     }
 
     #[test]

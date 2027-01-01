@@ -545,7 +545,7 @@ export function createSendController(deps: SendDeps) {
     if (
       providerTag &&
       sendSessionEarly.runtimeThreadId?.trim() &&
-      sendSessionEarly.providerTag !== providerTag
+      Boolean(sendSessionEarly.providerTag) && sendSessionEarly.providerTag !== providerTag
     ) {
       // The saved thread holds the old provider's replies. Resuming it on another
       // provider can be refused outright, so carry the words over as text instead.
@@ -918,7 +918,7 @@ export function createSendController(deps: SendDeps) {
         session.providerTag = latestTag || null;
         deps.touchSession(session);
         deps.saveStore();
-      } else if (resumeThreadId && report.status === "failed") {
+      } else if (resumeThreadId && report.status === "failed" && session.runtimeThreadId === resumeThreadId) {
         // The saved session could not be restored. Drop it so the next send
         // starts clean instead of sitting on “正在恢复 Codex 会话…”.
         session.runtimeThreadId = null;

@@ -14,7 +14,11 @@ use super::backend::AskBackend;
 use super::control::PromptSessionControl;
 use super::mcp_ensure::wire_hands;
 use super::plan::{tool_carries_plan, PlanBoard};
-use super::resume::{resolve_runtime_thread_id, resume_thread_rejected};
+pub(crate) use super::resume::extract_claude_session_id;
+use super::resume::{
+    note_runtime_thread, prompt_with_resume_fallback, resolve_runtime_thread_id,
+    resume_thread_rejected,
+};
 use super::tool_step::{tool_result_text, tool_step, tool_step_result, ToolStep};
 use super::util::{
     combine_output, command_from_cli, force_stop_child, format_tool_status,
@@ -245,7 +249,7 @@ fn run_claude(
         })
     });
 
-    let effective_prompt = hands.prompt(prompt);
+    let mut effective_prompt = hands.prompt(prompt);
     // A computer server left in the project file shows up in the person's own Claude.
     let _ = agent_doctor_core::forget_project_computer_mcp(&cwd);
 
@@ -278,7 +282,7 @@ fn run_claude(
 
     let started = Instant::now();
     let writer = control.clone().unwrap_or_default();
-    let user_msg = claude_user_message(&effective_prompt, &images);
+    let mut user_msg = claude_user_message(&effective_prompt, &images);
 
     let display_text = Arc::new(Mutex::new(String::new()));
     let held_errors: Arc<Mutex<Vec<PromptSessionEvent>>> = Arc::new(Mutex::new(Vec::new()));
@@ -437,6 +441,10 @@ fn run_claude(
             allow_fresh_start = false;
             dropped_resume = true;
             active_resume = None;
+            if let Some(fallback) = options.resume_fallback.as_deref() {
+                effective_prompt = prompt_with_resume_fallback(&effective_prompt, fallback);
+                user_msg = claude_user_message(&effective_prompt, &images);
+            }
             if let Ok(mut guard) = held_errors.lock() {
                 guard.clear();
             }
@@ -960,20 +968,26 @@ where
     let mut tools = ToolWatch::default();
     let mut thinking = ThinkingLine::default();
     let mut resume = ResumeHandshake::default();
+    let mut runtime_thread = None;
     let mut drain = |on_event: &mut dyn FnMut(PromptSessionEvent),
                      tools: &mut ToolWatch,
                      pipes: &LivePipes,
                      background: &mut BackgroundTasks,
-                     resume: &mut ResumeHandshake|
+                     resume: &mut ResumeHandshake,
+                     runtime_thread: &mut Option<String>|
      -> bool {
         let drained = pipes.drain();
         let saw = !drained.is_empty();
         for (is_stdout, line) in drained {
             if is_stdout {
                 let value = serde_json::from_str::<serde_json::Value>(&line).ok();
-                // A resumed process can close the turn it was already in
-                // before it reads the prompt just written. That close is not
-                // this turn's reply.
+                if let Some(event) = value
+                    .as_ref()
+                    .and_then(|value| note_runtime_thread(session_id, value, runtime_thread))
+                {
+                    on_event(event);
+                }
+                // A resumed process can close the previous turn before it reads this prompt.
                 if value
                     .as_ref()
                     .is_some_and(|value| resume.ignore_line(value))
@@ -1050,6 +1064,7 @@ where
             pipes,
             &mut background,
             &mut resume,
+            &mut runtime_thread,
         );
         if saw_output || control.is_some_and(PromptSessionControl::has_pending) {
             clock.touch();
@@ -1133,6 +1148,7 @@ where
         pipes,
         &mut background,
         &mut resume,
+        &mut runtime_thread,
     );
     if turn_failed && status == PromptSessionStatus::Succeeded {
         status = PromptSessionStatus::Failed;
@@ -2144,24 +2160,6 @@ pub(crate) fn without_stream_json(stdout: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// Pull the final answer out of Claude Code stream-json when live deltas were empty.
-pub(crate) fn extract_claude_session_id(stdout: &str) -> Option<String> {
-    for line in stdout.lines() {
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        if let Some(sid) = value
-            .get("session_id")
-            .and_then(|v| v.as_str())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return Some(sid.to_string());
-        }
-    }
-    None
 }
 
 pub(crate) fn stream_json_result_failed(stdout: &str) -> Option<String> {
@@ -3305,6 +3303,8 @@ if "--resume" in sys.argv:
         file=sys.stderr,
     )
     sys.exit(1)
+if "LAST-TURN-MARK" not in " ".join(sys.argv):
+    sys.exit(2)
 sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 print(json.dumps({
     "type": "assistant",
@@ -3338,7 +3338,7 @@ print(json.dumps({
                     model: None,
                     browser_tools_enabled: None,
                     computer_use_enabled: None,
-                    resume_fallback: None,
+                    resume_fallback: Some("LAST-TURN-MARK".into()),
                     think_level: None,
                 },
                 PromptSessionCancel::new(),

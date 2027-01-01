@@ -25,6 +25,7 @@ import {
   toolSignature,
 } from "./format";
 import { liveRun, type LiveRun } from "./live-runs";
+import { rememberRuntimeThread, RUNTIME_THREAD_PHASE } from "./runtime-thread";
 import { appendRunLogMessage, hasTurnToolStep, storeToolStep } from "./tool-records";
 import { uid } from "./store";
 import type { ChatMessage, ChatSession, PendingPermission, PromptSessionEvent } from "./types";
@@ -35,6 +36,7 @@ export type BackgroundRunCtx = {
   sessionById: (id: string) => ChatSession | undefined;
   touchSession: (session: ChatSession) => void;
   scheduleStorePersist: () => void;
+  flushStorePersist?: () => void;
   scheduleSessionListRender: () => void;
   setStatus: (text: string, tone?: "ok" | "warn" | "error" | "muted") => void;
   getActiveId: () => string;
@@ -57,6 +59,13 @@ export function applyBackgroundEvent(ctx: BackgroundRunCtx, chatId: string, payl
       ctx.scheduleSessionListRender();
       return;
     case "status":
+      if (payload.phase === RUNTIME_THREAD_PHASE) {
+        if (rememberRuntimeThread(session, payload.message)) {
+          ctx.touchSession(session);
+          (ctx.flushStorePersist ?? ctx.scheduleStorePersist)();
+        }
+        return;
+      }
       if (isQuietPhase(payload.phase) || payload.phase === "writing" || payload.phase === "permission") return;
       if (activityKind(payload.phase) === "tool") {
         rememberTool(session, run, payload.message);

@@ -17,6 +17,7 @@ import {
 import { rememberFailurePrompt } from "./failure-retry";
 import { touchLiveRun } from "./live-runs";
 import { installRunWatchdog } from "./run-watchdog";
+import { rememberRuntimeThread, RUNTIME_THREAD_PHASE } from "./runtime-thread";
 import type { PromptSessionEvent, SessionStore, ToolStep } from "./types";
 
 export type StreamDeps = {
@@ -190,6 +191,11 @@ export function createStreamController(deps: StreamDeps) {
           deps.flushSessionListRender();
           break;
         case "status":
+          if (payload.phase === RUNTIME_THREAD_PHASE) {
+            const session = deps.getStore().sessions.find((item) => item.id === chatId);
+            if (rememberRuntimeThread(session, payload.message)) deps.flushStorePersist();
+            break;
+          }
           if (payload.phase === "requesting") markModelRequest();
           if (!(thinkingStatus && deps.thinking.isLive())) {
             deps.pushActivity(payload.phase, payload.message);
