@@ -12,6 +12,7 @@ import { boot } from "./events";
 
 if (/\bWindows\b/.test(navigator.userAgent)) {
   document.documentElement.dataset.os = "windows";
+  document.documentElement.classList.add("is-status-chip");
 }
 export function marginsOf(el: Element): number {
   const style = getComputedStyle(el);

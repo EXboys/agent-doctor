@@ -341,3 +341,65 @@ pub(super) fn activate_app() {
         }
     }
 }
+
+/// Show the chip above other windows without taking the keyboard away from
+/// the page the person is looking at. A later click on the chip still focuses it.
+/// The redraw is there because WebView2 can leave a transparent chip black
+/// until the next pointer move.
+#[cfg(windows)]
+pub(super) fn present_status_chip(window: &tauri::WebviewWindow) -> bool {
+    use std::ffi::c_void;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetWindowLongPtrW(hwnd: *mut c_void, index: i32) -> isize;
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+        fn SetWindowLongPtrW(hwnd: *mut c_void, index: i32, new_long: isize) -> isize;
+        fn SetWindowPos(
+            hwnd: *mut c_void,
+            insert_after: *mut c_void,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+        fn ShowWindow(hwnd: *mut c_void, cmd: i32) -> i32;
+        fn RedrawWindow(
+            hwnd: *mut c_void,
+            rect: *const c_void,
+            region: *mut c_void,
+            flags: u32,
+        ) -> i32;
+    }
+
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TOOLWINDOW: isize = 0x80;
+    const HWND_TOPMOST: isize = -1;
+    const SWP_NOSIZE: u32 = 0x0001;
+    const SWP_NOMOVE: u32 = 0x0002;
+    const SWP_NOACTIVATE: u32 = 0x0010;
+    const SWP_SHOWWINDOW: u32 = 0x0040;
+    const SW_SHOWNOACTIVATE: i32 = 4;
+    const RDW_PAINT: u32 = 0x0001 | 0x0080 | 0x0100;
+
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    let raw = hwnd.0;
+    unsafe {
+        let style = GetWindowLongPtrW(raw, GWL_EXSTYLE);
+        if style & WS_EX_TOOLWINDOW == 0 {
+            SetWindowLongPtrW(raw, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW);
+        }
+        let visible = IsWindowVisible(raw) != 0;
+        let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+        if !visible {
+            let _ = ShowWindow(raw, SW_SHOWNOACTIVATE);
+            flags |= SWP_SHOWWINDOW;
+        }
+        let shown = SetWindowPos(raw, HWND_TOPMOST as *mut c_void, 0, 0, 0, 0, flags) != 0;
+        let _ = RedrawWindow(raw, std::ptr::null(), std::ptr::null_mut(), RDW_PAINT);
+        shown
+    }
+}

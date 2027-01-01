@@ -318,15 +318,15 @@ pub(super) fn show_island(app: &AppHandle, chrome: Chrome, hud_active: bool) {
             guard.placed.get(&label) != Some(&place_key)
         };
         let was_visible = window.is_visible().unwrap_or(false);
-        if needs_place || !was_visible {
-            present_island(&window);
-        }
         set_island_click_through(&window, hud_active);
         if needs_place {
             place_island_frame(&window, x, y, width, height);
             let host = app.state::<IslandHost>();
             let mut guard = host.lock();
             guard.placed.insert(label.clone(), place_key);
+        }
+        if needs_place || !was_visible {
+            present_island(&window);
         }
         let px = notch_inset.round().max(0.0) as i32;
         let notch_changed = {
@@ -502,55 +502,4 @@ pub(super) fn present_island(window: &tauri::WebviewWindow) {
     let _ = window.set_always_on_top(true);
     let _ = window.set_visible_on_all_workspaces(true);
     let _ = window.show();
-}
-
-/// Show the chip above other windows without taking the keyboard away from
-/// the page the person is looking at. A later click on the chip still focuses it.
-#[cfg(windows)]
-pub(super) fn present_status_chip(window: &tauri::WebviewWindow) -> bool {
-    use std::ffi::c_void;
-
-    #[link(name = "user32")]
-    extern "system" {
-        fn GetWindowLongPtrW(hwnd: *mut c_void, index: i32) -> isize;
-        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
-        fn SetWindowLongPtrW(hwnd: *mut c_void, index: i32, new_long: isize) -> isize;
-        fn SetWindowPos(
-            hwnd: *mut c_void,
-            insert_after: *mut c_void,
-            x: i32,
-            y: i32,
-            cx: i32,
-            cy: i32,
-            flags: u32,
-        ) -> i32;
-        fn ShowWindow(hwnd: *mut c_void, cmd: i32) -> i32;
-    }
-
-    const GWL_EXSTYLE: i32 = -20;
-    const WS_EX_TOOLWINDOW: isize = 0x80;
-    const HWND_TOPMOST: isize = -1;
-    const SWP_NOSIZE: u32 = 0x0001;
-    const SWP_NOMOVE: u32 = 0x0002;
-    const SWP_NOACTIVATE: u32 = 0x0010;
-    const SWP_SHOWWINDOW: u32 = 0x0040;
-    const SW_SHOWNOACTIVATE: i32 = 4;
-
-    let Ok(hwnd) = window.hwnd() else {
-        return false;
-    };
-    let raw = hwnd.0;
-    unsafe {
-        let style = GetWindowLongPtrW(raw, GWL_EXSTYLE);
-        if style & WS_EX_TOOLWINDOW == 0 {
-            SetWindowLongPtrW(raw, GWL_EXSTYLE, style | WS_EX_TOOLWINDOW);
-        }
-        let visible = IsWindowVisible(raw) != 0;
-        let mut flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
-        if !visible {
-            let _ = ShowWindow(raw, SW_SHOWNOACTIVATE);
-            flags |= SWP_SHOWWINDOW;
-        }
-        SetWindowPos(raw, HWND_TOPMOST as *mut c_void, 0, 0, 0, 0, flags) != 0
-    }
 }
