@@ -14,6 +14,7 @@ mod dock;
 mod dock_anchor;
 mod dock_context;
 mod dock_drag;
+mod dock_main_autofold;
 #[cfg(target_os = "macos")]
 mod drag_pasteboard;
 mod island;
@@ -431,6 +432,7 @@ pub fn run() {
             channel_link::teamups_channel_note_command,
             dock::dock_toggle_command,
             dock::dock_toggle_main_command,
+            dock_main_autofold::dock_set_main_autofold_hold_command,
             dock_anchor::dock_toolbox_overlay_ready,
             dock_anchor::dock_toolbox_snapshot_result,
             dock_anchor::dock_toolbox_overlay_done,

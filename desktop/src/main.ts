@@ -17,6 +17,7 @@ import { initWorkspaceUi } from "./workspace-ui";
 import { initResourcesHub } from "./resources-hub";
 import { initFirstRunUi } from "./first-run-ui";
 import { bindToolboxSnapshot, bindToolboxUnfold } from "./dock/toolbox-unfold";
+import { bindToolboxAutofold } from "./dock/toolbox-autofold";
 import { bindAppTheme } from "./theme";
 import { bindThemeToggle } from "./theme-toggle";
 import { cachedDoctorReport } from "./ipc";
@@ -232,6 +233,9 @@ function afterFirstPaint(task: () => void): void {
 
 bindToolboxUnfold();
 bindToolboxSnapshot();
+if ("__TAURI_INTERNALS__" in window && mainWindow.label === "main") {
+  bindToolboxAutofold();
+}
 
 async function seedCachedDoctorReport(): Promise<void> {
   if (appState.lastReport) return;

@@ -140,6 +140,7 @@ fn layout_main_and_secondary_side_by_side(app: &AppHandle, secondary_label: &str
             ASK_WINDOW_MIN_HEIGHT,
         )));
     }
+    crate::dock_main_autofold::relocating(main_x, y);
     let _ = main.set_size(LogicalSize::new(main_outer_w, main_h));
     let _ = main.set_position(LogicalPosition::new(main_x, y));
     let _ = secondary.set_size(LogicalSize::new(secondary_inner_w, secondary_inner_h));
@@ -295,6 +296,7 @@ pub(super) fn position_main_window_left(window: &tauri::WebviewWindow) {
     let height = docked_inner_height(work_h, decoration_h, MAIN_WINDOW_MIN_HEIGHT);
     let x = work_x + MAIN_WINDOW_MARGIN;
     let y = work_y + vertical_inset();
+    crate::dock_main_autofold::relocating(x, y);
     let _ = window.set_size(LogicalSize::new(width, height));
     let _ = window.set_position(LogicalPosition::new(x, y));
     // Show the window at its final frame instead of the create-time size.
@@ -417,6 +419,7 @@ fn resize_main_window(
             ny = (work_y + work_h - MAIN_WINDOW_MARGIN - new_h).max(work_y + MAIN_WINDOW_MARGIN);
         }
         if (nx - x).abs() > 0.5 || (ny - y).abs() > 0.5 {
+            crate::dock_main_autofold::relocating(nx, ny);
             let _ = window.set_position(LogicalPosition::new(nx, ny));
         }
     }

@@ -160,12 +160,26 @@ pub(crate) fn sync_frame(window: &tauri::WebviewWindow, x: f64, y: f64, w: f64, 
     }
 }
 
+/// Configure the toolbox surface before it is first shown, including when
+/// the user folds a toolbox that was opened from the tray.
+pub(crate) fn prepare_main_surface(window: &tauri::WebviewWindow) {
+    if objc2::MainThreadMarker::new().is_none() {
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || prepare_main_surface(&target));
+        return;
+    }
+    if let Some(ns) = ns_window(window) {
+        grow::prepare_surface(ns);
+    }
+}
+
 pub(super) fn prepare_hidden_alpha(window: &tauri::WebviewWindow) {
     let Some(ns) = ns_window(window) else {
         return;
     };
     if is_toolbox(window) {
         settle_growth(ns);
+        grow::prepare_surface(ns);
     } else if let Some(rest) = take_rest(window.label()) {
         ns.setFrame_display(rest, false);
     }

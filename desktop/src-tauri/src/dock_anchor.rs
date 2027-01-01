@@ -168,7 +168,7 @@ fn apply_beside_dock(app: &AppHandle, label: &str) -> Option<bool> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) use macos::sync_frame as sync_main_frame;
+pub(crate) use macos::{prepare_main_surface, sync_frame as sync_main_frame};
 
 fn place_beside_dock(app: &AppHandle, label: &str) -> Option<bool> {
     #[cfg(target_os = "macos")]

@@ -6,7 +6,6 @@
 //! rectangle, then grows to full size. AppKit's own anchor and position are
 //! only read, never changed.
 
-use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -18,28 +17,22 @@ use objc2::runtime::{AnyClass, AnyObject};
 use objc2_app_kit::{NSView, NSWindow};
 use objc2_foundation::{NSPoint, NSRect, NSString};
 
-use super::{animate_group, ns_window, reduce_motion};
+use super::{ns_window, reduce_motion};
 
 const GROW_UNFOLD_SECS: f64 = 0.22;
-const GROW_FOLD_SECS: f64 = 0.16;
+const GROW_FOLD_SECS: f64 = crate::dock_anchor::FOLD_MS as f64 / 1000.0;
 /// Transparent margin between the dock window edge and the visible capsule.
 const CAPSULE_INSET: f64 = 8.0;
 const GROW_KEY: &str = "dock-toolbox-grow";
 
 #[derive(Clone, Copy)]
 struct Growth {
-    opaque: bool,
     shadow: bool,
 }
 
 static GROWTH: Mutex<Option<Growth>> = Mutex::new(None);
 /// Bumped by every toolbox animation, so a stale completion never settles a newer one.
 static GROWTH_GEN: AtomicU64 = AtomicU64::new(0);
-
-thread_local! {
-    /// Original window background, restored after the transparent animation.
-    static BACKGROUND: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
-}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -129,6 +122,17 @@ fn presented_transform(layer: &AnyObject) -> Transform3D {
     }
 }
 
+fn presented_opacity(layer: &AnyObject) -> f32 {
+    unsafe {
+        let presented: *mut AnyObject = msg_send![layer, presentationLayer];
+        if presented.is_null() {
+            msg_send![layer, opacity]
+        } else {
+            msg_send![presented, opacity]
+        }
+    }
+}
+
 fn remove_grow_animation(layer: &AnyObject) {
     unsafe {
         let key = NSString::from_str(GROW_KEY);
@@ -136,40 +140,94 @@ fn remove_grow_animation(layer: &AnyObject) {
     }
 }
 
-fn play_transform(layer: &AnyObject, from: Transform3D, to: Transform3D, duration: f64) {
-    without_implicit_actions(|| unsafe {
+#[derive(Clone, Copy)]
+struct Pose {
+    transform: Transform3D,
+    opacity: f32,
+}
+
+impl Pose {
+    fn rest() -> Self {
+        Self {
+            transform: Transform3D::identity(),
+            opacity: 1.0,
+        }
+    }
+
+    fn capsule(transform: Transform3D) -> Self {
+        Self {
+            transform,
+            opacity: 0.0,
+        }
+    }
+}
+
+/// Transform and opacity share one Core Animation clock and one timing curve.
+/// Must be called inside a CATransaction.
+unsafe fn play_animation(layer: &AnyObject, from: Pose, to: Pose, folding: bool) {
+    unsafe {
         remove_grow_animation(layer);
-        set_layer_transform(layer, to);
-        let (Some(anim_cls), Some(value_cls)) = (
+        set_layer_transform(layer, to.transform);
+        let _: () = msg_send![layer, setOpacity: to.opacity];
+        let (Some(anim_cls), Some(group_cls), Some(value_cls), Some(number_cls), Some(array_cls)) = (
             AnyClass::get(c"CABasicAnimation"),
+            AnyClass::get(c"CAAnimationGroup"),
             AnyClass::get(c"NSValue"),
+            AnyClass::get(c"NSNumber"),
+            AnyClass::get(c"NSArray"),
         ) else {
             return;
         };
-        let key = NSString::from_str("transform");
-        let anim: *mut AnyObject = msg_send![anim_cls, animationWithKeyPath: &*key];
-        if anim.is_null() {
+        let duration = if folding {
+            GROW_FOLD_SECS
+        } else {
+            GROW_UNFOLD_SECS
+        };
+        let transform_key = NSString::from_str("transform");
+        let opacity_key = NSString::from_str("opacity");
+        let transform: *mut AnyObject = msg_send![anim_cls, animationWithKeyPath: &*transform_key];
+        let opacity: *mut AnyObject = msg_send![anim_cls, animationWithKeyPath: &*opacity_key];
+        let group: *mut AnyObject = msg_send![group_cls, animation];
+        if transform.is_null() || opacity.is_null() || group.is_null() {
             return;
         }
-        let from_value: *mut AnyObject = msg_send![value_cls, valueWithCATransform3D: from];
-        let to_value: *mut AnyObject = msg_send![value_cls, valueWithCATransform3D: to];
-        let _: () = msg_send![anim, setFromValue: from_value];
-        let _: () = msg_send![anim, setToValue: to_value];
-        let _: () = msg_send![anim, setDuration: duration];
+        let from_transform: *mut AnyObject =
+            msg_send![value_cls, valueWithCATransform3D: from.transform];
+        let to_transform: *mut AnyObject =
+            msg_send![value_cls, valueWithCATransform3D: to.transform];
+        let from_opacity: *mut AnyObject = msg_send![number_cls, numberWithFloat: from.opacity];
+        let to_opacity: *mut AnyObject = msg_send![number_cls, numberWithFloat: to.opacity];
+        for (anim, start, end) in [
+            (transform, from_transform, to_transform),
+            (opacity, from_opacity, to_opacity),
+        ] {
+            let _: () = msg_send![anim, setFromValue: start];
+            let _: () = msg_send![anim, setToValue: end];
+            let _: () = msg_send![anim, setDuration: duration];
+        }
+        let items = [transform, opacity];
+        let animations: *mut AnyObject =
+            msg_send![array_cls, arrayWithObjects: items.as_ptr(), count: items.len()];
+        let _: () = msg_send![group, setAnimations: animations];
+        let _: () = msg_send![group, setDuration: duration];
         if let Some(timing_cls) = AnyClass::get(c"CAMediaTimingFunction") {
-            let timing = timing_function(timing_cls);
+            let timing = timing_function(timing_cls, folding);
             if !timing.is_null() {
-                let _: () = msg_send![anim, setTimingFunction: timing];
+                let _: () = msg_send![group, setTimingFunction: timing];
             }
         }
-        let backwards = NSString::from_str("backwards");
-        let _: () = msg_send![anim, setFillMode: &*backwards];
+        let fill = NSString::from_str("both");
+        let _: () = msg_send![group, setFillMode: &*fill];
+        if folding {
+            // Keep the folded window invisible until it has been hidden.
+            let _: () = msg_send![group, setRemovedOnCompletion: false];
+        }
         let grow_key = NSString::from_str(GROW_KEY);
-        let _: () = msg_send![layer, addAnimation: anim, forKey: &*grow_key];
-    });
+        let _: () = msg_send![layer, addAnimation: group, forKey: &*grow_key];
+    }
 }
 
-unsafe fn timing_function(timing_cls: &AnyClass) -> *mut AnyObject {
+unsafe fn timing_function(timing_cls: &AnyClass, folding: bool) -> *mut AnyObject {
     type FunctionWithControlPoints = unsafe extern "C" fn(
         *const AnyClass,
         objc2::runtime::Sel,
@@ -184,39 +242,61 @@ unsafe fn timing_function(timing_cls: &AnyClass) -> *mut AnyObject {
     // The selector has four Objective-C arguments, three of them unnamed.
     let send: FunctionWithControlPoints =
         std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+    // Unfold decelerates into place; fold moves smoothly into the capsule
+    // without a long decelerating tail.
+    let (x1, y1, x2, y2) = if folding {
+        (0.4, 0.0, 0.2, 1.0)
+    } else {
+        (0.22, 1.0, 0.36, 1.0)
+    };
     send(
         timing_cls,
         objc2::sel!(functionWithControlPoints::::),
-        0.22,
-        1.0,
-        0.36,
-        1.0,
+        x1,
+        y1,
+        x2,
+        y2,
     )
 }
 
+/// Keep the backing surface transparent for the lifetime of the toolbox.
+/// The web content paints the opaque page, and the native shadow follows it.
+/// Avoid switching surfaces when a visible window starts to fold.
+pub(super) fn prepare_surface(ns: &NSWindow) {
+    unsafe {
+        if ns.isOpaque() {
+            ns.setOpaque(false);
+        }
+        if let Some(cls) = AnyClass::get(c"NSColor") {
+            let clear: *mut AnyObject = msg_send![cls, clearColor];
+            let current: *mut AnyObject = msg_send![ns, backgroundColor];
+            let same: bool = if current.is_null() {
+                false
+            } else {
+                msg_send![current, isEqual: clear]
+            };
+            if !same {
+                let _: () = msg_send![ns, setBackgroundColor: clear];
+            }
+        }
+    }
+}
+
+/// Begin an animation inside the caller's CATransaction. Only the native
+/// shadow changes: it would otherwise remain at the full window size.
 fn begin_growth(ns: &NSWindow) {
     if growth().is_some() {
         return;
     }
-    set_growth(Some(Growth {
-        opaque: ns.isOpaque(),
-        shadow: ns.hasShadow(),
-    }));
-    unsafe {
-        let previous: *mut AnyObject = msg_send![ns, backgroundColor];
-        BACKGROUND.with(|bg| *bg.borrow_mut() = Retained::retain(previous));
-        ns.setOpaque(false);
-        if let Some(cls) = AnyClass::get(c"NSColor") {
-            let clear: *mut AnyObject = msg_send![cls, clearColor];
-            let _: () = msg_send![ns, setBackgroundColor: clear];
-        }
-    }
-    if growth().is_some_and(|state| state.shadow) {
+    prepare_surface(ns);
+    let shadow = ns.hasShadow();
+    set_growth(Some(Growth { shadow }));
+    if shadow {
         ns.setHasShadow(false);
     }
 }
 
-/// Put back the resting layer transform, opacity, background and shadow.
+/// Restore the resting layer and native shadow, keeping the surface transparent.
 pub(super) fn settle_growth(ns: &NSWindow) {
     GROWTH_GEN.fetch_add(1, Ordering::SeqCst);
     let Some(state) = growth() else {
@@ -226,18 +306,15 @@ pub(super) fn settle_growth(ns: &NSWindow) {
         if let Some(layer) = frame_layer(ns) {
             remove_grow_animation(&layer);
             set_layer_transform(&layer, Transform3D::identity());
+            unsafe {
+                let _: () = msg_send![&*layer, setOpacity: 1.0_f32];
+            }
+        }
+        if state.shadow {
+            ns.setHasShadow(true);
+            ns.invalidateShadow();
         }
     });
-    ns.setOpaque(state.opaque);
-    if let Some(background) = BACKGROUND.with(|bg| bg.borrow_mut().take()) {
-        unsafe {
-            let _: () = msg_send![ns, setBackgroundColor: &*background];
-        }
-    }
-    if state.shadow {
-        ns.setHasShadow(true);
-        ns.invalidateShadow();
-    }
     set_growth(None);
 }
 
@@ -312,6 +389,7 @@ pub(super) fn grow_unfold(window: &tauri::WebviewWindow) {
         return;
     };
     settle_growth(ns);
+    prepare_surface(ns);
     let layer = frame_layer(ns);
     let start = layer
         .as_ref()
@@ -320,11 +398,7 @@ pub(super) fn grow_unfold(window: &tauri::WebviewWindow) {
         ns.setAlphaValue(1.0);
         return;
     };
-    begin_growth(ns);
     let gen = GROWTH_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    play_transform(&layer, start, Transform3D::identity(), GROW_UNFOLD_SECS);
-    ns.setAlphaValue(0.0);
-
     let window = window.clone();
     let completion = RcBlock::new(move || {
         if GROWTH_GEN.load(Ordering::SeqCst) != gen {
@@ -334,15 +408,16 @@ pub(super) fn grow_unfold(window: &tauri::WebviewWindow) {
             settle_growth(ns);
         }
     });
-    animate_group(
-        ns,
-        GROW_UNFOLD_SECS,
-        true,
-        |animator| unsafe {
-            let _: () = msg_send![animator, setAlphaValue: 1.0_f64];
-        },
-        Some(completion),
-    );
+    without_implicit_actions(|| unsafe {
+        if let Some(cls) = AnyClass::get(c"CATransaction") {
+            let _: () = msg_send![cls, setCompletionBlock: &*completion];
+        }
+        begin_growth(ns);
+        play_animation(&layer, Pose::capsule(start), Pose::rest(), false);
+        // The layer is already fully transparent, so revealing the window
+        // here cannot flash the full-size toolbox.
+        ns.setAlphaValue(1.0);
+    });
 }
 
 pub(super) fn grow_fold(window: &tauri::WebviewWindow) {
@@ -359,72 +434,19 @@ pub(super) fn grow_fold(window: &tauri::WebviewWindow) {
         return;
     };
     let from = if growth().is_some() {
-        presented_transform(&layer)
+        Pose {
+            transform: presented_transform(&layer),
+            opacity: presented_opacity(&layer),
+        }
     } else {
-        Transform3D::identity()
+        Pose::rest()
     };
-    begin_growth(ns);
-    play_transform(&layer, from, end, GROW_FOLD_SECS);
-    animate_group(
-        ns,
-        GROW_FOLD_SECS,
-        true,
-        |animator| unsafe {
-            let _: () = msg_send![animator, setAlphaValue: 0.0_f64];
-        },
-        None,
-    );
+    without_implicit_actions(|| unsafe {
+        begin_growth(ns);
+        play_animation(&layer, from, Pose::capsule(end), true);
+    });
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use objc2_foundation::NSSize;
-
-    fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
-        NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
-    }
-
-    fn map(t: Transform3D, bounds: NSRect, anchor: NSPoint, x: f64, y: f64) -> (f64, f64) {
-        let px = bounds.origin.x + anchor.x * bounds.size.width;
-        let py = bounds.origin.y + anchor.y * bounds.size.height;
-        (
-            t.m[0] * (x - px) + px + t.m[12],
-            t.m[5] * (y - py) + py + t.m[13],
-        )
-    }
-
-    #[test]
-    fn unfold_starts_exactly_on_the_live_capsule() {
-        let target = rect(18.0, 60.0, 420.0, 800.0);
-        let bounds = rect(0.0, 0.0, 420.0, 800.0);
-        let capsules = [
-            (18.0, 570.0),   // top-left
-            (18.0, 68.0),    // bottom-left
-            (300.0, 320.0),  // middle-left
-            (1400.0, 570.0), // top-right
-            (1400.0, 68.0),  // bottom-right
-        ];
-        for (cx, cy) in capsules {
-            for flipped in [false, true] {
-                for anchor in [NSPoint::new(0.0, 0.0), NSPoint::new(0.5, 0.5)] {
-                    let capsule = rect(cx, cy, 56.0, 282.0);
-                    let t = collapsed_transform(target, capsule, bounds, anchor, flipped);
-                    let dx = cx - target.origin.x;
-                    let dy = if flipped {
-                        860.0 - (cy + 282.0)
-                    } else {
-                        cy - 60.0
-                    };
-                    let a = map(t, bounds, anchor, 0.0, 0.0);
-                    let b = map(t, bounds, anchor, 420.0, 800.0);
-                    for (actual, expected) in
-                        [(a.0, dx), (a.1, dy), (b.0, dx + 56.0), (b.1, dy + 282.0)]
-                    {
-                        assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
-                    }
-                }
-            }
-        }
-    }
-}
+#[path = "dock_anchor_grow_tests.rs"]
+mod tests;

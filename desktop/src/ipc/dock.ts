@@ -37,6 +37,10 @@ export function dockToggleMain(): Promise<boolean> {
   return invoke("dock_toggle_main_command");
 }
 
+export function dockSetMainAutofoldHold(held: boolean): Promise<void> {
+  return invoke("dock_set_main_autofold_hold_command", { held });
+}
+
 export function dockOpenAsk(runtime?: string | null): Promise<void> {
   return invoke("dock_open_ask_command", { runtime: runtime ?? null });
 }

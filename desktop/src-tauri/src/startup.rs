@@ -111,6 +111,7 @@ pub(crate) fn configure_app(app: &mut tauri::App) -> Result<(), Box<dyn std::err
 }
 
 pub(crate) fn handle_run_event(app: &AppHandle, event: tauri::RunEvent) {
+    crate::dock_main_autofold::on_app_event(app, &event);
     if let tauri::RunEvent::ExitRequested { api, .. } = &event {
         if !crate::quit::quit_confirmed()
             && app

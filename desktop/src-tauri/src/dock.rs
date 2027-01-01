@@ -330,6 +330,7 @@ pub async fn dock_toggle_main_command(app: AppHandle) -> Result<bool, String> {
         #[cfg(not(target_os = "macos"))]
         crate::dock_anchor::defer_main_show_for_overlay(false);
         let side = crate::dock_anchor::AnchorTarget::Main.place(&app_for_ui);
+        crate::dock_main_autofold::arm(&app_for_ui);
         crate::dock_anchor::AnchorTarget::Main.unfold(&app_for_ui, side);
         Ok(true)
     })

@@ -212,6 +212,7 @@ fn show_main_now(app: &AppHandle) {
         let _ = main.eval(super::CLEAR_FOCUS_JS);
         let _ = main.show();
         let _ = main.set_focus();
+        crate::dock_main_autofold::overlay_shown(&main);
     }
 }
 

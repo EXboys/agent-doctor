@@ -98,6 +98,7 @@ pub(crate) fn close_main(window: &tauri::WebviewWindow) {
 }
 
 fn main_hidden(app: &AppHandle) {
+    crate::dock_main_autofold::disarm();
     MAIN_ACTIVE.store(false, Ordering::SeqCst);
     if !stopping() && !app_hidden() {
         restore_dock(app);

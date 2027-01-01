@@ -14,6 +14,7 @@ use super::layout::{
 use super::{ASK_WINDOW_LABEL, DIAGNOSE_WINDOW_LABEL, RESOURCES_WINDOW_LABEL};
 
 pub(crate) fn show_main_window(app: &tauri::AppHandle) {
+    crate::dock_main_autofold::disarm();
     let Some(window) = ensure_main_window(app) else {
         return;
     };
@@ -100,8 +101,11 @@ fn activate_current_app() {
 }
 
 pub(crate) fn attach_main_window_close_behavior(window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    crate::dock_anchor::prepare_main_surface(window);
     let hide = window.clone();
     window.on_window_event(move |event| {
+        crate::dock_main_autofold::on_main_event(&hide, event);
         crate::dock::close_main_event(&hide, event);
     });
 }
