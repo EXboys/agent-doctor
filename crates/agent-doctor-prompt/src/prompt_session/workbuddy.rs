@@ -25,8 +25,8 @@ use agent_doctor_core::session_env::{
     apply_overlay_env, apply_workbuddy_env, format_command_display, overlay_uses_native_account,
     resolve_hermes_overlay,
 };
-use agent_doctor_core::session_launch::resolve_session_cwd;
 use agent_doctor_core::setup::MODEL_ENV;
+use agent_doctor_core::{exec::spawn_agent, session_launch::resolve_session_cwd};
 
 const RUNTIME_ID: &str = "workbuddy";
 const WORKBUDDY_CLI_MISSING: &str =
@@ -141,7 +141,7 @@ fn prewarm_workbuddy(options: &PromptSessionOptions) -> Result<()> {
     if warm::standby_matches(RUNTIME_ID, fp) {
         return Ok(());
     }
-    let mut child = match cmd.spawn() {
+    let mut child = match spawn_agent(&mut cmd) {
         Ok(child) => child,
         Err(_) => return Ok(()),
     };
@@ -253,7 +253,7 @@ fn run_workbuddy(
                 writer.attach_stdin(ready.stdin);
                 (ready.child, ready.pipes, None)
             } else {
-                let mut child = cmd.spawn().map_err(|err| {
+                let mut child = spawn_agent(&mut cmd).map_err(|err| {
                     if err.kind() == std::io::ErrorKind::NotFound {
                         anyhow::Error::msg(WORKBUDDY_CLI_MISSING)
                     } else {

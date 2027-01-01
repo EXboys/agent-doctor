@@ -16,6 +16,7 @@ import {
 } from "./turn-errors";
 import { rememberFailurePrompt } from "./failure-retry";
 import { touchLiveRun } from "./live-runs";
+import { findTurnToolStep, shouldRetryFileLinks } from "./file-links";
 import { installRunWatchdog } from "./run-watchdog";
 import { rememberRuntimeThread, RUNTIME_THREAD_PHASE } from "./runtime-thread";
 import type { RoutedPromptSessionEvent, SessionStore, ToolStep } from "./types";
@@ -42,6 +43,7 @@ export type StreamDeps = {
   setDisplayedCwd: (cwd: string) => void;
   pushActivity: (phase: string, message: string) => void;
   pushToolStep: (step: ToolStep) => void;
+  retryFileLinks?: (chatId: string) => void;
   /** Turn finished: fold this turn's process container into one collapsed trail. */
   sealProcessStream: () => void;
   /** Rebuild the log from the session's messages (records render folded). */
@@ -229,9 +231,16 @@ export function createStreamController(deps: StreamDeps) {
         case "permission_resolved":
           deps.markPermissionResolved(payload.request_id, payload.allowed);
           break;
-        case "tool":
+        case "tool": {
+          // Completion events may omit the kind recorded when the tool started.
+          const messages = payload.step.status === "done"
+            ? deps.getStore().sessions.find((item) => item.id === chatId)?.messages
+            : undefined;
+          const previous = messages ? findTurnToolStep(messages, payload.step.id) : undefined;
           deps.pushToolStep(payload.step);
+          if (shouldRetryFileLinks(previous, payload.step)) deps.retryFileLinks?.(chatId);
           break;
+        }
         case "usage": {
           const session = deps.getStore().sessions.find((item) => item.id === chatId);
           if (session && (payload.scope ?? "turn_total") === "context") {
@@ -411,6 +420,7 @@ export function createStreamController(deps: StreamDeps) {
             deps.setStatus(t("chat.doneElsewhere"), "ok");
           }
           deps.onTurnCompleted(finalAssistantText, payload.status, completedSessionId);
+          if (deps.getStore().activeId === completedSessionId) deps.retryFileLinks?.(completedSessionId);
           deps.renderSessionList();
           if (viewing) deps.showReplyChanges();
           break;

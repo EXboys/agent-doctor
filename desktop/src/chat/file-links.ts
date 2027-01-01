@@ -1,9 +1,12 @@
 import { findWorkspacePath, type WorkspaceMatch } from "../ipc";
+import type { ChatMessage, ToolStep } from "./types";
 
 let rootOf: () => string = () => "";
 type CachedLookup = { match: WorkspaceMatch | null; at: number; failed: boolean };
 const settled = new Map<string, CachedLookup>();
 const pending = new Map<string, Promise<WorkspaceMatch | null>>();
+/** Lookups that began before a retry may have run before the file was created. */
+const staleLookups = new Set<string>();
 
 /** A missing file may appear a moment later. A failed lookup can be tried again. */
 export const FILE_LINK_MISS_MS = 2000;
@@ -95,17 +98,20 @@ function lookup(root: string, query: string): Promise<WorkspaceMatch | null> {
   if (cached !== undefined) return Promise.resolve(cached);
   let found = pending.get(key);
   if (!found) {
-    found = findWorkspacePath({ root, query })
-      .then((match) => {
-        settled.set(key, { match, at: Date.now(), failed: false });
-        pending.delete(key);
-        return match;
-      })
-      .catch(() => {
-        settled.set(key, { match: null, at: Date.now(), failed: true });
-        pending.delete(key);
-        return null;
-      });
+    const finish = (match: WorkspaceMatch | null, failed: boolean): Promise<WorkspaceMatch | null> | WorkspaceMatch | null => {
+      const retry = staleLookups.delete(key);
+      pending.delete(key);
+      if (!match && retry) {
+        settled.delete(key);
+        return lookup(root, query);
+      }
+      settled.set(key, { match, at: Date.now(), failed });
+      return match;
+    };
+    found = findWorkspacePath({ root, query }).then(
+      (match) => finish(match, false),
+      () => finish(null, true),
+    );
     pending.set(key, found);
   }
   return found;
@@ -163,21 +169,85 @@ function schedulePump(): void {
 }
 
 /** File names in a reply become links once the file is found in the project. */
-export function linkFileMentions(container: HTMLElement): void {
+export function linkFileMentions(container: HTMLElement, retryMiss = false): void {
   const project = rootOf().trim();
   const root = project && project !== "—" ? project : "/";
+  const refreshed = retryMiss ? new Set<string>() : null;
+  scanFileMentions(container, root, refreshed, retryMiss ? new Set(queue.filter((j) => j.root === root).map((j) => j.code)) : null);
+  if (queue.length > 0) schedulePump();
+}
+
+function scanFileMentions(
+  container: HTMLElement,
+  root: string,
+  refreshed: Set<string> | null,
+  queued: Set<HTMLElement> | null,
+): void {
   for (const code of container.querySelectorAll<HTMLElement>("code")) {
     if (code.closest("pre, a, .chat-file-link")) continue;
     const query = code.textContent?.trim() ?? "";
     if (!looksLikeFileMention(query)) continue;
     if (root === "/" && !/^(?:\/|~\/)/.test(query)) continue;
-    const cached = cachedMatch(cacheKey(root, query), Date.now());
+    const key = cacheKey(root, query);
+    if (refreshed && !refreshed.has(key)) {
+      refreshed.add(key);
+      const previous = settled.get(key);
+      if (previous && !previous.match) settled.delete(key);
+      // A queued job will only start after this scan, so it already sees the new state.
+      if (pending.has(key)) staleLookups.add(key);
+    }
+    const cached = cachedMatch(key, Date.now());
     if (cached) {
       applyMatch(code, query, cached);
       continue;
     }
     if (cached === null) continue;
+    if (queued?.has(code)) continue;
+    queued?.add(code);
     queue.push({ root, query, code });
+  }
+}
+
+function currentTurn(messages: ChatMessage[]): ChatMessage[] {
+  let start = messages.length;
+  while (start > 0) {
+    const message = messages[start - 1]!;
+    if (message.role === "user" && !message.added) break;
+    start -= 1;
+  }
+  return messages.slice(start);
+}
+
+/** Shell builds and unclassified tools are covered by the final retry when the turn ends. */
+export function shouldRetryFileLinks(previous: ToolStep | undefined, update: ToolStep): boolean {
+  if (update.status !== "done" || previous?.status === "done") return false;
+  const kind = update.kind || previous?.kind || "";
+  return kind === "write" || kind === "edit" || kind === "create" || kind === "subagent";
+}
+
+export function findTurnToolStep(messages: ChatMessage[], id: string): ToolStep | undefined {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i]!;
+    if (message.role === "user" && !message.added) break;
+    if (message.role === "tool" && message.step?.id === id) return message.step;
+  }
+  return undefined;
+}
+
+/** Recheck only the assistant bubbles of the latest turn after files may have been created. */
+export function retryTurnFileLinks(log: HTMLElement | null, messages: ChatMessage[] | undefined): void {
+  if (!log || !messages) return;
+  const ids = new Set<string>();
+  for (const message of currentTurn(messages)) {
+    if (message.role === "assistant") ids.add(message.id);
+  }
+  if (ids.size === 0) return;
+  const project = rootOf().trim();
+  const root = project && project !== "—" ? project : "/";
+  const refreshed = new Set<string>();
+  const queued = new Set(queue.filter((job) => job.root === root).map((job) => job.code));
+  for (const bubble of log.querySelectorAll<HTMLElement>(".chat-bubble.assistant[data-message-id]")) {
+    if (ids.has(bubble.dataset.messageId ?? "")) scanFileMentions(bubble, root, refreshed, queued);
   }
   if (queue.length > 0) schedulePump();
 }

@@ -31,6 +31,7 @@ use super::{
     PromptSessionReport, PromptSessionStatus, MAX_TIMEOUT_SEC, MIN_TIMEOUT_SEC,
 };
 use agent_doctor_core::anthropic_screen_proxy::ensure_anthropic_screen_proxy;
+use agent_doctor_core::exec::spawn_agent;
 use agent_doctor_core::session_env::{
     apply_claude_env, apply_overlay_env, chat_uses_saved_service, claude_provider_env,
     format_command_display, resolve_claude_overlay,
@@ -143,7 +144,7 @@ fn prewarm_claude(options: &PromptSessionOptions) -> Result<()> {
     if warm::standby_matches("claude-code", fp) {
         return Ok(());
     }
-    let mut child = match cmd.spawn() {
+    let mut child = match spawn_agent(&mut cmd) {
         Ok(child) => child,
         Err(_) => return Ok(()),
     };
@@ -347,7 +348,7 @@ fn run_claude(
                     }
                     (ready.child, ready.pipes)
                 } else {
-                    let mut child = cmd.spawn().context("failed to spawn claude-code")?;
+                    let mut child = spawn_agent(&mut cmd).context("failed to spawn claude-code")?;
                     let pipes = match LivePipes::attach(&mut child) {
                         Ok(pipes) => pipes,
                         Err(err) => {

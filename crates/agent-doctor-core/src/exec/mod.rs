@@ -5,9 +5,11 @@ use std::time::Duration;
 
 use anyhow::Result;
 
+mod agent_env;
 mod local;
 mod process;
 
+pub use agent_env::spawn_agent;
 pub use local::LocalBackend;
 pub use process::{
     clear_probe_cache, command_for_path, kill_process_tree, run_output, run_probe_cached,

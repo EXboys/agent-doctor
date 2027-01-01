@@ -22,6 +22,7 @@ use super::{
     next_session_id, PromptSessionCancel, PromptSessionEvent, PromptSessionOptions,
     PromptSessionReport, PromptSessionStatus, MAX_TIMEOUT_SEC, MIN_TIMEOUT_SEC,
 };
+use agent_doctor_core::exec::spawn_agent;
 use agent_doctor_core::session_env::{
     apply_codex_env, apply_overlay_env, codex_provider_config_args, codex_subscription_model_args,
     codex_turn_keeps_saved_service, format_command_display, prepare_codex_home,
@@ -253,7 +254,7 @@ fn prewarm_codex(options: &PromptSessionOptions) -> Result<()> {
     if warm::standby_matches("codex", fp) {
         return Ok(());
     }
-    let mut child = match cmd.spawn() {
+    let mut child = match spawn_agent(&mut cmd) {
         Ok(child) => child,
         Err(_) => return Ok(()),
     };
@@ -546,8 +547,7 @@ fn run_codex_app_server(
                     (ready.child, ready.pipes)
                 } else {
                     let mut attempt_cmd = build_app_server_command(&cwd, &overlay)?;
-                    let mut child = attempt_cmd
-                        .spawn()
+                    let mut child = spawn_agent(&mut attempt_cmd)
                         .context("failed to spawn codex app-server")?;
                     let pid = child.id();
                     if let Some(stdin) = child.stdin.take() {

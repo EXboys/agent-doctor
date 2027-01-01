@@ -27,6 +27,7 @@ use super::{
     next_session_id, PromptSessionCancel, PromptSessionEvent, PromptSessionOptions,
     PromptSessionReport, PromptSessionStatus, MAX_TIMEOUT_SEC, MIN_TIMEOUT_SEC,
 };
+use agent_doctor_core::exec::spawn_agent;
 use agent_doctor_core::session_env::{
     apply_hermes_env, apply_overlay_env, format_command_display, prepare_hermes_home,
 };
@@ -68,7 +69,7 @@ fn restart_hermes_gateway(overlay: &HashMap<String, String>) -> bool {
         .stderr(Stdio::null());
     apply_overlay_env(&mut cmd, overlay);
     cmd.env_remove("HERMES_HOME");
-    let Ok(mut child) = cmd.spawn() else {
+    let Ok(mut child) = spawn_agent(&mut cmd) else {
         return false;
     };
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -153,7 +154,7 @@ fn run_hermes(
     });
 
     let started = Instant::now();
-    let mut child = cmd.spawn().context("failed to spawn hermes")?;
+    let mut child = spawn_agent(&mut cmd).context("failed to spawn hermes")?;
 
     let display_text = Arc::new(Mutex::new(String::new()));
     let display_for_cb = Arc::clone(&display_text);
@@ -197,7 +198,7 @@ fn run_hermes(
             if let Some(effort) = &effort {
                 retry_cmd.arg("--reasoning").arg(effort);
             }
-            child = retry_cmd.spawn().context("failed to spawn hermes")?;
+            child = spawn_agent(&mut retry_cmd).context("failed to spawn hermes")?;
             result = super::pump::pump_oneshot(
                 &session_id,
                 &mut child,

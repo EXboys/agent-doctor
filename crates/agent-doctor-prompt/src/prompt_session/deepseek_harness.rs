@@ -32,7 +32,7 @@ use agent_doctor_core::adapters::{
 use agent_doctor_core::session_env::{
     apply_deepseek_harness_env, apply_overlay_env, format_command_display,
 };
-use agent_doctor_core::session_launch::resolve_session_cwd;
+use agent_doctor_core::{exec::spawn_agent, session_launch::resolve_session_cwd};
 
 const RUNTIME_KEY: &str = "deepseek-harness";
 
@@ -90,7 +90,7 @@ fn prewarm_deepseek(options: &PromptSessionOptions) -> Result<()> {
     if warm::standby_matches(RUNTIME_KEY, fp) {
         return Ok(());
     }
-    let mut child = match cmd.spawn() {
+    let mut child = match spawn_agent(&mut cmd) {
         Ok(child) => child,
         Err(_) => return Ok(()),
     };
@@ -212,7 +212,7 @@ fn run_deepseek_harness(
                 writer.attach_stdin(ready.stdin);
                 (ready.child, ready.pipes, None)
             } else {
-                let mut child = cmd.spawn().context("failed to spawn dsh")?;
+                let mut child = spawn_agent(&mut cmd).context("failed to spawn dsh")?;
                 let pipes = match LivePipes::attach(&mut child) {
                     Ok(pipes) => pipes,
                     Err(err) => {

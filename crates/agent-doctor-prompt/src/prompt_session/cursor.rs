@@ -20,6 +20,7 @@ use super::{
     PromptSessionReport, PromptSessionStatus, MAX_TIMEOUT_SEC, MIN_TIMEOUT_SEC,
 };
 use agent_doctor_core::adapters::cursor_cli_path;
+use agent_doctor_core::exec::spawn_agent;
 use agent_doctor_core::session_env::{
     apply_cursor_env, apply_overlay_env, chat_uses_saved_service, format_command_display,
     overlay_uses_native_account, resolve_cursor_api_key,
@@ -147,9 +148,7 @@ fn run_cursor(
 
     let started = Instant::now();
     let writer = control.unwrap_or_default();
-    let mut child = cmd
-        .spawn()
-        .map_err(|_| anyhow::Error::msg(cursor_cli_missing()))?;
+    let mut child = spawn_agent(&mut cmd).map_err(|_| anyhow::Error::msg(cursor_cli_missing()))?;
     let mut pipes = match LivePipes::attach(&mut child) {
         Ok(pipes) => pipes,
         Err(err) => {
