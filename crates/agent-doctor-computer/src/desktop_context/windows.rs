@@ -8,7 +8,7 @@ use anyhow::{bail, Result};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
-use super::{capture_app_window, process_name, read_controls, window_title, Desktop};
+use super::{capture_app_window, monitor_of, process_name, read_controls, window_title};
 use crate::desktop_context::{AxTextRead, ForegroundWindow};
 
 pub(crate) fn is_accessibility_trusted() -> bool {
@@ -58,7 +58,7 @@ pub(crate) fn read_window_text(_target_pid: Option<i32>, max_bytes: usize) -> Re
     if hwnd.0.is_null() {
         bail!("unavailable");
     }
-    let desk = Desktop::default();
+    let desk = monitor_of(hwnd);
     let raw = read_controls(hwnd, &desk).unwrap_or_default();
     let (text, truncated) = crate::desktop_context::text::redact_and_budget_text(&raw, max_bytes);
     Ok(AxTextRead {
