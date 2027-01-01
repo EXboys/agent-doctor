@@ -142,17 +142,24 @@ pub fn live_duplex_test_aec() -> Result<agent_doctor_live::LiveSnapshot, String>
 }
 
 #[tauri::command]
-pub fn live_duplex_key_status() -> agent_doctor_live::LiveKeyStatus {
-    crate::live_duplex::key_status()
+pub async fn live_duplex_key_status() -> Result<crate::live_duplex::LiveDuplexAccess, String> {
+    // Official permission is read with a blocking HTTP client. Keep that off the async runtime.
+    tauri::async_runtime::spawn_blocking(crate::live_duplex::key_status)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub fn live_duplex_save_key(
+pub async fn live_duplex_save_key(
     app: tauri::AppHandle,
     vendor: String,
     api_key: String,
-) -> Result<agent_doctor_live::LiveKeyStatus, String> {
-    crate::live_duplex::save_key(&app, &vendor, &api_key)
+) -> Result<crate::live_duplex::LiveDuplexAccess, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::live_duplex::save_key(&app, &vendor, &api_key)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

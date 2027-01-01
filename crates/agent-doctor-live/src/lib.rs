@@ -6,6 +6,7 @@
 //! GPT-Live) adapters plug into the exact same desktop loop in P1/P2.
 
 pub mod adapter;
+pub mod agent_turns;
 pub mod barge;
 pub mod doubao;
 pub mod gemini;
@@ -16,6 +17,7 @@ mod playout;
 pub mod prefs;
 pub mod session;
 pub mod tasks;
+pub mod teamups;
 pub mod types;
 
 pub use adapter::{LiveAdapter, LoopbackAdapter};
@@ -28,6 +30,10 @@ pub use keys::{
 };
 pub use prefs::{load_live_prefs, save_live_prefs};
 pub use session::{LiveEffect, LiveSession};
+pub use teamups::{
+    official_live_enabled, official_live_requested, teamups_live_auth, TeamupsLiveAdapter,
+    TeamupsLiveConfig, TeamupsLiveMode,
+};
 pub use types::{
     LiveClientEvent, LivePhase, LivePrefs, LiveRegion, LiveServerEvent, LiveSnapshot, LiveTask,
     LiveTaskState, DEFAULT_IDLE_TIMEOUT_SECS,

@@ -36,7 +36,7 @@ export function voicePttState(): Promise<VoicePttState> {
   return invoke("voice_ptt_state");
 }
 
-export type LiveRegion = "domestic" | "overseas";
+export type LiveRegion = "official" | "domestic" | "overseas";
 
 export type LivePhase =
   | "off"
@@ -91,6 +91,8 @@ export type LiveKeyStatus = {
   qwen: boolean;
   gemini: boolean;
   openai: boolean;
+  /** Official live relay is open for this signed-in account. */
+  official?: boolean;
 };
 
 export function liveDuplexKeyStatus(): Promise<LiveKeyStatus> {

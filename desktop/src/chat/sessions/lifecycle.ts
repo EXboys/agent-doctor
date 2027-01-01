@@ -2,6 +2,7 @@ import { applyScopedModelToNewSession } from "../model-scope";
 import type { AskRuntime } from "../../ask-resources";
 import { t } from "../../i18n";
 import { createEmptySession, noteSessionDropped } from "../store";
+import { readAutoApproveDefault } from "../confirm-pref";
 import {
   clearSessionDraft,
   readSessionDraft,
@@ -331,8 +332,8 @@ export function createSessionLifecycle(
       if (voiceFrom.providerId !== undefined) session.providerId = voiceFrom.providerId;
       if (voiceFrom.providerTag !== undefined) session.providerTag = voiceFrom.providerTag;
       if (voiceFrom.model !== undefined) session.model = voiceFrom.model;
-      // A missing value means off; do not turn on auto-approval from a global default.
-      session.autoApprove = voiceFrom.autoApprove === true;
+      // New chats follow the personal default. Keep auto-approve on if the source chat already has it.
+      session.autoApprove = voiceFrom.autoApprove === true || readAutoApproveDefault();
     } else {
       applyScopedModelToNewSession(session);
     }

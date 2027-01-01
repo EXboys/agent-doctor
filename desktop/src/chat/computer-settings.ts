@@ -167,6 +167,7 @@ let currentLiveKeys: LiveKeyStatus = {
   qwen: false,
   gemini: false,
   openai: false,
+  official: false,
 };
 
 let liveListenerBound = false;
@@ -751,9 +752,19 @@ function liveVendor(): keyof typeof LIVE_KEY_COPY {
   return currentLivePrefs.region === "overseas" ? "gemini" : "doubao";
 }
 
-/** Without a key for the chosen route, starting is only a mic test. */
+function liveKeySaved(): boolean {
+  return currentLivePrefs.region !== "official" && Boolean(currentLiveKeys[liveVendor()]);
+}
+
+/** The selected line can talk. Other lines do not fill in for it. */
 function liveCanTalk(): boolean {
-  return currentLiveKeys[liveVendor()];
+  if (currentLivePrefs.region === "official") return Boolean(currentLiveKeys.official);
+  return liveKeySaved();
+}
+
+function liveRegionOf(raw: string | undefined): LiveRegion {
+  if (raw === "official" || raw === "overseas") return raw;
+  return "domestic";
 }
 
 function renderLiveStatus(): void {
@@ -808,16 +819,19 @@ function renderLive(): void {
     button.disabled = state.active;
   });
 
+  const official = prefs.region === "official";
+  const keyRow = document.querySelector<HTMLElement>("#chat-settings-live-key-row");
+  if (keyRow) keyRow.hidden = official;
   const copy = LIVE_KEY_COPY[liveVendor()];
   setLiveText("#chat-settings-live-key-label", copy.label);
-  setLiveText("#chat-settings-live-key-hint", liveCanTalk() ? "live.keyOnlyHere" : copy.hint);
-  setLiveText("#chat-settings-live-note", copy.note);
+  setLiveText("#chat-settings-live-key-hint", liveKeySaved() ? "live.keyOnlyHere" : copy.hint);
+  setLiveText("#chat-settings-live-note", official ? "live.noteOfficial" : copy.note);
   const getKey = liveKeyGetEl();
-  if (getKey) getKey.hidden = liveCanTalk();
+  if (getKey) getKey.hidden = liveKeySaved();
   const saved = liveKeySavedEl();
-  if (saved) saved.hidden = !liveCanTalk();
+  if (saved) saved.hidden = !liveKeySaved();
   const edit = liveKeyEditEl();
-  if (edit) edit.hidden = liveCanTalk();
+  if (edit) edit.hidden = liveKeySaved();
   const input = liveKeyEl();
   if (input) input.placeholder = t(copy.placeholder);
   const clear = liveKeyClearEl();
@@ -1030,7 +1044,7 @@ export function bindComputerSettings(openControlSettings?: () => void): void {
 
   liveRegionEls().forEach((button) => {
     button.addEventListener("click", () => {
-      const region: LiveRegion = button.dataset.liveRegion === "overseas" ? "overseas" : "domestic";
+      const region = liveRegionOf(button.dataset.liveRegion);
       if (region === currentLivePrefs.region) return;
       // A half-pasted key belongs to the other vendor.
       const input = liveKeyEl();
@@ -1079,7 +1093,7 @@ export function bindComputerSettings(openControlSettings?: () => void): void {
   });
 
   liveKeyClearEl()?.addEventListener("click", () => {
-    if (!currentLiveKeys[liveVendor()]) return;
+    if (!liveKeySaved()) return;
     void liveDuplexSaveKey(liveVendor(), "")
       .then((keys) => {
         renderLiveKeys(keys);

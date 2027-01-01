@@ -90,10 +90,37 @@
 
 /* ---------- Full-height Live Tab Pane (edge-to-edge, no outer box) ---------- */
 
+/* The live page sits under the assistant tabs. Fill that remaining pane so a
+   long transcript scrolls inside, and the call buttons stay on screen. */
+.chat-main.is-schedule #chat-schedule:has(#chat-assistant-live-pane:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.chat-main.is-schedule #chat-schedule:has(#chat-assistant-live-pane:not([hidden])) .chat-knowledge-inner {
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  padding-bottom: 12px;
+  overflow: hidden;
+}
+
+/* List view pulls the next block up under the tabs. The live status row must stay fully below them. */
+.chat-main.is-schedule #chat-schedule:has(#chat-assistant-live-pane:not([hidden])) .chat-schedule-sticky,
+.chat-main.is-schedule #chat-schedule.is-list-view:has(#chat-assistant-live-pane:not([hidden])) .chat-schedule-sticky {
+  position: relative;
+  top: auto;
+  flex: 0 0 auto;
+  margin-bottom: 0;
+}
+
 .chat-assistant-live-pane {
   display: flex;
   flex-direction: column;
-  min-height: calc(100vh - 104px);
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
   --voice-color: #16a34a;
   --voice-level: 0.25;
 }
@@ -124,12 +151,14 @@
 .chat-live-idle {
   position: relative;
   flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 32px;
-  padding: 28px 24px 56px;
+  padding: 28px 24px 32px;
+  overflow-y: auto;
 }
 
 .chat-live-idle[hidden] { display: none; }
@@ -305,6 +334,17 @@ html[data-theme="dark"] .chat-live-ring-bars span {
   color: var(--muted);
   opacity: 0.68;
 }
+.chat-live-idle-notice {
+  margin: 10px 0 0;
+  max-width: 360px;
+  color: #d97706;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  text-align: center;
+}
+.chat-live-idle-notice[hidden] {
+  display: none;
+}
 .chat-live-delivery-notice {
   margin: 0 auto;
   padding: 8px 16px;
@@ -312,6 +352,7 @@ html[data-theme="dark"] .chat-live-ring-bars span {
   background: color-mix(in srgb, #f59e0b 12%, var(--panel));
   font-size: 0.86rem;
   border-radius: 8px;
+  flex: 0 0 auto;
 }
 .chat-live-stage-status { flex-wrap: wrap; }
 html[data-theme="dark"] .chat-live-hero-start {
@@ -353,7 +394,8 @@ html[data-theme="dark"] .chat-live-hero-start:hover {
   flex: 1 1 auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  min-height: calc(100vh - 110px);
+  min-height: 0;
+  overflow: hidden;
 }
 
 .chat-live-studio.has-tasks-rail {
@@ -367,7 +409,7 @@ html[data-theme="dark"] .chat-live-hero-start:hover {
 @media (max-width: 780px) {
   .chat-live-studio.has-tasks-rail {
     grid-template-columns: 1fr;
-    min-height: auto;
+    min-height: 0;
   }
 }
 
@@ -376,6 +418,7 @@ html[data-theme="dark"] .chat-live-hero-start:hover {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow: hidden;
 }
 
 .chat-live-stage-head {
@@ -386,7 +429,11 @@ html[data-theme="dark"] .chat-live-hero-start:hover {
   width: 100%;
   max-width: 720px;
   margin: 0 auto;
-  padding: 6px 20px 12px;
+  padding: 12px 20px 12px;
+  flex: 0 0 auto;
+  position: relative;
+  z-index: 2;
+  background: var(--main-bg);
 }
 
 .chat-live-studio.has-tasks-rail .chat-live-stage-head,
@@ -444,8 +491,7 @@ html[data-theme="dark"] .chat-live-hero-start:hover {
   margin: 0 auto;
   padding: 12px 20px 24px;
   overflow-y: auto;
-  min-height: 280px;
-  max-height: calc(100vh - 240px);
+  min-height: 0;
 }
 
 .chat-live-stage-empty {
@@ -704,7 +750,11 @@ html[data-theme="dark"] .chat-live-hero-start:hover {
 .chat-live-dock-wrap {
   display: flex;
   justify-content: center;
-  padding: 10px 20px 22px;
+  flex: 0 0 auto;
+  padding: 10px 20px 16px;
+  position: relative;
+  z-index: 2;
+  background: var(--main-bg);
 }
 
 .chat-live-dock {
@@ -890,7 +940,12 @@ html[data-theme="dark"] .chat-live-dock-mute.is-muted {
   gap: 10px;
   padding: 0 2px 16px 0;
   overflow-y: auto;
-  max-height: calc(100vh - 180px);
+  min-height: 0;
+}
+
+.chat-live-recent .chat-live-tasks-body {
+  overflow: visible;
+  flex: 0 0 auto;
 }
 
 .chat-live-tasks-empty {

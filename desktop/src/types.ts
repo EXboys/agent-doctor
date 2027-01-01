@@ -241,6 +241,14 @@ export interface TeamupsAccountStatus {
     monthly_calls: number;
     reset_date: string | null;
   } | null;
+  live?: {
+    enabled: boolean;
+    granted: boolean;
+    path?: string | null;
+    monthly_seconds: number;
+    seconds_left: number;
+    reset_date: string | null;
+  } | null;
 }
 
 export interface TeamupsLoginStart {

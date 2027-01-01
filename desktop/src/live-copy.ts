@@ -6,7 +6,7 @@ import type { LiveRegion, LiveSnapshot } from "./ipc";
  * docs.volcengine.com/docs/doubao-voice/billing-instructions
  * ai.google.dev/gemini-api/docs/pricing (thinking tokens are extra)
  */
-const PER_MINUTE: Record<LiveRegion, number> = { domestic: 0.2, overseas: 0.09 };
+const PER_MINUTE: Record<LiveRegion, number> = { official: 0, domestic: 0.2, overseas: 0.09 };
 
 const ERROR_COPY = {
   doubao_key_rejected: "live.errDoubaoKey",
@@ -22,6 +22,13 @@ const ERROR_COPY = {
   mic_lost: "live.errMicLost",
   mic_denied: "chat.liveDuplexStartFailedMic",
   mic_start_failed: "live.errMicStart",
+  live_disabled: "live.errOfficialDisabled",
+  live_busy: "live.errOfficialBusy",
+  live_exhausted: "live.errOfficialExhausted",
+  live_unavailable: "live.errOfficialUnavailable",
+  live_network: "live.errOfficialNetwork",
+  live_overseas: "live.errOfficialOverseas",
+  live_unauthorized: "live.errOfficialUnauthorized",
 } as const;
 
 /** Why the call stopped, in one plain sentence. */
@@ -36,7 +43,7 @@ export function liveElapsed(secs: number): string {
 
 /** Empty for a microphone test, which costs nothing. */
 export function liveCost(state: Pick<LiveSnapshot, "region" | "billedSecs">): string {
-  if (!state.billedSecs) return "";
+  if (!state.billedSecs || state.region === "official") return "";
   const amount = (state.billedSecs / 60) * PER_MINUTE[state.region];
   const text = Math.max(amount, 0.01).toFixed(2);
   return t(state.region === "overseas" ? "live.costUsd" : "live.costCny", { amount: text });

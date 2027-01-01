@@ -13,6 +13,7 @@ pub enum LiveRegion {
     #[default]
     Domestic,
     Overseas,
+    Official,
 }
 
 impl LiveRegion {
@@ -20,6 +21,7 @@ impl LiveRegion {
         match self {
             Self::Domestic => "domestic",
             Self::Overseas => "overseas",
+            Self::Official => "official",
         }
     }
 
@@ -27,6 +29,7 @@ impl LiveRegion {
         match raw.trim().to_ascii_lowercase().as_str() {
             "domestic" | "cn" | "china" => Some(Self::Domestic),
             "overseas" | "global" | "intl" => Some(Self::Overseas),
+            "official" => Some(Self::Official),
             _ => None,
         }
     }

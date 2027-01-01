@@ -111,6 +111,7 @@ async function refreshAccountBar(): Promise<void> {
     if (accountLoginWaiting) return;
     const name = status.signed_in ? status.name?.trim() || "" : "";
     paintAccount(name, status.signed_in);
+    window.dispatchEvent(new CustomEvent("live-duplex-availability-changed"));
   } catch {
     if (accountLoginWaiting) return;
     accountSignedIn = false;

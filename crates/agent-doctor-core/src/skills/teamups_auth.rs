@@ -52,6 +52,26 @@ pub struct TeamupsAccountStatus {
     /// of the official chat line's trial/member balance.
     #[serde(default)]
     pub agent: Option<TeamupsAgentStatus>,
+    /// Official live duplex. `enabled` is true only when this account is granted
+    /// and the server switch and pool are ready.
+    #[serde(default)]
+    pub live: Option<TeamupsLiveStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TeamupsLiveStatus {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub granted: bool,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default, alias = "monthlySeconds")]
+    pub monthly_seconds: u32,
+    #[serde(default, alias = "secondsLeft")]
+    pub seconds_left: u32,
+    #[serde(default, alias = "resetDate")]
+    pub reset_date: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -290,6 +310,7 @@ pub fn teamups_account_status() -> Result<TeamupsAccountStatus> {
             packs: Vec::new(),
             official: None,
             agent: None,
+            live: None,
         });
     };
 
@@ -320,6 +341,7 @@ pub fn teamups_account_status() -> Result<TeamupsAccountStatus> {
             packs: Vec::new(),
             official: None,
             agent: None,
+            live: None,
         });
     }
     if !status.is_success() {
@@ -345,6 +367,10 @@ pub fn teamups_account_status() -> Result<TeamupsAccountStatus> {
         .get("agent")
         .cloned()
         .and_then(|value| serde_json::from_value(value).ok());
+    let live = body
+        .get("live")
+        .cloned()
+        .and_then(|value| serde_json::from_value(value).ok());
     let name = body
         .get("name")
         .and_then(Value::as_str)
@@ -361,6 +387,7 @@ pub fn teamups_account_status() -> Result<TeamupsAccountStatus> {
         packs,
         official,
         agent,
+        live,
     };
     if let Ok(serialized) = serde_json::to_string(&fresh) {
         let _ = store.set_meta(ACCOUNT_STATUS_CACHE_KEY, &serialized);
@@ -391,6 +418,7 @@ fn cached_or_signed_in_account_status(
         packs: Vec::new(),
         official: None,
         agent: None,
+        live: None,
     }
 }
 
