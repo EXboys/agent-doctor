@@ -17,6 +17,7 @@ import { bindNarrowChat } from "./chat/narrow-chat";
 import { bindWindowPresence, toggleResourcesWindow } from "./chat/window-presence";
 import { composerPlaceholder } from "./chat/send-keys";
 import { bindSidebarCollapse } from "./chat/session-sidebar";
+import { bindChatPanelSlide } from "./chat/panel-slide";
 import { bindLayoutResize } from "./chat/layout-resize";
 import { bindAccountBar } from "./chat/account-bar";
 import { bindFeedbackLaunchers } from "./chat/feedback";
@@ -91,6 +92,7 @@ export function bootChat(): void {
   });
   bindSidebarCollapse();
   bindLayoutResize();
+  bindChatPanelSlide();
   bindAccountBar();
   bindFeedbackLaunchers();
   bindMoreMenu();

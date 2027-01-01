@@ -12,6 +12,7 @@ import { fileChangeFor, hasFileChange, type FileChangePreview } from "./file-cha
 import { inlineFileDiff, type DiffLine } from "./file-diff";
 import { pageAddress, wrapHtmlForPreview, type UiStep, type UiStepKind } from "./page-preview";
 import { syncChatFilesSplitter } from "./layout-resize";
+import { deferFilesPanelHide, preparePanelSlide, syncPanelSlide } from "./panel-slide";
 import {
   closeOpenTab,
   parentFolder,
@@ -131,6 +132,7 @@ export function createFilesPanel(deps: FilesPanelDeps) {
   }
 
   function syncTreeButton(): void {
+    if (deps.panelEl.classList.contains("is-tree-collapsed") !== treeCollapsed) preparePanelSlide();
     deps.panelEl.classList.toggle("is-tree-collapsed", treeCollapsed);
     const label = t(treeCollapsed ? "chat.filesTreeShow" : "chat.filesTreeHide");
     const hint = t(treeCollapsed ? "chat.filesTreeShowHint" : "chat.filesTreeHideHint");
@@ -254,16 +256,18 @@ export function createFilesPanel(deps: FilesPanelDeps) {
   }
 
   function setOpen(open: boolean): void {
+    preparePanelSlide();
     mode = open ? "list" : "closed";
     deps.mainEl.classList.toggle("is-files-open", open);
     deps.mainEl.classList.toggle("is-files-split", open && layout === "split");
     deps.toggleEl.classList.toggle("is-on", open);
     deps.toggleEl.setAttribute("aria-pressed", open ? "true" : "false");
-    deps.panelEl.hidden = !open;
+    deps.panelEl.hidden = !open && !deferFilesPanelHide();
     deps.panelEl.setAttribute("aria-hidden", open ? "false" : "true");
     syncChatFilesSplitter(open && layout === "split");
     syncLayoutButton();
     syncTreeButton();
+    syncPanelSlide();
   }
 
   function paintInlineRows(rows: DiffLine[]): void {
