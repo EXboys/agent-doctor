@@ -177,20 +177,63 @@ pub fn replay_prompt_asks_command(
 /// `false` means this turn cannot take them.
 #[tauri::command]
 pub async fn steer_prompt_session_command(
+    app: AppHandle,
     window: tauri::Window,
     state: State<'_, PromptSessionState>,
     client_run_id: String,
     text: String,
     turn_id: Option<String>,
 ) -> Result<agent_doctor_prompt::SteerReceipt, String> {
-    let target =
-        match state.prepare_steer(window.label(), &client_run_id, turn_id.as_deref(), &text) {
-            Ok(target) => target,
-            Err(receipt) => return Ok(receipt),
-        };
-    tauri::async_runtime::spawn_blocking(move || target.execute(&text))
-        .await
-        .map_err(|err| err.to_string())
+    use agent_doctor_prompt::SteerReceipt;
+
+    let key = client_run_id.trim().to_string();
+    match state.prepare_steer(window.label(), &key, turn_id.as_deref(), &text) {
+        Ok(target) => {
+            let body = text.clone();
+            return tauri::async_runtime::spawn_blocking(move || target.execute(&body))
+                .await
+                .map_err(|err| err.to_string());
+        }
+        Err(receipt) => {
+            if receipt.reason.as_deref() != Some("no_active_run") {
+                return Ok(receipt);
+            }
+        }
+    }
+    if let Some(registry) = app.try_state::<TaskRunRegistry>() {
+        let snap = registry.snapshot();
+        if let Some(run) = snap.runs.iter().find(|r| r.id == key) {
+            if run.owner != window.label() {
+                return Ok(SteerReceipt::unsupported(
+                    turn_id.or(run.turn_id.clone()),
+                    "owner_mismatch",
+                ));
+            }
+            if !run.status.is_active() {
+                return Ok(SteerReceipt::unsupported(
+                    turn_id.or(run.turn_id.clone()),
+                    "no_active_run",
+                ));
+            }
+            if let Some(expected) = turn_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(active) = run.turn_id.as_deref() {
+                    if expected != active {
+                        return Ok(SteerReceipt::unsupported(
+                            Some(active.to_string()),
+                            "turn_id_mismatch",
+                        ));
+                    }
+                }
+            }
+            let body = text.clone();
+            return tauri::async_runtime::spawn_blocking(move || {
+                crate::exec_host::steer_on_host(&key, turn_id.as_deref(), &body)
+            })
+            .await
+            .map_err(|err| err.to_string())?;
+        }
+    }
+    Ok(SteerReceipt::unsupported(turn_id, "no_active_run"))
 }
 
 #[tauri::command]

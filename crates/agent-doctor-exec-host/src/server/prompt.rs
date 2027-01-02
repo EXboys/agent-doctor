@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use agent_doctor_prompt::{
-    run_prompt_session_with_cancel, PromptSessionCancel, PromptSessionControl, PromptSessionEvent,
-    PromptSessionOptions, PromptSessionReport,
+    ask_steer_capability, run_prompt_session_with_cancel, PromptSessionCancel,
+    PromptSessionControl, PromptSessionEvent, PromptSessionOptions, PromptSessionReport,
+    SteerCapability, SteerReceipt,
 };
 use serde_json::json;
 
@@ -23,8 +24,8 @@ pub struct PromptRuns {
 pub(crate) struct ActivePrompt {
     cancel: PromptSessionCancel,
     control: PromptSessionControl,
-    #[allow(dead_code)]
     turn_id: String,
+    runtime: String,
     backend_session_id: Option<String>,
 }
 
@@ -101,6 +102,33 @@ impl PromptRuns {
             subs.retain(|tx| tx.send(event.clone()).is_ok());
         }
     }
+
+    pub fn steer_turn(
+        &self,
+        client_run_id: &str,
+        expected_turn_id: Option<&str>,
+        text: &str,
+    ) -> SteerReceipt {
+        if text.trim().is_empty() {
+            return SteerReceipt::unsupported(None, "empty_text");
+        }
+        let guard = self.inner.lock().expect("runs lock");
+        let Some(active) = guard.get(client_run_id) else {
+            return SteerReceipt::unsupported(None, "no_active_run");
+        };
+        if let Some(expected) = expected_turn_id.map(str::trim).filter(|s| !s.is_empty()) {
+            if expected != active.turn_id.as_str() {
+                return SteerReceipt::unsupported(Some(active.turn_id.clone()), "turn_id_mismatch");
+            }
+        }
+        if ask_steer_capability(active.runtime.as_str()) == SteerCapability::Unsupported {
+            return SteerReceipt::unsupported(Some(active.turn_id.clone()), "runtime_unsupported");
+        }
+        active
+            .control
+            .steer_turn(text)
+            .with_turn_id(Some(active.turn_id.clone()))
+    }
 }
 
 pub fn start_turn_worker(
@@ -147,6 +175,7 @@ fn run_start_turn(
             cancel: cancel.clone(),
             control: control.clone(),
             turn_id: turn_id.clone(),
+            runtime: runtime.clone(),
             backend_session_id: None,
         },
     );
@@ -356,5 +385,36 @@ fn run_status_from_event(event: &PromptSessionEvent) -> Option<String> {
         PromptSessionEvent::PermissionRequest { .. } => Some("waiting_approval".into()),
         PromptSessionEvent::Completed { status, .. } => Some(format!("{status:?}").to_lowercase()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use agent_doctor_prompt::SteerStatus;
+
+    #[test]
+    fn steer_turn_validates_active_run_and_turn_id() {
+        let runs = PromptRuns::default();
+        let control = PromptSessionControl::new();
+        runs.insert(
+            "chat-1",
+            ActivePrompt {
+                cancel: PromptSessionCancel::new(),
+                control,
+                turn_id: "turn-1".into(),
+                runtime: "claude-code".into(),
+                backend_session_id: None,
+            },
+        );
+        let missing = runs.steer_turn("chat-other", Some("turn-1"), "redirect");
+        assert_eq!(missing.status, SteerStatus::Unsupported);
+        assert_eq!(missing.reason.as_deref(), Some("no_active_run"));
+        let mismatch = runs.steer_turn("chat-1", Some("turn-other"), "redirect");
+        assert_eq!(mismatch.status, SteerStatus::Unsupported);
+        assert_eq!(mismatch.reason.as_deref(), Some("turn_id_mismatch"));
+        let unsupported = runs.steer_turn("chat-1", Some("turn-1"), "redirect");
+        assert_eq!(unsupported.status, SteerStatus::Unsupported);
+        assert_eq!(unsupported.reason.as_deref(), Some("runtime_unsupported"));
     }
 }

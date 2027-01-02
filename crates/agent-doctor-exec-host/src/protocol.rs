@@ -80,4 +80,5 @@ pub mod methods {
     pub const RESOLVE_PERMISSION: &str = "resolve_permission";
     pub const SUBSCRIBE_TURN: &str = "subscribe_turn";
     pub const LIST_ACTIVE_TURNS: &str = "list_active_turns";
+    pub const STEER_TURN: &str = "steer_turn";
 }

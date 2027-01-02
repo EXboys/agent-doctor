@@ -20,7 +20,7 @@ Authenticated JSON-RPC over `ws://127.0.0.1:<port>/ws`:
 
 - `start_turn` — runs `PromptSessionOptions` in the host; streams `push` channel `turn` with `{ seq, payload, … }` until the final response carries `PromptSessionReport`.
 - `subscribe_turn` — `after_seq` cursor replay (strictly greater than cursor) plus live events for reconnect.
-- `cancel_turn`, `resolve_permission`, `list_active_turns`, `ping`, `hello`.
+- `cancel_turn`, `steer_turn`, `resolve_permission`, `list_active_turns`, `ping`, `hello`.
 
 On host boot, any `running` / `waiting_approval` rows left from a crashed host are marked `failed` with a `host_recovered` event.
 
@@ -29,6 +29,7 @@ On host boot, any `running` / `waiting_approval` rows left from a crashed host a
 - Local Ask turns go through the host (`desktop/src-tauri/src/exec_host.rs`).
 - After the WebView registers `prompt-session-event` / `task-runs-changed` listeners, the frontend calls `reattach_exec_host_turns_command`: persisted events replay from SQLite, then one concurrent live subscriber per active turn.
 - Cursors in `exec-host-cursors.json` advance only after an event is emitted (skipped seq values are not double-painted).
+- Mid-turn steer (`steer_prompt_session_command`) goes through `steer_turn` on the host; after a UI restart the same RPC works when the task list still shows an active run.
 - When the UI exits while the host still has active turns, `TaskRunRegistry` does **not** mark runs `interrupted`.
 
 See also Phase 1 launcher notes in `docs/desktop-launcher.md` (PR #157).

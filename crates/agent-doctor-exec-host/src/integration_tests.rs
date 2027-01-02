@@ -61,6 +61,25 @@ mod tests {
             token,
             started_at_ms: 1,
         };
+        let mut admin = ExecHostClient::connect(&disc).unwrap();
+        let steer = admin
+            .call(
+                methods::STEER_TURN,
+                serde_json::json!({
+                    "client_run_id": "missing-chat",
+                    "text": "redirect",
+                }),
+            )
+            .unwrap();
+        let steer_receipt: agent_doctor_prompt::SteerReceipt =
+            serde_json::from_value(steer.get("receipt").cloned().unwrap()).unwrap();
+        assert_eq!(
+            steer_receipt.status,
+            agent_doctor_prompt::SteerStatus::Unsupported
+        );
+        assert_eq!(steer_receipt.reason.as_deref(), Some("no_active_run"));
+        drop(admin);
+
         let mut first = ExecHostClient::connect(&disc).unwrap();
         let mut seen = Vec::new();
         let _ = first.call_with_push(

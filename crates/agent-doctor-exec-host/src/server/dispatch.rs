@@ -87,6 +87,20 @@ pub fn dispatch_text(
                 error: None,
             });
         }
+        methods::STEER_TURN => {
+            let client_run_id = param_str(&req.params, "client_run_id").unwrap_or_default();
+            let turn_id = param_str(&req.params, "turn_id");
+            let text = param_str(&req.params, "text").unwrap_or_default();
+            let receipt = state
+                .runs
+                .steer_turn(&client_run_id, turn_id.as_deref(), &text);
+            let _ = socket.send_response(&HostResponse {
+                id: req.id,
+                ok: true,
+                result: Some(serde_json::json!({ "receipt": receipt })),
+                error: None,
+            });
+        }
         methods::RESOLVE_PERMISSION => {
             let session_id = param_str(&req.params, "session_id").unwrap_or_default();
             let request_id = param_str(&req.params, "request_id").unwrap_or_default();

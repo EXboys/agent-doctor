@@ -1,21 +1,25 @@
 //! Bridge the desktop UI to the out-of-process execution host.
 
 use std::collections::HashSet;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 
 use agent_doctor_exec_host::{
     ensure_exec_host, resolve_live_discovery, turn_db_path, CursorFile, ExecHostClient,
     ExecHostDiscovery, TurnEventStore,
 };
-use agent_doctor_prompt::PromptSessionEvent;
+use agent_doctor_prompt::{PromptSessionEvent, SteerReceipt};
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::task_runs::{self, TaskRunRegistry};
 use crate::turn_stamp::{emit_prompt_session_event, prompt_session_finished_payload};
 
-static LIVE_WATCH: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+static LIVE_WATCH: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn live_watch_keys() -> &'static Mutex<HashSet<String>> {
+    LIVE_WATCH.get_or_init(|| Mutex::new(HashSet::new()))
+}
 
 fn turn_key(client_run_id: &str, turn_id: &str) -> String {
     format!("{client_run_id}::{turn_id}")
@@ -96,7 +100,9 @@ fn reattach_all_turns(app: &AppHandle) -> Result<(), String> {
         }
         let key = turn_key(&client_run_id, &turn_id);
         {
-            let mut guard = LIVE_WATCH.lock().map_err(|_| "watch lock".to_string())?;
+            let mut guard = live_watch_keys()
+                .lock()
+                .map_err(|_| "watch lock".to_string())?;
             if !guard.insert(key.clone()) {
                 continue;
             }
@@ -115,7 +121,7 @@ fn reattach_all_turns(app: &AppHandle) -> Result<(), String> {
                     .map(|c| c.get(&client_run_id, &turn_id))
                     .unwrap_or(0);
                 live_watch_turn(app, &disc, &client_run_id, &turn_id, after, cursors);
-                if let Ok(mut guard) = LIVE_WATCH.lock() {
+                if let Ok(mut guard) = live_watch_keys().lock() {
                     guard.remove(&key);
                 }
             })
@@ -276,6 +282,36 @@ pub fn cancel_on_host(client_run_id: &str) -> Result<bool, String> {
             .and_then(|v| v.as_bool())
             .unwrap_or(false)
     })
+    .map_err(|err| err.to_string())
+}
+
+pub fn steer_on_host(
+    client_run_id: &str,
+    turn_id: Option<&str>,
+    text: &str,
+) -> Result<SteerReceipt, String> {
+    let Some(disc) = resolve_live_discovery() else {
+        return Ok(SteerReceipt::unsupported(
+            turn_id.map(str::to_string),
+            "no_exec_host",
+        ));
+    };
+    let value = ExecHostClient::call_on(
+        &disc,
+        agent_doctor_exec_host::protocol::methods::STEER_TURN,
+        json!({
+            "client_run_id": client_run_id.trim(),
+            "turn_id": turn_id,
+            "text": text,
+        }),
+    )
+    .map_err(|err| err.to_string())?;
+    serde_json::from_value(
+        value
+            .get("receipt")
+            .cloned()
+            .ok_or_else(|| "exec host steer missing receipt".to_string())?,
+    )
     .map_err(|err| err.to_string())
 }
 
