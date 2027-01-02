@@ -186,13 +186,11 @@ struct Inner {
     reading: bool,
     /// Height the card's rows need, measured by the page. Zero until it reports.
     content_height: f64,
-    /// User asked to see the full conversation during this browser turn.
+    /// Full conversation / kept open during this browser turn.
     hold_open: bool,
-    /// User asked to keep the conversation window open until the turn ends.
     pinned: bool,
-    /// Ask was hidden by an older browser turn. The next update shows it again.
+    /// Hidden by an older browser turn. The next update shows them again.
     parked_ask: bool,
-    /// Main window was hidden for the same reason.
     parked_main: bool,
     applying: bool,
     dirty: bool,
@@ -210,14 +208,12 @@ struct Inner {
     deferred_ui: VecDeque<UiJob>,
     /// Whether the saved idle-hide choice has been read.
     pref_loaded: bool,
-    /// The person can turn the top bar off in settings. On until they say otherwise.
     enabled: bool,
     /// Last placed size and screen origin, so status text can update without resizing.
     placed: HashMap<String, (i32, i32, i32, i32)>,
     /// Last `--island-notch` pixel value applied to each window, so streaming updates
     /// do not invoke `WebView::eval` (`ExecuteScript`) 25 times per second.
     notch_px: HashMap<String, i32>,
-    /// Whether the saved chip spots have been read.
     chip_place_loaded: bool,
     /// Logical top-left of a chip, keyed by the physical origin of its work area.
     chip_place: HashMap<(i32, i32), (f64, f64)>,
@@ -482,6 +478,8 @@ mod projection;
 #[cfg(test)]
 mod tests;
 mod window;
+#[cfg(windows)]
+mod windows_chip;
 
 pub use self::commands::*;
 use self::layout::*;
@@ -490,6 +488,8 @@ use self::macos_panel::*;
 use self::prefs::*;
 pub use self::projection::*;
 use self::window::*;
+#[cfg(windows)]
+use self::windows_chip::*;
 
 pub(crate) use self::lifecycle::{
     bring_ask_forward, island_bar_enabled, on_capture_state_changed, on_task_runs_changed,

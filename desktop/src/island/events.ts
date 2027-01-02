@@ -4,6 +4,7 @@ import { subscribeTaskRuns } from "../task-runs-client";
 import { bindIslandComputerBar, refreshIslandComputerBar } from "./computer-bar";
 import { bindLocaleSync } from "../locale-sync";
 import { pointerOverIsland, setHover, showError, showSendResult } from "./ask-view";
+import { watchChipViewMismatch } from "./chip-sync";
 import { bindStatusChipDrag } from "./drag";
 import { acceptIslandShot, acceptIslandShotSent, acceptIslandShots, dismissShot, noteShotSendResult, startAnotherShot } from "./shot-view";
 import { leaveFocus } from "./feed-view";
@@ -166,6 +167,7 @@ export function boot(): void {
   window.addEventListener("resize", () => {
     syncIslandView();
   });
+  watchChipViewMismatch(root, syncIslandView);
   void currentIslandShot()
     .then((paths) => {
       const list = (Array.isArray(paths) ? paths : [paths]).map((item) => String(item).trim()).filter(Boolean);
@@ -188,7 +190,12 @@ export function boot(): void {
       void islandWindow.listen<IslandView>("island-view", (event) => {
         viewSeq += 1;
         islandHooks.render(event.payload);
-      });
+      })
+        // A change between the first read and this subscription was missed.
+        .then(() => {
+          if (document.documentElement.classList.contains("is-status-chip")) syncIslandView();
+        })
+        .catch(() => {});
       void islandWindow.listen<{ path?: string }>("island-shot", (event) => {
         acceptIslandShot(event.payload?.path ?? "");
       });

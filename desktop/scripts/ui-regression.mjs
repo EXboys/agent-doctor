@@ -462,6 +462,32 @@ async function testIsland(page, origin, theme) {
   await page.settle();
   const folded = await islandSnapshot(page);
   check(!folded.expanded && folded.align.match(/(?:flex|flow)-end$/) !== null, tag + ": folding returns to the collapsed chip layout", { cls: folded.cls, align: folded.align });
+
+  // A folded chip inside a card-sized window stays chip-sized.
+  await page.resize(640, 420);
+  await page.settle();
+  const stranded = await islandSnapshot(page);
+  check(stranded.pillShown && stranded.root.height <= 40 && stranded.root.width <= 200, tag + ": folded chip never fills a card-sized window", fmt(stranded.root));
+
+  // The view arrives late without a resize; the page catches up on its own.
+  await page.evaluate("window.__uiIsland = { ...window.__uiIsland, expanded: true }; true");
+  await page.waitFor("document.querySelector('#island').classList.contains('is-expanded')", "island resynced", 5000).catch(() => {});
+  const resynced = await islandSnapshot(page);
+  check(resynced.expanded && resynced.root.height >= 400, tag + ": late view is picked up without a resize", resynced.cls);
+
+  // Closing an idle card hides it outright.
+  await page.evaluate("window.__uiIsland = { ...window.__uiIsland, shown: false, expanded: false }; window.dispatchEvent(new Event('resize')); true");
+  await page.waitFor("document.querySelector('#island').hidden", "island hidden", 5000).catch(() => {});
+  const hidden = await islandSnapshot(page);
+  check(hidden.hidden && hidden.root.height === 0 && !hidden.pillShown, tag + ": hidden island paints nothing", fmt(hidden.root));
+
+  await page.evaluate("window.__uiIsland = { ...window.__uiIsland, shown: true }; true");
+  await page.resize(156, 28);
+  await page.evaluate("window.dispatchEvent(new Event('resize')); true");
+  await page.waitFor("!document.querySelector('#island').hidden", "island shown again", 5000).catch(() => {});
+  await page.settle();
+  const back = await islandSnapshot(page);
+  check(back.pillShown && back.root.width === 156 && back.root.height === 28, tag + ": chip comes back after being hidden", fmt(back.root));
 }
 
 async function testDesktopContext(page, origin, os, theme, width) {
