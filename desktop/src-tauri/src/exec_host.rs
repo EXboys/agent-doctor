@@ -1,9 +1,12 @@
 //! Bridge the desktop UI to the out-of-process execution host.
 
+use std::collections::HashSet;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 
 use agent_doctor_exec_host::{
-    ensure_exec_host, resolve_live_discovery, CursorFile, ExecHostClient, ExecHostDiscovery,
+    ensure_exec_host, resolve_live_discovery, turn_db_path, CursorFile, ExecHostClient,
+    ExecHostDiscovery, TurnEventStore,
 };
 use agent_doctor_prompt::PromptSessionEvent;
 use serde_json::json;
@@ -11,6 +14,12 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::task_runs::{self, TaskRunRegistry};
 use crate::turn_stamp::{emit_prompt_session_event, prompt_session_finished_payload};
+
+static LIVE_WATCH: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+fn turn_key(client_run_id: &str, turn_id: &str) -> String {
+    format!("{client_run_id}::{turn_id}")
+}
 
 pub fn ensure() -> Result<ExecHostDiscovery, String> {
     if let Some(disc) = resolve_live_discovery() {
@@ -42,51 +51,118 @@ pub fn host_has_active_turns() -> bool {
         .unwrap_or(false)
 }
 
+/// Replay persisted events, then attach concurrent live subscribers per active turn.
+/// Call once the frontend has registered its Tauri event listeners.
+#[tauri::command]
+pub fn reattach_exec_host_turns_command(app: AppHandle) {
+    spawn_reattach(app);
+}
+
 pub fn spawn_reattach(app: AppHandle) {
     thread::Builder::new()
         .name("ad-exec-reattach".into())
         .spawn(move || {
-            let Ok(disc) = ensure() else {
-                return;
-            };
-            let disc = disc;
-            let Ok(mut client) = ExecHostClient::connect(disc) else {
-                return;
-            };
-            let Ok(active) = client.call(
-                agent_doctor_exec_host::protocol::methods::LIST_ACTIVE_TURNS,
-                json!({}),
-            ) else {
-                return;
-            };
-            let Some(rows) = active.get("turns").and_then(|v| v.as_array()) else {
-                return;
-            };
-            let mut cursors = CursorFile::load();
-            for row in rows {
-                let client_run_id = row
-                    .get("client_run_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
-                let turn_id = row.get("turn_id").and_then(|v| v.as_str()).unwrap_or("");
-                if client_run_id.is_empty() || turn_id.is_empty() {
-                    continue;
-                }
-                let after = cursors.get(client_run_id, turn_id);
-                reattach_one(&app, disc, client_run_id, turn_id, after, &mut cursors);
+            if let Err(err) = reattach_all_turns(&app) {
+                eprintln!("[exec-host] reattach failed: {err}");
             }
-            let _ = cursors.save();
         })
         .ok();
 }
 
-fn reattach_one(
-    app: &AppHandle,
+fn reattach_all_turns(app: &AppHandle) -> Result<(), String> {
+    let _ = ensure()?;
+    let mut cursors = CursorFile::load();
+    replay_persisted_turns(app, &mut cursors)?;
+    let _ = cursors.save();
+
+    let Some(disc) = resolve_live_discovery() else {
+        return Ok(());
+    };
+    let rows = active_turn_rows(&disc)?;
+    let cursors = Arc::new(Mutex::new(CursorFile::load()));
+    for row in rows {
+        let client_run_id = row
+            .get("client_run_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let turn_id = row
+            .get("turn_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if client_run_id.is_empty() || turn_id.is_empty() {
+            continue;
+        }
+        let key = turn_key(&client_run_id, &turn_id);
+        {
+            let mut guard = LIVE_WATCH.lock().map_err(|_| "watch lock".to_string())?;
+            if !guard.insert(key.clone()) {
+                continue;
+            }
+        }
+        let app = app.clone();
+        let disc = disc.clone();
+        let cursors = cursors.clone();
+        thread::Builder::new()
+            .name(format!(
+                "ad-exec-live-{}",
+                &client_run_id[..client_run_id.len().min(8)]
+            ))
+            .spawn(move || {
+                let after = cursors
+                    .lock()
+                    .map(|c| c.get(&client_run_id, &turn_id))
+                    .unwrap_or(0);
+                live_watch_turn(app, &disc, &client_run_id, &turn_id, after, cursors);
+                if let Ok(mut guard) = LIVE_WATCH.lock() {
+                    guard.remove(&key);
+                }
+            })
+            .map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+fn replay_persisted_turns(app: &AppHandle, cursors: &mut CursorFile) -> Result<(), String> {
+    let path = turn_db_path().ok_or_else(|| "turn db path".to_string())?;
+    let store = TurnEventStore::open(&path).map_err(|err| err.to_string())?;
+    let rows = store.list_active().map_err(|err| err.to_string())?;
+    for row in rows {
+        let after = cursors.get(&row.client_run_id, &row.turn_id);
+        let events = store
+            .events_after(&row.client_run_id, &row.turn_id, after, 10_000)
+            .map_err(|err| err.to_string())?;
+        for event in events {
+            let payload = serde_json::to_value(&event).map_err(|err| err.to_string())?;
+            apply_turn_push(app, &payload, cursors);
+        }
+    }
+    Ok(())
+}
+
+fn active_turn_rows(disc: &ExecHostDiscovery) -> Result<Vec<serde_json::Value>, String> {
+    let mut client = ExecHostClient::connect(disc).map_err(|err| err.to_string())?;
+    let value = client
+        .call(
+            agent_doctor_exec_host::protocol::methods::LIST_ACTIVE_TURNS,
+            json!({}),
+        )
+        .map_err(|err| err.to_string())?;
+    Ok(value
+        .get("turns")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default())
+}
+
+fn live_watch_turn(
+    app: AppHandle,
     disc: &ExecHostDiscovery,
     client_run_id: &str,
     turn_id: &str,
     after_seq: u64,
-    cursors: &mut CursorFile,
+    cursors: Arc<Mutex<CursorFile>>,
 ) {
     let Ok(mut sub) = ExecHostClient::connect(disc) else {
         return;
@@ -102,7 +178,11 @@ fn reattach_one(
             "after_seq": after_seq,
         }),
         move |push| {
-            apply_turn_push(&app_for_push, &push.payload, cursors);
+            let Ok(mut file) = cursors.lock() else {
+                return;
+            };
+            apply_turn_push(&app_for_push, &push.payload, &mut file);
+            let _ = file.save();
         },
     );
 }
@@ -120,6 +200,9 @@ pub fn apply_turn_push(app: &AppHandle, payload: &serde_json::Value, cursors: &m
         .and_then(|v| v.as_str())
         .unwrap_or("");
     if client_run_id.is_empty() || turn_id.is_empty() {
+        return;
+    }
+    if seq <= cursors.get(client_run_id, turn_id) {
         return;
     }
     cursors.note(client_run_id, turn_id, seq);

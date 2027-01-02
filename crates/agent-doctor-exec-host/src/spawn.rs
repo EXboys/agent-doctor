@@ -79,6 +79,13 @@ pub fn ensure_exec_host() -> Result<crate::discovery::ExecHostDiscovery> {
     Ok(disc)
 }
 
+#[cfg(windows)]
+pub(crate) fn windows_detached_creation_flags() -> u32 {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+}
+
 pub fn spawn_detached(program: &Path) -> Result<()> {
     let mut cmd = Command::new(program);
     cmd.arg("run")
@@ -88,8 +95,7 @@ pub fn spawn_detached(program: &Path) -> Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.creation_flags(windows_detached_creation_flags());
     }
     #[cfg(unix)]
     {
@@ -104,4 +110,17 @@ pub fn spawn_detached(program: &Path) -> Result<()> {
     cmd.spawn()
         .with_context(|| format!("spawn {}", program.display()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    #[cfg(windows)]
+    fn detached_spawn_flags_include_new_process_group() {
+        assert_eq!(super::windows_detached_creation_flags(), 0x0800_0200);
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn detached_spawn_flags_are_windows_only() {}
 }

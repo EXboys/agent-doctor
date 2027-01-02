@@ -87,8 +87,6 @@ pub(crate) fn configure_app(app: &mut tauri::App) -> Result<(), Box<dyn std::err
     }
     if let Err(err) = crate::exec_host::ensure() {
         eprintln!("[exec-host] not started: {err}");
-    } else {
-        crate::exec_host::spawn_reattach(app.handle().clone());
     }
     agent_doctor_core::spawn_lan_link();
     seed_default_workspace_in_background();

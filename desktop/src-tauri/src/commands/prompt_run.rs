@@ -303,7 +303,7 @@ pub async fn start_prompt_session_command(
     let disc = crate::exec_host::ensure().map_err(|err| err.to_string())?;
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _ = (cancel, control);
-        crate::exec_host::run_start_via_host(disc, host_params, move |value, seq| {
+        crate::exec_host::run_start_via_host(&disc, host_params, move |value, seq| {
             let Ok(event) = serde_json::from_value::<PromptSessionEvent>(value) else {
                 return;
             };

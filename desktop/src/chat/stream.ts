@@ -18,6 +18,7 @@ import { rememberFailurePrompt } from "./failure-retry";
 import { touchLiveRun } from "./live-runs";
 import { findTurnToolStep, shouldRetryFileLinks } from "./file-links";
 import { installRunWatchdog } from "./run-watchdog";
+import { reattachExecHostTurns } from "../ipc/chat";
 import { rememberRuntimeThread, RUNTIME_THREAD_PHASE } from "./runtime-thread";
 import type { RoutedPromptSessionEvent, SessionStore, ToolStep } from "./types";
 
@@ -429,6 +430,8 @@ export function createStreamController(deps: StreamDeps) {
       deps.onChatEvent?.(chatId, payload);
     });
     holder.__adPromptSessionUnlisten = unlisten;
+    void reattachExecHostTurns().catch(() => {});
+
     holder.__adRunWatchdogCleanup = installRunWatchdog({
       isForegroundChat: deps.isForegroundChat,
       releaseForegroundChat: (chatId, notice) => {

@@ -27,7 +27,8 @@ On host boot, any `running` / `waiting_approval` rows left from a crashed host a
 ## UI behavior
 
 - Local Ask turns go through the host (`desktop/src-tauri/src/exec_host.rs`).
-- On startup the UI reattaches to active turns and replays from saved cursors.
+- After the WebView registers `prompt-session-event` / `task-runs-changed` listeners, the frontend calls `reattach_exec_host_turns_command`: persisted events replay from SQLite, then one concurrent live subscriber per active turn.
+- Cursors in `exec-host-cursors.json` advance only after an event is emitted (skipped seq values are not double-painted).
 - When the UI exits while the host still has active turns, `TaskRunRegistry` does **not** mark runs `interrupted`.
 
 See also Phase 1 launcher notes in `docs/desktop-launcher.md` (PR #157).
