@@ -193,6 +193,8 @@ export interface UiCustomState {
   undo_count: number;
   pending_update?: PendingUiUpdate | null;
   recovery_notice?: string | null;
+  user_css?: string;
+  user_css_enabled?: boolean;
 }
 
 export interface AgentCustomizeResult {
@@ -248,4 +250,23 @@ export function uiCustomUndo(official: UiCustomization): Promise<UiCustomState> 
 
 export function uiCustomReset(official: UiCustomization): Promise<UiCustomState> {
   return invoke("ui_custom_reset_command", { official });
+}
+
+export function uiCustomSaveUserCss(
+  official: UiCustomization,
+  css: string,
+  userPrompt?: string | null,
+): Promise<UiCustomState> {
+  return invoke("ui_custom_save_user_css_command", { official, css, userPrompt: userPrompt ?? null });
+}
+
+export function uiCustomSetUserCssEnabled(
+  official: UiCustomization,
+  enabled: boolean,
+): Promise<UiCustomState> {
+  return invoke("ui_custom_set_user_css_enabled_command", { official, enabled });
+}
+
+export function uiCustomClearUserCss(official: UiCustomization): Promise<UiCustomState> {
+  return invoke("ui_custom_clear_user_css_command", { official });
 }

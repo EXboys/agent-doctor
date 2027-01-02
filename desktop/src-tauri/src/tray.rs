@@ -69,6 +69,7 @@ struct TrayMenuLabels {
     busy_switch: &'static str,
     busy_check: &'static str,
     busy_diagnose: &'static str,
+    disable_user_css: &'static str,
 }
 
 fn tray_menu_labels(zh: bool) -> TrayMenuLabels {
@@ -87,6 +88,7 @@ fn tray_menu_labels(zh: bool) -> TrayMenuLabels {
             busy_switch: "正在切换…",
             busy_check: "正在检查这个项目…",
             busy_diagnose: "正在诊断…",
+            disable_user_css: "关闭自定义样式",
         }
     } else {
         TrayMenuLabels {
@@ -103,6 +105,7 @@ fn tray_menu_labels(zh: bool) -> TrayMenuLabels {
             busy_switch: "Switching…",
             busy_check: "Workspace check…",
             busy_diagnose: "Doctor…",
+            disable_user_css: "Disable custom CSS",
         }
     }
 }
@@ -220,6 +223,14 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<ta
     let (dc_state, dc_action, dc_clear) =
         crate::desktop_context_tray::menu_items(app, crate::commands::app_locale(app).is_zh())?;
     let quit = MenuItem::with_id(app, "quit", labels.quit, true, None::<&str>)?;
+    // Escape hatch: always reachable even if user.css hides the Settings entry.
+    let disable_user_css = MenuItem::with_id(
+        app,
+        "disable_user_css",
+        labels.disable_user_css,
+        true,
+        None::<&str>,
+    )?;
 
     let mut switch_items: Vec<MenuItem<tauri::Wry>> = Vec::new();
     for name in doc.workspaces.keys() {
@@ -272,6 +283,7 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<ta
             &dc_state,
             &dc_action,
             &dc_clear,
+            &disable_user_css,
             &quit,
         ],
     )
@@ -308,6 +320,16 @@ fn publish_workspace_doctor_report(app: &tauri::AppHandle, report: &WorkspaceDoc
     show_main_window(app);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.emit("workspace-doctor-report", report);
+    }
+}
+
+/// Turn off the user.css layer without deleting it, then tell every window to
+/// drop the injected stylesheet immediately.
+fn disable_user_css_from_tray(app: &tauri::AppHandle) {
+    let root = agent_doctor_core::ui_custom::default_ui_custom_dir();
+    let official = agent_doctor_core::ui_custom::UiCustomization::default();
+    if agent_doctor_core::ui_custom::set_user_css_enabled(&root, &official, false).is_ok() {
+        let _ = app.emit("ui-custom-user-css-changed", ());
     }
 }
 
@@ -367,6 +389,7 @@ pub(crate) fn setup_tray(app: &tauri::App) {
                 crate::desktop_context_tray::handle_toggle(app)
             }
             crate::desktop_context_tray::CLEAR_ID => crate::desktop_context_tray::handle_clear(app),
+            "disable_user_css" => disable_user_css_from_tray(app),
             "quit" => {
                 crate::quit::request_app_quit(app);
             }
@@ -421,6 +444,7 @@ mod tests {
         assert_eq!(en.busy_switch, "Switching…");
         assert_eq!(en.busy_check, "Workspace check…");
         assert_eq!(en.busy_diagnose, "Doctor…");
+        assert_eq!(en.disable_user_css, "Disable custom CSS");
 
         let zh = tray_menu_labels(true);
         assert_eq!(zh.show, "显示 Agent Doctor");
@@ -434,5 +458,6 @@ mod tests {
         assert_eq!(zh.busy_switch, "正在切换…");
         assert_eq!(zh.busy_check, "正在检查这个项目…");
         assert_eq!(zh.busy_diagnose, "正在诊断…");
+        assert_eq!(zh.disable_user_css, "关闭自定义样式");
     }
 }

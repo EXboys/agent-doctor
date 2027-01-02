@@ -15,7 +15,11 @@ pub struct AgentCustomizeResult {
 struct AgentCustomizeResponse {
     #[serde(default)]
     summary: String,
-    customization: UiCustomization,
+    #[serde(default)]
+    customization: Option<UiCustomization>,
+    /// Full replacement contents for user.css; absent means leave it alone.
+    #[serde(default)]
+    user_css: Option<String>,
 }
 
 fn extract_json_block(raw: &str) -> &str {
@@ -42,7 +46,7 @@ fn customize_system_prompt(zh: bool) -> &'static str {
     if zh {
         "你是客户端界面定制助手。用户会用自然语言告诉你他想怎样调整软件的外观、布局、设置页菜单/条目，或按钮文案。\n\
 请根据「当前配置」和「用户要求」，输出一个严格的 JSON 对象，格式如下：\n\
-{\"summary\": \"一句简短人话总结改了什么\", \"customization\": <完整的 UiCustomization JSON>}\n\
+{\"summary\": \"一句简短人话总结改了什么\", \"customization\": <完整的 UiCustomization JSON>, \"user_css\": \"可选，完整的 user.css 内容\"}\n\
 规则：\n\
 1. 只修改用户明确提到的字段，其余字段严格保留当前配置里的值；\n\
 2. 颜色必须用合法的 #rrggbb 或 rgba(...) 格式，保证文字与背景有清晰对比度（切勿把文字和背景设为接近颜色）；\n\
@@ -50,11 +54,14 @@ fn customize_system_prompt(zh: bool) -> &'static str {
 4. density 只能是 \"compact\"、\"comfortable\" 或 \"spacious\"；\n\
 5. copy_zh / copy_en 只填用户明确要改的界面文案键，不要编造不存在的键；\n\
 6. settings.nav / settings.items 只使用已知 id。nav：appearance、conversation、control、phone、language、feedback、about。items：theme、island、island_idle、custom_shell、voice、read_image、auto_approve、knowledge_sync、computer、browser、phone_qr、phone_channel、phone_node、phone_node_relax、phone_transcript、language、about_version、feedback。隐藏用 visible:false，调整顺序改 order（数字越小越靠前）。禁止把全部 nav 都藏掉；禁止隐藏 custom_shell（否则无法恢复定制）；\n\
-7. 只输出 JSON，不要加解释或额外文字。"
+7. 基础外观（颜色、圆角、字号、栏宽、松紧、设置页显隐排序、文案）优先用 customization（即 ~/.agent-doctor/custom/manifest.json）；\n\
+8. 超出这些字段的进阶布局或样式，改用自定义样式文件 ~/.agent-doctor/custom/user.css：在返回 JSON 里加可选字段 \"user_css\"，值为修改后的完整 CSS 文本（基于传入的 current_user_css 修改，最多 128 KB；返回空字符串表示清空；不涉及就省略该字段）。只使用这些稳定选择器：[data-ad='app']、[data-ad='shell']、[data-ad='sidebar']、[data-ad='sessions']、[data-ad='resources']、[data-ad='main']、[data-ad='topbar']、[data-ad='messages']、[data-ad='message-user']、[data-ad='message-assistant']、[data-ad='bubble-user']、[data-ad='bubble-assistant']、[data-ad='composer']、[data-ad='composer-box']、[data-ad='composer-input']、[data-ad='settings']、[data-ad='settings-button']。不要用 display:none 隐藏 [data-ad='settings-button'] 或整个 [data-ad='settings']，也不要引入外部资源（@import、url(http...)）；\n\
+9. 只改 user_css 时，customization 原样返回当前配置；\n\
+10. 只输出 JSON，不要加解释或额外文字。"
     } else {
         "You are a desktop UI customization assistant. The user will describe in plain language how they want to adjust the app's appearance, layout, settings menu/rows, or copy.\n\
 Given the current config and the user's request, output a single strict JSON object:\n\
-{\"summary\": \"one short sentence describing what changed\", \"customization\": <full UiCustomization JSON>}\n\
+{\"summary\": \"one short sentence describing what changed\", \"customization\": <full UiCustomization JSON>, \"user_css\": \"optional full user.css content\"}\n\
 Rules:\n\
 1. Only change fields the user asked for; keep all other fields from the current config intact.\n\
 2. Colors must be valid #rrggbb or rgba(...) with readable text/background contrast.\n\
@@ -62,7 +69,10 @@ Rules:\n\
 4. density must be \"compact\", \"comfortable\", or \"spacious\".\n\
 5. Only set copy_zh / copy_en entries the user explicitly asked to reword.\n\
 6. settings.nav / settings.items use only known ids. nav: appearance, conversation, control, phone, language, feedback, about. items: theme, island, island_idle, custom_shell, voice, read_image, auto_approve, knowledge_sync, computer, browser, phone_qr, phone_channel, phone_node, phone_node_relax, phone_transcript, language, about_version, feedback. Hide with visible:false; reorder with order (lower first). Never hide every nav section; never hide custom_shell (recovery entry).\n\
-7. Output ONLY JSON, with no commentary."
+7. Prefer customization (i.e. ~/.agent-doctor/custom/manifest.json) for basic look and feel: colors, radius, font scale, column widths, density, settings visibility/order, and copy.\n\
+8. For advanced layout or styling beyond those fields, use the custom stylesheet ~/.agent-doctor/custom/user.css: add an optional \"user_css\" field to the returned JSON with the full updated CSS text (edit the supplied current_user_css, at most 128 KB; an empty string clears it; omit the field when not involved). Only target these stable selectors: [data-ad='app'], [data-ad='shell'], [data-ad='sidebar'], [data-ad='sessions'], [data-ad='resources'], [data-ad='main'], [data-ad='topbar'], [data-ad='messages'], [data-ad='message-user'], [data-ad='message-assistant'], [data-ad='bubble-user'], [data-ad='bubble-assistant'], [data-ad='composer'], [data-ad='composer-box'], [data-ad='composer-input'], [data-ad='settings'], [data-ad='settings-button']. Never hide [data-ad='settings-button'] or all of [data-ad='settings'] with display:none, and never load external resources (@import, url(http...)).\n\
+9. When only user_css changes, return the current config unchanged as customization.\n\
+10. Output ONLY JSON, with no commentary."
     }
 }
 
@@ -142,6 +152,7 @@ pub async fn ui_custom_apply_prompt_command(
         let recent_intents: Vec<_> = intents.iter().rev().take(5).collect();
         let user_msg = serde_json::json!({
             "current": current,
+            "current_user_css": agent_doctor_core::ui_custom::read_user_css(&root),
             "recent_intents": recent_intents,
             "request": trimmed,
         })
@@ -156,19 +167,30 @@ pub async fn ui_custom_apply_prompt_command(
         let parsed: AgentCustomizeResponse = serde_json::from_str(json_str)
             .map_err(|e| anyhow::anyhow!("助手返回的配置格式没对上（{e}），请换种说法再试一次。"))?;
 
-        let sanitized = sanitize_customization(&parsed.customization);
+        let sanitized = sanitize_customization(
+            parsed.customization.as_ref().unwrap_or(&current),
+        );
         let summary = if parsed.summary.trim().is_empty() {
             trimmed.to_string()
         } else {
             parsed.summary.trim().to_string()
         };
-        let state = save_customization(
+        let mut state = save_customization(
             &root,
             &official,
             &sanitized,
             Some(trimmed),
             Some(&summary),
         )?;
+        if let Some(css) = parsed.user_css.as_deref() {
+            // Snapshot + intent log happen inside save_user_css.
+            state = agent_doctor_core::ui_custom::save_user_css(
+                &root,
+                &official,
+                css,
+                Some(trimmed),
+            )?;
+        }
         Ok(AgentCustomizeResult { state, summary })
     })
     .await
@@ -223,7 +245,11 @@ pub async fn ui_custom_agent_merge_command(
         } else {
             parsed.summary.trim().to_string()
         };
-        store_agent_merge_draft(&root, &parsed.customization, &summary)
+        let draft = parsed
+            .customization
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("助手没有返回合并后的配置，你的原定制已完整保留。"))?;
+        store_agent_merge_draft(&root, &draft, &summary)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -260,6 +286,54 @@ pub async fn ui_custom_undo_command(official: UiCustomization) -> Result<UiCusto
 pub async fn ui_custom_reset_command(official: UiCustomization) -> Result<UiCustomState, String> {
     tauri::async_runtime::spawn_blocking(move || {
         reset_customization(&default_ui_custom_dir(), &official)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn ui_custom_save_user_css_command(
+    official: UiCustomization,
+    css: String,
+    user_prompt: Option<String>,
+) -> Result<UiCustomState, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        agent_doctor_core::ui_custom::save_user_css(
+            &default_ui_custom_dir(),
+            &official,
+            &css,
+            user_prompt.as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn ui_custom_set_user_css_enabled_command(
+    official: UiCustomization,
+    enabled: bool,
+) -> Result<UiCustomState, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        agent_doctor_core::ui_custom::set_user_css_enabled(
+            &default_ui_custom_dir(),
+            &official,
+            enabled,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn ui_custom_clear_user_css_command(
+    official: UiCustomization,
+) -> Result<UiCustomState, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        agent_doctor_core::ui_custom::clear_user_css(&default_ui_custom_dir(), &official)
     })
     .await
     .map_err(|e| e.to_string())?

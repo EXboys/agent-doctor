@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-ad="app">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -24,8 +24,8 @@
     <noscript>
       <p style="margin: 16px; font-family: system-ui, sans-serif">需要启用 JavaScript 才能使用问答。</p>
     </noscript>
-    <div class="chat-shell" id="chat-shell">
-      <aside id="chat-resources-panel" class="chat-resources-panel" aria-hidden="true">
+    <div class="chat-shell" id="chat-shell" data-ad="shell">
+      <aside id="chat-resources-panel" class="chat-resources-panel" data-ad="resources" aria-hidden="true">
         <div class="chat-resources-panel-inner">
           <div class="chat-resources-panel-head" data-tauri-drag-region="deep">
             <div class="chat-resources-panel-titles">
@@ -85,7 +85,7 @@
         </div>
       </aside>
 
-      <aside class="chat-side">
+      <aside class="chat-side" data-ad="sidebar">
         <div class="chat-side-tools" data-tauri-drag-region="deep">
           <button
             id="chat-side-collapse"
@@ -177,7 +177,7 @@
               </svg>
             </button>
           </div>
-          <div id="chat-sessions" class="chat-sessions" role="list"></div>
+          <div id="chat-sessions" class="chat-sessions" data-ad="sessions" role="list"></div>
         </div>
 
         <div class="chat-side-foot">
@@ -221,7 +221,7 @@
               </svg>
             </button>
             <button
-              id="chat-settings-open"
+              id="chat-settings-open" data-ad="settings-button"
               type="button"
               class="chat-settings-open"
               aria-pressed="false"
@@ -254,7 +254,7 @@
         tabindex="0"
       ></div>
 
-      <main class="chat-main" id="chat-main">
+      <main class="chat-main" id="chat-main" data-ad="main">
         <nav id="chat-question-rail" class="chat-question-rail" hidden>
           <div id="chat-question-rail-ticks" class="chat-question-rail-ticks"></div>
           <div id="chat-question-rail-card" class="chat-question-rail-card" hidden>
@@ -262,7 +262,7 @@
             <p id="chat-question-rail-reply" class="chat-question-rail-reply"></p>
           </div>
         </nav>
-        <header class="chat-top" data-tauri-drag-region="deep">
+        <header class="chat-top" data-ad="topbar" data-tauri-drag-region="deep">
           <div class="chat-title-wrap">
             <button
               id="chat-side-expand"
@@ -308,7 +308,7 @@
           </div>
         </header>
 
-        <section id="chat-settings" class="chat-settings" hidden aria-hidden="true">
+        <section id="chat-settings" class="chat-settings" data-ad="settings" hidden aria-hidden="true">
           <aside class="chat-settings-nav">
             <button id="chat-settings-back" type="button" class="chat-settings-back">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -499,6 +499,23 @@
                   <div class="chat-custom-range-wrap">
                     <input id="chat-custom-side-width" class="chat-custom-range" type="range" min="180" max="340" step="5" value="250" aria-label="侧栏宽度" />
                     <span id="chat-custom-side-width-val" class="chat-custom-range-val">250px</span>
+                  </div>
+                </div>
+                <div class="chat-settings-row" id="chat-custom-user-css-row">
+                  <div class="chat-settings-copy">
+                    <strong>自定义样式（user.css）</strong>
+                    <span>进阶布局和样式写在 ~/.agent-doctor/custom/user.css，可以直接让助手帮你写。关掉后内容会保留；如果样式把设置藏起来了，可以从托盘菜单关闭自定义样式。</span>
+                  </div>
+                  <div class="chat-custom-head-actions">
+                    <button id="chat-custom-user-css-clear" type="button" class="chat-custom-btn is-subtle">清空样式</button>
+                    <input
+                      id="chat-custom-user-css-toggle"
+                      class="chat-settings-switch"
+                      type="checkbox"
+                      role="switch"
+                      checked
+                      aria-label="启用自定义样式"
+                    />
                   </div>
                 </div>
               </div>
@@ -1932,11 +1949,11 @@
         </section>
 
         <div id="chat-plan-dock" class="chat-plan-dock" hidden></div>
-        <div id="chat-log" class="chat-log" aria-live="polite">
+        <div id="chat-log" class="chat-log" data-ad="messages" aria-live="polite">
           <div id="chat-boot-placeholder" class="chat-bubble meta" style="margin:0">正在加载会话…</div>
         </div>
 
-        <footer class="chat-composer">
+        <footer class="chat-composer" data-ad="composer">
           <div id="chat-status" class="chat-status" role="status" aria-live="polite" hidden>
             <span class="chat-status-text"></span>
             <button type="button" class="chat-status-dismiss" data-i18n-aria="chat.close" aria-label="关闭">×</button>
@@ -1995,12 +2012,13 @@
               <span data-i18n="chat.modeDialog">回到打字</span>
             </button>
           </section>
-          <div class="chat-composer-box">
+          <div class="chat-composer-box" data-ad="composer-box">
             <div id="chat-follow-queue" class="chat-follow-queue" hidden></div>
             <div id="chat-screenshot-chips" class="chat-screenshot-chips" hidden></div>
             <div class="chat-prompt-wrap">
               <textarea
                 id="chat-prompt"
+                data-ad="composer-input"
                 class="chat-prompt"
                 rows="1"
                 placeholder="问一句… 输入 / 选用技能或工具"

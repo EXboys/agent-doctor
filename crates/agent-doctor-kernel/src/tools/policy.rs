@@ -45,6 +45,9 @@ pub fn allowed_paths_for_official_agent(workspace: Option<&Path>) -> Vec<PathBuf
     // is already covered by the workspace root.
     if let Some(home) = dirs::home_dir() {
         paths.push(home.join(".agent-doctor").join("knowledge"));
+        // User UI customization files (user.css, manifest) the person may ask
+        // the built-in assistant to edit.
+        paths.push(home.join(".agent-doctor").join("custom"));
     }
 
     paths.sort();
