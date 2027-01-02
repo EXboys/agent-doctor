@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 pub fn agent_doctor_release_root() -> Option<PathBuf> {
     #[cfg(windows)]
     {
-        return env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("AgentDoctor"));
+        env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("AgentDoctor"))
     }
     #[cfg(target_os = "macos")]
     {
