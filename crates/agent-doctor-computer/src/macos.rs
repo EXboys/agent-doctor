@@ -455,7 +455,6 @@ fn one_line(label: &str) -> String {
 
 struct Look {
     text: String,
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     frame: Option<(f64, f64, f64, f64)>,
 }
 
@@ -1123,7 +1122,6 @@ fn app_names() -> Result<Vec<String>> {
     }
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone)]
 struct NamedApp {
     names: Vec<String>,
@@ -1132,7 +1130,6 @@ struct NamedApp {
 }
 
 /// Exact name only. 微信 must not open 微信开发者工具.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn pick_named_app<'a>(query: &str, apps: &'a [NamedApp]) -> Option<&'a NamedApp> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
@@ -2252,7 +2249,6 @@ fn last_size() -> (f64, f64) {
 }
 
 /// The verification shot after a click: whatever the last picture showed.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn confirm_click() -> Result<bool> {
     confirm_click_for("", "")
 }
@@ -2480,7 +2476,6 @@ unsafe fn append_open_menu(out: &mut String, item: *const std::ffi::c_void, bar_
     CFRelease(children);
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 struct MenuRow {
     label: String,
     left: f64,
@@ -2491,7 +2486,6 @@ struct MenuRow {
 
 /// macOS reports every open menu item at the first item's position. Keep a
 /// position that already moved down, and stack the copies under the previous row.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn place_menu_rows(rows: &[MenuRow]) -> Vec<(String, i64, i64)> {
     let mut out = Vec::new();
     let mut prev: Option<(f64, f64)> = None;
