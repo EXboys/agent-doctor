@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 /// Default loopback port when not written into the discovery file.
 pub const EXEC_HOST_DEFAULT_PORT: u16 = 18_766;
+/// Marks a stored `permission_resolved` event that the UI itself caused.
+pub const ANSWERED_BY_CLIENT: &str = "answered_by_client";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HostRequest {

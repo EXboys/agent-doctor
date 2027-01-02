@@ -22,6 +22,9 @@ pub(crate) use preview::PROMPT_PREVIEW_CHARS;
 pub use preview::{prompt_preview, select_prompt_preview};
 #[path = "task_runs_preview.rs"]
 mod preview;
+#[path = "task_runs_resume.rs"]
+mod resume;
+pub use resume::HostTurn;
 #[path = "task_runs_usage.rs"]
 mod task_runs_usage;
 
@@ -247,9 +250,7 @@ impl TaskRunRegistry {
     /// as `interrupted`, and preload recent runs so every window sees them on
     /// its first `list_task_runs_command`. Nothing is restarted.
     pub fn with_store(store: Arc<dyn TaskRunStore>) -> Self {
-        if !crate::exec_host::host_has_active_turns() {
-            store.mark_interrupted_on_boot(now_ms());
-        }
+        store.mark_interrupted_on_boot(now_ms());
         let registry = Self {
             inner: Mutex::new(RegistryInner::default()),
             persistence: Mutex::new(()),

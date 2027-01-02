@@ -34,6 +34,77 @@ mod tests {
         panic!("exec host did not start");
     }
 
+    /// A follower attached mid-turn keeps receiving until the turn is stopped.
+    fn follower_outlives_the_starter(disc: &crate::ExecHostDiscovery, cwd: &std::path::Path) {
+        use serde_json::json;
+        let (bin, args) = if cfg!(windows) {
+            ("ping", "-n 60 127.0.0.1")
+        } else {
+            ("sleep", "60")
+        };
+        std::env::set_var("AGENT_DOCTOR_ACP_BIN", bin);
+        std::env::set_var("AGENT_DOCTOR_ACP_ARGS", args);
+        let starter = disc.clone();
+        let cwd = cwd.to_string_lossy().into_owned();
+        thread::spawn(move || {
+            let mut client = ExecHostClient::connect(&starter).unwrap();
+            let params = json!({
+                "client_run_id": "live", "turn_id": "t", "runtime": "acp",
+                "prompt": "hi", "cwd": cwd, "timeout_sec": 60,
+                "browser_tools_enabled": false, "computer_use_enabled": false,
+            });
+            let _ = client.call_with_push(methods::START_TURN, params, |_| {});
+        });
+        let mut active = false;
+        for _ in 0..200 {
+            let rows =
+                ExecHostClient::call_on(disc, methods::LIST_ACTIVE_TURNS, json!({})).unwrap();
+            active = rows["turns"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["client_run_id"] == "live" && row["last_seq"] != 0);
+            if active {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(active, "turn did not start");
+
+        let stopper = disc.clone();
+        let stop = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(600));
+            ExecHostClient::call_on(
+                &stopper,
+                methods::CANCEL_TURN,
+                json!({ "client_run_id": "live" }),
+            )
+            .unwrap()
+        });
+        let mut follower = ExecHostClient::connect(disc).unwrap();
+        let mut kinds = Vec::new();
+        let done = follower
+            .call_with_push(
+                methods::SUBSCRIBE_TURN,
+                json!({ "client_run_id": "live", "turn_id": "t", "after_seq": 0 }),
+                |push| {
+                    kinds.push(
+                        push.payload["payload"]["type"]
+                            .as_str()
+                            .unwrap()
+                            .to_string(),
+                    )
+                },
+            )
+            .unwrap();
+        std::env::remove_var("AGENT_DOCTOR_ACP_BIN");
+        std::env::remove_var("AGENT_DOCTOR_ACP_ARGS");
+        assert_eq!(stop.join().unwrap()["cancelled"], true);
+        assert_eq!(done["status"], "cancelled");
+        assert_eq!(kinds.first().map(String::as_str), Some("started"));
+        assert_eq!(kinds.last().map(String::as_str), Some("completed"));
+    }
+
     #[test]
     fn disconnect_reconnect_replays_missed_events_without_duplicates() {
         let _guard = crate::test_env_lock();
@@ -115,6 +186,7 @@ mod tests {
         );
         assert_eq!(tail, vec![4, 5]);
         drop(second);
+        follower_outlives_the_starter(&disc, dir.path());
         drop(server);
         std::env::remove_var("AGENT_DOCTOR_CONFIG_DIR");
     }

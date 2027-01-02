@@ -35,10 +35,11 @@ fn confirm_computer_risk(title: &str, detail: &str) -> bool {
 pub(crate) fn configure_app(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let link_session_state = LinkSessionState::default();
     app.manage(Mutex::new(tray::TrayCompactState::default()));
-    app.manage(PromptSessionState::default());
-    app.manage(TaskRunRegistry::with_store(
-        task_runs_store::open_default_store(),
-    ));
+    let sessions = PromptSessionState::default();
+    let registry =
+        crate::exec_host::open_registry(task_runs_store::open_default_store(), &sessions);
+    app.manage(sessions);
+    app.manage(registry);
     app.manage(link_session_state.clone());
     app.manage(LinkedPromptIndex::default());
     if let Ok(dir) = app.path().app_log_dir() {
@@ -95,6 +96,7 @@ pub(crate) fn configure_app(app: &mut tauri::App) -> Result<(), Box<dyn std::err
     if let Err(err) = crate::exec_host::ensure() {
         eprintln!("[exec-host] not started: {err}");
     }
+    crate::exec_host::spawn_reattach(app.handle().clone());
     agent_doctor_core::spawn_lan_link();
     seed_default_workspace_in_background();
     spawn_skill_link_repair();
