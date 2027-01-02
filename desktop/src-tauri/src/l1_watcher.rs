@@ -3,7 +3,7 @@
 use agent_doctor_core::l1_reload::{
     l1_watch_roots, validate_l1_path, L1AssetKind, L1ValidateOutcome,
 };
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
