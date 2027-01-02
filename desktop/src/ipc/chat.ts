@@ -48,6 +48,11 @@ export function listInstalledAskAgents(): Promise<Array<{ id: string; label: str
   return invoke("list_installed_ask_agents_command");
 }
 
+/** After prompt-session listeners are mounted: replay host events and resume live streams. */
+export function reattachExecHostTurns(): Promise<void> {
+  return invoke("reattach_exec_host_turns_command");
+}
+
 export function listTranscripts(
   source: string,
 ): Promise<Array<TranscriptImportCandidate>> {

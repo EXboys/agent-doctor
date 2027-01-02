@@ -18,6 +18,7 @@ mod dock_drag;
 mod dock_main_autofold;
 #[cfg(target_os = "macos")]
 mod drag_pasteboard;
+mod exec_host;
 mod island;
 mod launcher_mode;
 #[cfg(test)]
@@ -341,6 +342,7 @@ pub fn run() {
             steer_prompt_session_command,
             list_prompt_runs_command,
             list_task_runs_command,
+            exec_host::reattach_exec_host_turns_command,
             live_instant::try_instant_live_task_command,
             cancel_task_run_command,
             replay_prompt_asks_command,

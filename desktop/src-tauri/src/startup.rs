@@ -90,6 +90,9 @@ pub(crate) fn configure_app(app: &mut tauri::App) -> Result<(), Box<dyn std::err
     if let Err(err) = agent_doctor_core::spawn_link_daemon() {
         eprintln!("[link-daemon] not started: {err:#}");
     }
+    if let Err(err) = crate::exec_host::ensure() {
+        eprintln!("[exec-host] not started: {err}");
+    }
     agent_doctor_core::spawn_lan_link();
     seed_default_workspace_in_background();
     spawn_skill_link_repair();
@@ -155,7 +158,11 @@ pub(crate) fn handle_run_event(app: &AppHandle, event: tauri::RunEvent) {
     }
     if let tauri::RunEvent::Exit = event {
         if let Some(task_runs) = app.try_state::<TaskRunRegistry>() {
-            task_runs.mark_active_interrupted_for_shutdown();
+            if crate::exec_host::host_has_active_turns() {
+                task_runs.mark_shutting_down_without_interrupt();
+            } else {
+                task_runs.mark_active_interrupted_for_shutdown();
+            }
         }
         if let Some(sessions) = app.try_state::<PromptSessionState>() {
             sessions.shutdown(std::time::Duration::from_millis(600));

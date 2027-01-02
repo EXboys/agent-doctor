@@ -11,10 +11,20 @@ pub struct SteerTarget {
     control: PromptSessionControl,
     active_turn_id: Option<String>,
     runtime: Option<String>,
+    client_run_id: String,
+    via_exec_host: bool,
 }
 
 impl SteerTarget {
     pub fn execute(self, text: &str) -> SteerReceipt {
+        if self.via_exec_host {
+            return crate::exec_host::steer_on_host(
+                &self.client_run_id,
+                self.active_turn_id.as_deref(),
+                text,
+            )
+            .unwrap_or_else(|err| SteerReceipt::unsupported(self.active_turn_id.clone(), err));
+        }
         if let Some(runtime) = self.runtime.as_deref() {
             if ask_steer_capability(runtime) == SteerCapability::Unsupported {
                 return SteerReceipt::unsupported(self.active_turn_id, "runtime_unsupported");
@@ -30,6 +40,7 @@ impl SteerTarget {
 pub fn prepare_run_steer(
     run: Option<&ActivePromptRun>,
     owner: &str,
+    client_run_id: &str,
     expected_turn_id: Option<&str>,
     text: &str,
 ) -> Result<SteerTarget, SteerReceipt> {
@@ -59,6 +70,8 @@ pub fn prepare_run_steer(
         control: run.control.clone(),
         active_turn_id: run.turn_id.clone(),
         runtime: run.runtime.clone(),
+        client_run_id: client_run_id.to_string(),
+        via_exec_host: run.via_exec_host,
     })
 }
 

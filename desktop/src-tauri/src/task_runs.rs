@@ -247,7 +247,9 @@ impl TaskRunRegistry {
     /// as `interrupted`, and preload recent runs so every window sees them on
     /// its first `list_task_runs_command`. Nothing is restarted.
     pub fn with_store(store: Arc<dyn TaskRunStore>) -> Self {
-        store.mark_interrupted_on_boot(now_ms());
+        if !crate::exec_host::host_has_active_turns() {
+            store.mark_interrupted_on_boot(now_ms());
+        }
         let registry = Self {
             inner: Mutex::new(RegistryInner::default()),
             persistence: Mutex::new(()),
@@ -388,6 +390,13 @@ impl TaskRunRegistry {
         for run in &interrupted {
             self.store.upsert(run);
         }
+    }
+
+    /// UI is exiting but the out-of-process execution host keeps turns alive.
+    pub fn mark_shutting_down_without_interrupt(&self) {
+        let _write = self.persistence.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.shutting_down = true;
     }
 
     /// Load runs persisted by a previous process. Existing in-memory runs win.
