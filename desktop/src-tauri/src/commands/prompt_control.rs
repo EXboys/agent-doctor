@@ -210,6 +210,9 @@ pub async fn cancel_prompt_session_command(
     if crate::pool_dispatch::cancel_pool_run(&key) {
         return Ok(true);
     }
+    if crate::exec_host::cancel_on_host(&key).unwrap_or(false) {
+        return Ok(true);
+    }
     if linked_index.is_remote_client(&key) {
         let link_sessions = (*link_sessions).clone();
         let linked_index = (*linked_index).clone();
@@ -235,6 +238,30 @@ pub async fn resolve_permission_session_command(
     text: Option<String>,
     updated_permissions_json: Option<String>,
 ) -> Result<bool, String> {
+    if crate::exec_host::resolve_on_host(
+        &session_id,
+        &request_id,
+        allow,
+        text.as_deref(),
+        updated_permissions_json.as_deref(),
+    )
+    .unwrap_or(false)
+    {
+        let sent_text = text.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let allowed = sent_text.is_some() || allow;
+        let resolved = PromptSessionEvent::PermissionResolved {
+            session_id: session_id.clone(),
+            request_id: request_id.clone(),
+            allowed,
+        };
+        if let Some(registry) = app.try_state::<TaskRunRegistry>() {
+            if let Some(snap) = registry.apply_event(None, &resolved, task_runs::now_ms()) {
+                task_runs::emit_changed(&app, &snap);
+            }
+        }
+        let _ = app.emit("prompt-session-event", &resolved);
+        return Ok(true);
+    }
     if linked_index.host_for_backend(&session_id).is_some() {
         let link_sessions = (*link_sessions).clone();
         let linked_index = (*linked_index).clone();

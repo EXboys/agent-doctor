@@ -85,6 +85,7 @@ name = "agent-doctor"
 version = "0.1.103-beta.11"
 dependencies = [
  "agent-doctor-core",
+ "agent-doctor-exec-host",
  "agent-doctor-mcp",
  "agent-doctor-prompt",
  "agent-doctor-repair",
@@ -165,6 +166,7 @@ dependencies = [
  "agent-doctor-cluster",
  "agent-doctor-computer",
  "agent-doctor-core",
+ "agent-doctor-exec-host",
  "agent-doctor-kernel",
  "agent-doctor-live",
  "agent-doctor-mcp",
@@ -200,6 +202,25 @@ dependencies = [
  "uuid",
  "windows 0.58.0",
  "zip",
+]
+
+[[package]]
+name = "agent-doctor-exec-host"
+version = "0.1.103-beta.11"
+dependencies = [
+ "agent-doctor-core",
+ "agent-doctor-prompt",
+ "agent-doctor-repair",
+ "anyhow",
+ "dirs",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tungstenite 0.30.0",
+ "uuid",
+ "windows 0.58.0",
 ]
 
 [[package]]

@@ -18,6 +18,7 @@ mod dock_drag;
 mod dock_main_autofold;
 #[cfg(target_os = "macos")]
 mod drag_pasteboard;
+mod exec_host;
 mod island;
 #[cfg(test)]
 mod lib_tests;

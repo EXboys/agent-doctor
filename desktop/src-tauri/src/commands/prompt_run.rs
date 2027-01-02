@@ -8,10 +8,10 @@ use crate::turn_stamp::{
     emit_prompt_session_event, event_session_id, prompt_session_finished_payload, resolve_turn_id,
 };
 use agent_doctor_prompt::{
-    enter_standby_chat, run_prompt_session_with_cancel, turn_wants_computer_use,
-    PromptSessionCancel, PromptSessionControl, PromptSessionEvent, PromptSessionOptions,
-    PromptSessionReport, PromptSessionStatus,
+    turn_wants_computer_use, PromptSessionCancel, PromptSessionControl, PromptSessionEvent,
+    PromptSessionOptions, PromptSessionReport, PromptSessionStatus,
 };
+use serde_json::json;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -290,89 +290,77 @@ pub async fn start_prompt_session_command(
         agent_doctor_computer::warm_watch("");
     }
 
-    // The window's Allow button writes through this control. DeepSeek always
-    // needs it: auto-approve can be turned on after the reply has started.
-    let control_for_run = {
-        let runtime = options.runtime.as_str();
-        let claude_ask = runtime == "claude-code" && !options.dangerously_skip_permissions;
-        // Codex full-auto gets no control, so Codex asks for nothing and
-        // rejects what needs approval. That is for headless runs such as the
-        // wiki ingest. Chat auto-approve must not send it: the chat answers
-        // Allow itself.
-        let codex_ask = runtime == "codex" && !options.full_auto;
-        let deepseek_ask = runtime == "deepseek-harness";
-        // Generic ACP agents answer permission requests through the same cards.
-        let acp_ask = runtime == "acp";
-        // The built-in doctor agent confirms writes through the same cards.
-        let doctor_ask = runtime == agent_doctor_repair::OFFICIAL_AGENT_RUNTIME_ID;
-        if claude_ask || codex_ask || deepseek_ask || acp_ask || doctor_ask {
-            Some(control)
-        } else {
-            None
-        }
-    };
-
     let app_for_emit = app.clone();
     let emit_target = owner_label.clone();
     let client_for_events = client_key.clone();
     let turn_for_events = active_turn_id.clone();
     let runtime_label = options.runtime.clone();
+    let mut host_params = serde_json::to_value(&options).unwrap_or(json!({}));
+    if let Some(map) = host_params.as_object_mut() {
+        map.insert("client_run_id".into(), json!(client_key));
+        map.insert("turn_id".into(), json!(active_turn_id));
+    }
+    let disc = crate::exec_host::ensure().map_err(|err| err.to_string())?;
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let _standby = enter_standby_chat(&client_for_events);
-        run_prompt_session_with_cancel(
-            &options,
-            cancel,
-            control_for_run,
-            |event: PromptSessionEvent| {
-                match &event {
-                    PromptSessionEvent::PermissionRequest {
-                        session_id,
-                        request_id,
-                        tool_name,
-                        ..
-                    } => crate::prompt_log::event(
-                        "ask_arrived",
-                        &[
-                            ("session", session_id.as_str()),
-                            ("request", request_id.as_str()),
-                            ("tool", tool_name.as_str()),
-                        ],
-                    ),
-                    PromptSessionEvent::PermissionResolved {
-                        session_id,
-                        request_id,
-                        ..
-                    } => crate::prompt_log::event(
-                        "ask_resolved",
-                        &[
-                            ("session", session_id.as_str()),
-                            ("request", request_id.as_str()),
-                        ],
-                    ),
-                    _ => {}
+        let _ = (cancel, control);
+        crate::exec_host::run_start_via_host(disc, host_params, move |value, seq| {
+            let Ok(event) = serde_json::from_value::<PromptSessionEvent>(value) else {
+                return;
+            };
+            match &event {
+                PromptSessionEvent::PermissionRequest {
+                    session_id,
+                    request_id,
+                    tool_name,
+                    ..
+                } => crate::prompt_log::event(
+                    "ask_arrived",
+                    &[
+                        ("session", session_id.as_str()),
+                        ("request", request_id.as_str()),
+                        ("tool", tool_name.as_str()),
+                    ],
+                ),
+                PromptSessionEvent::PermissionResolved {
+                    session_id,
+                    request_id,
+                    ..
+                } => crate::prompt_log::event(
+                    "ask_resolved",
+                    &[
+                        ("session", session_id.as_str()),
+                        ("request", request_id.as_str()),
+                    ],
+                ),
+                _ => {}
+            }
+            if let Some(sessions) = app_for_emit.try_state::<PromptSessionState>() {
+                if let Some(backend_id) = event_session_id(&event) {
+                    sessions.note_backend(backend_id, &client_for_events);
                 }
-                if let Some(sessions) = app_for_emit.try_state::<PromptSessionState>() {
-                    if let Some(backend_id) = event_session_id(&event) {
-                        sessions.note_backend(backend_id, &client_for_events);
-                    }
-                    sessions.note_event(&client_for_events, &event);
+                sessions.note_event(&client_for_events, &event);
+            }
+            if let Some(registry) = app_for_emit.try_state::<TaskRunRegistry>() {
+                if let Some(snap) =
+                    registry.apply_event(Some(&client_for_events), &event, task_runs::now_ms())
+                {
+                    task_runs::emit_changed(&app_for_emit, &snap);
                 }
-                if let Some(registry) = app_for_emit.try_state::<TaskRunRegistry>() {
-                    if let Some(snap) =
-                        registry.apply_event(Some(&client_for_events), &event, task_runs::now_ms())
-                    {
-                        task_runs::emit_changed(&app_for_emit, &snap);
-                    }
-                }
-                emit_prompt_session_event(
-                    &app_for_emit,
-                    emit_target.as_str(),
-                    &event,
-                    &client_for_events,
-                    &turn_for_events,
-                );
-            },
-        )
+            }
+            emit_prompt_session_event(
+                &app_for_emit,
+                emit_target.as_str(),
+                &event,
+                &client_for_events,
+                &turn_for_events,
+            );
+            let mut cursors = agent_doctor_exec_host::CursorFile::load();
+            cursors.note(&client_for_events, &turn_for_events, seq);
+            let _ = cursors.save();
+        })
+        .and_then(|value| {
+            serde_json::from_value::<PromptSessionReport>(value).map_err(|err| err.to_string())
+        })
     })
     .await;
 
