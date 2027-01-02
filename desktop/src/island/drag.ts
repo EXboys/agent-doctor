@@ -1,5 +1,5 @@
 import { CHIP_DRAG_SLOP } from "./state";
-import { islandPlaceChip } from "../ipc";
+import { islandFollowDrag, islandPlaceChip } from "../ipc";
 import { setHover } from "./ask-view";
 
 export function bindStatusChipDrag(rootEl: HTMLElement | null): void {
@@ -46,6 +46,29 @@ export function bindStatusChipDrag(rootEl: HTMLElement | null): void {
     );
   }
 
+  let native = true;
+  void import("@tauri-apps/api/webviewWindow")
+    .then(({ getCurrentWebviewWindow }) => {
+      label = getCurrentWebviewWindow().label;
+    })
+    .catch(() => {});
+
+  /** The backend follows the cursor, which survives moves too fast for the page. */
+  function followNatively(pointerId: number): void {
+    try {
+      root.setPointerCapture(pointerId);
+    } catch {}
+    const wasOpen = root.classList.contains("is-expanded");
+    void islandFollowDrag(label).then(
+      (moved) => {
+        if (!moved && !wasOpen && !root.classList.contains("is-expanded")) setHover(true, true);
+      },
+      () => {
+        native = false;
+      },
+    );
+  }
+
   root.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     const target = event.target instanceof Element ? event.target : null;
@@ -55,6 +78,10 @@ export function bindStatusChipDrag(rootEl: HTMLElement | null): void {
       return;
     }
     const pointerId = event.pointerId;
+    if (native && label && event.pointerType === "mouse" && !root.classList.contains("is-expanded")) {
+      followNatively(pointerId);
+      return;
+    }
     gesture = {
       pointerId,
       startX: event.screenX,

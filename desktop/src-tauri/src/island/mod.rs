@@ -3,11 +3,9 @@
 //! same bar just under the menu bar. While a browser tool runs, the normal
 //! windows hide so the page can use the screen. The notch stays up.
 //!
-//! On Windows there is no housing. A rounded chip sits just under the top of
-//! the work area while a turn needs to be seen. A click grows it into the same
-//! card used on macOS (feed, questions, a short reply, screenshot-ask). It does
-//! not hide the other windows. A screenshot started on the card stays on the
-//! card. The person can drag the chip anywhere on its screen; the spot is kept.
+//! On Windows a rounded chip sits under the top of the work area while a turn
+//! needs to be seen. A click grows it into the same card used on macOS. It does
+//! not hide other windows, and the spot it is dragged to is kept.
 
 use std::collections::{HashMap, VecDeque};
 #[cfg(target_os = "macos")]
@@ -476,6 +474,8 @@ mod tests;
 mod window;
 #[cfg(windows)]
 mod windows_chip;
+#[cfg(windows)]
+mod windows_drag;
 #[cfg(windows)]
 mod windows_focus;
 
