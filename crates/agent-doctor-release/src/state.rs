@@ -58,14 +58,8 @@ pub fn write_current_atomic(root: &Path, state: &CurrentState) -> io::Result<()>
     Ok(())
 }
 
-/// Replace `dest` with the contents of `src` (Windows cannot rename over an existing file).
+/// Overwrite `dest` from `src` without deleting `dest` first (avoids a crash window).
 fn replace_file(src: &Path, dest: &Path) -> io::Result<()> {
-    if dest.exists() {
-        fs::remove_file(dest)?;
-    }
-    if fs::rename(src, dest).is_ok() {
-        return Ok(());
-    }
     fs::copy(src, dest)?;
     fs::remove_file(src)?;
     Ok(())

@@ -80,7 +80,7 @@ mod tests {
         )
         .unwrap();
         let outcome = crate::child::LaunchOutcome {
-            promoted_to_lkg: false,
+            launch_kind: crate::child::LaunchKind::Failed,
             exit_code: Some(1),
             failure_reason: Some("crashed".into()),
         };

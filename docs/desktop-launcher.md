@@ -42,7 +42,9 @@ AgentDoctor/
 ## Windows installer
 
 `desktop/scripts/prebuild-launcher.sh` bundles `agent-doctor-launcher` in Tauri `resources/`.
-NSIS post-install runs `agent-doctor-launcher bootstrap "$INSTDIR"`, which seeds
+Bundled resources install to `$INSTDIR\` (Tauri `resources/` → `""`), with
+`$INSTDIR\resources\` kept as a fallback. NSIS post-install runs
+`agent-doctor-launcher bootstrap "$INSTDIR"`, which seeds
 `releases/gen-install-*`, writes `current.json`, and replaces `Agent Doctor.exe`
 with the stable launcher so shortcuts launch the watchdog.
 

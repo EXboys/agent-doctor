@@ -9,10 +9,30 @@ use agent_doctor_release::{generation_dir, ready_signal_path};
 use crate::desktop_exe::desktop_exe_in_generation;
 use crate::timing::{ready_timeout, stability_window};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchKind {
+    Failed,
+    /// User closed the app before the ready handshake finished.
+    UserQuitDuringHandshake,
+    /// Ready succeeded; user quit during the stability window (not a failed startup).
+    UserQuitAfterReady,
+    /// Ready handshake and stability window completed.
+    ReadyStable,
+}
+
 pub struct LaunchOutcome {
-    pub promoted_to_lkg: bool,
+    pub launch_kind: LaunchKind,
     pub exit_code: Option<i32>,
     pub failure_reason: Option<String>,
+}
+
+impl LaunchOutcome {
+    pub fn promoted_to_lkg(&self) -> bool {
+        matches!(
+            self.launch_kind,
+            LaunchKind::ReadyStable | LaunchKind::UserQuitAfterReady
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -90,11 +110,11 @@ pub fn supervise_until_stable(root: &Path, gen_id: &str, child: &mut Child) -> L
     let ready = ready_signal_path(root, gen_id);
     let started = Instant::now();
     while started.elapsed() < ready_timeout() {
-        if poll_exit(child).is_some() {
+        if let Some(code) = poll_exit(child) {
             return LaunchOutcome {
-                promoted_to_lkg: false,
-                exit_code: poll_exit(child),
-                failure_reason: Some("exited before ready signal".into()),
+                launch_kind: LaunchKind::UserQuitDuringHandshake,
+                exit_code: Some(code),
+                failure_reason: None,
             };
         }
         if ready.is_file() {
@@ -106,7 +126,7 @@ pub fn supervise_until_stable(root: &Path, gen_id: &str, child: &mut Child) -> L
         let _ = child.kill();
         let _ = child.wait();
         return LaunchOutcome {
-            promoted_to_lkg: false,
+            launch_kind: LaunchKind::Failed,
             exit_code: Some(-1),
             failure_reason: Some("ready handshake timeout".into()),
         };
@@ -114,8 +134,15 @@ pub fn supervise_until_stable(root: &Path, gen_id: &str, child: &mut Child) -> L
     let stable_start = Instant::now();
     while stable_start.elapsed() < stability_window() {
         if let Some(code) = poll_exit(child) {
+            if normal_user_exit(code) {
+                return LaunchOutcome {
+                    launch_kind: LaunchKind::UserQuitAfterReady,
+                    exit_code: Some(code),
+                    failure_reason: None,
+                };
+            }
             return LaunchOutcome {
-                promoted_to_lkg: false,
+                launch_kind: LaunchKind::Failed,
                 exit_code: Some(code),
                 failure_reason: Some("crashed during stability window".into()),
             };
@@ -123,10 +150,14 @@ pub fn supervise_until_stable(root: &Path, gen_id: &str, child: &mut Child) -> L
         std::thread::sleep(Duration::from_millis(200));
     }
     LaunchOutcome {
-        promoted_to_lkg: true,
+        launch_kind: LaunchKind::ReadyStable,
         exit_code: None,
         failure_reason: None,
     }
+}
+
+fn normal_user_exit(code: i32) -> bool {
+    code == 0
 }
 
 pub fn wait_child(child: &mut Child) -> Option<i32> {

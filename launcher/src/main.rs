@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::Duration;
 
-use agent_doctor_launcher::bootstrap::{install_launcher_entry, run_bootstrap};
-use agent_doctor_launcher::child::{spawn_generation, supervise_until_stable, LaunchOutcome};
+use agent_doctor_launcher::bootstrap::run_bootstrap;
+use agent_doctor_launcher::child::{
+    spawn_generation, supervise_until_stable, LaunchKind, LaunchOutcome,
+};
 use agent_doctor_launcher::cutover::{
     clear_cutover_request, graceful_stop_child, read_cutover_request,
 };
-use agent_doctor_launcher::desktop_exe::launcher_exe_name;
 use agent_doctor_launcher::pid::{clear_launcher_pid, record_launcher_pid};
 use agent_doctor_launcher::state_flow::{
     apply_promotion, apply_rollback, lkg_or_active, resolve_launch_gen,
@@ -35,8 +36,6 @@ fn dispatch() -> io::Result<()> {
             })?;
             let install_dir = PathBuf::from(install_dir);
             run_bootstrap(&install_dir)?;
-            let launcher_src = install_dir.join("resources").join(launcher_exe_name());
-            install_launcher_entry(&install_dir, &launcher_src)?;
             Ok(())
         }
         _ => run_supervisor(),
@@ -73,7 +72,7 @@ fn supervisor_loop(root: &Path) -> io::Result<()> {
             Err(err) => {
                 eprintln!("spawn {gen}: {err}");
                 let outcome = LaunchOutcome {
-                    promoted_to_lkg: false,
+                    launch_kind: LaunchKind::Failed,
                     exit_code: None,
                     failure_reason: Some(format!("spawn failed: {err}")),
                 };
@@ -85,14 +84,34 @@ fn supervisor_loop(root: &Path) -> io::Result<()> {
         };
 
         let outcome = supervise_until_stable(root, &gen, &mut child);
-        if !outcome.promoted_to_lkg {
-            if handle_failed_launch(root, &state, &gen, &outcome)?.is_break() {
-                std::process::exit(3);
+        match outcome.launch_kind {
+            LaunchKind::Failed => {
+                if handle_failed_launch(root, &state, &gen, &outcome)?.is_break() {
+                    std::process::exit(3);
+                }
+                continue;
             }
-            continue;
+            LaunchKind::UserQuitDuringHandshake => {
+                let quit_fail = LaunchOutcome {
+                    launch_kind: LaunchKind::Failed,
+                    exit_code: outcome.exit_code,
+                    failure_reason: Some("exited before ready signal".into()),
+                };
+                if state.pending.as_deref() == Some(gen.as_str()) {
+                    if handle_failed_launch(root, &state, &gen, &quit_fail)?.is_break() {
+                        std::process::exit(3);
+                    }
+                    continue;
+                }
+                return Ok(());
+            }
+            LaunchKind::ReadyStable | LaunchKind::UserQuitAfterReady => {
+                apply_promotion(root, &gen)?;
+            }
         }
-
-        apply_promotion(root, &gen)?;
+        if matches!(outcome.launch_kind, LaunchKind::UserQuitAfterReady) {
+            return Ok(());
+        }
         match supervised_run(root, &mut child)? {
             SupervisedExit::Cutover => continue,
             SupervisedExit::UserQuit => return Ok(()),

@@ -42,7 +42,7 @@ fn promotes_generation_when_ready_signal_arrives() {
     .unwrap();
     let mut child = spawn_generation(tmp.path(), gen, false).unwrap();
     let outcome = supervise_until_stable(tmp.path(), gen, &mut child);
-    assert!(outcome.promoted_to_lkg);
+    assert!(outcome.promoted_to_lkg());
     let _ = child.kill();
     std::env::remove_var("AGENT_DOCTOR_LAUNCHER_STABILITY_MS");
     std::env::remove_var("AGENT_DOCTOR_RELEASE_ROOT");
@@ -70,7 +70,7 @@ fn rolls_back_state_when_handshake_times_out() {
     .unwrap();
     let mut child = spawn_generation(tmp.path(), pending, false).unwrap();
     let outcome = supervise_until_stable(tmp.path(), pending, &mut child);
-    assert!(!outcome.promoted_to_lkg);
+    assert!(!outcome.promoted_to_lkg());
     assert!(outcome.failure_reason.is_some());
     let _ = child.kill();
     std::env::remove_var("AGENT_DOCTOR_LAUNCHER_READY_TIMEOUT_MS");

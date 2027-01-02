@@ -14,8 +14,8 @@ use agent_doctor_launcher::desktop_exe::{
 use agent_doctor_launcher::pid::launcher_is_running;
 use agent_doctor_launcher::state_flow::set_pending;
 use agent_doctor_release::{
-    effective_release_root, generation_dir, prune_generations, read_current, write_current_atomic,
-    GenerationRef, DEFAULT_RETAIN_EXTRA,
+    desktop_quit_request_path, effective_release_root, generation_dir, prune_generations,
+    read_current, write_current_atomic, GenerationRef, DEFAULT_RETAIN_EXTRA,
 };
 
 fn main() {
@@ -61,21 +61,28 @@ fn run() -> io::Result<()> {
         write_current_atomic(&root, &state)?;
         println!("staged generation {gen_id} (initial active release)");
     } else if launcher_is_running(&root) {
+        request_legacy_desktop_quit(&root);
         write_cutover_request(&root, &gen_id)?;
         println!("staged generation {gen_id}; live cutover requested from running launcher");
     } else {
         println!(
             "staged generation {gen_id} as pending; start Agent Doctor (launcher) to activate"
         );
+        request_legacy_desktop_quit(&root);
         if let Some(launcher) = resolve_launcher_binary() {
             if spawn_detached_launcher(&launcher).is_ok() {
-                println!("started launcher in background for cutover");
+                println!("started launcher in background for cutover (requested running desktop to exit)");
             }
         }
     }
 
     let _ = prune_generations(&root, &read_current(&root)?, DEFAULT_RETAIN_EXTRA)?;
     Ok(())
+}
+
+fn request_legacy_desktop_quit(root: &Path) {
+    let path = desktop_quit_request_path(root);
+    let _ = fs::write(path, b"quit\n");
 }
 
 fn resolve_launcher_binary() -> Option<PathBuf> {

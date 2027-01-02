@@ -135,9 +135,6 @@ fn on_smoke_run_event(event: RunEvent) {
 
 /// When spawned under the launcher, exit cleanly on cutover instead of being killed.
 pub fn spawn_launcher_quit_watcher(app: AppHandle) {
-    if std::env::var_os("AGENT_DOCTOR_LAUNCHER_MANAGED").is_none() {
-        return;
-    }
     let Some(root) = agent_doctor_release::effective_release_root() else {
         return;
     };
