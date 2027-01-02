@@ -55,18 +55,10 @@ pub(super) fn store_snapshot(app: &AppHandle, input: IslandSnapshotInput) {
 }
 
 pub(crate) fn on_task_runs_changed(app: &AppHandle) {
-    let next_pending = app
+    let runs = app
         .try_state::<crate::task_runs::TaskRunRegistry>()
-        .and_then(|reg| {
-            reg.snapshot()
-                .runs
-                .into_iter()
-                .find(|r| {
-                    r.status == crate::task_runs::TaskStatus::WaitingApproval
-                        && !r.pending.is_empty()
-                })
-                .and_then(|r| r.pending.first().map(project_pending))
-        });
+        .map(|reg| reg.snapshot().runs)
+        .unwrap_or_default();
     {
         let host = app.state::<IslandHost>();
         let mut guard = host.lock();
@@ -75,6 +67,7 @@ pub(crate) fn on_task_runs_changed(app: &AppHandle) {
             .pending
             .as_ref()
             .map(|p| p.request_id.as_str());
+        let next_pending = pick_pending(&runs, prev_req);
         let next_req = next_pending.as_ref().map(|p| p.request_id.as_str());
         if prev_req != next_req && pending_opens_card(next_pending.as_ref()) {
             guard.folded = false;
@@ -110,6 +103,8 @@ pub(super) fn drain_pending_restore(app: &AppHandle) {
 }
 
 pub(super) fn bring_conversation_to_front(app: &AppHandle, pin: bool) {
+    #[cfg(windows)]
+    forget_previous_focus();
     release_island_keyboard(app);
     {
         let host = app.state::<IslandHost>();

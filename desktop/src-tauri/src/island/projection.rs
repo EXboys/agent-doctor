@@ -215,11 +215,7 @@ pub fn project_island_from_runs(
     rows.sort_by(|a, b| row_rank(b).cmp(&row_rank(a)).then_with(|| b.at.cmp(&a.at)));
     rows.truncate(ISLAND_MAX_ROWS);
 
-    let pending = runs
-        .iter()
-        .find(|run| run.status == TaskStatus::WaitingApproval && !run.pending.is_empty())
-        .and_then(|run| run.pending.first())
-        .map(project_pending);
+    let pending = crate::island::pick_pending(runs, None);
 
     let active = runs.iter().any(|run| run.status.is_active());
 
@@ -296,7 +292,8 @@ pub(super) fn apply_projected_to_snapshot(
     );
     snapshot.active = proj.active;
     snapshot.lingering = proj.lingering;
-    snapshot.pending = proj.pending;
+    let shown = snapshot.pending.as_ref().map(|p| p.request_id.as_str());
+    snapshot.pending = crate::island::pick_pending(runs, shown);
     snapshot.rows_view = proj.rows;
     snapshot.rows =
         (snapshot.rows_view.len() + usize::from(proj.proactive_plan.is_some())).max(1) as u32;

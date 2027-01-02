@@ -121,6 +121,8 @@ pub(super) fn clear_island_shot(app: &AppHandle) {
         let host = app.state::<IslandHost>();
         let mut guard = host.lock();
         guard.shot_paths.clear();
+        fold_after_shot(&mut guard);
+        guard.dirty = true;
     }
     let payload = serde_json::json!({ "path": "" });
     for window in island_windows(app) {

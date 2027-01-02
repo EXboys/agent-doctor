@@ -323,6 +323,7 @@ pub(super) fn claim_island_keyboard(app: &AppHandle) {
         return;
     };
     let raw = hwnd.0;
+    remember_focus();
     unsafe {
         if GetForegroundWindow() != raw {
             let _ = SetForegroundWindow(raw);
