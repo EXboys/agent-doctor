@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:1420",
-    "beforeBuildCommand": "bash scripts/prebuild-cli.sh && npm run build",
+    "beforeBuildCommand": "bash scripts/prebuild-cli.sh && bash scripts/prebuild-launcher.sh && npm run build",
     "frontendDist": "../dist"
   },
   "app": {

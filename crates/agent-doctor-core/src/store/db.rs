@@ -68,6 +68,12 @@ pub fn legacy_evotown_skills_dir() -> PathBuf {
 }
 
 pub fn agent_doctor_config_dir() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("AGENT_DOCTOR_CONFIG_DIR") {
+        let trimmed = dir.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
     dirs::config_dir().map(|base| base.join("agent-doctor"))
 }
 

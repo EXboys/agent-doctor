@@ -170,6 +170,7 @@ dependencies = [
  "agent-doctor-mcp",
  "agent-doctor-ocr",
  "agent-doctor-prompt",
+ "agent-doctor-release",
  "agent-doctor-repair",
  "agent-doctor-voice",
  "anyhow",
@@ -216,6 +217,16 @@ dependencies = [
  "serde_yaml",
  "tempfile",
  "toml 0.8.23",
+]
+
+[[package]]
+name = "agent-doctor-launcher"
+version = "0.1.103-beta.11"
+dependencies = [
+ "agent-doctor-release",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -287,6 +298,16 @@ dependencies = [
  "libc",
  "tempfile",
  "windows-registry",
+]
+
+[[package]]
+name = "agent-doctor-release"
+version = "0.1.103-beta.11"
+dependencies = [
+ "dirs",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
