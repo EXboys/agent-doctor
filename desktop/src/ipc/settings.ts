@@ -270,3 +270,13 @@ export function uiCustomSetUserCssEnabled(
 export function uiCustomClearUserCss(official: UiCustomization): Promise<UiCustomState> {
   return invoke("ui_custom_clear_user_css_command", { official });
 }
+
+/** User quick commands from ~/.agent-doctor/custom/commands/*.md (raw, normalize before use). */
+export function listCustomCommands(): Promise<unknown> {
+  return invoke("list_custom_commands_command");
+}
+
+/** Open the custom commands folder in the file manager (created if missing). */
+export function openCustomCommandsDir(): Promise<void> {
+  return invoke("open_custom_commands_dir_command");
+}

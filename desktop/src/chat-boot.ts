@@ -7,13 +7,14 @@ import { wireChatControllers } from "./chat-wire";
 import { bindAppTheme } from "./theme";
 import { bootUiCustomization } from "./chat/ui-custom";
 import { bindUserCss } from "./chat/user-css";
-import { activeSession, applyI18n, askResources, autoResizePrompt, ensureListener, ensureRuntimeSession, hydrateDurableChatStore, loadAskResources, offerBackupRestoreIfNeeded, prewarmOpenChat, readInitialRuntime, refreshWiredProvider, renderActiveMessages, renderSessionList, saveStore, selectedRuntime, setCurrentRuntime, setStatus } from "./chat";
+import { activeSession, applyI18n, askResources, mentionMenu, autoResizePrompt, ensureListener, ensureRuntimeSession, hydrateDurableChatStore, loadAskResources, offerBackupRestoreIfNeeded, prewarmOpenChat, readInitialRuntime, refreshWiredProvider, renderActiveMessages, renderSessionList, saveStore, selectedRuntime, setCurrentRuntime, setStatus } from "./chat";
 import { startPerformanceProbe } from "./chat/perf-probe";
-import { logEl, promptEl, readImageEl } from "./chat-dom";
+import { logEl, mentionMenuEl, promptEl, readImageEl } from "./chat-dom";
 import { bindChatSettings } from "./chat/settings-page";
 import { bindAskPool } from "./chat/node-pool";
 import { applyReadComfort } from "./chat/read-comfort";
 import { bindPhraseMenu } from "./chat/phrases";
+import { bindCustomCommands } from "./chat/custom-commands-ui";
 import { bindNarrowChat } from "./chat/narrow-chat";
 import { bindWindowPresence, toggleResourcesWindow } from "./chat/window-presence";
 import { composerPlaceholder } from "./chat/send-keys";
@@ -86,6 +87,13 @@ export function bootChat(): void {
   bindAskPool();
   applyReadComfort();
   bindPhraseMenu();
+  bindCustomCommands({
+    promptEl,
+    menuEl: mentionMenuEl,
+    mentionMenu,
+    mentionCandidates: () => askResources.mentionCandidates(),
+    upsertMention: (mention) => askResources.upsertMention(mention),
+  });
   bindNarrowChat();
   bindWindowPresence();
   document.addEventListener("chat-composer-pref", () => {
