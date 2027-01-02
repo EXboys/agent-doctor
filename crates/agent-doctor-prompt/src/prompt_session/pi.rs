@@ -380,6 +380,15 @@ fn note_pi_message(
         pump.error = Some("Pi 这一轮没有答完。".into());
     }
     if !pump.text.trim().is_empty() {
+        // Text already streamed; only media blocks still need to reach the reply.
+        let media = super::generated_media::media_markdown(message.get("content"));
+        if !media.is_empty() && !pump.text.contains(&media) {
+            pump.text.push_str(&media);
+            on_event(PromptSessionEvent::Delta {
+                session_id: session_id.to_string(),
+                text: media,
+            });
+        }
         return;
     }
     let text = assistant_text(message);
@@ -461,16 +470,7 @@ fn pi_turn_target(
 }
 
 fn assistant_text(message: &Value) -> String {
-    match message.get("content") {
-        Some(Value::String(text)) => text.clone(),
-        Some(Value::Array(blocks)) => blocks
-            .iter()
-            .filter(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-            .filter_map(|block| block.get("text").and_then(Value::as_str))
-            .collect::<Vec<_>>()
-            .join(""),
-        _ => String::new(),
-    }
+    super::generated_media::pi_assistant_text(message)
 }
 
 /// Pi's own "no key / no model" notice. Other failures stay in the runtime's words

@@ -10,6 +10,7 @@ mod backend;
 mod claude;
 mod claude_usage;
 mod drive_prompt;
+pub(crate) mod generated_media;
 mod usage_events;
 
 pub use usage_events::UsageScope;

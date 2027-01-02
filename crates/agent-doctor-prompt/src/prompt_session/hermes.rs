@@ -512,6 +512,13 @@ fn handle_hermes_stream_line(
             }
         }
         "tool_result" => {
+            let media = super::generated_media::media_markdown(Some(&value));
+            if !media.is_empty() {
+                on_event(PromptSessionEvent::Delta {
+                    session_id: session_id.to_string(),
+                    text: media,
+                });
+            }
             let id = value
                 .get("tool_use_id")
                 .or_else(|| value.get("id"))

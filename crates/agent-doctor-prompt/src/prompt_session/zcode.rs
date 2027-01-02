@@ -588,6 +588,13 @@ fn emit_tool(
         }
         "result" | "error" => {
             tools.finish(tool_id.as_str());
+            let media = super::generated_media::media_markdown(Some(payload));
+            if !media.is_empty() {
+                on_event(PromptSessionEvent::Delta {
+                    session_id: session_id.to_string(),
+                    text: media,
+                });
+            }
             if tool_id.is_empty() {
                 return;
             }

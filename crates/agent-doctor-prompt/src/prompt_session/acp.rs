@@ -770,6 +770,7 @@ pub(crate) fn handle_update<F>(
         .unwrap_or("");
     match kind {
         "agent_message_chunk" => {
+            super::generated_media::emit_media_delta(session_id, update.get("content"), on_event);
             if let Some(text) = chunk_text(update) {
                 on_event(PromptSessionEvent::Delta {
                     session_id: session_id.to_string(),
@@ -801,6 +802,8 @@ pub(crate) struct AcpCall {
     diff: Option<(String, String, String)>,
     shown: bool,
     finished: bool,
+    /// Media Markdown already shown for this call, so repeated updates do not duplicate it.
+    media: Vec<String>,
 }
 
 /// One step per `toolCallId`: announced once, refreshed while any field changes, finished once.
@@ -843,6 +846,7 @@ where
             step: Box::new(acp_step(id, call)),
         });
     }
+    super::generated_media::emit_acp_tool_media(session_id, update, &mut call.media, on_event);
     if finished && !call.finished {
         call.finished = true;
         let output = update

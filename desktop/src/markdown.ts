@@ -57,8 +57,14 @@ function inlineMarkdown(text: string, opts: MarkdownOptions = {}): string {
   s = s.replace(/_([^_\n]+)_/g, "<em>$1</em>");
   // Local pictures stay as placeholders until the path is checked.
   s = s.replace(
-    /!\[([^\]]*)\]\(([^)\s]+)\)/g,
+    /!\[([^\]]*)\]\(((?:<|&lt;)[^\n]+?(?:>|&gt;)|[^)\s]+)\)/g,
     '<img class="chat-reply-image" data-chat-image="$2" alt="$1" width="240" height="160">',
+  );
+  // A plain link to a local video becomes the same placeholder as ![…](clip.mp4).
+  s = s.replace(
+    /(?<!!)\[([^\]\n]*)\]\((?!https?:|data:|blob:)((?:<|&lt;)[^\n]+?(?:>|&gt;)|[^)\s]+\.(?:mp4|webm|mov|m4v))\)/gi,
+    (_all, alt: string, src: string) =>
+      `<img class="chat-reply-image" data-chat-image="${src.replace(/^<|>$/g, "")}" alt="${alt}" width="240" height="160">`,
   );
   // links [text](url) — only http(s)
   s = s.replace(

@@ -439,6 +439,12 @@ pub(crate) fn handle_notification<F>(
                 return;
             }
             let item_type = item.get("type").and_then(|v| v.as_str()).unwrap_or("");
+            crate::prompt_session::generated_media::emit_codex_item_media(
+                method,
+                &item,
+                &state.session_id,
+                on_event,
+            );
             match item_type {
                 t if is_agent_message_type(t) && method == "item/started" => {
                     if state.open_message_has_text {

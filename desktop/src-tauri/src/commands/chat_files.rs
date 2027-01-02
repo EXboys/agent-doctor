@@ -9,6 +9,7 @@ fn host_command(program: &str) -> Command {
 }
 
 const RASTER_EXTS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+const VIDEO_EXTS: &[&str] = &["mp4", "webm", "mov", "m4v"];
 const BLOCKED_OPEN_EXTS: &[&str] = &[
     "exe", "bat", "cmd", "com", "msi", "scr", "app", "apk", "sh", "ps1", "command",
 ];
@@ -46,6 +47,10 @@ fn allowed_image_roots(app: &AppHandle, project: &str) -> Vec<PathBuf> {
             roots.push(cache.join("pasted-images"));
         }
     }
+    // Media saved from agent replies (image / video blocks) lives in one app folder.
+    if let Some(generated) = agent_doctor_prompt::generated_media_dir() {
+        roots.push(generated.canonicalize().unwrap_or(generated));
+    }
     if let Some(home) = dirs::home_dir() {
         for name in ["Desktop", "Downloads", "Documents"] {
             let folder = home.join(name);
@@ -57,8 +62,8 @@ fn allowed_image_roots(app: &AppHandle, project: &str) -> Vec<PathBuf> {
     roots
 }
 
-/// Resolve a local raster picture the chat may show. Remote, SVG, and paths
-/// outside the allowed folders stay hidden.
+/// Resolve a local raster picture or video the chat may show. Remote, SVG, and
+/// paths outside the allowed folders stay hidden.
 #[tauri::command]
 pub fn resolve_chat_image_command(
     app: AppHandle,
@@ -81,7 +86,7 @@ pub fn resolve_chat_image_command(
         return Ok(None);
     }
     let ext = ext_of(&found);
-    if !RASTER_EXTS.contains(&ext.as_str()) {
+    if !RASTER_EXTS.contains(&ext.as_str()) && !VIDEO_EXTS.contains(&ext.as_str()) {
         return Ok(None);
     }
     let roots = allowed_image_roots(&app, &project);
@@ -239,11 +244,20 @@ pub fn notify_chat_done_command(title: String, body: String) -> Result<(), Strin
 
 #[cfg(test)]
 mod tests {
-    use super::RASTER_EXTS;
+    use super::{RASTER_EXTS, VIDEO_EXTS};
 
     #[test]
     fn chat_pictures_are_raster_only() {
         assert!(RASTER_EXTS.contains(&"png"));
         assert!(!RASTER_EXTS.contains(&"svg"));
+    }
+
+    #[test]
+    fn chat_media_allows_videos_but_not_svg() {
+        assert!(VIDEO_EXTS.contains(&"mp4"));
+        assert!(VIDEO_EXTS.contains(&"webm"));
+        assert!(VIDEO_EXTS.contains(&"mov"));
+        assert!(!VIDEO_EXTS.contains(&"svg"));
+        assert!(!RASTER_EXTS.contains(&"mp4"));
     }
 }

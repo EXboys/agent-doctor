@@ -318,6 +318,20 @@
   background: rgba(0, 0, 0, 0.04);
   cursor: zoom-in;
 }
+/* Videos an agent made or linked play inline in the reply. */
+.chat-reply-video {
+  display: block;
+  width: min(420px, 100%);
+  max-height: 320px;
+  margin: 6px 0;
+  border-radius: 10px;
+  background: #000;
+}
+
+html[data-theme="dark"] .chat-reply-video {
+  outline: 1px solid rgba(255, 255, 255, 0.12);
+}
+
 .chat-file-actions {
   position: fixed;
   z-index: 40;

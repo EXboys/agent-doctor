@@ -5,6 +5,8 @@
 pub mod dispatch;
 pub mod prompt_session;
 
+pub use prompt_session::generated_media::generated_media_dir;
+
 pub use dispatch::{execute_dispatch, execute_dispatch_with_cancel, execute_dispatch_with_runner};
 pub use prompt_session::{
     ask_image_support, ask_image_support_for_session, ask_runtime_ids, ask_steer_capability,

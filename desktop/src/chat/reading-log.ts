@@ -79,6 +79,12 @@ export function createReadingLog(deps: {
   }
 
   function holdChatImages(root: HTMLElement): void {
+    for (const video of root.querySelectorAll<HTMLVideoElement>("video.chat-reply-video")) {
+      if (video.dataset.holdBound === "1") continue;
+      video.dataset.holdBound = "1";
+      // A video learning its size moves rows, same as an image finishing layout.
+      video.addEventListener("loadedmetadata", () => onImageLoad());
+    }
     for (const img of root.querySelectorAll<HTMLImageElement>("img")) {
       if (img.dataset.holdBound === "1") continue;
       img.dataset.holdBound = "1";

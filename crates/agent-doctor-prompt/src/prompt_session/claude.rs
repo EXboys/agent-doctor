@@ -1717,7 +1717,7 @@ pub(crate) fn parse_claude_stream_line(
     // with `parent_tool_use_id` is still the signal that the wait is over.
     note_background(background, &value);
     if from_subagent(&value) {
-        return Vec::new();
+        return super::generated_media::media_deltas(session_id, &value);
     }
 
     let event_type = value.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -1964,6 +1964,7 @@ pub(crate) fn parse_claude_stream_line(
                     step: Box::new(step),
                 })
                 .collect();
+            out.extend(super::generated_media::media_deltas(session_id, &value));
             if let Some(items) = plan_board.observe_user(&value) {
                 out.push(PromptSessionEvent::Plan {
                     session_id: session_id.to_string(),
