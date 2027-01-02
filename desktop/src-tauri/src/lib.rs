@@ -156,6 +156,8 @@ pub fn run() {
             ui_custom_save_user_css_command,
             ui_custom_set_user_css_enabled_command,
             ui_custom_clear_user_css_command,
+            list_custom_commands_command,
+            open_custom_commands_dir_command,
             sign_out_teamups_command,
             install_teamups_mall_item_command,
             install_teamups_resource_command,

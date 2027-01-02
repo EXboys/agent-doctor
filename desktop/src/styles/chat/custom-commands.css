@@ -1,0 +1,52 @@
+/* User quick-command buttons (composer + sidebar). Containers stay hidden when empty. */
+.chat-custom-commands {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chat-custom-commands[hidden] {
+  display: none;
+}
+.chat-custom-commands.is-composer {
+  padding: 0 4px 6px;
+}
+.chat-custom-commands.is-sidebar {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  padding: 6px 10px;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+.chat-custom-command-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 10px;
+  border: 1px solid var(--chat-border, rgba(127, 127, 127, 0.28));
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.chat-custom-commands.is-sidebar .chat-custom-command-btn {
+  justify-content: flex-start;
+  border-radius: 8px;
+  text-align: left;
+}
+.chat-custom-command-btn:hover {
+  background: rgba(127, 127, 127, 0.12);
+}
+.chat-custom-command-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chat-slash-custom {
+  border-top: 1px solid var(--chat-border, rgba(127, 127, 127, 0.18));
+  margin-top: 4px;
+  padding-top: 4px;
+}
