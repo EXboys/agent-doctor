@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor"
-version = "0.1.103-beta.10"
+version = "0.1.103-beta.11"
 dependencies = [
  "agent-doctor-core",
  "agent-doctor-mcp",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-cluster"
-version = "0.1.103-beta.10"
+version = "0.1.103-beta.11"
 dependencies = [
  "agent-doctor-core",
  "anyhow",
@@ -112,7 +112,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-computer"
-version = "0.1.103-beta.10"
+version = "0.1.103-beta.11"
 dependencies = [
  "agent-doctor-core",
  "agent-doctor-ocr",
@@ -125,7 +125,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-core"
-version = "0.1.103-beta.10"
+version = "0.1.103-beta.11"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm 0.10.3",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-desktop"
-version = "0.1.103-beta.10"
+version = "0.1.103-beta.11"
 dependencies = [
  "agent-doctor-cluster",
  "agent-doctor-computer",
@@ -204,7 +204,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-kernel"
-version = "0.1.103-beta.10"
+version = "0.1.103-beta.11"
 dependencies = [
  "agent-doctor-core",
  "agent-doctor-mcp",
@@ -220,7 +220,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-live"
-version = "0.1.103-beta.10"
+version = "0.1.103-beta.11"
 dependencies = [
  "agent-doctor-core",
  "agent-doctor-voice",
@@ -235,7 +235,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-mcp"
-version = "0.1.103-beta.10"
+version = "0.1.103-beta.11"
 dependencies = [
  "agent-doctor-core",
  "anyhow",
@@ -254,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-ocr"
-version = "0.1.103-beta.10"
+version = "0.1.103-beta.11"
 dependencies = [
  "objc2",
  "objc2-foundation",
@@ -264,7 +264,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-prompt"
-version = "0.1.103-beta.10"
+version = "0.1.103-beta.11"
 dependencies = [
  "agent-doctor-core",
  "agent-doctor-kernel",
@@ -282,7 +282,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-proxy"
-version = "0.1.103-beta.10"
+version = "0.1.103-beta.11"
 dependencies = [
  "libc",
  "tempfile",
@@ -291,7 +291,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-repair"
-version = "0.1.103-beta.10"
+version = "0.1.103-beta.11"
 dependencies = [
  "agent-doctor-core",
  "agent-doctor-kernel",
@@ -307,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "agent-doctor-voice"
-version = "0.1.103-beta.10"
+version = "0.1.103-beta.11"
 dependencies = [
  "block2",
  "objc2",
