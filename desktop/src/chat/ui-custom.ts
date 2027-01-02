@@ -269,6 +269,17 @@ function applyState(state: UiCustomState): void {
   onUiCustomizationApplied?.();
 }
 
+/** Re-read manifest + CSS from disk after an L1 hot-reload event. */
+export async function reloadUiCustomizationFromDisk(): Promise<void> {
+  if (!i18nRefreshCb) return;
+  try {
+    const state = await uiCustomLoad(officialUiDefaults(cachedVersion));
+    applyState(state);
+  } catch {
+    // Keep the last applied tokens when the file is momentarily invalid.
+  }
+}
+
 /** Load customization from `~/.agent-doctor/custom/` and reconcile on version upgrades. */
 export async function bootUiCustomization(onI18nRefresh: () => void): Promise<void> {
   i18nRefreshCb = onI18nRefresh;

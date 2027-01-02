@@ -404,6 +404,9 @@ export function initResourcesHub(_deps?: Record<string, never>): ResourcesHubApi
   skillsRefreshEl.addEventListener("click", () => {
     void loadSkillsInventory();
   });
+  window.addEventListener("ad-l1-skills-changed", () => {
+    void loadSkillsInventory({ remoteStats: false });
+  });
   skillsMountAllEl.addEventListener("click", () => {
     void mountSyncedSkills();
   });

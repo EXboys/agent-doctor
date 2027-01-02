@@ -3,6 +3,7 @@ pub mod ask;
 pub mod computer_eval;
 pub mod config;
 pub mod doctor;
+pub mod frontend;
 pub mod install;
 pub mod mcp;
 pub mod mode;

@@ -3,6 +3,10 @@ use std::path::Path;
 
 use crate::tray::format_tray_tooltip;
 
+fn is_command_ident_char(c: char) -> bool {
+    c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'
+}
+
 fn command_names(text: &str) -> Vec<String> {
     let mut names = Vec::new();
     let bytes = text.as_bytes();
@@ -15,9 +19,7 @@ fn command_names(text: &str) -> Vec<String> {
                 end += 1;
             }
             let token = &text[start..end];
-            if token.ends_with("_command")
-                && token.chars().all(|c| c.is_ascii_lowercase() || c == '_')
-            {
+            if token.ends_with("_command") && token.chars().all(is_command_ident_char) {
                 names.push(token.to_string());
             }
             i = end + 1;
@@ -37,7 +39,7 @@ fn handler_idents(lib_rs: &str) -> Vec<String> {
     let rest = &lib_rs[start..];
     let end = rest.find("])").expect("handler list end");
     let mut names: Vec<String> = rest[..end]
-        .split(|c: char| !c.is_ascii_lowercase() && c != '_')
+        .split(|c: char| !is_command_ident_char(c))
         .filter(|token| token.ends_with("_command"))
         .map(str::to_string)
         .collect();

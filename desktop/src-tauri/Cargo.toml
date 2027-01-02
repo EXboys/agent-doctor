@@ -45,6 +45,8 @@ tauri-plugin-process = "2"
 tauri-plugin-deep-link = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 zip = "9"
+notify = "8.0"
+notify-debouncer-mini = "0.6"
 
 # `tauri dev` runs with `--no-default-features` (loads http://127.0.0.1:1420).
 # `tauri build` / normal cargo builds enable this so frontendDist is embedded —

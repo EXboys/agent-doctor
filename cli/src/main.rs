@@ -195,6 +195,11 @@ enum Commands {
         #[command(subcommand)]
         action: RemoteAction,
     },
+    /// Stage versioned desktop frontend bundles (L2 self-optimization)
+    Frontend {
+        #[command(subcommand)]
+        action: commands::frontend::FrontendAction,
+    },
 }
 
 #[derive(Subcommand)]
@@ -821,6 +826,7 @@ fn main() -> Result<()> {
                 commands::remote::exec_linked(&host, cwd.as_deref(), &command)?
             }
         },
+        Commands::Frontend { action } => commands::frontend::run(action)?,
     }
     Ok(())
 }
