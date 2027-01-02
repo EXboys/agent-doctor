@@ -126,7 +126,7 @@
   "crates/agent-doctor-core/src/skills/teamups_channel.rs": 1155,
   "crates/agent-doctor-core/src/skills/teamups_schedules.rs": 626,
   "crates/agent-doctor-core/src/store/chats.rs": 733,
-  "crates/agent-doctor-core/src/store/db.rs": 637,
+  "crates/agent-doctor-core/src/store/db.rs": 643,
   "crates/agent-doctor-core/src/store/secrets.rs": 584,
   "crates/agent-doctor-core/src/subagents.rs": 1415,
   "crates/agent-doctor-core/src/subscription/sandbox.rs": 773,

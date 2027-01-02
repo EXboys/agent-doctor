@@ -1,4 +1,5 @@
 use std::io;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -14,7 +15,43 @@ pub struct LaunchOutcome {
     pub failure_reason: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct SpawnIo {
+    pub capture_output: bool,
+    pub managed: bool,
+}
+
+impl SpawnIo {
+    pub fn normal_managed() -> Self {
+        Self {
+            capture_output: false,
+            managed: true,
+        }
+    }
+
+    pub fn smoke_capture() -> Self {
+        Self {
+            capture_output: true,
+            managed: false,
+        }
+    }
+}
+
 pub fn spawn_generation(root: &Path, gen_id: &str, smoke_test_only: bool) -> io::Result<Child> {
+    let io = if smoke_test_only {
+        SpawnIo::smoke_capture()
+    } else {
+        SpawnIo::normal_managed()
+    };
+    spawn_generation_with_io(root, gen_id, smoke_test_only, io)
+}
+
+fn spawn_generation_with_io(
+    root: &Path,
+    gen_id: &str,
+    smoke_test_only: bool,
+    io: SpawnIo,
+) -> io::Result<Child> {
     let exe = desktop_exe_in_generation(&generation_dir(root, gen_id));
     if !exe.is_file() {
         return Err(io::Error::new(
@@ -28,14 +65,23 @@ pub fn spawn_generation(root: &Path, gen_id: &str, smoke_test_only: bool) -> io:
     cmd.stdin(Stdio::null());
     if smoke_test_only {
         cmd.arg("--smoke-test");
+        cmd.env_remove("AGENT_DOCTOR_SKIP_SINGLE_INSTANCE");
     } else {
         cmd.arg("--launcher-ready-signal");
         cmd.arg(&ready);
         cmd.env_remove("AGENT_DOCTOR_SMOKE_TEST");
     }
+    if io.managed {
+        cmd.env("AGENT_DOCTOR_LAUNCHER_MANAGED", "1");
+    }
     cmd.env("AGENT_DOCTOR_RELEASE_GENERATION", gen_id);
-    cmd.stdout(Stdio::null());
-    cmd.stderr(Stdio::null());
+    if io.capture_output {
+        cmd.stdout(Stdio::piped());
+        cmd.stderr(Stdio::piped());
+    } else {
+        cmd.stdout(Stdio::null());
+        cmd.stderr(Stdio::null());
+    }
     cmd.spawn()
 }
 
@@ -99,7 +145,23 @@ fn poll_exit(child: &mut Child) -> Option<i32> {
 }
 
 pub fn run_smoke_test(root: &Path, gen_id: &str) -> io::Result<i32> {
-    let mut child = spawn_generation(root, gen_id, true)?;
+    let mut child = spawn_generation_with_io(root, gen_id, true, SpawnIo::smoke_capture())?;
+    let stderr = child.stderr.take();
+    let stdout = child.stdout.take();
     let code = wait_child(&mut child).unwrap_or(-1);
+    if code != 0 {
+        let mut detail = String::new();
+        if let Some(mut err) = stderr {
+            let _ = err.read_to_string(&mut detail);
+        }
+        if detail.trim().is_empty() {
+            if let Some(mut out) = stdout {
+                let _ = out.read_to_string(&mut detail);
+            }
+        }
+        if !detail.trim().is_empty() {
+            let _ = writeln!(io::stderr(), "--- smoke-test output ---\n{detail}");
+        }
+    }
     Ok(code)
 }

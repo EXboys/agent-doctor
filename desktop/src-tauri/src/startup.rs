@@ -71,6 +71,7 @@ pub(crate) fn configure_app(app: &mut tauri::App) -> Result<(), Box<dyn std::err
     if let Ok(path) = std::env::var("AGENT_DOCTOR_LAUNCHER_READY_PATH") {
         launcher_mode::write_ready_signal(std::path::Path::new(&path));
     }
+    launcher_mode::spawn_launcher_quit_watcher(app.handle().clone());
     app.manage(DeepDiagnoseState::default());
     app.manage(IslandHost::default());
     // Paint the main window first. Seeding a workspace can hit macOS

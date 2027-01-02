@@ -8,8 +8,8 @@ mod prune;
 mod state;
 
 pub use paths::{
-    agent_doctor_release_root, control_request_path, current_json_path, effective_release_root,
-    generation_dir, ready_signal_path, releases_dir,
+    agent_doctor_release_root, control_request_path, current_json_path, desktop_quit_request_path,
+    effective_release_root, generation_dir, launcher_pid_path, ready_signal_path, releases_dir,
 };
 pub use prune::{prune_generations, PruneReport};
 pub use state::{

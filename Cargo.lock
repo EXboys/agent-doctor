@@ -170,6 +170,7 @@ dependencies = [
  "agent-doctor-mcp",
  "agent-doctor-ocr",
  "agent-doctor-prompt",
+ "agent-doctor-release",
  "agent-doctor-repair",
  "agent-doctor-voice",
  "anyhow",

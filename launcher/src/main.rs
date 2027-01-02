@@ -2,45 +2,73 @@
 //! ready handshake + stability, and rolls back to LKG on failure.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::Duration;
 
-use agent_doctor_launcher::child::{
-    spawn_generation, supervise_until_stable, wait_child, LaunchOutcome,
+use agent_doctor_launcher::bootstrap::{install_launcher_entry, run_bootstrap};
+use agent_doctor_launcher::child::{spawn_generation, supervise_until_stable, LaunchOutcome};
+use agent_doctor_launcher::cutover::{
+    clear_cutover_request, graceful_stop_child, read_cutover_request,
 };
-use agent_doctor_launcher::cutover::{clear_cutover_request, read_cutover_request};
+use agent_doctor_launcher::desktop_exe::launcher_exe_name;
+use agent_doctor_launcher::pid::{clear_launcher_pid, record_launcher_pid};
 use agent_doctor_launcher::state_flow::{
     apply_promotion, apply_rollback, lkg_or_active, resolve_launch_gen,
 };
 use agent_doctor_release::{effective_release_root, read_current, CurrentState};
 
 fn main() {
-    if let Err(err) = run() {
+    if let Err(err) = dispatch() {
         eprintln!("agent-doctor-launcher: {err}");
         std::process::exit(1);
     }
 }
 
-fn run() -> io::Result<()> {
+fn dispatch() -> io::Result<()> {
+    let mut args = std::env::args().skip(1).peekable();
+    match args.peek().map(String::as_str) {
+        Some("bootstrap") => {
+            args.next();
+            let install_dir = args.next().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "bootstrap needs path")
+            })?;
+            let install_dir = PathBuf::from(install_dir);
+            run_bootstrap(&install_dir)?;
+            let launcher_src = install_dir.join("resources").join(launcher_exe_name());
+            install_launcher_entry(&install_dir, &launcher_src)?;
+            Ok(())
+        }
+        _ => run_supervisor(),
+    }
+}
+
+fn run_supervisor() -> io::Result<()> {
     let root = effective_release_root()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "could not resolve release root"))?;
     std::fs::create_dir_all(&root)?;
+    record_launcher_pid(&root)?;
 
+    let result = supervisor_loop(&root);
+    clear_launcher_pid(&root);
+    result
+}
+
+fn supervisor_loop(root: &Path) -> io::Result<()> {
     loop {
-        let state = read_current(&root)?;
+        let state = read_current(root)?;
         let gen = match resolve_launch_gen(&state) {
             Some(g) => g,
             None => {
                 eprintln!(
-                    "No active release in {}. Run agent-doctor-publish first.",
+                    "No active release in {}. Run agent-doctor-publish or reinstall.",
                     root.display()
                 );
                 std::process::exit(2);
             }
         };
 
-        let mut child = match spawn_generation(&root, &gen, false) {
+        let mut child = match spawn_generation(root, &gen, false) {
             Ok(c) => c,
             Err(err) => {
                 eprintln!("spawn {gen}: {err}");
@@ -49,24 +77,33 @@ fn run() -> io::Result<()> {
                     exit_code: None,
                     failure_reason: Some(format!("spawn failed: {err}")),
                 };
-                if handle_failed_launch(&root, &state, &gen, &outcome)?.is_break() {
+                if handle_failed_launch(root, &state, &gen, &outcome)?.is_break() {
                     std::process::exit(3);
                 }
                 continue;
             }
         };
 
-        let outcome = supervise_until_stable(&root, &gen, &mut child);
+        let outcome = supervise_until_stable(root, &gen, &mut child);
         if !outcome.promoted_to_lkg {
-            if handle_failed_launch(&root, &state, &gen, &outcome)?.is_break() {
+            if handle_failed_launch(root, &state, &gen, &outcome)?.is_break() {
                 std::process::exit(3);
             }
             continue;
         }
 
-        apply_promotion(&root, &gen)?;
-        supervised_run(&root, &mut child)?;
+        apply_promotion(root, &gen)?;
+        match supervised_run(root, &mut child)? {
+            SupervisedExit::Cutover => continue,
+            SupervisedExit::UserQuit => return Ok(()),
+        }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SupervisedExit {
+    Cutover,
+    UserQuit,
 }
 
 enum LoopAction {
@@ -96,18 +133,17 @@ fn handle_failed_launch(
     Ok(LoopAction::Continue)
 }
 
-fn supervised_run(root: &Path, child: &mut Child) -> io::Result<()> {
+fn supervised_run(root: &Path, child: &mut Child) -> io::Result<SupervisedExit> {
     loop {
         if let Some(_req) = read_cutover_request(root)? {
             clear_cutover_request(root)?;
-            let _ = child.kill();
-            let _ = wait_child(child);
-            return Ok(());
+            graceful_stop_child(root, child, Duration::from_secs(45))?;
+            return Ok(SupervisedExit::Cutover);
         }
         match child.try_wait() {
             Ok(Some(status)) => {
                 eprintln!("desktop exited: {status}");
-                return Ok(());
+                return Ok(SupervisedExit::UserQuit);
             }
             Ok(None) => {}
             Err(err) => return Err(err),

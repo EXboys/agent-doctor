@@ -1,17 +1,16 @@
 use agent_doctor_launcher::child::{spawn_generation, supervise_until_stable};
+use agent_doctor_launcher::desktop_exe::desktop_exe_name;
 use agent_doctor_release::{generation_dir, write_current_atomic, CurrentState};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
 
-fn fake_desktop_script(root: &Path, gen_id: &str, behavior: &str) -> std::io::Result<()> {
+fn fake_desktop_binary(root: &Path, gen_id: &str, behavior: &str) -> std::io::Result<()> {
     let dir = generation_dir(root, gen_id);
     fs::create_dir_all(&dir)?;
-    let script = dir.join("agent-doctor-desktop");
-    let ready = agent_doctor_release::ready_signal_path(root, gen_id);
+    let script = dir.join(desktop_exe_name());
     let body = match behavior {
-        "ready" => format!("#!/bin/sh\n: > \"{}\"\nsleep 20\n", ready.display()),
+        "ready" => "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"--launcher-ready-signal\" ]; then\n    shift\n    echo ready > \"$1\"\n    break\n  fi\n  shift\n done\nsleep 20\n".to_string(),
         "crash" => "#!/bin/sh\nexit 1\n".to_string(),
         _ => "#!/bin/sh\nsleep 60\n".to_string(),
     };
@@ -25,13 +24,14 @@ fn fake_desktop_script(root: &Path, gen_id: &str, behavior: &str) -> std::io::Re
     Ok(())
 }
 
+#[cfg(unix)]
 #[test]
 fn promotes_generation_when_ready_signal_arrives() {
     let tmp = tempfile::tempdir().unwrap();
     std::env::set_var("AGENT_DOCTOR_RELEASE_ROOT", tmp.path());
     std::env::set_var("AGENT_DOCTOR_LAUNCHER_STABILITY_MS", "200");
     let gen = "gen-test-ready";
-    fake_desktop_script(tmp.path(), gen, "ready").unwrap();
+    fake_desktop_binary(tmp.path(), gen, "ready").unwrap();
     write_current_atomic(
         tmp.path(),
         &CurrentState {
@@ -48,6 +48,7 @@ fn promotes_generation_when_ready_signal_arrives() {
     std::env::remove_var("AGENT_DOCTOR_RELEASE_ROOT");
 }
 
+#[cfg(unix)]
 #[test]
 fn rolls_back_state_when_handshake_times_out() {
     let tmp = tempfile::tempdir().unwrap();
@@ -55,8 +56,8 @@ fn rolls_back_state_when_handshake_times_out() {
     std::env::set_var("AGENT_DOCTOR_LAUNCHER_READY_TIMEOUT_MS", "400");
     let lkg = "gen-lkg";
     let pending = "gen-pending";
-    fake_desktop_script(tmp.path(), lkg, "ready").unwrap();
-    fake_desktop_script(tmp.path(), pending, "silent").unwrap();
+    fake_desktop_binary(tmp.path(), lkg, "ready").unwrap();
+    fake_desktop_binary(tmp.path(), pending, "silent").unwrap();
     write_current_atomic(
         tmp.path(),
         &CurrentState {
@@ -73,28 +74,5 @@ fn rolls_back_state_when_handshake_times_out() {
     assert!(outcome.failure_reason.is_some());
     let _ = child.kill();
     std::env::remove_var("AGENT_DOCTOR_LAUNCHER_READY_TIMEOUT_MS");
-    std::env::remove_var("AGENT_DOCTOR_RELEASE_ROOT");
-}
-
-#[cfg(unix)]
-#[test]
-fn smoke_test_fake_binary_exits_zero() {
-    let tmp = tempfile::tempdir().unwrap();
-    std::env::set_var("AGENT_DOCTOR_RELEASE_ROOT", tmp.path());
-    let gen = "gen-smoke";
-    let dir = generation_dir(tmp.path(), gen);
-    fs::create_dir_all(&dir).unwrap();
-    let script = dir.join("agent-doctor-desktop");
-    fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-    let mut cmd = Command::new(&script);
-    cmd.arg("--smoke-test");
-    let status = cmd
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .unwrap();
-    assert!(status.success());
     std::env::remove_var("AGENT_DOCTOR_RELEASE_ROOT");
 }

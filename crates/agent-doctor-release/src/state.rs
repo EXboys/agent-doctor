@@ -54,7 +54,20 @@ pub fn write_current_atomic(root: &Path, state: &CurrentState) -> io::Result<()>
     let json = serde_json::to_string_pretty(state)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     fs::write(&tmp, json)?;
-    fs::rename(tmp, path)?;
+    replace_file(&tmp, &path)?;
+    Ok(())
+}
+
+/// Replace `dest` with the contents of `src` (Windows cannot rename over an existing file).
+fn replace_file(src: &Path, dest: &Path) -> io::Result<()> {
+    if dest.exists() {
+        fs::remove_file(dest)?;
+    }
+    if fs::rename(src, dest).is_ok() {
+        return Ok(());
+    }
+    fs::copy(src, dest)?;
+    fs::remove_file(src)?;
     Ok(())
 }
 
@@ -82,6 +95,34 @@ mod tests {
         write_current_atomic(root, &state).unwrap();
         let loaded = read_current(root).unwrap();
         assert_eq!(loaded, state);
+    }
+
+    #[test]
+    fn atomic_write_twice_replaces_previous() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write_current_atomic(
+            root,
+            &CurrentState {
+                active: Some("gen-1".into()),
+                lkg: Some("gen-1".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        write_current_atomic(
+            root,
+            &CurrentState {
+                active: Some("gen-2".into()),
+                lkg: Some("gen-2".into()),
+                pending: Some("gen-3".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let loaded = read_current(root).unwrap();
+        assert_eq!(loaded.active.as_deref(), Some("gen-2"));
+        assert_eq!(loaded.pending.as_deref(), Some("gen-3"));
     }
 
     #[test]

@@ -67,6 +67,15 @@ SectionEnd
     Delete "$INSTDIR\resources\vc_redist.x64.exe"
   ${EndIf}
   ad_vcredist_done:
+
+  ; Seed %LOCALAPPDATA%\AgentDoctor and make the stable launcher the entry exe.
+  IfFileExists "$INSTDIR\resources\agent-doctor-launcher.exe" 0 ad_launcher_seed_done
+    DetailPrint "Configuring Agent Doctor launcher and release layout…"
+    nsExec::ExecToLog '"$INSTDIR\resources\agent-doctor-launcher.exe" bootstrap "$INSTDIR"'
+    Pop $0
+    IntCmp $0 0 ad_launcher_seed_done 0 ad_launcher_seed_done
+      DetailPrint "Launcher bootstrap exit code $0 (continuing)"
+  ad_launcher_seed_done:
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL

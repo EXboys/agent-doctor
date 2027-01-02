@@ -2,6 +2,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tauri::{AppHandle, RunEvent};
+
+static SMOKE_MAIN_WINDOW_OK: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LauncherRunMode {
@@ -31,14 +36,22 @@ pub fn configure_smoke_test_isolation() -> Option<PathBuf> {
     let _ = fs::create_dir_all(&tmp);
     std::env::set_var("AGENT_DOCTOR_SMOKE_TEST", "1");
     std::env::set_var("AGENT_DOCTOR_SKIP_SINGLE_INSTANCE", "1");
+    let config = tmp.join("config").join("agent-doctor");
+    let _ = fs::create_dir_all(&config);
+    std::env::set_var("AGENT_DOCTOR_CONFIG_DIR", &config);
     #[cfg(windows)]
-    std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", &tmp);
-    let app_support = tmp.join("app-data");
-    let _ = fs::create_dir_all(&app_support);
-    std::env::set_var(
-        "AGENT_DOCTOR_SMOKE_APP_DATA",
-        app_support.display().to_string(),
-    );
+    {
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", tmp.join("webview2"));
+        let appdata = tmp.join("appdata");
+        let _ = fs::create_dir_all(&appdata);
+        std::env::set_var("APPDATA", &appdata);
+        std::env::set_var("LOCALAPPDATA", tmp.join("localappdata"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::env::set_var("XDG_CONFIG_HOME", tmp.join("xdg-config"));
+        std::env::set_var("XDG_DATA_HOME", tmp.join("xdg-data"));
+    }
     Some(tmp)
 }
 
@@ -86,15 +99,21 @@ pub fn run_smoke_test_app() {
     agent_doctor_core::quiet_system_error_dialogs();
     let result = tauri::Builder::default()
         .setup(|app| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.hide();
+            if app.get_webview_window("main").is_some() {
+                SMOKE_MAIN_WINDOW_OK.store(true, Ordering::SeqCst);
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+                Ok(())
+            } else {
+                eprintln!("smoke-test: main webview window was not created");
+                std::process::exit(1);
             }
-            std::process::exit(0);
         })
         .build(tauri::generate_context!());
     match result {
         Ok(app) => {
-            app.run(|_app, _event| {});
+            app.run(|_app, event| on_smoke_run_event(event));
         }
         Err(err) => {
             eprintln!("smoke-test build failed: {err}");
@@ -103,14 +122,60 @@ pub fn run_smoke_test_app() {
     }
 }
 
+fn on_smoke_run_event(event: RunEvent) {
+    if !matches!(event, RunEvent::Ready) {
+        return;
+    }
+    if !SMOKE_MAIN_WINDOW_OK.load(Ordering::SeqCst) {
+        eprintln!("smoke-test: exited before main window initialized");
+        std::process::exit(1);
+    }
+    std::process::exit(0);
+}
+
+/// When spawned under the launcher, exit cleanly on cutover instead of being killed.
+pub fn spawn_launcher_quit_watcher(app: AppHandle) {
+    if std::env::var_os("AGENT_DOCTOR_LAUNCHER_MANAGED").is_none() {
+        return;
+    }
+    let Some(root) = agent_doctor_release::effective_release_root() else {
+        return;
+    };
+    let quit_file = agent_doctor_release::desktop_quit_request_path(&root);
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        if quit_file.is_file() {
+            let _ = fs::remove_file(&quit_file);
+            app.exit(0);
+            return;
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn detect_smoke_flag() {
-        std::env::set_var("TAURI_AUTOMATION", "skip");
-        // Args are static in test — document mode enum only.
-        assert_eq!(LauncherRunMode::Normal, LauncherRunMode::Normal);
+    fn smoke_isolation_sets_config_dir() {
+        let tmp = configure_smoke_test_isolation().unwrap();
+        assert!(std::env::var("AGENT_DOCTOR_CONFIG_DIR")
+            .unwrap()
+            .contains("agent-doctor"));
+        assert!(tmp.exists());
+        std::env::remove_var("AGENT_DOCTOR_CONFIG_DIR");
+        std::env::remove_var("AGENT_DOCTOR_SMOKE_TEST");
+        std::env::remove_var("AGENT_DOCTOR_SKIP_SINGLE_INSTANCE");
+        #[cfg(windows)]
+        {
+            std::env::remove_var("APPDATA");
+            std::env::remove_var("LOCALAPPDATA");
+            std::env::remove_var("WEBVIEW2_USER_DATA_FOLDER");
+        }
+        #[cfg(target_os = "linux")]
+        {
+            std::env::remove_var("XDG_CONFIG_HOME");
+            std::env::remove_var("XDG_DATA_HOME");
+        }
     }
 }

@@ -44,6 +44,15 @@ pub fn control_request_path(root: &Path) -> PathBuf {
     root.join("launcher-cutover.request")
 }
 
+/// Desktop polls this file and exits gracefully when the launcher needs cutover.
+pub fn desktop_quit_request_path(root: &Path) -> PathBuf {
+    root.join("desktop-quit.request")
+}
+
+pub fn launcher_pid_path(root: &Path) -> PathBuf {
+    root.join("launcher.pid")
+}
+
 pub fn generation_dir(root: &Path, gen_id: &str) -> PathBuf {
     releases_dir(root).join(gen_id)
 }

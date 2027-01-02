@@ -38,3 +38,26 @@ AgentDoctor/
 - `AGENT_DOCTOR_LAUNCHER_READY_TIMEOUT_MS` (default 10000)
 - `AGENT_DOCTOR_LAUNCHER_STABILITY_MS` (default 15000)
 - `AGENT_DOCTOR_RELEASE_ROOT` — override release root
+
+## Windows installer
+
+`desktop/scripts/prebuild-launcher.sh` bundles `agent-doctor-launcher` in Tauri `resources/`.
+NSIS post-install runs `agent-doctor-launcher bootstrap "$INSTDIR"`, which seeds
+`releases/gen-install-*`, writes `current.json`, and replaces `Agent Doctor.exe`
+with the stable launcher so shortcuts launch the watchdog.
+
+## Publish without a running launcher
+
+When `launcher.pid` is not alive, publish keeps `pending` and logs that the next
+launcher start activates the build. It may spawn a detached launcher when
+`AGENT_DOCTOR_LAUNCHER_BIN` or a sibling launcher binary exists.
+
+## Graceful cutover
+
+The launcher writes `desktop-quit.request`; managed desktop instances exit cleanly
+before the launcher starts the pending generation (with a timeout, then force-kill).
+
+## macOS / Linux
+
+Installer entry wiring is Windows-first in Phase 1; use the launcher binary
+manually or via `agent-doctor-publish` on other platforms.
