@@ -11,6 +11,7 @@ use agent_doctor_launcher::cutover::write_cutover_request;
 use agent_doctor_launcher::desktop_exe::{
     desktop_exe_in_generation, desktop_exe_name, launcher_exe_name,
 };
+use agent_doctor_launcher::generation_companions::stage_companion_binaries;
 use agent_doctor_launcher::pid::launcher_is_running;
 use agent_doctor_launcher::state_flow::set_pending;
 use agent_doctor_release::{
@@ -42,6 +43,13 @@ fn run() -> io::Result<()> {
         ));
     }
     fs::copy(&built, desktop_exe_in_generation(&gen_dir))?;
+    let companions = stage_companion_binaries(&repo, &gen_dir)?;
+    if !companions.copied.is_empty() {
+        println!(
+            "staged companion binaries: {}",
+            companions.copied.join(", ")
+        );
+    }
     write_metadata(&gen_dir, &gen_id)?;
 
     let smoke = run_smoke_test(&root, &gen_id)?;

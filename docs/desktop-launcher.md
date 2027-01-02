@@ -18,6 +18,9 @@ AgentDoctor/
   releases/
     gen-<timestamp>-<pid>/
       agent-doctor-desktop(.exe)
+      agent-doctor-cli(.exe)           # when built or bundled in resources/
+      agent-doctor-mcp(.exe)           # Windows, optional
+      agent-doctor-exec-host(.exe)     # optional (Phase 2+)
       generation.json
       launcher-ready.signal   # written by the desktop on successful startup
 ```
