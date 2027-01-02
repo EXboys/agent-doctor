@@ -1,4 +1,6 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 
 use anyhow::{bail, Result};
 use rusqlite::{params, Connection};
@@ -8,6 +10,7 @@ use super::*;
 
 use std::sync::Mutex;
 
+#[cfg(unix)]
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Default)]
