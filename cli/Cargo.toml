@@ -15,8 +15,13 @@ path = "src/main.rs"
 name = "agent-doctor-mcp"
 path = "src/mcp_host.rs"
 
+[[bin]]
+name = "agent-doctor-exec-host"
+path = "src/exec_host_main.rs"
+
 [dependencies]
 agent-doctor-core.workspace = true
+agent-doctor-exec-host.workspace = true
 agent-doctor-mcp.workspace = true
 agent-doctor-prompt.workspace = true
 agent-doctor-repair.workspace = true

@@ -18,6 +18,7 @@ agent-doctor-release.workspace = true
 agent-doctor-cluster.workspace = true
 agent-doctor-computer.workspace = true
 agent-doctor-core.workspace = true
+agent-doctor-exec-host.workspace = true
 agent-doctor-kernel.workspace = true
 agent-doctor-live.workspace = true
 uuid.workspace = true

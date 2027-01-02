@@ -117,6 +117,13 @@ export async function subscribeTaskRuns(
     /* keep listener active for later updates */
   }
 
+  try {
+    const { reattachExecHostTurns } = await import("./ipc/chat");
+    void reattachExecHostTurns();
+  } catch {
+    /* exec host optional in tests / non-tauri shells */
+  }
+
   return () => {
     disposed = true;
     unlisten?.();

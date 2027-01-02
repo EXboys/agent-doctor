@@ -177,20 +177,63 @@ pub fn replay_prompt_asks_command(
 /// `false` means this turn cannot take them.
 #[tauri::command]
 pub async fn steer_prompt_session_command(
+    app: AppHandle,
     window: tauri::Window,
     state: State<'_, PromptSessionState>,
     client_run_id: String,
     text: String,
     turn_id: Option<String>,
 ) -> Result<agent_doctor_prompt::SteerReceipt, String> {
-    let target =
-        match state.prepare_steer(window.label(), &client_run_id, turn_id.as_deref(), &text) {
-            Ok(target) => target,
-            Err(receipt) => return Ok(receipt),
-        };
-    tauri::async_runtime::spawn_blocking(move || target.execute(&text))
-        .await
-        .map_err(|err| err.to_string())
+    use agent_doctor_prompt::SteerReceipt;
+
+    let key = client_run_id.trim().to_string();
+    match state.prepare_steer(window.label(), &key, turn_id.as_deref(), &text) {
+        Ok(target) => {
+            let body = text.clone();
+            return tauri::async_runtime::spawn_blocking(move || target.execute(&body))
+                .await
+                .map_err(|err| err.to_string());
+        }
+        Err(receipt) => {
+            if receipt.reason.as_deref() != Some("no_active_run") {
+                return Ok(receipt);
+            }
+        }
+    }
+    if let Some(registry) = app.try_state::<TaskRunRegistry>() {
+        let snap = registry.snapshot();
+        if let Some(run) = snap.runs.iter().find(|r| r.id == key) {
+            if run.owner != window.label() {
+                return Ok(SteerReceipt::unsupported(
+                    turn_id.or(run.turn_id.clone()),
+                    "owner_mismatch",
+                ));
+            }
+            if !run.status.is_active() {
+                return Ok(SteerReceipt::unsupported(
+                    turn_id.or(run.turn_id.clone()),
+                    "no_active_run",
+                ));
+            }
+            if let Some(expected) = turn_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(active) = run.turn_id.as_deref() {
+                    if expected != active {
+                        return Ok(SteerReceipt::unsupported(
+                            Some(active.to_string()),
+                            "turn_id_mismatch",
+                        ));
+                    }
+                }
+            }
+            let body = text.clone();
+            return tauri::async_runtime::spawn_blocking(move || {
+                crate::exec_host::steer_on_host(&key, turn_id.as_deref(), &body)
+            })
+            .await
+            .map_err(|err| err.to_string())?;
+        }
+    }
+    Ok(SteerReceipt::unsupported(turn_id, "no_active_run"))
 }
 
 #[tauri::command]
@@ -208,6 +251,9 @@ pub async fn cancel_prompt_session_command(
         .unwrap_or(window.label())
         .to_string();
     if crate::pool_dispatch::cancel_pool_run(&key) {
+        return Ok(true);
+    }
+    if crate::exec_host::cancel_on_host(&key).unwrap_or(false) {
         return Ok(true);
     }
     if linked_index.is_remote_client(&key) {
@@ -235,6 +281,30 @@ pub async fn resolve_permission_session_command(
     text: Option<String>,
     updated_permissions_json: Option<String>,
 ) -> Result<bool, String> {
+    if crate::exec_host::resolve_on_host(
+        &session_id,
+        &request_id,
+        allow,
+        text.as_deref(),
+        updated_permissions_json.as_deref(),
+    )
+    .unwrap_or(false)
+    {
+        let sent_text = text.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        let allowed = sent_text.is_some() || allow;
+        let resolved = PromptSessionEvent::PermissionResolved {
+            session_id: session_id.clone(),
+            request_id: request_id.clone(),
+            allowed,
+        };
+        if let Some(registry) = app.try_state::<TaskRunRegistry>() {
+            if let Some(snap) = registry.apply_event(None, &resolved, task_runs::now_ms()) {
+                task_runs::emit_changed(&app, &snap);
+            }
+        }
+        let _ = app.emit("prompt-session-event", &resolved);
+        return Ok(true);
+    }
     if linked_index.host_for_backend(&session_id).is_some() {
         let link_sessions = (*link_sessions).clone();
         let linked_index = (*linked_index).clone();
