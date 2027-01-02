@@ -16,3 +16,4 @@ export * from "./ipc/computer";
 export * from "./ipc/voice";
 export * from "./ipc/cluster";
 export * from "./ipc/memory-sync";
+export * from "./ipc/self-opt";

@@ -16,6 +16,7 @@ import { initWiringUi } from "./wiring-ui";
 import { initWorkspaceUi } from "./workspace-ui";
 import { initResourcesHub } from "./resources-hub";
 import { initFirstRunUi } from "./first-run-ui";
+import { bindL1HotReload } from "./l1-reload";
 import { bindToolboxSnapshot, bindToolboxUnfold } from "./dock/toolbox-unfold";
 import { bindToolboxAutofold } from "./dock/toolbox-autofold";
 import { bindAppTheme } from "./theme";
@@ -31,6 +32,7 @@ document.documentElement.classList.add("is-opaque-shell");
 mountWindowChrome();
 bindAppTheme();
 bindThemeToggle();
+bindL1HotReload();
 
 const mainTabsEl = document.querySelector<HTMLElement>("#main-tabs")!;
 const mainPanels = Array.from(document.querySelectorAll<HTMLElement>("[data-main-panel]"));

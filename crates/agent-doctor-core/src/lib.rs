@@ -28,10 +28,12 @@ pub mod dock_preflight;
 pub mod doctor;
 pub mod edition;
 pub mod exec;
+pub mod frontend_release;
 pub mod install;
 /// Anonymous install ping (count machines without an account).
 pub mod install_ping;
 pub mod knowledge_sync;
+pub mod l1_reload;
 pub mod lifecycle;
 /// Secret vault and masking helpers for presenting config to the LLM.
 pub mod mask;

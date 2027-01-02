@@ -78,6 +78,8 @@ pub(crate) fn configure_app(app: &mut tauri::App) -> Result<(), Box<dyn std::err
     dock::show_startup_window(app.handle());
     tray::setup_tray(app);
     channel_link::spawn(app.handle());
+    crate::l1_watcher::spawn_l1_watcher(app.handle().clone());
+    crate::frontend_load::spawn_initial_staged_navigation(app.handle().clone());
     // Prompt and remote-exec RPCs must register before accepting clients.
     link_prompt::register_prompt_link_methods();
     link_remote::register_proxy_exec_method(link_session_state);

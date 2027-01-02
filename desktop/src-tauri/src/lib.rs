@@ -18,7 +18,9 @@ mod dock_drag;
 mod dock_main_autofold;
 #[cfg(target_os = "macos")]
 mod drag_pasteboard;
+mod frontend_load;
 mod island;
+mod l1_watcher;
 #[cfg(test)]
 mod lib_tests;
 mod link_mirror;
@@ -421,6 +423,11 @@ pub fn run() {
             open_chat_file_command,
             copy_chat_file_command,
             notify_chat_done_command,
+            frontend_release_status_command,
+            frontend_release_rollback_lkg_command,
+            frontend_release_use_bundled_command,
+            frontend_release_publish_command,
+            l1_reload_now_command,
             quit_prompt_pending_command,
             dismiss_quit_prompt_command,
             confirm_app_quit_command,

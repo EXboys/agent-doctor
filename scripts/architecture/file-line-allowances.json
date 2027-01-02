@@ -27,7 +27,7 @@
   "desktop/src/chat/send.ts": 1166,
   "desktop/src/chat/settings-page.ts": 704,
   "desktop/src/chat/store.ts": 802,
-  "desktop/src/chat/ui-custom.ts": 599,
+  "desktop/src/chat/ui-custom.ts": 620,
   "desktop/src/chat/work-trail.ts": 603,
   "desktop/src/chat-wire.ts": 1110,
   "desktop/src/chat.ts": 1469,

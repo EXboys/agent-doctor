@@ -15,6 +15,7 @@ import { bindAskPool } from "./chat/node-pool";
 import { applyReadComfort } from "./chat/read-comfort";
 import { bindPhraseMenu } from "./chat/phrases";
 import { bindCustomCommands } from "./chat/custom-commands-ui";
+import { bindL1HotReload } from "./l1-reload";
 import { bindNarrowChat } from "./chat/narrow-chat";
 import { bindWindowPresence, toggleResourcesWindow } from "./chat/window-presence";
 import { composerPlaceholder } from "./chat/send-keys";
@@ -55,6 +56,7 @@ export function bootChat(): void {
   bindAppTheme();
   void bootUiCustomization(() => applyI18n());
   bindUserCss();
+  bindL1HotReload();
   // Count >50ms main-thread gaps instead of trusting feel; a bad minute is
   // echoed into the runtime debug log, and window.__AD_PERF.report() reads
   // the full ring in the console.
