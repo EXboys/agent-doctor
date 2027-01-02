@@ -367,6 +367,13 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
+      - name: Wrap macOS .app with launcher entry
+        if: runner.os == 'macOS'
+        run: |
+          eval "$(bash desktop/scripts/edition-meta.sh "${{ matrix.edition }}")"
+          APP_PATH="target/release/bundle/macos/${PRODUCT_NAME}.app"
+          bash desktop/scripts/wrap-macos-app-launcher.sh "$APP_PATH"
+
       - name: Verify .app bundle exists (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -381,6 +388,9 @@ jobs:
           # Bundled CLI must ship with the app (MCP configure on clean machines).
           test -x "$APP_PATH/Contents/Resources/agent-doctor-cli" \
             || test -x "$APP_PATH/Contents/MacOS/agent-doctor-cli"
+          test -f "$APP_PATH/Contents/Resources/launcher-payload/agent-doctor-desktop"
+          test -x "$APP_PATH/Contents/MacOS/agent-doctor-publish" \
+            || test -x "$APP_PATH/Contents/Resources/agent-doctor-publish"
           ls -la "$APP_PATH/Contents/Resources/" || true
 
       # API Key (.p8) or Apple ID + app-specific password + Team ID.

@@ -14,12 +14,34 @@ use crate::desktop_exe::{
 /// Bundled launcher location: Tauri maps `resources/*` to `$INSTDIR` (empty target),
 /// with `$INSTDIR\resources\*` kept for older installers.
 pub fn find_bundled_launcher(install_dir: &Path) -> Option<PathBuf> {
-    [
+    let mut candidates = vec![
         install_dir.join(launcher_exe_name()),
         install_dir.join("resources").join(launcher_exe_name()),
-    ]
-    .into_iter()
-    .find(|path| path.is_file())
+    ];
+    if install_dir.extension().and_then(|e| e.to_str()) == Some("app") {
+        candidates.push(
+            install_dir
+                .join("Contents")
+                .join("Resources")
+                .join(launcher_exe_name()),
+        );
+        candidates.push(
+            install_dir
+                .join("Contents")
+                .join("MacOS")
+                .join(launcher_exe_name()),
+        );
+    } else if install_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n == "MacOS")
+    {
+        if let Some(contents) = install_dir.parent() {
+            candidates.push(install_dir.join(launcher_exe_name()));
+            candidates.push(contents.join("Resources").join(launcher_exe_name()));
+        }
+    }
+    candidates.into_iter().find(|path| path.is_file())
 }
 
 pub fn run_bootstrap(install_dir: &Path) -> io::Result<()> {
@@ -91,11 +113,24 @@ fn install_entry_path(install_dir: &Path) -> PathBuf {
 
 fn find_entry_desktop_to_stage(install_dir: &Path) -> Option<PathBuf> {
     let bundled = find_bundled_launcher(install_dir);
+    let mut extra = Vec::new();
+    if install_dir.extension().and_then(|e| e.to_str()) == Some("app") {
+        extra.push(
+            install_dir
+                .join("Contents")
+                .join("Resources")
+                .join(crate::app_bundle::LAUNCHER_PAYLOAD_DIR)
+                .join(desktop_exe_name()),
+        );
+    }
     for path in [
         install_dir.join("Agent Doctor.exe"),
         install_dir.join(desktop_exe_name()),
         install_dir.join(user_entry_exe_name()),
-    ] {
+    ]
+    .into_iter()
+    .chain(extra)
+    {
         if !path.is_file() {
             continue;
         }
