@@ -9,11 +9,11 @@ pub fn agent_doctor_release_root() -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        return dirs::home_dir().map(|home| {
+        dirs::home_dir().map(|home| {
             home.join("Library")
                 .join("Application Support")
                 .join("AgentDoctor")
-        });
+        })
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {

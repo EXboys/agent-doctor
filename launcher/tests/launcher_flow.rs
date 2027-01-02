@@ -1,3 +1,7 @@
+//! Unix-only integration tests (shell-based fake desktop binaries).
+
+#![cfg(unix)]
+
 use agent_doctor_launcher::child::{spawn_generation, supervise_until_stable};
 use agent_doctor_launcher::desktop_exe::desktop_exe_name;
 use agent_doctor_release::{generation_dir, write_current_atomic, CurrentState};
@@ -24,7 +28,6 @@ fn fake_desktop_binary(root: &Path, gen_id: &str, behavior: &str) -> std::io::Re
     Ok(())
 }
 
-#[cfg(unix)]
 #[test]
 fn promotes_generation_when_ready_signal_arrives() {
     let tmp = tempfile::tempdir().unwrap();
@@ -48,7 +51,6 @@ fn promotes_generation_when_ready_signal_arrives() {
     std::env::remove_var("AGENT_DOCTOR_RELEASE_ROOT");
 }
 
-#[cfg(unix)]
 #[test]
 fn rolls_back_state_when_handshake_times_out() {
     let tmp = tempfile::tempdir().unwrap();
