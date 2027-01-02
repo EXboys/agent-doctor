@@ -33,14 +33,14 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
 
-      - name: Clippy (core + CLI only)
-        run: cargo clippy -p agent-doctor-core -p agent-doctor-prompt -p agent-doctor-kernel -p agent-doctor-repair -p agent-doctor -p agent-doctor-release -p agent-doctor-launcher --all-targets -- -D warnings
+      - name: Clippy (all workspace crates except desktop)
+        run: cargo clippy -p agent-doctor-core -p agent-doctor-prompt -p agent-doctor-kernel -p agent-doctor-repair -p agent-doctor -p agent-doctor-release -p agent-doctor-launcher -p agent-doctor-mcp -p agent-doctor-ocr -p agent-doctor-voice -p agent-doctor-exec-host -p agent-doctor-cluster -p agent-doctor-computer -p agent-doctor-live -p agent-doctor-proxy --all-targets -- -D warnings
 
-      - name: Test (core + CLI only)
+      - name: Test (all workspace crates except desktop)
         # Some unit tests still mutate process env (e.g. AGENT_DOCTOR_*_BIN);
         # serialize to avoid cross-test races. HOME is no longer mutated.
         # Memory secrets backend avoids OS keyring prompts in CI.
-        run: cargo test -p agent-doctor-core -p agent-doctor-prompt -p agent-doctor-kernel -p agent-doctor-repair -p agent-doctor -p agent-doctor-mcp -p agent-doctor-ocr -p agent-doctor-voice -p agent-doctor-release -p agent-doctor-launcher
+        run: cargo test -p agent-doctor-core -p agent-doctor-prompt -p agent-doctor-kernel -p agent-doctor-repair -p agent-doctor -p agent-doctor-mcp -p agent-doctor-ocr -p agent-doctor-voice -p agent-doctor-release -p agent-doctor-launcher -p agent-doctor-exec-host -p agent-doctor-cluster -p agent-doctor-computer -p agent-doctor-live -p agent-doctor-proxy
         env:
           RUST_TEST_THREADS: "1"
           AGENT_DOCTOR_SECRETS_BACKEND: memory
@@ -191,14 +191,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Test (core + CLI + satellite crates)
-        run: cargo test -p agent-doctor-core -p agent-doctor-prompt -p agent-doctor-kernel -p agent-doctor-repair -p agent-doctor -p agent-doctor-mcp -p agent-doctor-ocr -p agent-doctor-voice -p agent-doctor-release -p agent-doctor-launcher
+      - name: Test (all workspace crates except desktop)
+        run: cargo test -p agent-doctor-core -p agent-doctor-prompt -p agent-doctor-kernel -p agent-doctor-repair -p agent-doctor -p agent-doctor-mcp -p agent-doctor-ocr -p agent-doctor-voice -p agent-doctor-release -p agent-doctor-launcher -p agent-doctor-exec-host -p agent-doctor-cluster -p agent-doctor-computer -p agent-doctor-live -p agent-doctor-proxy
         env:
           RUST_TEST_THREADS: "1"
           AGENT_DOCTOR_SECRETS_BACKEND: memory
 
-      - name: Clippy (core + CLI)
-        run: cargo clippy -p agent-doctor-core -p agent-doctor-prompt -p agent-doctor-kernel -p agent-doctor-repair -p agent-doctor -p agent-doctor-release -p agent-doctor-launcher --all-targets -- -D warnings
+      - name: Clippy (all workspace crates except desktop)
+        run: cargo clippy -p agent-doctor-core -p agent-doctor-prompt -p agent-doctor-kernel -p agent-doctor-repair -p agent-doctor -p agent-doctor-release -p agent-doctor-launcher -p agent-doctor-mcp -p agent-doctor-ocr -p agent-doctor-voice -p agent-doctor-exec-host -p agent-doctor-cluster -p agent-doctor-computer -p agent-doctor-live -p agent-doctor-proxy --all-targets -- -D warnings
 
       - name: Computer-eval offline suite
         run: cargo run -p agent-doctor --bin agent-doctor -- computer-eval --mode offline --json
