@@ -135,32 +135,40 @@ pub fn write_stored_fingerprint(root: &Path, fingerprint: &str) -> io::Result<()
     fs::write(fingerprint_path(root), fingerprint.as_bytes())
 }
 
-fn companion_filenames() -> &'static [&'static str] {
+/// Basenames inside a macOS `.app` (`Contents/MacOS` / `Contents/Resources`).
+/// These never use `.exe` even when unit tests run on Windows CI.
+fn bundle_companion_filenames() -> &'static [&'static str] {
+    &[
+        "agent-doctor-cli",
+        "agent-doctor-mcp",
+        "agent-doctor-exec-host",
+    ]
+}
+
+/// Filenames under `releases/<gen-id>/` (platform suffix on Windows).
+fn generation_companion_filename(bundle_name: &str) -> &str {
     #[cfg(windows)]
     {
-        &[
-            "agent-doctor-cli.exe",
-            "agent-doctor-mcp.exe",
-            "agent-doctor-exec-host.exe",
-        ]
+        match bundle_name {
+            "agent-doctor-cli" => "agent-doctor-cli.exe",
+            "agent-doctor-mcp" => "agent-doctor-mcp.exe",
+            "agent-doctor-exec-host" => "agent-doctor-exec-host.exe",
+            other => other,
+        }
     }
     #[cfg(not(windows))]
     {
-        &[
-            "agent-doctor-cli",
-            "agent-doctor-mcp",
-            "agent-doctor-exec-host",
-        ]
+        bundle_name
     }
 }
 
 pub fn copy_companions_from_bundle(layout: &AppBundleLayout, gen_dir: &Path) -> io::Result<()> {
     let payload_dir = layout.resources.join(LAUNCHER_PAYLOAD_DIR);
-    for name in companion_filenames() {
-        let Some(src) = find_companion_in_bundle(layout, &payload_dir, name) else {
+    for bundle_name in bundle_companion_filenames() {
+        let Some(src) = find_companion_in_bundle(layout, &payload_dir, bundle_name) else {
             continue;
         };
-        let dest = gen_dir.join(name);
+        let dest = gen_dir.join(generation_companion_filename(bundle_name));
         fs::copy(&src, &dest)?;
         #[cfg(unix)]
         {
@@ -261,6 +269,12 @@ mod tests {
     use super::*;
     use agent_doctor_release::{read_current, write_current_atomic, CurrentState};
 
+    const FIXTURE_CLI: &str = "agent-doctor-cli";
+
+    fn staged_cli_path(root: &Path, gen: &str) -> PathBuf {
+        generation_dir(root, gen).join(generation_companion_filename(FIXTURE_CLI))
+    }
+
     fn write_plist(contents: &Path, exec_name: &str) {
         fs::create_dir_all(contents).unwrap();
         fs::write(
@@ -319,7 +333,7 @@ mod tests {
         let payload = payload_desktop_path(&layout);
         fs::create_dir_all(payload.parent().unwrap()).unwrap();
         fs::write(&payload, b"desktop-v1").unwrap();
-        fs::write(layout.resources.join("agent-doctor-cli"), b"cli").unwrap();
+        fs::write(layout.resources.join(FIXTURE_CLI), b"cli").unwrap();
 
         ensure_app_bundle_bootstrap_for_layout(&layout, Some(tmp.path())).unwrap();
         let state = read_current(tmp.path()).unwrap();
@@ -371,12 +385,14 @@ mod tests {
         let payload = payload_desktop_path(&layout);
         fs::create_dir_all(payload.parent().unwrap()).unwrap();
         fs::write(&payload, b"d").unwrap();
-        fs::write(layout.resources.join("agent-doctor-cli"), b"cli-bytes").unwrap();
+        fs::write(layout.resources.join(FIXTURE_CLI), b"cli-bytes").unwrap();
 
         ensure_app_bundle_bootstrap_for_layout(&layout, Some(tmp.path())).unwrap();
         let state = read_current(tmp.path()).unwrap();
         let gen = state.active.unwrap();
-        let cli = generation_dir(tmp.path(), &gen).join("agent-doctor-cli");
-        assert_eq!(fs::read(cli).unwrap(), b"cli-bytes");
+        assert_eq!(
+            fs::read(staged_cli_path(tmp.path(), &gen)).unwrap(),
+            b"cli-bytes"
+        );
     }
 }
