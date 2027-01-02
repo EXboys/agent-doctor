@@ -3,12 +3,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use agent_doctor_release::{clear_stale_desktop_quit_request, should_desktop_honor_quit};
 use tauri::{AppHandle, RunEvent};
 
 static SMOKE_MAIN_WINDOW_OK: AtomicBool = AtomicBool::new(false);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LauncherRunMode {
     Normal,
     SmokeTest,
@@ -133,16 +135,24 @@ fn on_smoke_run_event(event: RunEvent) {
     std::process::exit(0);
 }
 
+fn process_started_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
 /// When spawned under the launcher, exit cleanly on cutover instead of being killed.
 pub fn spawn_launcher_quit_watcher(app: AppHandle) {
     let Some(root) = agent_doctor_release::effective_release_root() else {
         return;
     };
-    let quit_file = agent_doctor_release::desktop_quit_request_path(&root);
+    let started_ms = process_started_ms();
+    let _ = clear_stale_desktop_quit_request(&root, started_ms);
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(400));
-        if quit_file.is_file() {
-            let _ = fs::remove_file(&quit_file);
+        if should_desktop_honor_quit(&root, started_ms) {
+            let _ = agent_doctor_release::clear_desktop_quit_request(&root);
             app.exit(0);
             return;
         }

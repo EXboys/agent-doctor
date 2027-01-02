@@ -12,11 +12,13 @@ use agent_doctor_launcher::child::{
 };
 use agent_doctor_launcher::cutover::{
     clear_cutover_request, graceful_stop_child, read_cutover_request,
+    supervised_exit_after_child_gone, SupervisedRunExit,
 };
 use agent_doctor_launcher::pid::{clear_launcher_pid, record_launcher_pid};
 use agent_doctor_launcher::state_flow::{
     apply_promotion, apply_rollback, lkg_or_active, resolve_launch_gen,
 };
+use agent_doctor_release::clear_desktop_quit_request;
 use agent_doctor_release::{effective_release_root, read_current, CurrentState};
 
 fn main() {
@@ -67,6 +69,7 @@ fn supervisor_loop(root: &Path) -> io::Result<()> {
             }
         };
 
+        let _ = clear_desktop_quit_request(root);
         let mut child = match spawn_generation(root, &gen, false) {
             Ok(c) => c,
             Err(err) => {
@@ -113,16 +116,10 @@ fn supervisor_loop(root: &Path) -> io::Result<()> {
             return Ok(());
         }
         match supervised_run(root, &mut child)? {
-            SupervisedExit::Cutover => continue,
-            SupervisedExit::UserQuit => return Ok(()),
+            SupervisedRunExit::Cutover => continue,
+            SupervisedRunExit::UserQuit => return Ok(()),
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SupervisedExit {
-    Cutover,
-    UserQuit,
 }
 
 enum LoopAction {
@@ -152,17 +149,18 @@ fn handle_failed_launch(
     Ok(LoopAction::Continue)
 }
 
-fn supervised_run(root: &Path, child: &mut Child) -> io::Result<SupervisedExit> {
+fn supervised_run(root: &Path, child: &mut Child) -> io::Result<SupervisedRunExit> {
     loop {
         if let Some(_req) = read_cutover_request(root)? {
             clear_cutover_request(root)?;
             graceful_stop_child(root, child, Duration::from_secs(45))?;
-            return Ok(SupervisedExit::Cutover);
+            let _ = clear_desktop_quit_request(root);
+            return Ok(SupervisedRunExit::Cutover);
         }
         match child.try_wait() {
             Ok(Some(status)) => {
                 eprintln!("desktop exited: {status}");
-                return Ok(SupervisedExit::UserQuit);
+                return supervised_exit_after_child_gone(root);
             }
             Ok(None) => {}
             Err(err) => return Err(err),
