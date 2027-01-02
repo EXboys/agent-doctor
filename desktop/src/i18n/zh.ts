@@ -3365,7 +3365,6 @@ export const zh = {
     "island.scrollMore": "下滑看更多",
     "island.expandReply": "展开",
     "island.collapseReply": "收起",
-    "island.foldHint": "收起这张卡片，点卡片外面或按 Esc 也可以",
     "island.waitingFor": "{agent} 在等你，回完它才能继续。",
     "island.askChoice": "它想做这件事",
     "island.askOptions": "要你选一个",

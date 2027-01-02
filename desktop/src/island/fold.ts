@@ -1,3 +1,4 @@
+import { getLocale } from "../i18n";
 import { islandSetHover } from "../ipc";
 import { actionsEl, islandState, root } from "./state";
 
@@ -20,8 +21,13 @@ export function bindFoldButton(): void {
     event.stopPropagation();
     foldCard();
   });
+  // The width changes with the language, which also refreshes the hint.
   new ResizeObserver(() => {
     if (button.offsetWidth) root?.style.setProperty("--island-fold-width", `${button.offsetWidth}px`);
+    button.title =
+      getLocale() === "en"
+        ? "Collapse this card. Clicking outside or pressing Esc works too"
+        : "收起这张卡片，点卡片外面或按 Esc 也可以";
   }).observe(button);
   // Voice input holds the card open until it ends, so folding would do nothing.
   void import("@tauri-apps/api/event")
