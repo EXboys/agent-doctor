@@ -160,6 +160,23 @@ html[data-os="macos"]:not(.is-window-fullscreen) .health-strip {
   min-height: 28px;
 }
 
+/* Chat window's `.chat-main` card is inset by `--chat-main-inset` plus its 1px
+   border. Align caption buttons to that inner top-right corner so they share
+   the exact vertical center of `.chat-top` icons and don't bleed over the card
+   border or bottom hairline. */
+html.is-opaque-shell[data-os="windows"] .chat-shell ~ .window-controls,
+html[data-os="windows"] .chat-shell ~ .window-controls {
+  top: calc(var(--chat-main-inset, 5px) + 1px);
+  right: calc(var(--chat-main-inset, 5px) + 1px);
+  height: calc(var(--window-controls-h) - 1px);
+  padding-top: 0;
+}
+
+html.is-opaque-shell[data-os="windows"] .chat-shell ~ .window-controls .window-control-close,
+html[data-os="windows"] .chat-shell ~ .window-controls .window-control-close {
+  border-top-right-radius: max(0px, calc(var(--chat-main-radius, 6px) - 1px));
+}
+
 html.is-opaque-shell[data-os="windows"] .chat-top,
 html[data-os="windows"] .chat-top {
   padding-right: calc(16px + var(--window-controls-w));

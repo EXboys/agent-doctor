@@ -25,18 +25,22 @@ fi
 # Match desktop edition so the bundled CLI refuses the other wiring path.
 export AGENT_DOCTOR_EDITION="${AGENT_DOCTOR_EDITION:-personal}"
 echo "AGENT_DOCTOR_EDITION=${AGENT_DOCTOR_EDITION}"
-cargo build -p agent-doctor --release
+cargo build -p agent-doctor -p agent-doctor-exec-host --release
 
 if [[ "$IS_WINDOWS" -eq 1 ]]; then
   SRC="$ROOT/target/release/agent-doctor.exe"
   DEST="$RESOURCES/agent-doctor-cli.exe"
   HOST_SRC="$ROOT/target/release/agent-doctor-mcp.exe"
   HOST_DEST="$RESOURCES/agent-doctor-mcp.exe"
+  EXEC_SRC="$ROOT/target/release/agent-doctor-exec-host.exe"
+  EXEC_DEST="$RESOURCES/agent-doctor-exec-host.exe"
 else
   SRC="$ROOT/target/release/agent-doctor"
   DEST="$RESOURCES/agent-doctor-cli"
   HOST_SRC=""
   HOST_DEST=""
+  EXEC_SRC="$ROOT/target/release/agent-doctor-exec-host"
+  EXEC_DEST="$RESOURCES/agent-doctor-exec-host"
 fi
 
 if [[ ! -f "$SRC" ]]; then
@@ -47,6 +51,14 @@ fi
 cp -f "$SRC" "$DEST"
 chmod +x "$DEST" 2>/dev/null || true
 echo "Bundled CLI: $DEST"
+
+if [[ ! -f "$EXEC_SRC" ]]; then
+  echo "ERROR: exec-host binary not found at $EXEC_SRC" >&2
+  exit 1
+fi
+cp -f "$EXEC_SRC" "$EXEC_DEST"
+chmod +x "$EXEC_DEST" 2>/dev/null || true
+echo "Bundled exec host: $EXEC_DEST"
 
 # GUI-subsystem launcher. Agents spawn this for MCP so Windows does not open
 # a terminal on every message. The real server stays agent-doctor-cli.exe.

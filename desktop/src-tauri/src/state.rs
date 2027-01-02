@@ -24,6 +24,8 @@ pub struct ActivePromptRun {
     pub turn_id: Option<String>,
     /// Runtime id for capability checks without hardcoding agent names.
     pub runtime: Option<String>,
+    /// Prompt control lives in the out-of-process execution host.
+    pub via_exec_host: bool,
 }
 
 impl ActivePromptRun {
@@ -37,7 +39,13 @@ impl ActivePromptRun {
             computer_active: false,
             turn_id: None,
             runtime: None,
+            via_exec_host: false,
         }
+    }
+
+    pub fn with_via_exec_host(mut self, enabled: bool) -> Self {
+        self.via_exec_host = enabled;
+        self
     }
 
     pub fn with_computer_use(mut self, enabled: bool) -> Self {
@@ -258,6 +266,7 @@ impl PromptSessionState {
         prepare_run_steer(
             runs.get(client_run_id.trim()),
             owner,
+            client_run_id.trim(),
             expected_turn_id,
             text,
         )
