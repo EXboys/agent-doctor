@@ -475,13 +475,7 @@ pub(super) fn refresh_screens(app: &AppHandle) {
             let host = app.state::<IslandHost>();
             let mut guard = host.lock();
             guard.dirty = true;
-            guard.deferred_ui.push_back(Box::new(|app| {
-                if app.state::<IslandHost>().lock().last_view.shown {
-                    for window in island_windows(app) {
-                        present_island(&window);
-                    }
-                }
-            }));
+            guard.deferred_ui.push_back(Box::new(raise_status_chips));
         }
         flush_ui(app);
     }

@@ -96,6 +96,21 @@ html.is-status-chip .island {
   cursor: grab;
 }
 
+/* `.island { display: flex }` would otherwise override the `hidden` attribute. */
+html.is-status-chip .island[hidden] {
+  display: none !important;
+}
+
+/* A folded chip never paints a card-sized black block, even if the native
+   window is still card-sized for a moment. */
+@media (min-height: 80px) {
+  html.is-status-chip .island:not(.is-expanded) {
+    width: 156px;
+    height: 28px;
+    margin: 0 auto;
+  }
+}
+
 html.is-status-chip .island.is-dragging,
 html.is-status-chip .island.is-dragging * {
   cursor: grabbing;

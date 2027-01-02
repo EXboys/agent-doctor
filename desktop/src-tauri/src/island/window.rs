@@ -104,6 +104,8 @@ pub(super) fn apply_once(app: &AppHandle) {
     ensure_hide_pref_loaded(app);
     ensure_chip_place_loaded(app);
     let ask_in_front = windows_ask_in_front(app);
+    // A live voice call keeps the chip, so its controls stay one click away.
+    let in_call = cfg!(windows) && crate::live_duplex::is_active();
     let runs_snap = app
         .try_state::<crate::task_runs::TaskRunRegistry>()
         .map(|r| r.snapshot());
@@ -127,7 +129,7 @@ pub(super) fn apply_once(app: &AppHandle) {
             guard.folded = false;
         }
         guard.ask_was_in_front = ask_in_front;
-        let awake = island_awake(&guard.snapshot);
+        let awake = island_awake(&guard.snapshot) || in_call;
         let enabled = guard.enabled;
         let attention = pending_opens_card(guard.snapshot.pending.as_ref());
         let capturing = crate::commands::is_region_capture_open();
@@ -248,8 +250,17 @@ pub(super) fn reveal_window(app: &AppHandle, label: &str, focus: bool) {
 fn set_island_click_through(window: &tauri::WebviewWindow, click_through: bool) {
     #[cfg(target_os = "macos")]
     set_overlay_click_through(window, click_through);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    set_status_chip_click_through(window, click_through);
+    #[cfg(not(any(target_os = "macos", windows)))]
     let _ = window.set_ignore_cursor_events(click_through);
+}
+
+fn hide_island_window(window: &tauri::WebviewWindow) {
+    #[cfg(windows)]
+    hide_status_chip(window);
+    #[cfg(not(windows))]
+    let _ = window.hide();
 }
 
 pub(super) fn hide_island(app: &AppHandle) {
@@ -258,7 +269,7 @@ pub(super) fn hide_island(app: &AppHandle) {
         #[cfg(target_os = "macos")]
         order_out_overlay(&window);
         if window.is_visible().unwrap_or(false) {
-            let _ = window.hide();
+            hide_island_window(&window);
         }
     }
     let host = app.state::<IslandHost>();
@@ -324,8 +335,8 @@ pub(super) fn show_island(app: &AppHandle, chrome: Chrome, hud_active: bool) {
             guard.placed.get(&label) != Some(&place_key)
                 || !window_size_matches(&window, width, height)
         };
-        let was_visible = window.is_visible().unwrap_or(false);
         set_island_click_through(&window, hud_active);
+        let was_visible = window.is_visible().unwrap_or(false);
         if needs_place {
             place_island_frame(&window, x, y, width, height);
             let host = app.state::<IslandHost>();
@@ -355,7 +366,11 @@ pub(super) fn show_island(app: &AppHandle, chrome: Chrome, hud_active: bool) {
             set_island_click_through(&window, false);
             #[cfg(target_os = "macos")]
             order_out_overlay(&window);
-            let _ = window.hide();
+            hide_island_window(&window);
+            app.state::<IslandHost>()
+                .lock()
+                .placed
+                .remove(window.label());
         }
     }
     ensure_screen_follow(app);
