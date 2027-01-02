@@ -190,6 +190,7 @@ mod tests {
 
     #[test]
     fn cursor_file_tracks_monotonic_seq() {
+        let _guard = crate::test_env_lock();
         let dir = tempfile::tempdir().unwrap();
         let prev = std::env::var_os("AGENT_DOCTOR_CONFIG_DIR");
         std::env::set_var("AGENT_DOCTOR_CONFIG_DIR", dir.path());

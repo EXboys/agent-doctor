@@ -220,6 +220,7 @@ mod tests {
 
     #[test]
     fn replay_is_strictly_after_cursor_without_duplicates() {
+        let _guard = crate::test_env_lock();
         let dir = tempdir().unwrap();
         let db = dir.path().join("turns.db");
         let store = TurnEventStore::open(&db).unwrap();
@@ -253,6 +254,7 @@ mod tests {
 
     #[test]
     fn stale_active_marked_failed_on_recovery() {
+        let _guard = crate::test_env_lock();
         let dir = tempdir().unwrap();
         let store = TurnEventStore::open(&dir.path().join("t.db")).unwrap();
         store.upsert_run("r1", "t1", "codex", "running", 1).unwrap();

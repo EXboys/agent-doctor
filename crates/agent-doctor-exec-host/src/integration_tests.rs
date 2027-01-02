@@ -36,6 +36,7 @@ mod tests {
 
     #[test]
     fn disconnect_reconnect_replays_missed_events_without_duplicates() {
+        let _guard = crate::test_env_lock();
         let (port, token, dir, server) = spawn_test_host();
         let db = dir.path().join("turns.db");
         let store = TurnEventStore::open(&db).unwrap();
