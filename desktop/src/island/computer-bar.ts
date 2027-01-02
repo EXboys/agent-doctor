@@ -1068,7 +1068,7 @@ export function bindIslandComputerBar(options?: { onResize?: () => void }): void
       if (!step || typeof step.id !== "number" || typeof step.label !== "string") return;
       if (isValidPhase(step.phase)) phase = step.phase;
       upsertStep(step);
-      lingerDismissed = false;
+      lingerDismissed = false; if (!armed) scheduleLingerClear();
       refreshIslandComputerBar();
     }).catch(() => {});
 

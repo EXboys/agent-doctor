@@ -46,7 +46,7 @@ export function islandComputerCollapsed(input: IslandComputerFoldInput): boolean
   if (input.modesOpen) return false;
   if (input.userExpanded && input.hasRecent) return false;
   if (input.armed || input.listening || input.liveActive || input.liveDropped) return false;
-  return input.phase === "idle" || input.phase === "done";
+  return input.phase === "idle" || input.phase === "done" || input.phase === "error";
 }
 
 /** Only a finished run with recent content has anything to expand or collapse. */

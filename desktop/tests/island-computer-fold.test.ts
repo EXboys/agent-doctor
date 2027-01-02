@@ -26,11 +26,14 @@ assert.equal(islandComputerCanCollapse(base), false);
 assert.equal(islandComputerCanCollapse({ ...base, userExpanded: true }), false);
 assert.equal(islandComputerCanCollapse({ ...base, phase: "done" }), false);
 
-// A finished run with recent steps can expand and fold back.
-assert.equal(islandComputerCollapsed(finished), true);
-assert.equal(islandComputerCanCollapse(finished), true);
-assert.equal(islandComputerCanCollapse({ ...finished, userExpanded: true }), true);
-assert.equal(islandComputerCollapsed({ ...finished, userExpanded: true }), false);
+// A finished run (done or error) with recent steps can expand and fold back.
+for (const phase of ["done", "error"]) {
+  const ended = { ...finished, phase };
+  assert.equal(islandComputerCollapsed(ended), true, phase + " folds by default");
+  assert.equal(islandComputerCanCollapse(ended), true, phase + " can expand/collapse");
+  assert.equal(islandComputerCanCollapse({ ...ended, userExpanded: true }), true);
+  assert.equal(islandComputerCollapsed({ ...ended, userExpanded: true }), false);
+}
 
 // The mode picker opens directly in either state.
 assert.equal(islandComputerCollapsed({ ...base, modesOpen: true }), false);
@@ -41,7 +44,7 @@ assert.equal(islandComputerCollapsed({ ...base, armed: true, phase: "working" })
 assert.equal(islandComputerCollapsed({ ...base, listening: true }), false);
 assert.equal(islandComputerCollapsed({ ...base, liveActive: true }), false);
 assert.equal(islandComputerCollapsed({ ...base, liveDropped: true }), false);
-for (const phase of ["paused", "error", "thinking"]) {
+for (const phase of ["paused", "thinking"]) {
   assert.equal(islandComputerCollapsed({ ...base, phase }), false);
   assert.equal(islandComputerCanCollapse({ ...base, phase }), false, phase + " offers no collapse");
   assert.equal(islandComputerCanCollapse({ ...finished, phase }), false, phase + " offers no collapse");
