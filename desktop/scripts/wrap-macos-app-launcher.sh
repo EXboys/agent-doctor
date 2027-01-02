@@ -54,6 +54,7 @@ if [[ -z "$BUNDLE_EXE" ]]; then
 fi
 
 MACOS_EXE="$APP_BUNDLE/Contents/MacOS/$BUNDLE_EXE"
+WRAP_MARKER="$PAYLOAD_DIR/.wrapped-by-launcher"
 
 RESOURCES_LAUNCHER="$APP_BUNDLE/Contents/Resources/agent-doctor-launcher"
 DEFAULT_LAUNCHER="$DESKTOP_DIR/src-tauri/resources/agent-doctor-launcher"
@@ -66,17 +67,39 @@ if [[ ! -f "$LAUNCHER_BIN" ]]; then
   exit 1
 fi
 
+is_launcher_binary() {
+  local file="$1"
+  [[ -f "$file" ]] || return 1
+  if cmp -s "$file" "$LAUNCHER_BIN"; then
+    return 0
+  fi
+  if [[ -f "$RESOURCES_LAUNCHER" ]] && cmp -s "$file" "$RESOURCES_LAUNCHER"; then
+    return 0
+  fi
+  return 1
+}
+
 mkdir -p "$PAYLOAD_DIR"
 
-if [[ -f "$MACOS_EXE" ]] && ! cmp -s "$MACOS_EXE" "$LAUNCHER_BIN"; then
-  if [[ ! -f "$PAYLOAD_DESKTOP" ]]; then
+PAYLOAD_LOCKED=0
+if [[ -f "$PAYLOAD_DESKTOP" || -f "$WRAP_MARKER" ]]; then
+  PAYLOAD_LOCKED=1
+fi
+
+if [[ "$PAYLOAD_LOCKED" -eq 0 ]]; then
+  if [[ -f "$MACOS_EXE" ]] && ! is_launcher_binary "$MACOS_EXE"; then
     mv "$MACOS_EXE" "$PAYLOAD_DESKTOP"
-  else
-  # Re-wrap after a fresh Tauri build: new desktop at MacOS, refresh payload.
-    mv -f "$MACOS_EXE" "$PAYLOAD_DESKTOP"
+  elif [[ ! -f "$PAYLOAD_DESKTOP" ]]; then
+    echo "ERROR: no desktop binary to wrap (missing desktop at $MACOS_EXE and no payload)" >&2
+    exit 1
   fi
 elif [[ ! -f "$PAYLOAD_DESKTOP" ]]; then
-  echo "ERROR: no desktop binary to wrap (missing $MACOS_EXE and $PAYLOAD_DESKTOP)" >&2
+  echo "ERROR: wrap marker present but payload desktop missing at $PAYLOAD_DESKTOP" >&2
+  exit 1
+fi
+
+if is_launcher_binary "$PAYLOAD_DESKTOP"; then
+  echo "ERROR: payload desktop is a launcher binary; refusing to continue" >&2
   exit 1
 fi
 
@@ -91,6 +114,8 @@ if [[ -f "$PUBLISH_BIN" ]]; then
   cp -f "$PUBLISH_BIN" "$APP_BUNDLE/Contents/Resources/agent-doctor-publish"
   chmod +x "$APP_BUNDLE/Contents/Resources/agent-doctor-publish"
 fi
+
+touch "$WRAP_MARKER"
 
 sign_path() {
   local target="$1"

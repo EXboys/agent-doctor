@@ -50,17 +50,41 @@ fn companion_specs() -> &'static [CompanionSpec] {
     }
 }
 
+/// `cargo build` arguments to produce desktop + companion binaries for publish.
+pub fn companion_release_build_args() -> &'static [&'static str] {
+    &[
+        "build",
+        "--release",
+        "-p",
+        "agent-doctor-desktop",
+        "-p",
+        "agent-doctor",
+        "-p",
+        "agent-doctor-exec-host",
+    ]
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StageCompanionsReport {
     pub copied: Vec<String>,
 }
 
 pub fn stage_companion_binaries(repo: &Path, gen_dir: &Path) -> io::Result<StageCompanionsReport> {
+    stage_companion_binaries_near(repo, gen_dir, None)
+}
+
+pub fn stage_companion_binaries_near(
+    repo: &Path,
+    gen_dir: &Path,
+    near_desktop_binary: Option<&Path>,
+) -> io::Result<StageCompanionsReport> {
     let release_dir = repo.join("target").join("release");
     let resources_dir = repo.join("desktop").join("src-tauri").join("resources");
+    let binary_dir = near_desktop_binary.and_then(|p| p.parent());
     let mut copied = Vec::new();
     for spec in companion_specs() {
-        let Some(src) = find_companion_source(&release_dir, &resources_dir, spec) else {
+        let Some(src) = find_companion_source(&release_dir, &resources_dir, binary_dir, spec)
+        else {
             continue;
         };
         let dest = gen_dir.join(spec.gen_filename);
@@ -79,8 +103,21 @@ pub fn stage_companion_binaries(repo: &Path, gen_dir: &Path) -> io::Result<Stage
 fn find_companion_source(
     release_dir: &Path,
     resources_dir: &Path,
+    binary_dir: Option<&Path>,
     spec: &CompanionSpec,
 ) -> Option<PathBuf> {
+    if let Some(dir) = binary_dir {
+        for name in spec.release_candidates {
+            let path = dir.join(name);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        let beside = dir.join(spec.gen_filename);
+        if beside.is_file() {
+            return Some(beside);
+        }
+    }
     for name in spec.release_candidates {
         let path = release_dir.join(name);
         if path.is_file() {
@@ -210,6 +247,40 @@ mod tests {
             fs::read(gen.path().join(companion_specs()[0].gen_filename)).unwrap(),
             b"from-resources"
         );
+    }
+
+    #[test]
+    fn companion_release_build_includes_desktop_and_cli_packages() {
+        let args = companion_release_build_args();
+        assert!(args.contains(&"-p"));
+        assert!(args.windows(2).any(|w| w == ["-p", "agent-doctor-desktop"]));
+        assert!(args.windows(2).any(|w| w == ["-p", "agent-doctor"]));
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["-p", "agent-doctor-exec-host"]));
+    }
+
+    #[test]
+    fn prefers_companions_beside_supplied_desktop_binary() {
+        let repo = tempfile::tempdir().unwrap();
+        let bundle_dir = repo.path().join("bundle-dir");
+        fs::create_dir_all(&bundle_dir).unwrap();
+        write_fake_binary(&bundle_dir, "agent-doctor-desktop", b"desk");
+        #[cfg(not(windows))]
+        write_fake_binary(&bundle_dir, "agent-doctor-exec-host", b"host-beside");
+        #[cfg(windows)]
+        write_fake_binary(&bundle_dir, "agent-doctor-exec-host.exe", b"host-beside");
+
+        let gen = tempfile::tempdir().unwrap();
+        let desktop = bundle_dir.join("agent-doctor-desktop");
+        stage_companion_binaries_near(repo.path(), gen.path(), Some(&desktop)).unwrap();
+        #[cfg(not(windows))]
+        {
+            assert_eq!(
+                fs::read(gen.path().join("agent-doctor-exec-host")).unwrap(),
+                b"host-beside"
+            );
+        }
     }
 
     #[test]
