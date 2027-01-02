@@ -9,6 +9,19 @@ use agent_doctor_release::{generation_dir, ready_signal_path};
 use crate::desktop_exe::desktop_exe_in_generation;
 use crate::timing::{ready_timeout, stability_window};
 
+/// Set on the supervised desktop child so a misconfigured launcher payload cannot recurse.
+pub const LAUNCHER_SPAWNED_DESKTOP_ENV: &str = "AGENT_DOCTOR_LAUNCHER_SPAWNED_DESKTOP";
+
+pub fn refuse_if_misconfigured_desktop_payload() -> io::Result<()> {
+    match std::env::var(LAUNCHER_SPAWNED_DESKTOP_ENV) {
+        Ok(value) if !value.is_empty() && value != "0" => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "refusing recursive launcher invocation (misconfigured desktop payload?)",
+        )),
+        _ => Ok(()),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LaunchKind {
     Failed,
@@ -93,6 +106,7 @@ fn spawn_generation_with_io(
     }
     if io.managed {
         cmd.env("AGENT_DOCTOR_LAUNCHER_MANAGED", "1");
+        cmd.env(LAUNCHER_SPAWNED_DESKTOP_ENV, "1");
     }
     cmd.env("AGENT_DOCTOR_RELEASE_GENERATION", gen_id);
     if io.capture_output {
@@ -110,6 +124,14 @@ pub fn supervise_until_stable(root: &Path, gen_id: &str, child: &mut Child) -> L
     let ready = ready_signal_path(root, gen_id);
     let started = Instant::now();
     while started.elapsed() < ready_timeout() {
+        if crate::shutdown::requested() {
+            let _ = crate::cutover::graceful_stop_child(root, child, Duration::from_secs(45));
+            return LaunchOutcome {
+                launch_kind: LaunchKind::UserQuitDuringHandshake,
+                exit_code: None,
+                failure_reason: Some("launcher shutdown signal".into()),
+            };
+        }
         if let Some(code) = poll_exit(child) {
             return LaunchOutcome {
                 launch_kind: LaunchKind::UserQuitDuringHandshake,
@@ -133,6 +155,14 @@ pub fn supervise_until_stable(root: &Path, gen_id: &str, child: &mut Child) -> L
     }
     let stable_start = Instant::now();
     while stable_start.elapsed() < stability_window() {
+        if crate::shutdown::requested() {
+            let _ = crate::cutover::graceful_stop_child(root, child, Duration::from_secs(45));
+            return LaunchOutcome {
+                launch_kind: LaunchKind::UserQuitDuringHandshake,
+                exit_code: None,
+                failure_reason: Some("launcher shutdown signal".into()),
+            };
+        }
         if let Some(code) = poll_exit(child) {
             if normal_user_exit(code) {
                 return LaunchOutcome {
@@ -195,4 +225,17 @@ pub fn run_smoke_test(root: &Path, gen_id: &str) -> io::Result<i32> {
         }
     }
     Ok(code)
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    #[test]
+    fn refuses_when_spawned_as_desktop_child() {
+        unsafe { std::env::set_var(LAUNCHER_SPAWNED_DESKTOP_ENV, "1") };
+        assert!(refuse_if_misconfigured_desktop_payload().is_err());
+        unsafe { std::env::remove_var(LAUNCHER_SPAWNED_DESKTOP_ENV) };
+        assert!(refuse_if_misconfigured_desktop_payload().is_ok());
+    }
 }

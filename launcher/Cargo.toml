@@ -20,6 +20,7 @@ path = "src/bin/publish.rs"
 
 [dependencies]
 agent-doctor-release = { path = "../crates/agent-doctor-release" }
+ctrlc = { version = "3.4", features = ["termination"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2 = "0.10"

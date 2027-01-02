@@ -11,7 +11,9 @@ use agent_doctor_launcher::cutover::write_cutover_request;
 use agent_doctor_launcher::desktop_exe::{
     desktop_exe_in_generation, desktop_exe_name, launcher_exe_name,
 };
-use agent_doctor_launcher::generation_companions::stage_companion_binaries;
+use agent_doctor_launcher::generation_companions::{
+    companion_release_build_args, stage_companion_binaries_near,
+};
 use agent_doctor_launcher::pid::launcher_is_running;
 use agent_doctor_launcher::state_flow::set_pending;
 use agent_doctor_release::{
@@ -26,7 +28,13 @@ fn main() {
     }
 }
 
+struct PublishOptions {
+    binary: Option<PathBuf>,
+    skip_build: bool,
+}
+
 fn run() -> io::Result<()> {
+    let opts = parse_publish_args(std::env::args().skip(1))?;
     let root = effective_release_root()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "could not resolve release root"))?;
     let repo = std::env::current_dir()?;
@@ -34,16 +42,18 @@ fn run() -> io::Result<()> {
     let gen_dir = generation_dir(&root, &gen_id);
     fs::create_dir_all(&gen_dir)?;
 
-    build_desktop(&repo)?;
-    let built = built_desktop_path(&repo);
-    if !built.is_file() {
+    if !opts.skip_build {
+        build_desktop_and_companions(&repo)?;
+    }
+    let desktop_src = resolve_desktop_source(&repo, &opts)?;
+    if !desktop_src.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            format!("built binary not found: {}", built.display()),
+            format!("desktop binary not found: {}", desktop_src.display()),
         ));
     }
-    fs::copy(&built, desktop_exe_in_generation(&gen_dir))?;
-    let companions = stage_companion_binaries(&repo, &gen_dir)?;
+    fs::copy(&desktop_src, desktop_exe_in_generation(&gen_dir))?;
+    let companions = stage_companion_binaries_near(&repo, &gen_dir, Some(&desktop_src))?;
     if !companions.copied.is_empty() {
         println!(
             "staged companion binaries: {}",
@@ -87,6 +97,46 @@ fn run() -> io::Result<()> {
     Ok(())
 }
 
+fn parse_publish_args<I>(args: I) -> io::Result<PublishOptions>
+where
+    I: IntoIterator<Item = String>,
+{
+    let mut binary = None;
+    let mut skip_build = false;
+    let mut iter = args.into_iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--binary" => {
+                let path = iter.next().ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "--binary requires a path")
+                })?;
+                binary = Some(PathBuf::from(path));
+            }
+            "--skip-build" => skip_build = true,
+            other if other.starts_with("-") => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unknown option: {other}"),
+                ));
+            }
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("unexpected argument: {arg}"),
+                ));
+            }
+        }
+    }
+    Ok(PublishOptions { binary, skip_build })
+}
+
+fn resolve_desktop_source(repo: &Path, opts: &PublishOptions) -> io::Result<PathBuf> {
+    if let Some(path) = &opts.binary {
+        return Ok(path.clone());
+    }
+    Ok(built_desktop_path(repo))
+}
+
 fn resolve_launcher_binary() -> Option<PathBuf> {
     if let Ok(path) = std::env::var("AGENT_DOCTOR_LAUNCHER_BIN") {
         let p = PathBuf::from(path);
@@ -114,7 +164,7 @@ fn spawn_detached_launcher(launcher: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn build_desktop(repo: &Path) -> io::Result<()> {
+fn build_desktop_and_companions(repo: &Path) -> io::Result<()> {
     let frontend = Command::new("npm")
         .args(["run", "build"])
         .current_dir(repo.join("desktop"))
@@ -122,11 +172,9 @@ fn build_desktop(repo: &Path) -> io::Result<()> {
     if !frontend.success() {
         return Err(io::Error::other("desktop frontend build failed"));
     }
-    let rust = Command::new("cargo")
-        .args(["build", "--release", "-p", "agent-doctor-desktop"])
-        .current_dir(repo)
-        .status()?;
-    if !rust.success() {
+    let mut rust = Command::new("cargo");
+    rust.args(companion_release_build_args()).current_dir(repo);
+    if !rust.status()?.success() {
         return Err(io::Error::other("cargo build failed"));
     }
     Ok(())
@@ -180,4 +228,28 @@ fn format_timestamp() -> String {
             .unwrap_or_default()
             .as_secs()
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_binary_and_skip_build() {
+        let opts = parse_publish_args([
+            "--binary".to_string(),
+            "/tmp/desk".to_string(),
+            "--skip-build".to_string(),
+        ])
+        .unwrap();
+        assert_eq!(opts.binary, Some(PathBuf::from("/tmp/desk")));
+        assert!(opts.skip_build);
+    }
+
+    #[test]
+    fn empty_args_default_options() {
+        let opts = parse_publish_args(std::iter::empty::<String>()).unwrap();
+        assert!(opts.binary.is_none());
+        assert!(!opts.skip_build);
+    }
 }

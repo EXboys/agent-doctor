@@ -9,7 +9,8 @@ use std::time::Duration;
 use agent_doctor_launcher::app_bundle::ensure_app_bundle_bootstrap;
 use agent_doctor_launcher::bootstrap::run_bootstrap;
 use agent_doctor_launcher::child::{
-    spawn_generation, supervise_until_stable, LaunchKind, LaunchOutcome,
+    refuse_if_misconfigured_desktop_payload, spawn_generation, supervise_until_stable, LaunchKind,
+    LaunchOutcome,
 };
 use agent_doctor_launcher::cutover::{
     clear_cutover_request, graceful_stop_child, read_cutover_request,
@@ -46,6 +47,8 @@ fn dispatch() -> io::Result<()> {
 }
 
 fn run_supervisor() -> io::Result<()> {
+    refuse_if_misconfigured_desktop_payload()?;
+    agent_doctor_launcher::shutdown::install_handlers();
     ensure_app_bundle_bootstrap()?;
     let root = effective_release_root()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "could not resolve release root"))?;
@@ -59,6 +62,9 @@ fn run_supervisor() -> io::Result<()> {
 
 fn supervisor_loop(root: &Path) -> io::Result<()> {
     loop {
+        if agent_doctor_launcher::shutdown::requested() {
+            return Ok(());
+        }
         let state = read_current(root)?;
         let gen = match resolve_launch_gen(&state) {
             Some(g) => g,
@@ -89,6 +95,9 @@ fn supervisor_loop(root: &Path) -> io::Result<()> {
         };
 
         let outcome = supervise_until_stable(root, &gen, &mut child);
+        if agent_doctor_launcher::shutdown::requested() {
+            return Ok(());
+        }
         match outcome.launch_kind {
             LaunchKind::Failed => {
                 if handle_failed_launch(root, &state, &gen, &outcome)?.is_break() {
@@ -153,6 +162,10 @@ fn handle_failed_launch(
 
 fn supervised_run(root: &Path, child: &mut Child) -> io::Result<SupervisedRunExit> {
     loop {
+        if agent_doctor_launcher::shutdown::requested() {
+            graceful_stop_child(root, child, Duration::from_secs(45))?;
+            return Ok(SupervisedRunExit::UserQuit);
+        }
         if let Some(_req) = read_cutover_request(root)? {
             clear_cutover_request(root)?;
             graceful_stop_child(root, child, Duration::from_secs(45))?;
