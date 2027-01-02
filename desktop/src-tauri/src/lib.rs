@@ -20,6 +20,7 @@ mod dock_main_autofold;
 mod drag_pasteboard;
 mod exec_host;
 mod island;
+mod launcher_mode;
 #[cfg(test)]
 mod lib_tests;
 mod link_mirror;
@@ -72,6 +73,20 @@ pub fn run() {
     if link_remote::maybe_run_remote_exec_cli() {
         return;
     }
+    launcher_mode::apply_release_generation_env();
+    match launcher_mode::detect_launcher_run_mode() {
+        launcher_mode::LauncherRunMode::SmokeTest => {
+            launcher_mode::run_smoke_test_app();
+            return;
+        }
+        launcher_mode::LauncherRunMode::ReadySignal(path) => {
+            std::env::set_var(
+                "AGENT_DOCTOR_LAUNCHER_READY_PATH",
+                path.display().to_string(),
+            );
+        }
+        launcher_mode::LauncherRunMode::Normal => {}
+    }
     // File drags reach the window library before our page. A missing or
     // odd filenames list used to abort the process on the main thread.
     #[cfg(target_os = "macos")]
@@ -84,13 +99,18 @@ pub fn run() {
     agent_doctor_core::proxy::warm();
     agent_doctor_mcp::register_browser_mcp_wire_backend();
     agent_doctor_repair::register();
-    let mut builder = tauri::Builder::default()
-        // Single-instance stays first so a second launch (shortcut or
-        // agent-doctor://) reaches this process. Deep-link must follow it
-        // so that URL is turned into the login handoff.
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            windows::show_main_window(app);
-        }))
+    let skip_single = std::env::var_os("AGENT_DOCTOR_SKIP_SINGLE_INSTANCE").is_some();
+    let mut builder = tauri::Builder::default();
+    if !skip_single {
+        builder = builder
+            // Single-instance stays first so a second launch (shortcut or
+            // agent-doctor://) reaches this process. Deep-link must follow it
+            // so that URL is turned into the login handoff.
+            .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+                windows::show_main_window(app);
+            }));
+    }
+    builder = builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
