@@ -244,7 +244,6 @@ export function applyUiCustomization(
   onI18nRefresh?.();
 }
 
-/** Latest applied customization (for settings page search / nav filtering). */
 export function currentUiCustomization(): UiCustomization | null {
   return currentState?.active ?? null;
 }
@@ -266,6 +265,7 @@ function applyState(state: UiCustomState): void {
   currentState = state;
   applyUiCustomization(state.active, currentChatTheme(), i18nRefreshCb);
   renderCustomControls(state);
+  void import("./user-css").then((m) => m.syncUserCssFromState(state));
   onUiCustomizationApplied?.();
 }
 

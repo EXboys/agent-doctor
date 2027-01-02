@@ -6,6 +6,7 @@ import { chatState } from "./chat-state";
 import { wireChatControllers } from "./chat-wire";
 import { bindAppTheme } from "./theme";
 import { bootUiCustomization } from "./chat/ui-custom";
+import { bindUserCss } from "./chat/user-css";
 import { activeSession, applyI18n, askResources, autoResizePrompt, ensureListener, ensureRuntimeSession, hydrateDurableChatStore, loadAskResources, offerBackupRestoreIfNeeded, prewarmOpenChat, readInitialRuntime, refreshWiredProvider, renderActiveMessages, renderSessionList, saveStore, selectedRuntime, setCurrentRuntime, setStatus } from "./chat";
 import { startPerformanceProbe } from "./chat/perf-probe";
 import { logEl, promptEl, readImageEl } from "./chat-dom";
@@ -52,6 +53,7 @@ export function bootChat(): void {
   wireChatControllers();
   bindAppTheme();
   void bootUiCustomization(() => applyI18n());
+  bindUserCss();
   // Count >50ms main-thread gaps instead of trusting feel; a bad minute is
   // echoed into the runtime debug log, and window.__AD_PERF.report() reads
   // the full ring in the console.

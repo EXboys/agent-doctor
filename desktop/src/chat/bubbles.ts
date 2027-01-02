@@ -746,10 +746,10 @@ export function createBubblesController(deps: BubblesDeps) {
   }
   function createAssistantBubbleEl(opts?: { id?: string }): { wrap: HTMLElement; bubble: HTMLElement } {
     const wrap = document.createElement("div");
-    wrap.className = "chat-msg chat-msg-assistant";
+    wrap.className = "chat-msg chat-msg-assistant"; wrap.dataset.ad = "message-assistant";
 
     const bubble = document.createElement("div");
-    bubble.className = "chat-bubble assistant chat-md";
+    bubble.className = "chat-bubble assistant chat-md"; bubble.dataset.ad = "bubble-assistant";
     if (opts?.id) bubble.dataset.messageId = opts.id;
 
     const actions = document.createElement("div");
@@ -791,10 +791,10 @@ export function createBubblesController(deps: BubblesDeps) {
     attachments?: ChatAttachment[];
   }): { wrap: HTMLElement; bubble: HTMLElement } {
     const wrap = document.createElement("div");
-    wrap.className = "chat-msg chat-msg-user";
+    wrap.className = "chat-msg chat-msg-user"; wrap.dataset.ad = "message-user";
 
     const bubble = document.createElement("div");
-    bubble.className = "chat-bubble user";
+    bubble.className = "chat-bubble user"; bubble.dataset.ad = "bubble-user";
     if (opts?.id) bubble.dataset.messageId = opts.id;
     const full = opts?.text ?? "";
     // Hard display cut over the render cap: WebKit lays out the whole text

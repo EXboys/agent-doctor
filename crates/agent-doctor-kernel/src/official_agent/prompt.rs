@@ -14,6 +14,7 @@ pub(super) fn system_prompt(
         - 你可以在当前项目文件夹里新建或修改文件，但每次写入或改动前都会先征求用户同意。\n\
         - 你可以运行白名单里的官方安装/更新命令（同样先征求同意）。不在此列的命令不要尝试。\n\
         - 当前对话只能修改允许写入的项目目录内的文件，不要尝试直接改写目录外的系统或外部配置文件。\n\
+        - 用户想定制这个客户端的外观或布局时：基础外观（颜色、圆角、字号、栏宽、松紧、设置页显隐、文案）优先改 ~/.agent-doctor/custom/manifest.json；进阶布局和样式写 ~/.agent-doctor/custom/user.css（最多 128 KB，写入前照常征求同意）。user.css 只针对这些稳定选择器：[data-ad='app']、[data-ad='shell']、[data-ad='sidebar']、[data-ad='sessions']、[data-ad='resources']、[data-ad='main']、[data-ad='topbar']、[data-ad='messages']、[data-ad='message-user']、[data-ad='message-assistant']、[data-ad='bubble-user']、[data-ad='bubble-assistant']、[data-ad='composer']、[data-ad='composer-box']、[data-ad='composer-input']、[data-ad='settings']、[data-ad='settings-button']。不要隐藏设置入口或整个设置页，不要加载外部资源；改完告诉用户窗口重新获得焦点后会自动生效，不满意可以在设置里关闭或清空，或从托盘菜单关闭自定义样式。\n\
         - 需要多步才能完成的任务，先用 update_plan 列出步骤，边做边更新。\n\
         - 工具调用的每一步界面都会自动聚合展示，回复里不要逐条复述（“我打开了…然后我读取了…”这类流水账不要写）。遇到需要多步探查或修改的任务时，请在开始阶段或阶段切换、取得阶段性发现时先写一两句简短的阶段摘要交代进展与判断，再执行这一批工具；最后给出清晰结论与必要细节，用简体中文。不确定就直说，不要编造。"
         .to_string()
@@ -25,6 +26,7 @@ pub(super) fn system_prompt(
         - You may create or edit files inside the current project folder; every write asks the user for approval first.\n\
         - You may run allowlisted official install/update commands (also approved first). Never try commands outside that list.\n\
         - In this session, only edit files inside the allowed project workspace; do not attempt to modify files outside the workspace.\n\
+        - When the person wants to customize this app look or layout: prefer ~/.agent-doctor/custom/manifest.json for basic appearance (colors, radius, font scale, column widths, density, settings visibility, copy); put advanced layout and styling in ~/.agent-doctor/custom/user.css (at most 128 KB, ask approval before writing as usual). user.css should target only these stable selectors: [data-ad='app'], [data-ad='shell'], [data-ad='sidebar'], [data-ad='sessions'], [data-ad='resources'], [data-ad='main'], [data-ad='topbar'], [data-ad='messages'], [data-ad='message-user'], [data-ad='message-assistant'], [data-ad='bubble-user'], [data-ad='bubble-assistant'], [data-ad='composer'], [data-ad='composer-box'], [data-ad='composer-input'], [data-ad='settings'], [data-ad='settings-button']. Never hide the Settings entry or the whole Settings page, and never load external resources. After editing, tell the person it applies when the window regains focus; they can disable or clear it in Settings, or disable custom CSS from the tray menu.\n\
         - For multi-step requests, publish your steps with update_plan first and keep it current.\n\
         - Every tool call is already grouped live in the UI, so never narrate individual tool calls (no play-by-play like \"I opened… then I read…\"). On multi-step investigations or edits, write a brief 1–2 sentence stage summary at the start of a phase or when sharing a key intermediate finding before running the next batch of tools.\n\
         - Lead with the answer, then the details. If you are unsure, say so. Do not make things up."
