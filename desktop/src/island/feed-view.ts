@@ -5,11 +5,11 @@ import { t } from "../i18n";
 import { foldPreview, stripMarkdown } from "../chat/format";
 import { conversationTurns, latestExchange, makeProjectPill } from "./backing";
 import { renderMarkdown } from "../markdown";
-import { cancelTaskRun, islandOpenSession, islandSetReading } from "../ipc";
+import { islandOpenSession, islandSetReading } from "../ipc";
 import { getLocale } from "../i18n";
-import { mergeTaskRunsIntoIslandRows, projectRowsFromTaskRuns } from "./task-runs-adapter";
+import { askingRowId, islandFeedRows } from "./feed-rows";
+import { appendStopFailure, stopButton } from "./stop-button";
 import { appendIslandUsage } from "./usage-view";
-import { mergeIslandTaskChrome } from "./feed-merge";
 import { readDismissedInterruptedIds } from "./interrupted-store";
 import { renderInterruptedRow } from "./interrupted-view";
 import { renderOutcomeRow } from "./outcome-view";
@@ -231,6 +231,7 @@ export function renderFeed(rows: IslandFeedRow[]): void {
   if (showProactive && islandState.activeProactivePlan) {
     detailEl.append(renderProactivePlanCard(islandState.activeProactivePlan));
   }
+  const asking = askingRowId(shown);
   const visible = islandState.openRowId ? shown.filter((row) => row.id === islandState.openRowId) : shown;
   for (const row of visible) {
     if (row.interrupted) {
@@ -249,7 +250,7 @@ export function renderFeed(rows: IslandFeedRow[]): void {
     if (row.current) item.classList.add("is-current");
     if (row.id === islandState.openRowId) item.classList.add("is-open");
     item.dataset.id = row.id;
-    if (islandState.activePending && row.needsYou) {
+    if (islandState.activePending && row.id === asking) {
       renderAskCard(item, row, islandState.activePending);
       detailEl.append(attachUsage(item, row));
       const body = item.querySelector<HTMLElement>(".island-row-body");
@@ -299,16 +300,7 @@ export function renderFeed(rows: IslandFeedRow[]): void {
       headline.append(when);
       appendState(meta, row);
       if (row.working || row.needsYou) {
-        const stopBtn = document.createElement("button");
-        stopBtn.type = "button";
-        stopBtn.className = "island-stop-btn";
-        stopBtn.textContent = getLocale() === "en" ? "Stop" : "停止";
-        stopBtn.addEventListener("click", (event) => {
-          event.stopPropagation();
-          stopBtn.disabled = true;
-          void cancelTaskRun(row.id).catch(() => false);
-        });
-        meta.append(stopBtn);
+        meta.append(stopButton(row.id));
       }
       const more = document.createElement("button");
       more.type = "button";
@@ -336,17 +328,10 @@ export function renderFeed(rows: IslandFeedRow[]): void {
     head.setAttribute("aria-expanded", String(open));
     if (head instanceof HTMLButtonElement) head.addEventListener("click", () => toggleRow(row.id));
     item.append(head);
+    if (open) appendStopFailure(item, row.id);
     if (!open && (row.working || row.needsYou)) {
-      const stopBtn = document.createElement("button");
-      stopBtn.type = "button";
-      stopBtn.className = "island-stop-btn island-stop-btn-inline";
-      stopBtn.textContent = getLocale() === "en" ? "Stop" : "停止";
-      stopBtn.addEventListener("click", (event) => {
-        event.stopPropagation();
-        stopBtn.disabled = true;
-        void cancelTaskRun(row.id).catch(() => false);
-      });
-      item.append(stopBtn);
+      appendStopFailure(item, row.id);
+      item.append(stopButton(row.id, true));
     }
     if (row.id === islandState.openRowId) {
       const panel = document.createElement("div");
@@ -380,16 +365,13 @@ export function renderFeed(rows: IslandFeedRow[]): void {
   }
 }
 
-export function renderDetail(view: IslandView): void {
+export function currentRows(view: IslandView): IslandFeedRow[] {
+  return islandFeedRows(view, islandState.taskRuns, readDismissedInterruptedIds(), Date.now(), islandState.activePending);
+}
+
+export function renderDetail(view: IslandView, rows = currentRows(view)): void {
   islandState.activeProactivePlan = view.proactivePlan ?? null;
-  const baseRows: IslandFeedRow[] =
-    Array.isArray(view.rows) && view.rows.length > 0
-      ? view.rows
-      : projectRowsFromTaskRuns(islandState.taskRuns);
-  const mergedRuns = islandState.taskRuns.length
-    ? mergeTaskRunsIntoIslandRows(baseRows, islandState.taskRuns)
-    : baseRows;
-  const rows = mergeIslandTaskChrome(mergedRuns, islandState.taskRuns, readDismissedInterruptedIds(), Date.now());
+  islandState.lastRows = rows;
   if (rows.length > 0 || islandState.activeProactivePlan) renderFeed(rows);
   else renderPlain(view.detail);
 }

@@ -3368,6 +3368,7 @@ export const en = {
     "island.scrollMore": "Scroll for more",
     "island.expandReply": "Expand",
     "island.collapseReply": "Collapse",
+    "island.foldHint": "Collapse this card. Clicking outside or pressing Esc works too",
     "island.waitingFor": "{agent} is waiting on you before it can go on.",
     "island.askChoice": "It wants to do this",
     "island.askOptions": "Pick one",

@@ -1,5 +1,5 @@
-import { CHIP_DRAG_SLOP, islandState } from "./state";
-import { islandPlaceChip, islandSetHover } from "../ipc";
+import { CHIP_DRAG_SLOP } from "./state";
+import { islandPlaceChip } from "../ipc";
 import { setHover } from "./ask-view";
 
 export function bindStatusChipDrag(rootEl: HTMLElement | null): void {
@@ -10,7 +10,6 @@ export function bindStatusChipDrag(rootEl: HTMLElement | null): void {
   let pumping = false;
   let gesture: {
     pointerId: number;
-    target: Element | null;
     startX: number;
     startY: number;
     lastX: number;
@@ -58,7 +57,6 @@ export function bindStatusChipDrag(rootEl: HTMLElement | null): void {
     const pointerId = event.pointerId;
     gesture = {
       pointerId,
-      target,
       startX: event.screenX,
       startY: event.screenY,
       lastX: event.screenX,
@@ -69,6 +67,13 @@ export function bindStatusChipDrag(rootEl: HTMLElement | null): void {
       moved: false,
       done: false,
     };
+    // The chip is only 28px tall, so the first move of a fast drag is already
+    // outside it. Capture now or that move is lost.
+    if (!root.classList.contains("is-expanded")) {
+      try {
+        root.setPointerCapture(pointerId);
+      } catch {}
+    }
     void import("@tauri-apps/api/webviewWindow")
       .then(async ({ getCurrentWebviewWindow }) => {
         const win = getCurrentWebviewWindow();
@@ -96,7 +101,7 @@ export function bindStatusChipDrag(rootEl: HTMLElement | null): void {
     if (!current.moved && Math.hypot(dx, dy) < CHIP_DRAG_SLOP) return;
     if (!current.moved) {
       current.moved = true;
-      // Capture only once a drag starts so clicks inside the card keep their own target.
+      // Inside the card, capture only once a drag starts so clicks keep their own target.
       try {
         root.setPointerCapture(event.pointerId);
       } catch {}
@@ -115,16 +120,8 @@ export function bindStatusChipDrag(rootEl: HTMLElement | null): void {
     if (!current.moved) {
       gesture = null;
       if (!restoreOnClick) return;
-      // Collapsed chip → open the card. Clicking the top pill bar again folds
-      // it back; clicks inside the card body keep it open.
-      if (!root.classList.contains("is-expanded")) {
-        setHover(true, true);
-      } else if (!islandState.shot && current.target?.closest(".island-pill")) {
-        window.clearTimeout(islandState.hoverTimer);
-        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-        islandState.pointerInside = false;
-        void islandSetHover(false, false).catch(() => {});
-      }
+      // Collapsed chip → open the card. Clicks inside the card keep it open.
+      if (!root.classList.contains("is-expanded")) setHover(true, true);
       return;
     }
     if (current.originReady) {
@@ -135,4 +132,7 @@ export function bindStatusChipDrag(rootEl: HTMLElement | null): void {
 
   root.addEventListener("pointerup", (event) => finishDrag(event, true));
   root.addEventListener("pointercancel", (event) => finishDrag(event, false));
+  root.addEventListener("lostpointercapture", (event) => {
+    if (event.target === root && gesture && !gesture.done) finishDrag(event, false);
+  });
 }

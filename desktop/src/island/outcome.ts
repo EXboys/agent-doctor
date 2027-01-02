@@ -4,6 +4,7 @@ import { isTaskRunActive } from "../task-runs-client";
 import type { TaskRun } from "../types";
 import type { IslandFeedRow } from "./state";
 import { agentMeta } from "./task-runs-adapter";
+import { isFailedRun, islandFailureText } from "./failure-copy";
 import type { TaskEvent } from "../task-runs-client";
 import { islandOutcome, type IslandOutcome, type IslandRow } from "./track";
 
@@ -61,6 +62,10 @@ export function mergeCompletionChipTitle(runs: readonly TaskRun[], locale?: "zh"
 function singleCompletionChipTitle(run: TaskRun, en: boolean): string {
   const agent = agentMeta(run.runtime).badge;
   const project = run.workspace_name?.trim();
+  if (isFailedRun(run)) {
+    // The chip is narrow, so the reason comes first.
+    return normalizeReplySummary(islandFailureText(run.summary || run.detail, run.status, en ? "en" : "zh"), CHIP_PREVIEW);
+  }
   const summary = normalizeReplySummary(run.summary || run.detail, CHIP_PREVIEW);
   const status =
     run.status === "succeeded"
@@ -83,7 +88,8 @@ export function outcomeFromTaskRun(
 ): IslandFeedRow {
   const existing = feedRows.find((row) => row.id === run.id);
   const agent = agentMeta(run.runtime);
-  const spoken = normalizeReplySummary(run.summary || run.detail || existing?.spoken || "");
+  const raw = run.summary || run.detail || existing?.spoken || "";
+  const spoken = normalizeReplySummary(isFailedRun(run) ? islandFailureText(raw, run.status) : raw);
   const preview = spoken || existing?.preview || agent.badge;
   const outcome: IslandOutcome = islandOutcome(
     run.status === "succeeded"

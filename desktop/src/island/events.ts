@@ -6,9 +6,10 @@ import { bindLocaleSync } from "../locale-sync";
 import { pointerOverIsland, setHover, showError, showSendResult } from "./ask-view";
 import { watchChipViewMismatch } from "./chip-sync";
 import { bindStatusChipDrag } from "./drag";
+import { bindFoldButton, foldCard, isStatusChip } from "./fold";
 import { acceptIslandShot, acceptIslandShotSent, acceptIslandShots, dismissShot, noteShotSendResult, startAnotherShot } from "./shot-view";
 import { leaveFocus } from "./feed-view";
-import { currentIslandShot, currentIslandView, islandHideWhenIdle, islandSetHideWhenIdle, islandSetHover, startRegionCapture } from "../ipc";
+import { currentIslandShot, currentIslandView, islandHideWhenIdle, islandSetHideWhenIdle, startRegionCapture } from "../ipc";
 import type { IslandView } from "./track";
 
 export function boot(): void {
@@ -86,16 +87,15 @@ export function boot(): void {
     setHover(true, true);
   });
   bindStatusChipDrag(root);
-  root?.addEventListener("mouseleave", () => setHover(false));
-  window.addEventListener("blur", () => {
-    // On Windows WebView2, `:hover` can stay stale after clicking outside the
-    // island window. Losing focus always means the person clicked elsewhere.
-    if (document.documentElement.classList.contains("is-status-chip")) {
-      setHover(false, false, true);
-      return;
-    }
-    if (!pointerOverIsland()) setHover(false);
-  });
+  bindFoldButton();
+  // The Windows card stays open when the pointer leaves. The backend folds it
+  // on a click outside or when another window takes the keyboard.
+  if (!isStatusChip()) {
+    root?.addEventListener("mouseleave", () => setHover(false));
+    window.addEventListener("blur", () => {
+      if (!pointerOverIsland()) setHover(false);
+    });
+  }
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.isComposing) return;
     if (islandState.shot?.phase === "compose") {
@@ -110,10 +110,7 @@ export function boot(): void {
     }
     if (root?.classList.contains("is-expanded")) {
       event.preventDefault();
-      window.clearTimeout(islandState.hoverTimer);
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-      islandState.pointerInside = false;
-      void islandSetHover(false, false).catch(() => {});
+      foldCard();
     }
   });
   hideIdleEl?.addEventListener("change", () => {

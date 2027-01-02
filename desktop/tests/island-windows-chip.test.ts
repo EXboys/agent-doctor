@@ -23,7 +23,9 @@ assert(page.includes('classList.add("is-status-chip")'), "island page keeps the 
 assert(events.includes('window.addEventListener("resize"'), "island reloads its view after the window resizes");
 assert(events.includes("currentIslandView()"), "island resize sync reads the current view");
 assert(events.includes("seq === viewSeq"), "island resize sync drops stale currentIslandView responses");
-assert(askView.includes("!windowExpanded"), "expanded Windows island window can still fold even if is-expanded lagged");
+assert(!askView.includes("ignoreHover"), "losing focus on Windows is handled natively");
+assert(/if \(!isStatusChip\(\)\) \{\s*root\?\.addEventListener\("mouseleave"/.test(events), "leaving the Windows card does not fold it");
+assert(html.includes('id="island-fold"'), "the open Windows card has a fold button");
 
 const updateIdx = windowRs.indexOf("guard.last_view = view.clone();");
 const showIdx = windowRs.indexOf("show_island(app, chrome, hud_active);");

@@ -1,6 +1,7 @@
 import { getLocale, t } from "../i18n";
 import type { TaskEvent } from "../task-runs-client";
 import type { TaskRun } from "../types";
+import { islandFailureText } from "./failure-copy";
 import { interruptedBarTitle, visibleInterruptedRuns } from "./interrupted";
 import {
   COMPLETION_WINDOW_MS,
@@ -73,7 +74,9 @@ export function resolveCollapsedIslandTitle(opts: {
     const failed = recentEvents.filter((ev) => ev.kind === "failed").length;
     const title =
       recentEvents.length === 1
-        ? recentEvents[0].summary || (failed ? t("island.turnFailed") : t("island.done"))
+        ? failed
+          ? islandFailureText(recentEvents[0].summary, "failed", locale)
+          : recentEvents[0].summary || t("island.done")
         : failed === 0
           ? en ? `${done} tasks done` : `${done} 个任务已完成`
           : done === 0
@@ -81,6 +84,11 @@ export function resolveCollapsedIslandTitle(opts: {
             : en ? `${done} done · ${failed} failed` : `${done} 个已完成 · ${failed} 个失败`;
     return { title, tone: done === 0 ? "failed" : "done" };
   }
+
+  // The backend can report the end before this page has the finished task.
+  if (view.tone === "done") return { title: t("island.done"), tone: "done" };
+  if (view.tone === "failed") return { title: t("island.turnFailed"), tone: "failed" };
+  if (view.tone === "stopped") return { title: t("island.turnStopped"), tone: "stopped" };
 
   const interrupted = visibleInterruptedRuns(taskRuns, dismissedInterrupted);
   if (interrupted.length > 0) {

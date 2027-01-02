@@ -1,0 +1,52 @@
+.island-fold {
+  display: none;
+}
+
+html.is-status-chip .island.is-expanded .island-fold {
+  position: absolute;
+  z-index: 3;
+  top: calc((var(--island-top) - 22px) / 2);
+  right: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 9px 0 7px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.88);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+html.is-status-chip .island.is-expanded .island-fold:hover {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+}
+
+.island-fold-icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+html.is-status-chip .island.is-expanded.is-focus:not(.is-shot) .island-back {
+  right: calc(var(--island-fold-width, 64px) + 28px);
+}
+
+html.is-status-chip .island.is-computer-hud .island-fold,
+html.is-status-chip .island.is-voice-peek .island-fold {
+  display: none !important;
+}
+
+.island-stop-failed {
+  margin: 0;
+  padding: 0 10px 8px 52px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--danger) 55%, white);
+}
