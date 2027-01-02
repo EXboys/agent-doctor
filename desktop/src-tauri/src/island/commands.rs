@@ -108,6 +108,23 @@ pub fn island_place_chip_command(
     Ok(())
 }
 
+/// Follow the held pointer natively. Resolves on release with whether the
+/// chip moved; an error tells the page to track the drag itself.
+#[tauri::command]
+pub async fn island_follow_drag_command(app: AppHandle, label: String) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(move || windows_drag::follow_drag(&app, &label))
+            .await
+            .map_err(|err| err.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, label);
+        Err("unsupported".into())
+    }
+}
+
 #[tauri::command]
 pub fn island_pin_command(app: AppHandle) -> Result<(), String> {
     schedule_restore(&app, true, None);
@@ -121,6 +138,8 @@ pub(super) fn clear_island_shot(app: &AppHandle) {
         let host = app.state::<IslandHost>();
         let mut guard = host.lock();
         guard.shot_paths.clear();
+        fold_after_shot(&mut guard);
+        guard.dirty = true;
     }
     let payload = serde_json::json!({ "path": "" });
     for window in island_windows(app) {

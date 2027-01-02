@@ -1,24 +1,23 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 use agent_doctor_prompt::{
     ask_steer_capability, run_prompt_session_with_cancel, PromptSessionCancel,
     PromptSessionControl, PromptSessionEvent, PromptSessionOptions, PromptSessionReport,
-    SteerCapability, SteerReceipt,
+    PromptSessionStatus, SteerCapability, SteerReceipt,
 };
 use serde_json::json;
 
 use super::socket::HostSocket;
+use super::subscribe::record_event;
 use super::HostState;
 use crate::discovery::now_ms;
-use crate::protocol::{HostPush, HostResponse, TurnStreamEvent};
+use crate::protocol::{HostResponse, TurnStreamEvent};
 
 #[derive(Default)]
 pub struct PromptRuns {
     inner: Mutex<HashMap<String, ActivePrompt>>,
-    listeners: Mutex<HashMap<String, Vec<std::sync::mpsc::Sender<TurnStreamEvent>>>>,
+    pub(crate) listeners: Mutex<HashMap<String, Vec<std::sync::mpsc::Sender<TurnStreamEvent>>>>,
 }
 
 pub(crate) struct ActivePrompt {
@@ -49,6 +48,13 @@ impl PromptRuns {
         false
     }
 
+    pub fn is_live(&self, client_run_id: &str, turn_id: &str) -> bool {
+        let guard = self.inner.lock().expect("runs lock");
+        guard
+            .get(client_run_id)
+            .is_some_and(|active| active.turn_id == turn_id)
+    }
+
     pub fn note_backend(&self, client_run_id: &str, session_id: &str) {
         let mut guard = self.inner.lock().expect("runs lock");
         if let Some(active) = guard.get_mut(client_run_id) {
@@ -56,16 +62,20 @@ impl PromptRuns {
         }
     }
 
+    /// Returns the turn that took the answer.
     pub fn resolve_permission(
         &self,
-        _session_id: &str,
+        session_id: &str,
         request_id: &str,
         allow: bool,
         text: Option<&str>,
         updated_permissions_json: Option<&str>,
-    ) -> bool {
+    ) -> Option<(String, String)> {
         let guard = self.inner.lock().expect("runs lock");
-        for active in guard.values() {
+        let mut candidates: Vec<_> = guard.iter().collect();
+        // Request ids repeat across turns, so the addressed session goes first.
+        candidates.sort_by_key(|(_, a)| a.backend_session_id.as_deref() != Some(session_id));
+        for (client_run_id, active) in candidates {
             let sent_text = text.map(str::trim).filter(|s| !s.is_empty());
             let outcome = if let Some(line) = sent_text {
                 active.control.respond_line(request_id, line)
@@ -82,25 +92,10 @@ impl PromptRuns {
                 active.control.respond_permission(request_id, allow)
             };
             if outcome.is_ok() {
-                return true;
+                return Some((client_run_id.clone(), active.turn_id.clone()));
             }
         }
-        false
-    }
-
-    pub fn subscribe(&self, key: &str) -> std::sync::mpsc::Receiver<TurnStreamEvent> {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let mut guard = self.listeners.lock().expect("listeners lock");
-        guard.entry(key.to_string()).or_default().push(tx);
-        rx
-    }
-
-    pub fn broadcast(&self, event: &TurnStreamEvent) {
-        let key = format!("{}::{}", event.client_run_id, event.turn_id);
-        let mut guard = self.listeners.lock().expect("listeners lock");
-        if let Some(subs) = guard.get_mut(&key) {
-            subs.retain(|tx| tx.send(event.clone()).is_ok());
-        }
+        None
     }
 
     pub fn steer_turn(
@@ -167,6 +162,7 @@ fn run_start_turn(
     let prompt = param_str(&params, "prompt").unwrap_or_default();
     anyhow::ensure!(!prompt.trim().is_empty(), "prompt is empty");
 
+    let options = build_options(&params, runtime.clone(), prompt)?;
     let cancel = PromptSessionCancel::new();
     let control = PromptSessionControl::new();
     state.runs.insert(
@@ -183,7 +179,6 @@ fn run_start_turn(
         .store
         .upsert_run(&client_run_id, &turn_id, &runtime, "running", now_ms())?;
 
-    let options = build_options(&params, runtime, prompt);
     let needs_control = needs_control_for(&options);
     let control_for_run = if needs_control { Some(control) } else { None };
 
@@ -202,142 +197,49 @@ fn run_start_turn(
                     .runs
                     .note_backend(&client_for_events, session_id);
             }
-            let status = run_status_from_event(&event);
-            if let Some(status) = status.as_deref() {
-                let _ = state_for_events.store.set_run_status(
-                    &client_for_events,
-                    &turn_for_events,
-                    status,
-                    now_ms(),
-                );
-            }
-            let mut value = match serde_json::to_value(&event) {
-                Ok(v) => v,
-                Err(_) => return,
-            };
-            if let Some(obj) = value.as_object_mut() {
-                obj.insert("client_run_id".into(), json!(client_for_events));
-                obj.insert("turn_id".into(), json!(turn_for_events));
-            }
-            if let Ok(event) = state_for_events.store.append_event(
+            record_event(
+                &state_for_events,
+                Some(&socket_for_events),
                 &client_for_events,
                 &turn_for_events,
-                status.as_deref(),
-                &value,
-                now_ms(),
-            ) {
-                let _ = socket_for_events.send_push(&HostPush::turn_event(
-                    serde_json::to_value(&event).unwrap_or(json!({})),
-                ));
-                state_for_events.runs.broadcast(&event);
-            }
+                &event,
+            );
         },
     );
 
-    state.runs.remove(&client_run_id);
     let final_status = match &result {
-        Ok(rep) => format!("{:?}", rep.status).to_lowercase(),
-        Err(_) => "failed".into(),
+        Ok(rep) => status_name(&rep.status),
+        Err(_) => "failed",
     };
     let _ = state
         .store
-        .set_run_status(&client_run_id, &turn_id, &final_status, now_ms());
+        .set_run_status(&client_run_id, &turn_id, final_status, now_ms());
+    // Followers stop once the turn leaves this map, so the status goes first.
+    state.runs.remove(&client_run_id);
     result
 }
 
-pub fn subscribe_turn_worker(
-    socket: HostSocket,
-    state: Arc<HostState>,
-    req_id: String,
-    params: serde_json::Value,
-) {
-    let client_run_id = param_str(&params, "client_run_id").unwrap_or_default();
-    let turn_id = param_str(&params, "turn_id").unwrap_or_default();
-    let after_seq = params
-        .get("after_seq")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-    let key = format!("{client_run_id}::{turn_id}");
-    let replay = state
-        .store
-        .events_after(&client_run_id, &turn_id, after_seq, 10_000)
-        .unwrap_or_default();
-    for event in replay {
-        let _ = socket.send_push(&HostPush::turn_event(
-            serde_json::to_value(&event).unwrap_or(json!({})),
-        ));
-    }
-    let live = state.runs.subscribe(&key);
-    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let done_flag = done.clone();
-    let socket_live = socket.clone();
-    thread::spawn(move || {
-        while !done_flag.load(std::sync::atomic::Ordering::SeqCst) {
-            match live.recv_timeout(std::time::Duration::from_millis(500)) {
-                Ok(event) => {
-                    let _ = socket_live.send_push(&HostPush::turn_event(
-                        serde_json::to_value(&event).unwrap_or(json!({})),
-                    ));
-                    if event.status.as_deref().is_some_and(|s| {
-                        matches!(s, "succeeded" | "failed" | "cancelled" | "timed_out")
-                    }) {
-                        done_flag.store(true, std::sync::atomic::Ordering::SeqCst);
-                    }
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(_) => break,
-            }
-        }
-    });
-    let _ = socket.send_response(&HostResponse {
-        id: req_id,
-        ok: true,
-        result: Some(json!({ "subscribed": true })),
-        error: None,
-    });
-}
-
-fn build_options(
+/// Read the whole option set, so pictures, thinking level, and any field
+/// added later reach the backend unchanged.
+pub(crate) fn build_options(
     params: &serde_json::Value,
     runtime: String,
     prompt: String,
-) -> PromptSessionOptions {
-    PromptSessionOptions {
-        runtime,
-        prompt,
-        cwd: param_str(params, "cwd").map(PathBuf::from),
-        timeout_sec: params
-            .get("timeout_sec")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(600),
-        dangerously_skip_permissions: params
-            .get("dangerously_skip_permissions")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        full_auto: params
-            .get("full_auto")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false),
-        resume_thread_id: param_str(params, "resume_thread_id"),
-        selected_mcps: params
-            .get("selected_mcps")
-            .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|v| v.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default(),
-        image_paths: Vec::new(),
-        workspace_name: param_str(params, "workspace_name"),
-        provider_id: param_str(params, "provider_id"),
-        model: param_str(params, "model"),
-        browser_tools_enabled: params
-            .get("browser_tools_enabled")
-            .and_then(|v| v.as_bool()),
-        computer_use_enabled: params.get("computer_use_enabled").and_then(|v| v.as_bool()),
-        resume_fallback: param_str(params, "resume_fallback"),
-        think_level: None,
+) -> anyhow::Result<PromptSessionOptions> {
+    let mut value = params.clone();
+    if let Some(map) = value.as_object_mut() {
+        map.insert("runtime".into(), json!(runtime));
+        map.insert("prompt".into(), json!(prompt));
+    }
+    serde_json::from_value(value).map_err(|err| anyhow::anyhow!("bad turn options: {err}"))
+}
+
+pub(crate) fn status_name(status: &PromptSessionStatus) -> &'static str {
+    match status {
+        PromptSessionStatus::Succeeded => "succeeded",
+        PromptSessionStatus::Failed => "failed",
+        PromptSessionStatus::Cancelled => "cancelled",
+        PromptSessionStatus::TimedOut => "timed_out",
     }
 }
 
@@ -378,14 +280,6 @@ fn event_session_id(event: &PromptSessionEvent) -> Option<&str> {
         | PromptSessionEvent::ProviderSwitched { session_id, .. }
         | PromptSessionEvent::WorkingMemory { session_id, .. } => session_id.as_str(),
     })
-}
-
-fn run_status_from_event(event: &PromptSessionEvent) -> Option<String> {
-    match event {
-        PromptSessionEvent::PermissionRequest { .. } => Some("waiting_approval".into()),
-        PromptSessionEvent::Completed { status, .. } => Some(format!("{status:?}").to_lowercase()),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

@@ -157,19 +157,32 @@ impl TurnEventStore {
     }
 
     pub fn list_active(&self) -> Result<Vec<ActiveTurnRow>> {
+        self.query_runs("r.status IN ('running', 'waiting_approval')", &[])
+    }
+
+    /// One turn, whether it is still running or already over.
+    pub fn find_run(&self, client_run_id: &str, turn_id: &str) -> Result<Option<ActiveTurnRow>> {
+        let rows = self.query_runs(
+            "r.client_run_id = ?1 AND r.turn_id = ?2",
+            &[client_run_id, turn_id],
+        )?;
+        Ok(rows.into_iter().next())
+    }
+
+    fn query_runs(&self, filter: &str, args: &[&str]) -> Result<Vec<ActiveTurnRow>> {
         let guard = self
             .conn
             .lock()
             .map_err(|_| anyhow::anyhow!("store lock"))?;
-        let mut stmt = guard.prepare(
+        let mut stmt = guard.prepare(&format!(
             "SELECT r.client_run_id, r.turn_id, r.runtime, r.status, r.started_at_ms, r.updated_at_ms,
                     COALESCE((SELECT MAX(seq) FROM turn_events e
                               WHERE e.client_run_id = r.client_run_id AND e.turn_id = r.turn_id), 0)
              FROM turn_runs r
-             WHERE r.status IN ('running', 'waiting_approval')
+             WHERE {filter}
              ORDER BY r.updated_at_ms DESC",
-        )?;
-        let rows = stmt.query_map([], |row| {
+        ))?;
+        let rows = stmt.query_map(rusqlite::params_from_iter(args), |row| {
             Ok(ActiveTurnRow {
                 client_run_id: row.get(0)?,
                 turn_id: row.get(1)?,

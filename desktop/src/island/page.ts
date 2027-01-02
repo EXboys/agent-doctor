@@ -1,13 +1,14 @@
 import { detailEl, errorEl, islandHooks, islandState, root, scrollHintEl, titleEl } from "./state";
 import { islandSetContentHeight } from "../ipc";
 import type { IslandView } from "./track";
-import { applyFocusChrome, fieldCaret, renderDetail, restoreCaret } from "./feed-view";
+import { applyFocusChrome, currentRows, fieldCaret, renderDetail, restoreCaret } from "./feed-view";
 import { resolveActivePendingFromTaskRuns } from "./task-runs-adapter";
 import { t } from "../i18n";
 import { resolveCollapsedIslandTitle } from "./collapsed-title";
 import { readDismissedInterruptedIds } from "./interrupted-store";
 import { placeActions, renderActions } from "./ask-view";
 import { renderShotCard, shotReplyText } from "./shot-view";
+import { keepReplyDraft, restoreReplyDraft } from "./fold";
 import { boot } from "./events";
 
 if (/\bWindows\b/.test(navigator.userAgent)) {
@@ -153,12 +154,14 @@ export function render(view: IslandView): void {
     islandState.reportedHeight = 0;
   }
   root.classList.toggle("is-attention", view.attention);
+  islandState.activePending = view.expanded ? resolveActivePendingFromTaskRuns(islandState.taskRuns, view.pending) : null;
+  const rows = currentRows(view);
   const toast = !view.expanded && islandState.lastResult && Date.now() < islandState.lastResult.until ? islandState.lastResult : null;
   let title = toast ? toast.short : view.title || t("island.idle");
   let tone = toast ? "" : view.tone || "";
   const collapsed = resolveCollapsedIslandTitle({
     view,
-    rows: islandState.lastRows,
+    rows,
     taskRuns: islandState.taskRuns,
     taskEvents: islandState.taskEvents,
     dismissedInterrupted: readDismissedInterruptedIds(),
@@ -173,9 +176,10 @@ export function render(view: IslandView): void {
   root.classList.toggle("is-done", Boolean(toast?.ok) || tone === "done");
   root.classList.toggle("is-failed", tone === "failed");
   titleEl.textContent = title;
-  islandState.activePending = view.expanded ? resolveActivePendingFromTaskRuns(islandState.taskRuns, view.pending) : null;
-  renderDetail(view);
+  renderDetail(view, rows);
+  keepReplyDraft();
   renderActions(view);
+  restoreReplyDraft();
   placeActions(view);
   restoreCaret(caret);
   if (view.expanded) {

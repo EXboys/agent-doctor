@@ -305,6 +305,19 @@ fn a_saved_spot_that_no_longer_fits_returns_to_the_top() {
 }
 
 #[test]
+fn an_open_card_near_the_edge_slides_inside_and_keeps_the_saved_spot() {
+    let work = sample_work();
+    let saved = Some((work.x + work.w - 156.0, work.y + work.h - 28.0));
+    let card = windows_chip_origin(None, saved, 562.0, 48.0, 640.0, 400.0, work);
+    assert_eq!(
+        card,
+        (work.x + work.w - 640.0, work.y + work.h - 400.0, false)
+    );
+    let chip = windows_chip_origin(None, saved, 562.0, 48.0, 156.0, 28.0, work);
+    assert_eq!((Some((chip.0, chip.1)), chip.2), (saved, false));
+}
+
+#[test]
 fn a_drag_in_progress_stays_inside_without_forgetting_the_saved_spot() {
     let (x, y, drop_saved) = windows_chip_origin(
         Some((9000.0, 100.0)),

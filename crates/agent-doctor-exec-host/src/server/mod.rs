@@ -3,6 +3,7 @@
 mod dispatch;
 mod prompt;
 mod socket;
+mod subscribe;
 
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;

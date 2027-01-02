@@ -270,6 +270,7 @@ pub async fn start_prompt_session_command(
             .with_runtime(options.runtime.clone())
             .with_via_exec_host(true),
     )?;
+    let owned = crate::exec_host::claim_new_turn(&client_key, &active_turn_id);
     if let Some(registry) = app.try_state::<TaskRunRegistry>() {
         let snap = registry.begin_run(
             TaskRunStart {
@@ -301,10 +302,11 @@ pub async fn start_prompt_session_command(
         map.insert("client_run_id".into(), json!(client_key));
         map.insert("turn_id".into(), json!(active_turn_id));
     }
-    let disc = crate::exec_host::ensure().map_err(|err| err.to_string())?;
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let _ = (cancel, control);
-        crate::exec_host::run_start_via_host(&disc, host_params, move |value, seq| {
+        // Failing here still runs the cleanup below.
+        let disc = crate::exec_host::ensure()?;
+        let _ = control;
+        crate::exec_host::run_start_via_host(&disc, host_params, cancel, move |value, seq| {
             let Ok(event) = serde_json::from_value::<PromptSessionEvent>(value) else {
                 return;
             };
@@ -355,9 +357,7 @@ pub async fn start_prompt_session_command(
                 &client_for_events,
                 &turn_for_events,
             );
-            let mut cursors = agent_doctor_exec_host::CursorFile::load();
-            cursors.note(&client_for_events, &turn_for_events, seq);
-            let _ = cursors.save();
+            crate::exec_host::note_cursor(&client_for_events, &turn_for_events, seq);
         })
         .and_then(|value| {
             serde_json::from_value::<PromptSessionReport>(value).map_err(|err| err.to_string())
@@ -410,5 +410,6 @@ pub async fn start_prompt_session_command(
             ("status", finished["status"].as_str().unwrap_or("unknown")),
         ],
     );
+    drop(owned);
     report
 }

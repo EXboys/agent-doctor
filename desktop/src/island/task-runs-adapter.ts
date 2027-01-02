@@ -24,8 +24,8 @@ function pendingKind(mode: string): IslandPendingKind {
   return "choice";
 }
 
-export function projectPendingFromTaskRun(run: TaskRun): IslandPending | null {
-  const first = run.pending[0];
+export function projectPendingFromTaskRun(run: TaskRun, index = 0): IslandPending | null {
+  const first = run.pending[index];
   if (!first) return null;
   return {
     kind: pendingKind(first.input_mode),
@@ -42,11 +42,36 @@ export function resolveActivePendingFromTaskRuns(
   runs: readonly TaskRun[],
   fallback: IslandPending | null,
 ): IslandPending | null {
-  const waiting = runs.find((run) => run.status === "waiting_approval" && run.pending.length > 0);
-  if (waiting) return projectPendingFromTaskRun(waiting);
+  const all = waitingRequests(runs).map((item) => item.pending);
+  if (all.length) {
+    // Same order as the backend: a question outranks Allow/Deny, and the one
+    // the backend chose stays on screen.
+    const chosen = all.find((item) => item.requestId === fallback?.requestId && item.sessionId === fallback.sessionId);
+    const question = all.find((item) => item.kind !== "choice");
+    if (chosen && (chosen.kind !== "choice" || !question)) return chosen;
+    return question ?? all[0];
+  }
   // When registry reports active runs with zero pending approvals, clear stale fallback.
   if (runs.some(isTaskRunActive)) return null;
   return fallback;
+}
+
+function waitingRequests(runs: readonly TaskRun[]): { runId: string; pending: IslandPending }[] {
+  return runs
+    .filter((run) => run.status === "waiting_approval")
+    .flatMap((run) =>
+      run.pending.flatMap((_, index) => {
+        const pending = projectPendingFromTaskRun(run, index);
+        return pending ? [{ runId: run.id, pending }] : [];
+      }),
+    );
+}
+
+export function pendingOwnerId(runs: readonly TaskRun[], pending: IslandPending): string {
+  const match = waitingRequests(runs).find(
+    (item) => item.pending.requestId === pending.requestId && item.pending.sessionId === pending.sessionId,
+  );
+  return match?.runId ?? "";
 }
 
 function rowRank(row: IslandFeedRow): number {

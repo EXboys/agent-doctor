@@ -21,6 +21,11 @@ export function islandPlaceChip(
   return invoke("island_place_chip_command", { label, x, y, commit });
 }
 
+/** Follows the held pointer natively; resolves on release with whether the chip moved. */
+export function islandFollowDrag(label: string): Promise<boolean> {
+  return invoke("island_follow_drag_command", { label });
+}
+
 export function islandPin(): Promise<void> {
   return invoke("island_pin_command");
 }

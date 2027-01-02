@@ -1,28 +1,74 @@
 //! Bridge the desktop UI to the out-of-process execution host.
 
-use std::collections::HashSet;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 use std::thread;
 
+use agent_doctor_exec_host::protocol::methods;
 use agent_doctor_exec_host::{
-    ensure_exec_host, resolve_live_discovery, turn_db_path, CursorFile, ExecHostClient,
-    ExecHostDiscovery, TurnEventStore,
+    ensure_exec_host, resolve_live_discovery, ActiveTurnRow, CursorFile, ExecHostClient,
+    ExecHostDiscovery,
 };
-use agent_doctor_prompt::{PromptSessionEvent, SteerReceipt};
+use agent_doctor_prompt::{PromptSessionCancel, SteerReceipt};
 use serde_json::json;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Window};
 
-use crate::task_runs::{self, TaskRunRegistry};
-use crate::turn_stamp::{emit_prompt_session_event, prompt_session_finished_payload};
+#[path = "exec_host_resume.rs"]
+mod resume;
+pub use resume::{open_registry, spawn_reattach};
 
-static LIVE_WATCH: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-
-fn live_watch_keys() -> &'static Mutex<HashSet<String>> {
-    LIVE_WATCH.get_or_init(|| Mutex::new(HashSet::new()))
+/// Turns this process already follows, so a second window cannot double them.
+fn followed() -> &'static Mutex<HashSet<String>> {
+    static FOLLOWED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    FOLLOWED.get_or_init(Default::default)
 }
 
-fn turn_key(client_run_id: &str, turn_id: &str) -> String {
-    format!("{client_run_id}::{turn_id}")
+/// Host-backed runs started here that have not produced an event yet, mapped
+/// to whether a stop arrived in that gap.
+fn starting() -> &'static Mutex<HashMap<String, bool>> {
+    static STARTING: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
+    STARTING.get_or_init(Default::default)
+}
+
+pub struct TurnClaim(String, String);
+
+impl Drop for TurnClaim {
+    fn drop(&mut self) {
+        starting()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.1);
+        followed()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+pub fn claim_turn(client_run_id: &str, turn_id: &str) -> Option<TurnClaim> {
+    let key = CursorFile::key(client_run_id, turn_id);
+    followed()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key.clone())
+        .then(|| TurnClaim(key, client_run_id.to_string()))
+}
+
+/// Claim a turn about to start here and hold early stops until it is live.
+pub fn claim_new_turn(client_run_id: &str, turn_id: &str) -> Option<TurnClaim> {
+    starting()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(client_run_id.to_string(), false);
+    claim_turn(client_run_id, turn_id)
+}
+
+pub fn note_cursor(client_run_id: &str, turn_id: &str, seq: u64) {
+    static WRITE: Mutex<()> = Mutex::new(());
+    let _write = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cursors = CursorFile::load();
+    cursors.note(client_run_id, turn_id, seq);
+    let _ = cursors.save();
 }
 
 pub fn ensure() -> Result<ExecHostDiscovery, String> {
@@ -32,229 +78,73 @@ pub fn ensure() -> Result<ExecHostDiscovery, String> {
     ensure_exec_host().map_err(|err| err.to_string())
 }
 
-pub fn host_has_active_turns() -> bool {
-    let Some(disc) = resolve_live_discovery() else {
-        return false;
-    };
-    ExecHostClient::connect(&disc)
-        .ok()
-        .and_then(|mut client| {
-            client
-                .call(
-                    agent_doctor_exec_host::protocol::methods::LIST_ACTIVE_TURNS,
-                    json!({}),
-                )
-                .ok()
-        })
-        .and_then(|value| {
-            value
-                .get("turns")
-                .and_then(|v| v.as_array())
-                .map(|a| !a.is_empty())
-        })
-        .unwrap_or(false)
+fn active_turns(disc: &ExecHostDiscovery) -> Result<Vec<ActiveTurnRow>, String> {
+    let value = ExecHostClient::call_on(disc, methods::LIST_ACTIVE_TURNS, json!({}))
+        .map_err(|err| err.to_string())?;
+    serde_json::from_value(value.get("turns").cloned().unwrap_or(json!([])))
+        .map_err(|err| err.to_string())
 }
 
-/// Replay persisted events, then attach concurrent live subscribers per active turn.
-/// Call once the frontend has registered its Tauri event listeners.
+pub fn host_has_active_turns() -> bool {
+    resolve_live_discovery()
+        .and_then(|disc| active_turns(&disc).ok())
+        .is_some_and(|rows| !rows.is_empty())
+}
+
+/// `ready` means the calling window now listens for prompt events, so the
+/// ones it missed can be delivered.
 #[tauri::command]
-pub fn reattach_exec_host_turns_command(app: AppHandle) {
+pub fn reattach_exec_host_turns_command(app: AppHandle, window: Window, ready: Option<bool>) {
+    if ready.unwrap_or(false) {
+        resume::mark_ready(window.label());
+    }
     spawn_reattach(app);
 }
 
-pub fn spawn_reattach(app: AppHandle) {
-    thread::Builder::new()
-        .name("ad-exec-reattach".into())
-        .spawn(move || {
-            if let Err(err) = reattach_all_turns(&app) {
-                eprintln!("[exec-host] reattach failed: {err}");
-            }
-        })
-        .ok();
-}
-
-fn reattach_all_turns(app: &AppHandle) -> Result<(), String> {
-    let _ = ensure()?;
-    let mut cursors = CursorFile::load();
-    replay_persisted_turns(app, &mut cursors)?;
-    let _ = cursors.save();
-
-    let Some(disc) = resolve_live_discovery() else {
-        return Ok(());
-    };
-    let rows = active_turn_rows(&disc)?;
-    let cursors = Arc::new(Mutex::new(CursorFile::load()));
-    for row in rows {
-        let client_run_id = row
-            .get("client_run_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        let turn_id = row
-            .get("turn_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        if client_run_id.is_empty() || turn_id.is_empty() {
-            continue;
-        }
-        let key = turn_key(&client_run_id, &turn_id);
-        {
-            let mut guard = live_watch_keys()
-                .lock()
-                .map_err(|_| "watch lock".to_string())?;
-            if !guard.insert(key.clone()) {
-                continue;
-            }
-        }
-        let app = app.clone();
-        let disc = disc.clone();
-        let cursors = cursors.clone();
-        thread::Builder::new()
-            .name(format!(
-                "ad-exec-live-{}",
-                &client_run_id[..client_run_id.len().min(8)]
-            ))
-            .spawn(move || {
-                let after = cursors
-                    .lock()
-                    .map(|c| c.get(&client_run_id, &turn_id))
-                    .unwrap_or(0);
-                live_watch_turn(app, &disc, &client_run_id, &turn_id, after, cursors);
-                if let Ok(mut guard) = live_watch_keys().lock() {
-                    guard.remove(&key);
-                }
-            })
-            .map_err(|err| err.to_string())?;
-    }
-    Ok(())
-}
-
-fn replay_persisted_turns(app: &AppHandle, cursors: &mut CursorFile) -> Result<(), String> {
-    let path = turn_db_path().ok_or_else(|| "turn db path".to_string())?;
-    let store = TurnEventStore::open(&path).map_err(|err| err.to_string())?;
-    let rows = store.list_active().map_err(|err| err.to_string())?;
-    for row in rows {
-        let after = cursors.get(&row.client_run_id, &row.turn_id);
-        let events = store
-            .events_after(&row.client_run_id, &row.turn_id, after, 10_000)
-            .map_err(|err| err.to_string())?;
-        for event in events {
-            let payload = serde_json::to_value(&event).map_err(|err| err.to_string())?;
-            apply_turn_push(app, &payload, cursors);
+/// Stop a run this process tracks. A stop that lands before the host has
+/// registered the turn is sent again with the turn's first event.
+pub fn forward_cancel(client_run_id: &str) -> bool {
+    {
+        let mut gap = starting().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pending) = gap.get_mut(client_run_id) {
+            *pending = true;
+            return true;
         }
     }
-    Ok(())
-}
-
-fn active_turn_rows(disc: &ExecHostDiscovery) -> Result<Vec<serde_json::Value>, String> {
-    let mut client = ExecHostClient::connect(disc).map_err(|err| err.to_string())?;
-    let value = client
-        .call(
-            agent_doctor_exec_host::protocol::methods::LIST_ACTIVE_TURNS,
-            json!({}),
-        )
-        .map_err(|err| err.to_string())?;
-    Ok(value
-        .get("turns")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default())
-}
-
-fn live_watch_turn(
-    app: AppHandle,
-    disc: &ExecHostDiscovery,
-    client_run_id: &str,
-    turn_id: &str,
-    after_seq: u64,
-    cursors: Arc<Mutex<CursorFile>>,
-) {
-    let Ok(mut sub) = ExecHostClient::connect(disc) else {
-        return;
-    };
-    let app_for_push = app.clone();
-    let client_run = client_run_id.to_string();
-    let turn = turn_id.to_string();
-    let _ = sub.call_with_push(
-        agent_doctor_exec_host::protocol::methods::SUBSCRIBE_TURN,
-        json!({
-            "client_run_id": client_run,
-            "turn_id": turn,
-            "after_seq": after_seq,
-        }),
-        move |push| {
-            let Ok(mut file) = cursors.lock() else {
-                return;
-            };
-            apply_turn_push(&app_for_push, &push.payload, &mut file);
-            let _ = file.save();
-        },
-    );
-}
-
-pub fn apply_turn_push(app: &AppHandle, payload: &serde_json::Value, cursors: &mut CursorFile) {
-    let Some(seq) = payload.get("seq").and_then(|v| v.as_u64()) else {
-        return;
-    };
-    let client_run_id = payload
-        .get("client_run_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let turn_id = payload
-        .get("turn_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    if client_run_id.is_empty() || turn_id.is_empty() {
-        return;
-    }
-    if seq <= cursors.get(client_run_id, turn_id) {
-        return;
-    }
-    cursors.note(client_run_id, turn_id, seq);
-    let inner = payload.get("payload").cloned().unwrap_or(json!({}));
-    if let Ok(event) = serde_json::from_value::<PromptSessionEvent>(inner.clone()) {
-        if let Some(registry) = app.try_state::<TaskRunRegistry>() {
-            if let Some(snap) =
-                registry.apply_event(Some(client_run_id), &event, task_runs::now_ms())
-            {
-                task_runs::emit_changed(app, &snap);
-            }
-        }
-        let owner = registry_owner(app, client_run_id);
-        emit_prompt_session_event(app, owner.as_str(), &event, client_run_id, turn_id);
-        if let PromptSessionEvent::Completed { status, .. } = &event {
-            let finished = prompt_session_finished_payload(client_run_id, turn_id, status, None);
-            let _ = app.emit_to(owner.as_str(), "prompt-session-finished", &finished);
-        }
-    }
-}
-
-fn registry_owner(app: &AppHandle, client_run_id: &str) -> String {
-    app.try_state::<TaskRunRegistry>()
-        .and_then(|reg| {
-            reg.snapshot()
-                .runs
-                .into_iter()
-                .find(|run| run.id == client_run_id)
-                .map(|run| run.owner)
-        })
-        .unwrap_or_else(|| "main".to_string())
+    cancel_on_host(client_run_id).unwrap_or(false)
 }
 
 pub fn run_start_via_host(
     disc: &ExecHostDiscovery,
     params: serde_json::Value,
+    cancel: PromptSessionCancel,
     on_event: impl FnMut(serde_json::Value, u64) + Send + 'static,
 ) -> Result<serde_json::Value, String> {
     let mut client = ExecHostClient::connect(disc).map_err(|err| err.to_string())?;
     let mut handler = on_event;
+    let key = params
+        .get("client_run_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let gap = || starting().lock().unwrap_or_else(|e| e.into_inner());
+    let mut in_gap = true;
+    let mut leave_gap = |key: &str| {
+        if std::mem::take(&mut in_gap) {
+            let pending = gap().remove(key).unwrap_or(false);
+            if pending || cancel.is_requested() {
+                let key = key.to_string();
+                thread::spawn(move || cancel_on_host(&key));
+            }
+        }
+    };
     client
         .call_with_push(
             agent_doctor_exec_host::protocol::methods::START_TURN,
             params,
             move |push| {
                 if push.channel == "turn" {
+                    leave_gap(&key);
                     if let Some(seq) = push.payload.get("seq").and_then(|v| v.as_u64()) {
                         handler(
                             push.payload.get("payload").cloned().unwrap_or(json!({})),

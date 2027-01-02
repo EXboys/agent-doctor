@@ -43,6 +43,12 @@ impl ActivePromptRun {
         }
     }
 
+    /// Stop this run wherever it executes. False when the host refused.
+    fn stop(&self, key: &str) -> bool {
+        self.cancel.request();
+        !self.via_exec_host || crate::exec_host::forward_cancel(key)
+    }
+
     pub fn with_via_exec_host(mut self, enabled: bool) -> Self {
         self.via_exec_host = enabled;
         self
@@ -161,6 +167,10 @@ impl PromptSessionState {
         }
     }
 
+    pub fn contains(&self, key: &str) -> bool {
+        self.runs.lock().is_ok_and(|runs| runs.contains_key(key))
+    }
+
     pub fn any_running(&self) -> bool {
         self.runs
             .lock()
@@ -233,8 +243,7 @@ impl PromptSessionState {
         if run.owner != owner {
             return Ok(false);
         }
-        run.cancel.request();
-        Ok(true)
+        Ok(run.stop(&key))
     }
 
     /// Cancel one run by `client_run_id` regardless of which window started it.
@@ -248,8 +257,7 @@ impl PromptSessionState {
         let Some(run) = runs.get(key) else {
             return Ok(false);
         };
-        run.cancel.request();
-        Ok(true)
+        Ok(run.stop(key))
     }
 
     /// Validate ownership and optional `expected_turn_id`, returning a detached target.
@@ -323,7 +331,7 @@ impl PromptSessionState {
         for (client_key, run) in runs.iter() {
             if run.computer_active {
                 run.control.close();
-                run.cancel.request();
+                run.stop(client_key);
                 cancelled.push((run.owner.clone(), client_key.clone()));
             }
         }
@@ -333,9 +341,10 @@ impl PromptSessionState {
     /// Cancel every in-flight prompt session and wait briefly for its worker
     /// loop (`40ms` cadence) to reap its process tree before the app exits.
     pub fn shutdown(&self, budget: std::time::Duration) {
+        // Runs in the execution host outlive this process on purpose.
         let had_active = match self.runs.lock() {
-            Ok(runs) if !runs.is_empty() => {
-                for run in runs.values() {
+            Ok(runs) if runs.values().any(|run| !run.via_exec_host) => {
+                for run in runs.values().filter(|run| !run.via_exec_host) {
                     run.control.close();
                     run.cancel.request();
                 }
@@ -348,7 +357,11 @@ impl PromptSessionState {
         }
         let started = std::time::Instant::now();
         while started.elapsed() < budget {
-            let empty = self.runs.lock().map(|runs| runs.is_empty()).unwrap_or(true);
+            let empty = self
+                .runs
+                .lock()
+                .map(|runs| runs.values().all(|run| run.via_exec_host))
+                .unwrap_or(true);
             if empty {
                 break;
             }

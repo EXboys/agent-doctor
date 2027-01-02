@@ -145,6 +145,9 @@ pub async fn cancel_task_run_command(
     if crate::pool_dispatch::cancel_pool_run(&key) {
         return Ok(true);
     }
+    if !state.contains(&key) && crate::exec_host::cancel_on_host(&key).unwrap_or(false) {
+        return Ok(true);
+    }
     if linked_index.is_remote_client(&key) {
         let link_sessions = (*link_sessions).clone();
         let linked_index = (*linked_index).clone();
@@ -253,7 +256,7 @@ pub async fn cancel_prompt_session_command(
     if crate::pool_dispatch::cancel_pool_run(&key) {
         return Ok(true);
     }
-    if crate::exec_host::cancel_on_host(&key).unwrap_or(false) {
+    if !state.contains(&key) && crate::exec_host::cancel_on_host(&key).unwrap_or(false) {
         return Ok(true);
     }
     if linked_index.is_remote_client(&key) {
@@ -297,6 +300,7 @@ pub async fn resolve_permission_session_command(
             request_id: request_id.clone(),
             allowed,
         };
+        state.forget_ask(&session_id, &request_id);
         if let Some(registry) = app.try_state::<TaskRunRegistry>() {
             if let Some(snap) = registry.apply_event(None, &resolved, task_runs::now_ms()) {
                 task_runs::emit_changed(&app, &snap);

@@ -3,12 +3,9 @@
 //! same bar just under the menu bar. While a browser tool runs, the normal
 //! windows hide so the page can use the screen. The notch stays up.
 //!
-//! On Windows there is no housing. A rounded chip sits just under the top of
-//! the work area while a turn needs to be seen. A click grows it into the same
-//! card used on macOS (feed, questions, a short reply, screenshot-ask). It does
-//! not hide the other windows. A screenshot started on the card stays on the
-//! card. The person can drag the chip anywhere on its screen; the spot is
-//! remembered until it no longer fits.
+//! On Windows a rounded chip sits under the top of the work area while a turn
+//! needs to be seen. A click grows it into the same card used on macOS. It does
+//! not hide other windows, and the spot it is dragged to is kept.
 
 use std::collections::{HashMap, VecDeque};
 #[cfg(target_os = "macos")]
@@ -361,8 +358,7 @@ impl Default for IslandHost {
 }
 
 impl IslandHost {
-    /// A panic on another thread poisons this lock. Keep the window open and
-    /// use the state that was left behind.
+    /// Survive a poisoned lock and use the state that was left behind.
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|err| err.into_inner())
     }
@@ -430,8 +426,7 @@ pub(crate) fn windows_status_chrome(
     }
 }
 
-/// The conversation window is visible and focused, so the person can already
-/// read what the turn is doing.
+/// The conversation window is visible and focused.
 fn windows_ask_in_front(app: &AppHandle) -> bool {
     #[cfg(windows)]
     {
@@ -450,9 +445,8 @@ fn windows_ask_in_front(app: &AppHandle) -> bool {
     }
 }
 
-/// Ask gained or lost focus. The chip follows on the next UI message.
-/// Resizing from inside the focus callback calls WebView2 `SetBounds` while
-/// that callback is still on the stack, and the window then stops closing.
+/// Ask gained or lost focus. Resizing inside the focus callback re-enters
+/// WebView2 `SetBounds` and the window stops closing, so it is scheduled.
 pub(crate) fn on_ask_focus_changed(app: &AppHandle) {
     #[cfg(windows)]
     schedule_apply(app);
@@ -460,8 +454,7 @@ pub(crate) fn on_ask_focus_changed(app: &AppHandle) {
     let _ = app;
 }
 
-/// Build the hidden chip at startup. Creating a WebView2 window on the first
-/// focus change can stall the click that needed the status.
+/// Build the hidden chip at startup; creating it later can stall a click.
 #[cfg(windows)]
 pub(crate) fn prepare_status_chip(app: &AppHandle) {
     if ensure_island_window(app, ISLAND_LABEL).is_some() {
@@ -473,6 +466,7 @@ mod commands;
 mod layout;
 mod lifecycle;
 mod macos_panel;
+mod policy;
 mod prefs;
 mod projection;
 #[cfg(test)]
@@ -480,16 +474,23 @@ mod tests;
 mod window;
 #[cfg(windows)]
 mod windows_chip;
+#[cfg(windows)]
+mod windows_drag;
+#[cfg(windows)]
+mod windows_focus;
 
 pub use self::commands::*;
 use self::layout::*;
 use self::lifecycle::*;
 use self::macos_panel::*;
+use self::policy::*;
 use self::prefs::*;
 pub use self::projection::*;
 use self::window::*;
 #[cfg(windows)]
 use self::windows_chip::*;
+#[cfg(windows)]
+use self::windows_focus::*;
 
 pub(crate) use self::lifecycle::{
     bring_ask_forward, island_bar_enabled, on_capture_state_changed, on_task_runs_changed,

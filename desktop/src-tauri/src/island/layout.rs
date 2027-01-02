@@ -165,8 +165,9 @@ pub(super) fn chip_fits_work(x: f64, y: f64, width: f64, height: f64, work: Work
     (clamped_x - x).abs() < 0.5 && (clamped_y - y).abs() < 0.5
 }
 
-/// Where the chip should sit. A drag wins. A saved spot is used only while it
-/// still fits; otherwise the caller drops it and the chip returns to the top.
+/// Where the chip should sit. A drag wins. A saved spot is dropped only when
+/// the chip itself no longer fits there. The open card slides inside the work
+/// area over that spot, and folding returns to it.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn windows_chip_origin(
     drag: Option<(f64, f64)>,
@@ -181,13 +182,15 @@ pub(crate) fn windows_chip_origin(
         let (x, y) = clamp_chip_to_work(x, y, width, height, work);
         return (x, y, false);
     }
+    let (home_x, home_y) = clamp_chip_to_work(default_x, default_y, width, height, work);
     if let Some((x, y)) = saved {
-        if chip_fits_work(x, y, width, height, work) {
+        if chip_fits_work(x, y, CHIP_WIDTH, CHIP_HEIGHT, work) {
+            let (x, y) = clamp_chip_to_work(x, y, width, height, work);
             return (x, y, false);
         }
-        return (default_x, default_y, true);
+        return (home_x, home_y, true);
     }
-    (default_x, default_y, false)
+    (home_x, home_y, false)
 }
 
 pub(super) fn parse_chip_place(raw: &str) -> HashMap<(i32, i32), (f64, f64)> {

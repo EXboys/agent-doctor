@@ -19,10 +19,12 @@ use agent_doctor_core::computer_prefs::{
 };
 
 use crate::geom::picture_changed;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) use crate::hooks::is_stopped;
 #[cfg(unix)]
 pub(crate) use crate::hooks::show_point;
 pub(crate) use crate::hooks::{
-    before_tool, confirm_risk, is_stopped, show_flight, show_status, AfterToolGuard,
+    before_tool, confirm_risk, show_flight, show_status, AfterToolGuard,
 };
 #[cfg(target_os = "macos")]
 pub(crate) use crate::hooks::{prompt_accessibility, reveal_accessibility_settings};
@@ -1078,6 +1080,7 @@ pub(crate) fn private_shots_dir() -> std::path::PathBuf {
 }
 
 /// Build a unique private PNG path for screenshots (`prefix` = `"screen"` or `"roi"`).
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 pub(crate) fn shot_file_path(prefix: &str) -> String {
     let dir = private_shots_dir();
     dir.join(format!("agent-doctor-{prefix}-{}.png", unique_shot_stamp()))

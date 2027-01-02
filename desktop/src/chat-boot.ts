@@ -3,6 +3,7 @@ import { takeBackupFailure } from "./chat/task-backup";
 import { isChatRunning } from "./chat/live-runs";
 import { setFollowQueueInsertHandler } from "./chat/follow-queue";
 import { chatState } from "./chat-state";
+import { reattachExecHostTurns } from "./ipc/chat";
 import { wireChatControllers } from "./chat-wire";
 import { bindAppTheme } from "./theme";
 import { bootUiCustomization } from "./chat/ui-custom";
@@ -310,7 +311,7 @@ function bootChatTail(): void {
 
   void ensureListener();
   // A reload (or a recovered window) must not drop a turn that is still running.
-  void chatState.send.adoptLiveRuns();
+  void chatState.send.adoptLiveRuns().finally(() => reattachExecHostTurns(true).catch(() => {}));
   void refreshWiredProvider();
   autoResizePrompt();
   promptEl.focus();

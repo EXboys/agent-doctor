@@ -13,6 +13,7 @@ pub mod desktop_context;
 mod geom;
 pub mod grounder;
 #[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[path = "macos.rs"]
 mod hand;
 #[cfg(windows)]

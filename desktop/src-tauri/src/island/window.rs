@@ -129,7 +129,8 @@ pub(super) fn apply_once(app: &AppHandle) {
             guard.folded = false;
         }
         guard.ask_was_in_front = ask_in_front;
-        let awake = island_awake(&guard.snapshot) || in_call;
+        let runs = runs_snap.as_ref().map_or(&[][..], |s| &s.runs[..]);
+        let awake = notice_awake(app, &guard, runs) || island_awake(&guard.snapshot) || in_call;
         let enabled = guard.enabled;
         let attention = pending_opens_card(guard.snapshot.pending.as_ref());
         let capturing = crate::commands::is_region_capture_open();
@@ -199,6 +200,8 @@ pub(super) fn apply_once(app: &AppHandle) {
         }
     };
 
+    #[cfg(windows)]
+    before_chip_change(app, chrome, hud_active);
     if chrome == Chrome::Hidden {
         hide_island(app);
     } else {

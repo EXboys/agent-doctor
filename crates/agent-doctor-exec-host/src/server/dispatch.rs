@@ -1,8 +1,9 @@
 use std::sync::Arc;
 use std::thread;
 
-use super::prompt::{start_turn_worker, subscribe_turn_worker};
+use super::prompt::start_turn_worker;
 use super::socket::HostSocket;
+use super::subscribe::{record_answer, subscribe_turn_worker};
 use super::HostState;
 use crate::protocol::{methods, HostHello, HostRequest, HostResponse};
 
@@ -111,13 +112,24 @@ pub fn dispatch_text(
                 .unwrap_or(false);
             let text = param_str(&req.params, "text");
             let updated = param_str(&req.params, "updated_permissions_json");
-            let ok = state.runs.resolve_permission(
+            let taken = state.runs.resolve_permission(
                 &session_id,
                 &request_id,
                 allow,
                 text.as_deref(),
                 updated.as_deref(),
             );
+            if let Some((client_run_id, turn_id)) = taken.as_ref() {
+                // Most backends emit nothing here; keep the answer in the log
+                // so a restarted UI does not ask again.
+                let resolved = agent_doctor_prompt::PromptSessionEvent::PermissionResolved {
+                    session_id,
+                    request_id,
+                    allowed: allow || text.is_some(),
+                };
+                record_answer(state.as_ref(), client_run_id, turn_id, &resolved);
+            }
+            let ok = taken.is_some();
             let _ = socket.send_response(&HostResponse {
                 id: req.id,
                 ok: true,

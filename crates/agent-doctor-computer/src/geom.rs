@@ -4,6 +4,7 @@
 //! by `scale` (DPI / 96). `SendInput` then maps those pixels onto the virtual screen.
 
 /// Screenshot the crop is taken from. Coordinates are points unless `scale` is 1.
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy)]
 pub(crate) struct Picture {
     pub origin_x: f64,
@@ -57,6 +58,7 @@ pub(crate) fn absolute_axis(pixel: i32, origin: i32, span: i32) -> i32 {
     ((delta as i64) * 65535 / (span as i64 - 1)) as i32
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn window_has_control(text: &str) -> bool {
     text.lines().any(|line| {
         matches!(
@@ -102,6 +104,7 @@ pub(crate) fn click_took_effect(before: &[u8], after: &[u8], ax_changed: bool) -
 /// Pixel box of a window inside a screenshot. None when it misses the picture
 /// or already fills it. `scale` turns window points into pixels; pass `1.0`
 /// when the window rect is already in pixels.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn crop_pixels(
     picture: Picture,
     win_x: f64,

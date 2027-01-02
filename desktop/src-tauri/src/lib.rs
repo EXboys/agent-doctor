@@ -56,10 +56,10 @@ pub(crate) use tray::{rebuild_tray_menu, remember_tray_health, update_tray_toolt
 use commands::*;
 use island::{
     current_island_shot_command, current_island_view_command, island_claim_keyboard_command,
-    island_clear_shot_command, island_enabled_command, island_forget_shot_command,
-    island_hide_when_idle_command, island_open_session_command, island_pin_command,
-    island_place_chip_command, island_restore_command, island_send_text_command,
-    island_set_content_height_command, island_set_enabled_command,
+    island_clear_shot_command, island_enabled_command, island_follow_drag_command,
+    island_forget_shot_command, island_hide_when_idle_command, island_open_session_command,
+    island_pin_command, island_place_chip_command, island_restore_command,
+    island_send_text_command, island_set_content_height_command, island_set_enabled_command,
     island_set_hide_when_idle_command, island_set_hover_command, island_set_reading_command,
     island_shot_preview_command, publish_island_snapshot_command,
 };
@@ -410,6 +410,7 @@ pub fn run() {
             publish_island_snapshot_command,
             island_set_hover_command,
             island_place_chip_command,
+            island_follow_drag_command,
             island_restore_command,
             island_pin_command,
             island_open_session_command,
