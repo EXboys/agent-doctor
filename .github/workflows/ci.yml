@@ -240,6 +240,14 @@ jobs:
       - run: npm run build
       - run: npm test
 
+      # Layout regressions that unit tests cannot see (Windows caption buttons
+      # covering the collapsed files rail, the Windows island stuck collapsed).
+      # Uses the Chrome already installed on ubuntu-latest; no browser download.
+      - name: Cross-platform UI regression (headless Chrome)
+        run: npm run test:ui
+        env:
+          CHROME_PATH: /usr/bin/google-chrome
+
   site:
     name: Marketing site
     runs-on: ubuntu-latest

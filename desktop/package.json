@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "audit": "node scripts/npm-audit.mjs",
     "test": "bash scripts/run-tests.sh",
+    "test:ui": "node scripts/ui-regression.mjs",
     "bundle:cli": "bash scripts/prebuild-cli.sh",
     "tauri": "tauri",
     "tauri:dev:personal": "bash scripts/tauri-with-edition.sh personal dev",

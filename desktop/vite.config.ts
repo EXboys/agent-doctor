@@ -1,8 +1,11 @@
 import { defineConfig } from "vite";
 import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
+
+const projectRoot = fileURLToPath(new URL(".", import.meta.url));
 
 // Lock UI to the same edition as the Rust binary (`AGENT_DOCTOR_EDITION`).
 // @ts-expect-error process is a nodejs global
@@ -32,15 +35,15 @@ export default defineConfig(async () => ({
     target: "es2022",
     rollupOptions: {
       input: {
-        main: resolve(__dirname, "index.html"),
-        chat: resolve(__dirname, "chat.html"),
-        resources: resolve(__dirname, "resources.html"),
-        diagnose: resolve(__dirname, "diagnose.html"),
-        llamaBoard: resolve(__dirname, "llama-board.html"),
-        island: resolve(__dirname, "island.html"),
-        dock: resolve(__dirname, "dock.html"),
-        screenshot: resolve(__dirname, "screenshot.html"),
-        toolboxOverlay: resolve(__dirname, "toolbox-overlay.html"),
+        main: resolve(projectRoot, "index.html"),
+        chat: resolve(projectRoot, "chat.html"),
+        resources: resolve(projectRoot, "resources.html"),
+        diagnose: resolve(projectRoot, "diagnose.html"),
+        llamaBoard: resolve(projectRoot, "llama-board.html"),
+        island: resolve(projectRoot, "island.html"),
+        dock: resolve(projectRoot, "dock.html"),
+        screenshot: resolve(projectRoot, "screenshot.html"),
+        toolboxOverlay: resolve(projectRoot, "toolbox-overlay.html"),
       },
     },
   },
@@ -52,7 +55,7 @@ export default defineConfig(async () => ({
   // 2. tauri expects a fixed port, fail if that port is not available
   server: {
     fs: {
-      allow: [resolve(__dirname, "..")],
+      allow: [resolve(projectRoot, "..")],
     },
     port: 1420,
     strictPort: true,
