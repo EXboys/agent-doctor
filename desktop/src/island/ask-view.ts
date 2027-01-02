@@ -9,18 +9,11 @@ import { doingText, planProgress, renderPlanCard } from "../plan";
 import { permissionView } from "./permission";
 import { makeProjectPill } from "./backing";
 
-export function setHover(hovering: boolean, sticky = false): void {
+export function setHover(hovering: boolean, sticky = false, ignoreHover = false): void {
   window.clearTimeout(islandState.hoverTimer);
-  // The Windows chip opens on click, not hover. The resize that follows the
-  // click reports a leave before the card is on screen, and that leave used
-  // to cancel the click. Once the card is open, leaving still folds it.
-  if (
-    !hovering &&
-    document.documentElement.classList.contains("is-status-chip") &&
-    !root?.classList.contains("is-expanded")
-  ) {
-    return;
-  }
+  // Windows opens on click; ignore spurious leave while still chip-sized.
+  const windowExpanded = window.innerHeight > 60 || window.innerWidth > 220;
+  if (!hovering && document.documentElement.classList.contains("is-status-chip") && !root?.classList.contains("is-expanded") && !windowExpanded) return;
   if (hovering) {
     if (islandState.pointerInside && !sticky) return;
     islandState.pointerInside = true;
@@ -29,7 +22,7 @@ export function setHover(hovering: boolean, sticky = false): void {
   }
   islandState.hoverTimer = window.setTimeout(() => {
     // A spurious leave during a row rebuild stays open while `:hover` still matches.
-    if (pointerOverIsland()) return;
+    if (!ignoreHover && pointerOverIsland()) return;
     const field = document.activeElement;
     const typing =
       (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) &&

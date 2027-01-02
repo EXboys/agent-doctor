@@ -87,6 +87,12 @@ export function boot(): void {
   bindStatusChipDrag(root);
   root?.addEventListener("mouseleave", () => setHover(false));
   window.addEventListener("blur", () => {
+    // On Windows WebView2, `:hover` can stay stale after clicking outside the
+    // island window. Losing focus always means the person clicked elsewhere.
+    if (document.documentElement.classList.contains("is-status-chip")) {
+      setHover(false, false, true);
+      return;
+    }
     if (!pointerOverIsland()) setHover(false);
   });
   document.addEventListener("keydown", (event) => {
@@ -143,9 +149,13 @@ export function boot(): void {
     islandState.feedSig = "";
     if (islandState.lastView) islandHooks.render(islandState.lastView);
   });
+  let viewSeq = 0;
   const syncIslandView = () => {
+    const seq = ++viewSeq;
     void currentIslandView()
-      .then(islandHooks.render)
+      .then((view) => {
+        if (seq === viewSeq) islandHooks.render(view);
+      })
       .catch(() => {});
   };
   syncIslandView();
@@ -176,6 +186,7 @@ export function boot(): void {
     .then(({ getCurrentWebviewWindow }) => {
       const islandWindow = getCurrentWebviewWindow();
       void islandWindow.listen<IslandView>("island-view", (event) => {
+        viewSeq += 1;
         islandHooks.render(event.payload);
       });
       void islandWindow.listen<{ path?: string }>("island-shot", (event) => {

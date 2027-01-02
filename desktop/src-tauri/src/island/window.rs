@@ -180,17 +180,11 @@ pub(super) fn apply_once(app: &AppHandle) {
         )
     };
 
-    if chrome == Chrome::Hidden {
-        hide_island(app);
-    } else {
-        show_island(app, chrome, hud_active);
-    }
-    // A browser tool used to hide the ask and main windows. Bring back any
-    // window that was hidden that way, and do not hide them again.
-    if parked_ask || parked_main {
-        reveal_parked(app, false);
-    }
-
+    // Update `last_view` before resizing the native window. On Windows,
+    // `SetBounds` fires `window.resize` in WebView2, and the page calls
+    // `currentIslandView()` in response — reading before the update hands it
+    // the previous `expanded` state and can overwrite the fresh view back to
+    // collapsed while the window stays expanded.
     let view = view_for(chrome, &snapshot, hud_active);
     let changed = {
         let host = app.state::<IslandHost>();
@@ -202,6 +196,18 @@ pub(super) fn apply_once(app: &AppHandle) {
             true
         }
     };
+
+    if chrome == Chrome::Hidden {
+        hide_island(app);
+    } else {
+        show_island(app, chrome, hud_active);
+    }
+    // A browser tool used to hide the ask and main windows. Bring back any
+    // window that was hidden that way, and do not hide them again.
+    if parked_ask || parked_main {
+        reveal_parked(app, false);
+    }
+
     if changed {
         for window in island_windows(app) {
             let _ = window.emit("island-view", &view);
@@ -316,6 +322,7 @@ pub(super) fn show_island(app: &AppHandle, chrome: Chrome, hud_active: bool) {
             let host = app.state::<IslandHost>();
             let guard = host.lock();
             guard.placed.get(&label) != Some(&place_key)
+                || !window_size_matches(&window, width, height)
         };
         let was_visible = window.is_visible().unwrap_or(false);
         set_island_click_through(&window, hud_active);
@@ -444,6 +451,27 @@ pub(super) fn place_island_frame(
     let _ = window.set_position(LogicalPosition::new(x, y));
     #[cfg(target_os = "macos")]
     pin_frame_to_screen_top(window, x, y, width, height);
+}
+
+#[cfg(windows)]
+fn window_size_matches(window: &tauri::WebviewWindow, width: f64, height: f64) -> bool {
+    let Ok(size) = window.inner_size() else {
+        return true;
+    };
+    let Ok(scale) = window.scale_factor() else {
+        return true;
+    };
+    if scale <= 0.0 {
+        return true;
+    }
+    let actual_w = size.width as f64 / scale;
+    let actual_h = size.height as f64 / scale;
+    (actual_w - width).abs() <= 2.0 && (actual_h - height).abs() <= 2.0
+}
+
+#[cfg(not(windows))]
+fn window_size_matches(_window: &tauri::WebviewWindow, _width: f64, _height: f64) -> bool {
+    true
 }
 
 #[cfg(target_os = "macos")]
