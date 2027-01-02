@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the stable desktop launcher and copy it into Tauri resources for NSIS.
+# Build the stable desktop launcher (and publish helper) for bundled installers.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -15,17 +15,27 @@ if [[ "${OS:-}" == "Windows_NT" || "$OSTYPE" == "msys" || "$OSTYPE" == "cygwin" 
   IS_WINDOWS=1
 fi
 
-echo "Building agent-doctor-launcher (release)…"
-cargo build --release -p agent-doctor-launcher --bin agent-doctor-launcher
+echo "Building agent-doctor-launcher and agent-doctor-publish (release)…"
+cargo build --release -p agent-doctor-launcher --bin agent-doctor-launcher --bin agent-doctor-publish
 
 if [[ "$IS_WINDOWS" -eq 1 ]]; then
-  SRC="$ROOT/target/release/agent-doctor-launcher.exe"
-  DEST="$RESOURCES/agent-doctor-launcher.exe"
+  LAUNCHER_SRC="$ROOT/target/release/agent-doctor-launcher.exe"
+  LAUNCHER_DEST="$RESOURCES/agent-doctor-launcher.exe"
+  PUBLISH_SRC="$ROOT/target/release/agent-doctor-publish.exe"
+  PUBLISH_DEST="$RESOURCES/agent-doctor-publish.exe"
 else
-  SRC="$ROOT/target/release/agent-doctor-launcher"
-  DEST="$RESOURCES/agent-doctor-launcher"
+  LAUNCHER_SRC="$ROOT/target/release/agent-doctor-launcher"
+  LAUNCHER_DEST="$RESOURCES/agent-doctor-launcher"
+  PUBLISH_SRC="$ROOT/target/release/agent-doctor-publish"
+  PUBLISH_DEST="$RESOURCES/agent-doctor-publish"
 fi
 
-cp -f "$SRC" "$DEST"
-chmod +x "$DEST"
-echo "Installed launcher at $DEST"
+cp -f "$LAUNCHER_SRC" "$LAUNCHER_DEST"
+chmod +x "$LAUNCHER_DEST"
+echo "Installed launcher at $LAUNCHER_DEST"
+
+if [[ -f "$PUBLISH_SRC" ]]; then
+  cp -f "$PUBLISH_SRC" "$PUBLISH_DEST"
+  chmod +x "$PUBLISH_DEST"
+  echo "Installed publish helper at $PUBLISH_DEST"
+fi

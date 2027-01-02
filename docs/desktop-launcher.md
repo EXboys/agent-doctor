@@ -14,6 +14,7 @@ overwriting the running executable.
 ```
 AgentDoctor/
   current.json           # active, lkg, pending, last_failure (atomic updates)
+  app-bundle-fingerprint # last seeded desktop payload (macOS .app only)
   launcher-cutover.request
   releases/
     gen-<timestamp>-<pid>/
@@ -44,12 +45,43 @@ AgentDoctor/
 
 ## Windows installer
 
-`desktop/scripts/prebuild-launcher.sh` bundles `agent-doctor-launcher` in Tauri `resources/`.
-Bundled resources install to `$INSTDIR\` (Tauri `resources/` → `""`), with
-`$INSTDIR\resources\` kept as a fallback. NSIS post-install runs
+`desktop/scripts/prebuild-cli.sh` and `desktop/scripts/prebuild-launcher.sh` build
+`agent-doctor-cli`, `agent-doctor-launcher`, and `agent-doctor-publish` into Tauri
+`resources/`. Bundled resources install to `$INSTDIR\` (Tauri `resources/` → `""`),
+with `$INSTDIR\resources\` kept as a fallback. NSIS post-install runs
 `agent-doctor-launcher bootstrap "$INSTDIR"`, which seeds
 `releases/gen-install-*`, writes `current.json`, and replaces `Agent Doctor.exe`
 with the stable launcher so shortcuts launch the watchdog.
+
+## macOS `.app` bundle
+
+`prebuild-launcher.sh` also runs on macOS release builds. After Tauri produces
+`target/release/bundle/macos/<Product>.app`, CI runs
+`desktop/scripts/wrap-macos-app-launcher.sh`:
+
+1. Reads `CFBundleExecutable` from `Contents/Info.plist` (falls back to the sole
+   `Contents/MacOS/` binary).
+2. Moves the real desktop binary to
+   `Contents/Resources/launcher-payload/agent-doctor-desktop`.
+3. Installs `agent-doctor-launcher` at `Contents/MacOS/<CFBundleExecutable>` so
+   Finder / Dock / `open -a` start the watchdog.
+4. Copies `agent-doctor-publish` into `Contents/MacOS/` and `Contents/Resources/`.
+5. Re-signs Mach-O binaries and the bundle: `codesign --force --deep --options runtime
+   --sign "$APPLE_SIGNING_IDENTITY"` when that variable is set, otherwise ad-hoc
+   `codesign --force --deep --sign -`.
+
+The script is idempotent: re-running on the same `.app` refreshes launcher bytes
+without duplicating payload work.
+
+On first launch (no `current.json`), the launcher seeds
+`~/Library/Application Support/AgentDoctor/releases/gen-bundle-*` from the bundled
+payload and companions under `Contents/MacOS/` / `Contents/Resources/`, then sets
+`active` and `lkg`. When the user replaces the app in `/Applications` with a newer
+build, a changed payload fingerprint stages `gen-bundle-*` into `pending` (same
+safe upgrade path as Windows); matching fingerprints skip re-seeding on normal
+starts. Copied generation binaries are re-signed when `APPLE_SIGNING_IDENTITY` is set.
+
+Manual bootstrap (optional): `agent-doctor-launcher bootstrap "/Applications/Agent Doctor.app"`.
 
 ## Publish without a running launcher
 
@@ -62,7 +94,7 @@ launcher start activates the build. It may spawn a detached launcher when
 The launcher writes `desktop-quit.request`; managed desktop instances exit cleanly
 before the launcher starts the pending generation (with a timeout, then force-kill).
 
-## macOS / Linux
+## Linux
 
 Installer entry wiring is Windows-first in Phase 1; use the launcher binary
-manually or via `agent-doctor-publish` on other platforms.
+manually or via `agent-doctor-publish` on Linux.

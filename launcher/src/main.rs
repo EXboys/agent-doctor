@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::time::Duration;
 
+use agent_doctor_launcher::app_bundle::ensure_app_bundle_bootstrap;
 use agent_doctor_launcher::bootstrap::run_bootstrap;
 use agent_doctor_launcher::child::{
     spawn_generation, supervise_until_stable, LaunchKind, LaunchOutcome,
@@ -45,6 +46,7 @@ fn dispatch() -> io::Result<()> {
 }
 
 fn run_supervisor() -> io::Result<()> {
+    ensure_app_bundle_bootstrap()?;
     let root = effective_release_root()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "could not resolve release root"))?;
     std::fs::create_dir_all(&root)?;

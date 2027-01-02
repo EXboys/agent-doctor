@@ -1,3 +1,4 @@
+pub mod app_bundle;
 pub mod bootstrap;
 pub mod child;
 pub mod cutover;

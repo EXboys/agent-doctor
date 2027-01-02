@@ -70,7 +70,7 @@ pub fn stage_companion_binaries(repo: &Path, gen_dir: &Path) -> io::Result<Stage
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o755));
         }
-        codesign_macos_resource_if_configured(&dest)?;
+        codesign_macos_binary_if_configured(&dest)?;
         copied.push(spec.gen_filename.to_string());
     }
     Ok(StageCompanionsReport { copied })
@@ -95,7 +95,7 @@ fn find_companion_source(
 }
 
 /// Match `desktop/scripts/prebuild-cli.sh`: sign staged resource binaries for notarization.
-fn codesign_macos_resource_if_configured(path: &Path) -> io::Result<()> {
+pub(crate) fn codesign_macos_binary_if_configured(path: &Path) -> io::Result<()> {
     #[cfg(target_os = "macos")]
     {
         let Some(identity) = std::env::var_os("APPLE_SIGNING_IDENTITY") else {
