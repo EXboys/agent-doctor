@@ -1,4 +1,4 @@
-import { explainChatFailure } from "../friendly-error";
+import { explainChatFailure, type ChatFailureKind } from "../friendly-error";
 import { getLocale } from "../i18n";
 import type { TaskRun } from "../types";
 
@@ -27,4 +27,31 @@ export function islandFailureText(raw: string, status: TaskRun["status"] = "fail
   const technical = Boolean(explained) || TECHNICAL.test(text) || text.includes("\n") || firstLine.length > 160;
   const foreign = !en && !/[\u4e00-\u9fff]/.test(firstLine);
   return technical || foreign ? generic(en) : firstLine;
+}
+
+const SHORT: Partial<Record<ChatFailureKind, [string, string]>> = {
+  session_expired: ["需要重新登录", "Sign in again"],
+  provider_key: ["需要检查密钥", "Check your key"],
+  account_balance: ["额度用完了", "Out of credit"],
+  rate_limit: ["请求太频繁", "Too many requests"],
+  network: ["网络连不上", "Can't connect"],
+  provider_url: ["连不上服务", "Can't connect"],
+  glm_codex_url: ["连不上服务", "Can't connect"],
+  stream_interrupted: ["连接中断了", "Connection lost"],
+  provider_model: ["模型不可用", "Model unavailable"],
+  account_model: ["模型不可用", "Model unavailable"],
+  model_no_vision: ["模型看不了图", "Can't read images"],
+};
+
+/** A few words that fit the 156px chip. The card has the full sentence. */
+export function islandFailureShort(raw: string, status: TaskRun["status"] = "failed", locale?: "zh" | "en"): string {
+  const en = (locale ?? getLocale()) === "en";
+  const pick = ([zh, english]: [string, string]) => (en ? english : zh);
+  if (status === "timed_out") return pick(["等太久，停下了", "Took too long"]);
+  const explained = explainChatFailure(raw.replace(COLOR_CODES, "").trim());
+  if (explained?.actions.some((action) => action === "officialLogin" || action === "relogin")) {
+    return pick(["需要先登录", "Sign in first"]);
+  }
+  if (explained?.actions.includes("officialBuy")) return pick(["额度用完了", "Out of credit"]);
+  return pick((explained && SHORT[explained.kind]) || ["任务失败了", "Task failed"]);
 }

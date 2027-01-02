@@ -6,7 +6,7 @@ import { mergeTaskRunsIntoIslandRows, pendingOwnerId, projectRowsFromTaskRuns } 
 import type { IslandPending, IslandView } from "./track";
 
 function clip(text: string): string {
-  return text.length > 42 ? `${text.slice(0, 42)}…` : text;
+  return text.length > 88 ? `${text.slice(0, 88)}…` : text;
 }
 
 /** The rows for this frame. The chip title and the list both read them. */

@@ -21,6 +21,16 @@
   border-color: color-mix(in srgb, var(--danger) 35%, transparent);
 }
 
+/* The chip only has room for a few words, so the reason is read here. */
+#island .island-row.is-outcome.is-failed .island-sub {
+  display: block;
+}
+
+.island-row.is-outcome.is-failed .island-sub-quiet {
+  white-space: normal;
+  color: rgba(255, 255, 255, 0.78);
+}
+
 .island-interrupted-actions {
   display: flex;
   gap: 8px;

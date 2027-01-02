@@ -1,7 +1,7 @@
 import { getLocale, t } from "../i18n";
 import type { TaskEvent } from "../task-runs-client";
 import type { TaskRun } from "../types";
-import { islandFailureText } from "./failure-copy";
+import { islandFailureShort } from "./failure-copy";
 import { interruptedBarTitle, visibleInterruptedRuns } from "./interrupted";
 import {
   COMPLETION_WINDOW_MS,
@@ -75,7 +75,7 @@ export function resolveCollapsedIslandTitle(opts: {
     const title =
       recentEvents.length === 1
         ? failed
-          ? islandFailureText(recentEvents[0].summary, "failed", locale)
+          ? islandFailureShort(recentEvents[0].summary, "failed", locale)
           : recentEvents[0].summary || t("island.done")
         : failed === 0
           ? en ? `${done} tasks done` : `${done} 个任务已完成`

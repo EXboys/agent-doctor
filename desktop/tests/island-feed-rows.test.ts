@@ -72,7 +72,7 @@ const now = 100_000;
   assert.match(islandFailureText("", "timed_out"), /太久/);
 
   const failed = makeRun({ id: "f", status: "failed", summary: raw, finished_at_ms: now - 500, updated_at_ms: now - 500 });
-  assert.doesNotMatch(mergeCompletionChipTitle([failed], "zh"), /doctor_needs_login/);
+  assert.equal(mergeCompletionChipTitle([failed], "zh"), "需要先登录");
   for (const at of [now, now + 60_000]) {
     const [row] = islandFeedRows({ rows: projectRowsFromTaskRuns([failed]) }, [failed], none, at);
     assert.equal(row.spoken, text);
