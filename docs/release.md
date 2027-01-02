@@ -49,6 +49,8 @@ Build / upload jobs `need` those lint jobs. If fmt or clippy fails, **no** DMG/N
 
 ## Version bump
 
+Once per release cycle, review the module statuses using the checklist in [zh-CN/module-status.md](zh-CN/module-status.md).
+
 Before `./scripts/release.sh`:
 
 1. Bump and commit on `main`: `Cargo.toml`, `desktop/package.json`, `desktop/src-tauri/tauri.conf.json`, lockfiles.

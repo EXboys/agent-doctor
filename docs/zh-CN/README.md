@@ -214,6 +214,8 @@ npm run tauri:dev:team       # 团队版
 
 改问答回合、电脑↔手机通道、配置与密钥、下载安装、官网这五条核心链路之前，先读 [core-flows.md](core-flows.md)——那里的不变量全部来自真实事故，改完按最后一节跑检查。问答页只做壳、不替 Agent 选工具，见 [product-boundary.md](product-boundary.md)。本机手的通过率和误报完成，见 [computer-eval.md](computer-eval.md)。
 
+开发新功能或调整投入优先级之前，查看 [module-status.md](module-status.md)：各模块当前是加码、维护还是冻结，每个版本周期复盘一次。
+
 ## 许可证
 
 MIT — 见 [LICENSE](../../LICENSE)。
