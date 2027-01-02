@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const THRESHOLD = 500;
 const SOURCE_EXTS = new Set([".ts", ".tsx", ".rs", ".css"]);
-const SCAN_ROOTS = ["desktop/src", "crates", "cli/src", "desktop/src-tauri/src"];
+const SCAN_ROOTS = ["desktop/src", "crates", "cli/src", "desktop/src-tauri/src", "launcher/src"];
 const ALLOWANCES_PATH = path.join(ROOT, "scripts/architecture/file-line-allowances.json");
 const IMPORT_RULES_PATH = path.join(ROOT, "scripts/architecture/frontend-import-allowances.json");
 

@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-CLI_PACKAGES=(-p agent-doctor-core -p agent-doctor-prompt -p agent-doctor-kernel -p agent-doctor-repair -p agent-doctor-ocr -p agent-doctor-voice -p agent-doctor)
+CLI_PACKAGES=(-p agent-doctor-core -p agent-doctor-prompt -p agent-doctor-kernel -p agent-doctor-repair -p agent-doctor-ocr -p agent-doctor-voice -p agent-doctor -p agent-doctor-release -p agent-doctor-launcher)
 DESKTOP_PACKAGE=(-p agent-doctor-desktop)
 
 usage() {
@@ -59,7 +59,7 @@ run_clippy_desktop() {
 run_test_cli() {
   # Avoid macOS Keychain / OS secret prompts during unit tests.
   # mcp has its own tests; the CLI package does not re-export them.
-  AGENT_DOCTOR_SECRETS_BACKEND=memory cargo test "${CLI_PACKAGES[@]}" -p agent-doctor-mcp
+  AGENT_DOCTOR_SECRETS_BACKEND=memory cargo test "${CLI_PACKAGES[@]}" -p agent-doctor-mcp -p agent-doctor-launcher
 }
 
 run_build_cli() {

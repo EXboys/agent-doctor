@@ -219,6 +219,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-doctor-launcher"
+version = "0.1.103-beta.11"
+dependencies = [
+ "agent-doctor-release",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "agent-doctor-live"
 version = "0.1.103-beta.11"
 dependencies = [
@@ -287,6 +297,16 @@ dependencies = [
  "libc",
  "tempfile",
  "windows-registry",
+]
+
+[[package]]
+name = "agent-doctor-release"
+version = "0.1.103-beta.11"
+dependencies = [
+ "dirs",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

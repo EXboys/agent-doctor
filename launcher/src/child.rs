@@ -1,0 +1,105 @@
+use std::io;
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use agent_doctor_release::{generation_dir, ready_signal_path};
+
+use crate::desktop_exe::desktop_exe_in_generation;
+use crate::timing::{ready_timeout, stability_window};
+
+pub struct LaunchOutcome {
+    pub promoted_to_lkg: bool,
+    pub exit_code: Option<i32>,
+    pub failure_reason: Option<String>,
+}
+
+pub fn spawn_generation(root: &Path, gen_id: &str, smoke_test_only: bool) -> io::Result<Child> {
+    let exe = desktop_exe_in_generation(&generation_dir(root, gen_id));
+    if !exe.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("missing desktop binary: {}", exe.display()),
+        ));
+    }
+    let ready = ready_signal_path(root, gen_id);
+    let _ = std::fs::remove_file(&ready);
+    let mut cmd = Command::new(&exe);
+    cmd.stdin(Stdio::null());
+    if smoke_test_only {
+        cmd.arg("--smoke-test");
+    } else {
+        cmd.arg("--launcher-ready-signal");
+        cmd.arg(&ready);
+        cmd.env_remove("AGENT_DOCTOR_SMOKE_TEST");
+    }
+    cmd.env("AGENT_DOCTOR_RELEASE_GENERATION", gen_id);
+    cmd.stdout(Stdio::null());
+    cmd.stderr(Stdio::null());
+    cmd.spawn()
+}
+
+/// Wait for ready file, stability window, and return whether promotion succeeded.
+pub fn supervise_until_stable(root: &Path, gen_id: &str, child: &mut Child) -> LaunchOutcome {
+    let ready = ready_signal_path(root, gen_id);
+    let started = Instant::now();
+    while started.elapsed() < ready_timeout() {
+        if poll_exit(child).is_some() {
+            return LaunchOutcome {
+                promoted_to_lkg: false,
+                exit_code: poll_exit(child),
+                failure_reason: Some("exited before ready signal".into()),
+            };
+        }
+        if ready.is_file() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    if !ready.is_file() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return LaunchOutcome {
+            promoted_to_lkg: false,
+            exit_code: Some(-1),
+            failure_reason: Some("ready handshake timeout".into()),
+        };
+    }
+    let stable_start = Instant::now();
+    while stable_start.elapsed() < stability_window() {
+        if let Some(code) = poll_exit(child) {
+            return LaunchOutcome {
+                promoted_to_lkg: false,
+                exit_code: Some(code),
+                failure_reason: Some("crashed during stability window".into()),
+            };
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    LaunchOutcome {
+        promoted_to_lkg: true,
+        exit_code: None,
+        failure_reason: None,
+    }
+}
+
+pub fn wait_child(child: &mut Child) -> Option<i32> {
+    match child.wait() {
+        Ok(status) => status.code(),
+        Err(_) => Some(-1),
+    }
+}
+
+fn poll_exit(child: &mut Child) -> Option<i32> {
+    match child.try_wait() {
+        Ok(Some(status)) => status.code(),
+        Ok(None) => None,
+        Err(_) => Some(-1),
+    }
+}
+
+pub fn run_smoke_test(root: &Path, gen_id: &str) -> io::Result<i32> {
+    let mut child = spawn_generation(root, gen_id, true)?;
+    let code = wait_child(&mut child).unwrap_or(-1);
+    Ok(code)
+}
